@@ -57,6 +57,13 @@ class ConceptCandidate:
     sr_no: str | None = None
     aliases: tuple[str, ...] = ()
     definition: str = ""
+    # The schema module's `statement` ("profit_and_loss", "cash_flow", ...),
+    # or "" when unknown. Appended LAST with a default so every existing
+    # construction site is unaffected. It is what lets a statement FACE refuse
+    # a concept from another statement (fdi.core.fog_mapping): the cash-flow
+    # statement restates P&L captions verbatim, so a name alone cannot tell
+    # CFPBT ("Profit before tax") from PBTR.
+    statement: str = ""
 
     def describe(self) -> str:
         """One line for a mapping prompt: the tag, its name, its report-side
@@ -151,7 +158,7 @@ def _alias_list(node: Mapping[str, object]) -> tuple[str, ...]:
 
 
 def _tagged_descendants(
-    node: Mapping[str, object], depth: int = 1
+    node: Mapping[str, object], depth: int = 1, statement: str = ""
 ) -> list[ConceptCandidate]:
     """Every tagged node beneath `node`, at any depth. Issuers report at
     varying granularity, so an intermediate parent is as valid a target as a
@@ -180,9 +187,10 @@ def _tagged_descendants(
                     sr_no=sr_no if isinstance(sr_no, str) else None,
                     aliases=aliases,
                     definition=definition if isinstance(definition, str) else "",
+                    statement=statement,
                 )
             )
-        out.extend(_tagged_descendants(child, depth + 1))
+        out.extend(_tagged_descendants(child, depth + 1, statement))
     return out
 
 
@@ -195,7 +203,7 @@ def _walk_groups(
         children = node.get("fields")
         if not isinstance(children, list) or not children:
             continue
-        candidates = _tagged_descendants(node)
+        candidates = _tagged_descendants(node, statement=statement)
         if len(candidates) >= min_children:
             name = node.get("field_name")
             aliases = _alias_list(node)
@@ -270,6 +278,7 @@ def all_concepts(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ...]:
     for module in modules:
         if not isinstance(module, Mapping):
             continue
+        statement = str(module.get("statement") or "")
         units = module.get("retrieval_units")
         if not isinstance(units, list):
             continue
@@ -281,7 +290,7 @@ def all_concepts(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ...]:
                 continue
             # A synthetic root makes the unit's own top-level fields children,
             # so they are emitted like any other tagged node.
-            for cand in _tagged_descendants({"fields": fields}):
+            for cand in _tagged_descendants({"fields": fields}, statement=statement):
                 if cand.tag not in seen:
                     seen.add(cand.tag)
                     out.append(cand)

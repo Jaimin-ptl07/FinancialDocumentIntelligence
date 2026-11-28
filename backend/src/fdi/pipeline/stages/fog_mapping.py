@@ -312,7 +312,10 @@ def build_mapping(
         # by that number; `proof` and `unmapped` both change shape as a
         # result (still `{"label", "reason"}` per unmapped entry, but no
         # longer collapsed across rows sharing a label).
-        "schema_version": 7,
+        # v8: a statement FACE's candidates are bounded by its statement
+        # (cash flow vs everything else), so `proof` changes for any face
+        # row a cross-statement concept used to win (#66).
+        "schema_version": 8,
         "doc_id": str(fog.get("doc_id", "")) if isinstance(fog, Mapping) else "",
         "schema": {
             "face_concepts": len(face_candidates),
@@ -336,7 +339,12 @@ class FogMappingStage:
     #     shares -- the face reports net carrying amounts.
     # v10: an unmapped record carries its `line_item`, so two rows sharing
     #      a caption stay distinct in the artifact.
-    version = 10
+    # v11: a statement FACE is bounded by its statement -- a cash-flow face
+    #      maps only to cash-flow concepts and no other face maps to one
+    #      (#66: the P&L's "PROFIT BEFORE TAX" had resolved to CFPBT). A
+    #      token-overlap guess the excluded concepts beat or tied goes to the
+    #      model rather than resolving lexically.
+    version = 11
     deps: tuple[str, ...] = ("fog_objects",)
 
     async def run(self, ctx: StageContext) -> object:

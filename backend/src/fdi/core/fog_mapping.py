@@ -53,7 +53,12 @@ class MapUnit:
     resolution table below used to be keyed by that string, so the second
     row silently overwrote the first. `item_ids` gives each row a key the
     label collision cannot touch; see `row_ids` for the fallback when it is
-    empty."""
+    empty.
+
+    `excluded` is what `candidates_for_statement` removed from a FACE unit's
+    candidates: concepts of another statement. They can never be RESOLVED --
+    no tier is offered them -- but `resolve_lexical` still consults them to
+    tell a confident token-overlap hit from an AMBIGUOUS one; see there."""
 
     unit_id: str
     kind: str
@@ -64,6 +69,7 @@ class MapUnit:
     basis: str = ""
     sections: tuple[tuple[str, ...], ...] = ()
     item_ids: tuple[str, ...] = ()
+    excluded: tuple[ConceptCandidate, ...] = ()
 
 
 def row_ids(unit: MapUnit) -> tuple[str, ...]:
@@ -259,6 +265,43 @@ def candidates_for_kind(
     return tuple(face_candidates) if kind == "face" else tuple(note_candidates)
 
 
+# The cash-flow statement is the one statement that RESTATES the others'
+# captions verbatim: "Profit before tax", "Finance costs", "Inventories",
+# "Trade receivables", "Provisions" all open or adjust the indirect method.
+# So it is the boundary a face row's own statement must enforce -- the same
+# way a row's SECTION tells a current line from a non-current one.
+_CASH_FLOW = "cash_flow"
+
+
+def candidates_for_statement(
+    statement: str, candidates: Sequence[ConceptCandidate]
+) -> tuple[ConceptCandidate, ...]:
+    """`candidates` a FACE row of `statement` may map onto.
+
+    A cash-flow face admits only cash-flow concepts; any other face admits no
+    cash-flow concept. MEASURED on TCS (issue #66), both Reports and both
+    bases: the P&L face line "PROFIT BEFORE TAX" resolved to CFPBT, the
+    cash-flow statement's opening line, because CFPBT is NAMED "Profit before
+    tax" (an exact name hit, 1.0) while PBTR is named "Profit (loss) before
+    tax" and reaches that label only by alias (0.95). PBTR never became a
+    fact, so `effective_tax_rate` refused on TCS.
+
+    Applied to the unit's candidate set, not inside the lexical match, so it
+    binds every tier -- memory and the paid model call included. What it
+    removes is kept on `MapUnit.excluded` so `resolve_lexical` can still see
+    an ambiguity the removed concepts used to signal.
+
+    Unknown is never evidence: a face with no `statement`, or a concept whose
+    schema module named none, keeps the current behaviour. Total."""
+    if not statement:
+        return tuple(candidates)
+    face_is_cash_flow = statement == _CASH_FLOW
+    return tuple(
+        c for c in candidates
+        if not c.statement or (c.statement == _CASH_FLOW) == face_is_cash_flow
+    )
+
+
 @dataclass(frozen=True)
 class Resolution:
     """One label resolved to one concept, and HOW.
@@ -278,6 +321,11 @@ class Resolution:
 # wrong value (REMC 1, RIL 2) by winning uncontested. Silence is better --
 # an unmapped label is visible in the artifact, a wrong number is not.
 LEXICAL_FLOOR = 0.75
+
+# An exact name (1.0) or exact alias (0.95) hit; `lexical_match` caps every
+# token overlap at 0.9, so anything at or above this is a recognition, not a
+# guess.
+_EXACT_HIT = 0.95
 
 # The bar a SECTION-QUALIFIED subset must clear to win without the full set
 # being consulted. Set at the top of `lexical_match`'s token-overlap range
@@ -522,12 +570,27 @@ def resolve_lexical(unit: MapUnit) -> dict[str, Resolution]:
 
     Keyed by `row_ids(unit)`, not by label -- two rows sharing a label share
     nothing else here, and a label key would let the second overwrite the
-    first exactly as it did before this table was rekeyed."""
+    first exactly as it did before this table was rekeyed.
+
+    A STATEMENT-BOUNDED face (`unit.excluded` non-empty) accepts an exact
+    name or alias hit outright, but a token-overlap GUESS only if the
+    excluded concepts would not have beaten or tied it. Removing candidates
+    must never turn an ambiguity into a confident answer. MEASURED on RIL's
+    cash-flow face: "Expenditure for Property, Plant and Equipment, Spectrum
+    and Other Intangible Assets" ties on token overlap across both
+    statements, so the model used to settle it (CFIPPE); with the other
+    statements' concepts simply gone, the overlap with CFWCOA's alias "other
+    assets" stood alone and won. Such a row now goes to the model, as it did
+    before -- offered only its own statement's concepts."""
     out: dict[str, Resolution] = {}
     # Computed ONCE, not per row: identical for every row of a unit, and it
     # walks the whole candidate set.
     available = (
         drop_gross_twins(unit.candidates) if unit.kind == "face" else unit.candidates
+    )
+    unbounded = (
+        drop_gross_twins((*unit.candidates, *unit.excluded))
+        if unit.excluded else ()
     )
     for index, row_id in enumerate(row_ids(unit)):
         label = unit.labels[index]
@@ -539,8 +602,15 @@ def resolve_lexical(unit: MapUnit) -> dict[str, Resolution]:
         candidate, method, score = _match_with_section(
             label, available, section_qualifier
         )
-        if candidate is not None and score >= LEXICAL_FLOOR:
-            out[row_id] = Resolution(label, candidate.tag, f"lexical:{method}", score)
+        if candidate is None or score < LEXICAL_FLOOR:
+            continue
+        if unbounded and score < _EXACT_HIT:
+            rival, _rival_method, _rival_score = _match_with_section(
+                label, unbounded, section_qualifier
+            )
+            if rival != candidate:
+                continue
+        out[row_id] = Resolution(label, candidate.tag, f"lexical:{method}", score)
     return out
 
 
@@ -636,10 +706,18 @@ def units_from_fog(
                 str(i.get("id", "")) for i in items if str(i.get("label", ""))
             )
             title = str(node.get("title") or node.get("statement") or "")
+            offered = candidates_for_kind(kind, face_candidates, note_candidates)
+            candidates = offered
+            if kind == "face":
+                candidates = candidates_for_statement(
+                    str(node.get("statement") or ""), offered
+                )
+            kept = {c.tag for c in candidates}
             units.append(MapUnit(
                 unit_id=node_id, kind=kind, title=title, labels=labels,
-                candidates=candidates_for_kind(kind, face_candidates, note_candidates),
+                candidates=candidates,
                 kinds=kinds, basis=basis, sections=sections, item_ids=item_ids,
+                excluded=tuple(c for c in offered if c.tag not in kept),
             ))
     units.sort(key=lambda u: u.unit_id)
     return units

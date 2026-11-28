@@ -6199,8 +6199,7 @@
        "note_aliases": [
         "taxes paid",
         "direct taxes paid",
-        "income taxes paid",
-        "tax expense"
+        "income taxes paid"
        ],
        "definition": "Cash actually paid, which is NOT the P&L tax charge -- the gap is current-tax provisioning and refunds."
       },
