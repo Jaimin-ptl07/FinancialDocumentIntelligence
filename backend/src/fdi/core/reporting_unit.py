@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Final
@@ -59,7 +59,9 @@ class ReportingUnit:
     `currency` is None for counts and ratios. `scale` multiplies a printed
     figure into absolute units (rupees for INR). `label` is how it is shown:
     "INR crore", "INR lakh", "INR", "number", "ratio". `printed` is the text it
-    was read from, "" when it was inferred from the line's kind."""
+    was read from, "" when it was inferred from the line's kind. `source` says
+    WHERE it was read (`UNIT_FROM_*`), so a unit inherited from a note's
+    heading can be told apart from one printed at the table."""
 
     currency: str | None
     scale: Decimal
@@ -67,16 +69,33 @@ class ReportingUnit:
     # The text it was read from. Not part of a unit's identity: `(₹ crore)`
     # and `(₹ crores)` are the same unit.
     printed: str = field(default="", compare=False)
+    # Where it was read. Not part of its identity either: a crore inherited
+    # from the note's heading adds to a crore printed at the table.
+    source: str = field(default="", compare=False)
 
     @property
     def known(self) -> bool:
         return self.label != UNKNOWN.label
 
+    @property
+    def inherited(self) -> bool:
+        return self.source in (UNIT_FROM_NOTE_HEADING, UNIT_FROM_NOTES_DECLARATION)
+
+
+# Where a unit was read (`ReportingUnit.source`), strongest first.
+UNIT_FROM_TABLE: Final = "table"                          # the table's caption or unit line
+UNIT_FROM_LINE_KIND: Final = "line_kind"                  # per share / count / ratio
+UNIT_FROM_NOTE_HEADING: Final = "note_heading"            # inherited: the note's own unit
+UNIT_FROM_NOTES_DECLARATION: Final = "notes_declaration"  # inherited: "All amounts in ..."
+UNIT_FROM_NOWHERE: Final = ""                             # unknown
 
 UNKNOWN: Final = ReportingUnit(currency=None, scale=Decimal(1), label="unknown")
-RUPEES: Final = ReportingUnit(currency="INR", scale=Decimal(1), label="INR")
-NUMBER: Final = ReportingUnit(currency=None, scale=Decimal(1), label="number")
-RATIO: Final = ReportingUnit(currency=None, scale=Decimal(1), label="ratio")
+RUPEES: Final = ReportingUnit(currency="INR", scale=Decimal(1), label="INR",
+                              source=UNIT_FROM_LINE_KIND)
+NUMBER: Final = ReportingUnit(currency=None, scale=Decimal(1), label="number",
+                              source=UNIT_FROM_LINE_KIND)
+RATIO: Final = ReportingUnit(currency=None, scale=Decimal(1), label="ratio",
+                             source=UNIT_FROM_LINE_KIND)
 
 
 def unit_from_text(text: object) -> ReportingUnit | None:
@@ -90,12 +109,13 @@ def unit_from_text(text: object) -> ReportingUnit | None:
         word = (m.group("s1") or m.group("s2") or "").lower()
         for pattern, label, scale in _SCALES:
             if re.fullmatch(pattern, word, re.IGNORECASE):
-                found = ReportingUnit("INR", scale, f"INR {label}", m.group(0).strip())
+                found = ReportingUnit("INR", scale, f"INR {label}", m.group(0).strip(),
+                                      UNIT_FROM_TABLE)
                 break
     if found is None:
         bare = list(_RUPEES_RE.finditer(text))
         if bare:
-            found = ReportingUnit("INR", Decimal(1), "INR", bare[-1].group(0))
+            found = ReportingUnit("INR", Decimal(1), "INR", bare[-1].group(0), UNIT_FROM_TABLE)
     return found
 
 
@@ -135,6 +155,145 @@ def table_unit(ocr: Mapping[str, object], table_index: int) -> ReportingUnit:
         if got is not None:
             return got
     return UNKNOWN
+
+
+# -- a note table with no unit line of its own (#68) ---------------------------
+#
+# An Indian report's note prints its unit once, under its heading
+# (`14) Employee benefits` / `(₹ crore)`), and its later tables sit mid-page
+# with none of their own; some reports instead declare one unit for all the
+# notes (`All amounts in ₹ crore, unless otherwise stated`). Such a table
+# inherits that unit -- but ONLY when it prints no currency and no other
+# quantity of its own. MEASURED on TCS, most unit-less note tables are not
+# money in that unit at all: hedge notionals in foreign currency, promoters'
+# share counts, revenue-by-geography percentages, subsidiaries' exchange
+# rates. A wrong scale is a wrong number, so any doubt leaves `unknown`.
+
+# How far back a note's heading may sit. A note runs to a few pages; with no
+# heading in reach there is no note to inherit from.
+_NOTE_LOOKBACK_CHARS: Final = 40_000
+# A note heading on a line of its own: `14) Employee benefits`,
+# `13. Other income`, `Note 21 - Leases`. Case-sensitive: a heading starts
+# with a capital. A table row the OCR flattened onto one line can look like
+# one; that only ends a note's block early, which inherits less, never more.
+_NOTE_HEADING_RE: Final = re.compile(
+    r"^[ \t]*(?:[Nn]ote[ \t]+)?\d{1,2}(?:\.\d{1,2})?[ \t]*[).:\-–]?[ \t]+[A-Z][^\n]{2,200}$",
+    re.MULTILINE,
+)
+_GENERAL_RE: Final = re.compile(
+    r"unless\s+otherwise\s+(?:stated|indicated|specified|mentioned|noted)", re.IGNORECASE)
+# A declaration is a short line of its own. An amount in prose ("contribute
+# ₹53 crore next year") names a unit but declares none.
+_MAX_DECLARATION_CHARS: Final = 200
+_DIGIT_RE: Final = re.compile(r"\d")
+# A currency other than the rupee, in the table's header or caption: its
+# amounts are not INR, whatever the note says.
+_FOREIGN_RE: Final = re.compile(
+    r"[$€£¥]|\b(?:USD|EUR|GBP|JPY|CHF|AUD|CAD|SGD|CNY|AED|HKD)\b|\bUS\s*dollars?\b"
+    r"|\beuros?\b|\bpounds?\b|\byen\b|\bforeign\s+currenc|\breporting\s+currenc"
+    r"|\bexchange\s+rates?\b|\bnotional\b",
+    re.IGNORECASE,
+)
+# ... or printed beside the table: `(USD million)`, `(US$ in thousands)`.
+_FOREIGN_UNIT_RE: Final = re.compile(
+    r"[$€£¥]|\b(?:USD|EUR|GBP|JPY|CHF|AUD|CAD|SGD|CNY|AED|HKD)\b")
+# A quantity that is not money in the note's unit: `%`, `No. of shares`.
+_OTHER_QUANTITY_RE: Final = re.compile(r"%|\bno\.?\s+of\b|\bnumber\s+of\b", re.IGNORECASE)
+
+
+def _header_text(table: Mapping[str, object]) -> str:
+    """The table's caption and column-header cells (its first row when the OCR
+    marked none), as one text."""
+    parts: list[str] = []
+    caption = table.get("caption")
+    if isinstance(caption, Mapping) and isinstance(caption.get("content"), str):
+        parts.append(str(caption["content"]))
+    cells = table.get("cells")
+    cells = [c for c in cells if isinstance(c, Mapping)] if isinstance(cells, list) else []
+    header = [c for c in cells if c.get("kind") == "columnHeader"]
+    if not header:
+        header = [c for c in cells if c.get("row_index") == 0]
+    parts.extend(str(c["content"]) for c in header if isinstance(c.get("content"), str))
+    return "\n".join(parts)
+
+
+def _prints_its_own_quantity(table: Mapping[str, object], window: str) -> bool:
+    """True when the table shows any sign that a table-wide inherited rupee
+    unit would be wrong for it: a foreign currency, a percentage or a count
+    in its header or caption, a unit of its own per column, or a
+    foreign-currency unit line beside it."""
+    header = _header_text(table)
+    return bool(
+        _FOREIGN_RE.search(header) or _OTHER_QUANTITY_RE.search(header)
+        or unit_from_text(header) is not None or _FOREIGN_UNIT_RE.search(window)
+    )
+
+
+def _declaration(line: str) -> ReportingUnit | None:
+    """The unit a line declares, when it is a declaration and not an amount."""
+    if len(line) > _MAX_DECLARATION_CHARS:
+        return None
+    got = unit_from_text(line)
+    if got is None or _DIGIT_RE.search(got.printed):
+        return None
+    return got
+
+
+def _note_unit(content: str, offset: int) -> ReportingUnit | None:
+    """The unit the note holding the table at `offset` declared between its
+    heading and the table, nearest the table; None when no note heading is in
+    reach or the note declared none. A general declaration is not the note's
+    own (see `_notes_declaration`)."""
+    start = max(0, offset - _NOTE_LOOKBACK_CHARS)
+    text = content[start:offset]
+    headings = list(_NOTE_HEADING_RE.finditer(text))
+    if not headings:
+        return None
+    found: ReportingUnit | None = None
+    for raw in text[headings[-1].start():].splitlines():
+        line = raw.strip()
+        got = _declaration(line)
+        if got is not None and not _GENERAL_RE.search(line):
+            found = replace(got, printed=line, source=UNIT_FROM_NOTE_HEADING)
+    return found
+
+
+def _notes_declaration(content: str, offset: int) -> ReportingUnit | None:
+    """The nearest general declaration before the table at `offset` --
+    `(All amounts in ₹ crore, unless otherwise stated)` -- or None."""
+    found: ReportingUnit | None = None
+    for m in _GENERAL_RE.finditer(content, 0, offset):
+        line_start = content.rfind("\n", 0, m.start()) + 1
+        line_end = content.find("\n", m.end())
+        line = content[line_start:line_end if line_end != -1 else len(content)].strip()
+        got = _declaration(line)
+        if got is not None:
+            found = replace(got, printed=line, source=UNIT_FROM_NOTES_DECLARATION)
+    return found
+
+
+def note_table_unit(ocr: Mapping[str, object], table_index: int) -> ReportingUnit:
+    """The unit a NOTE's table is printed in: what the table prints
+    (`table_unit`) first; else, when it prints no currency or other quantity
+    of its own, the unit its note declared under its heading; else the notes'
+    general declaration. UNKNOWN otherwise. A statement face never inherits:
+    every face prints its own unit. Total."""
+    printed = table_unit(ocr, table_index)
+    if printed.known:
+        return printed
+    tables = ocr.get("tables") if isinstance(ocr, Mapping) else None
+    table = tables[table_index] if isinstance(tables, list) and (
+        0 <= table_index < len(tables)) else None
+    content = ocr.get("content") if isinstance(ocr, Mapping) else None
+    if not isinstance(table, Mapping) or not isinstance(content, str):
+        return UNKNOWN
+    offset = _offset(table)
+    if offset is None:
+        return UNKNOWN
+    window = content[max(0, offset - _LOOKBACK_CHARS):offset + _LOOKAHEAD_CHARS]
+    if _prints_its_own_quantity(table, window):
+        return UNKNOWN
+    return _note_unit(content, offset) or _notes_declaration(content, offset) or UNKNOWN
 
 
 def unit_for_kind(kind: str, statement_unit: ReportingUnit) -> ReportingUnit:

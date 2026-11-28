@@ -57,6 +57,7 @@ from fdi.core.reporting_unit import (
     UNKNOWN,
     ReportingUnit,
     column_period_ends,
+    note_table_unit,
     table_unit,
     unit_for_kind,
 )
@@ -64,7 +65,9 @@ from fdi.core.statements import printed_amounts, table_rows
 
 # Bumped whenever the rows this module emits for the same artifacts change, so
 # a stored projection made by an older version is re-made (`projection_key`).
-PROJECTION_VERSION: Final = 1
+# 2: a note table with no unit line inherits its note's unit (#68), and every
+#    unit records where it was read (`ReportingUnit.source`).
+PROJECTION_VERSION: Final = 2
 _MAX_COMPOSE_PASSES: Final = 12
 
 
@@ -316,15 +319,17 @@ def _graph_observations(
         if isinstance(item, Mapping) and isinstance(item.get("id"), str):
             items[str(item["id"])] = item
 
-    units: dict[int, ReportingUnit] = {}
+    units: dict[tuple[int, bool], ReportingUnit] = {}
 
     def unit_of(item: Mapping[str, object]) -> ReportingUnit:
         index = item.get("table_index")
         if not isinstance(index, int) or isinstance(index, bool):
             return UNKNOWN
-        if index not in units:
-            units[index] = table_unit(ocr, index)
-        return unit_for_kind(str(item.get("kind", "unknown")), units[index])
+        # A note's table may inherit its note's unit (#68); a face prints its own.
+        note = item.get("origin") != "face"
+        if (index, note) not in units:
+            units[index, note] = note_table_unit(ocr, index) if note else table_unit(ocr, index)
+        return unit_for_kind(str(item.get("kind", "unknown")), units[index, note])
 
     claims = fact_claims(fog, mapping, basis=st.basis)
     for tag, claim in sorted(claims.items()):
@@ -344,6 +349,8 @@ def _graph_observations(
         unit = unit_of(item)
         if not unit.known:
             st.count("unit_unknown")
+        elif unit.inherited:
+            st.count("unit_inherited")
         current_end, comparative_end = _period_ends(st.report, table)
         page = item.get("page")
         index = item.get("table_index")
@@ -433,7 +440,9 @@ def _compose(
             v, u, e = got
             if not u.known or (unit is not None and u != unit):
                 return None
-            unit = u
+            # The same unit, but a sum with an inherited input says so.
+            if unit is None or (u.inherited and not unit.inherited):
+                unit = u
             end = end or e
             total += v * Decimal(repr(weight))
         return (total, unit, end) if unit is not None else None

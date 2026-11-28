@@ -714,6 +714,8 @@ class FinancialObservationRow(Base):
     scale: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     unit: Mapped[str] = mapped_column(String(32), nullable=False)
     unit_printed: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    # Where the unit was read: `fdi.core.reporting_unit.UNIT_FROM_*` (#68).
+    unit_source: Mapped[str] = mapped_column(String(24), nullable=False, server_default="")
     normalised: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     period_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     period_end: Mapped[date | None] = mapped_column(Date, nullable=True)
