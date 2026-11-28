@@ -250,3 +250,34 @@ def test_projection_is_deterministic_and_total() -> None:
 def test_identities_are_unique() -> None:
     obs = project().observations
     assert len({o.identity for o in obs}) == len(obs)
+
+
+def _inheriting_ocr(before_face: str = BEFORE_FACE) -> dict[str, object]:
+    """The note's table sits mid-page, far below the one unit line its note
+    printed (#68)."""
+    note_head = "\n13. Other income\n(₹ crore)\nThe Group earns interest on deposits.\n"
+    prose = "Interest is recognised on a time-proportion basis. " * 20
+    face_at = len(before_face)
+    note_at = face_at + 200 + len(note_head) + len(prose)
+    content = before_face + ("x" * 200) + note_head + prose + ("y" * 200)
+    return {"content": content, "tables": [_table(FACE, face_at), _table(NOTE, note_at)]}
+
+
+def test_a_note_table_with_no_unit_line_inherits_its_notes_unit_and_says_so() -> None:
+    result = project(ocr=_inheriting_ocr())
+    o = find(result.observations, "INTOI")
+    assert (o.unit.label, o.unit.source, o.unit.printed) == (
+        "INR crore", "note_heading", "(₹ crore)")
+    assert o.normalised == Decimal("3000.50") * Decimal("10000000")
+    assert find(result.observations, "RFOGRS").unit.source == "table"
+    assert find(result.observations, "EPSB").unit.source == "line_kind"
+    assert result.diagnostics["consolidated"]["unit_inherited"] == 2  # type: ignore[index]
+    # A total composed from inherited inputs says its unit was inherited too.
+    composed = find(result.observations, "TOTOTING", source=Source.GRAPH_COMPOSED)
+    assert composed.unit.source == "note_heading"
+
+
+def test_a_statement_face_never_inherits_a_unit() -> None:
+    declared = "(All amounts in ₹ crore, unless otherwise stated)\n" + "z" * 700 + "\n"
+    ocr = _inheriting_ocr(declared + "Consolidated Statement of Profit and Loss\n")
+    assert not find(project(ocr=ocr).observations, "RFOGRS").unit.known
