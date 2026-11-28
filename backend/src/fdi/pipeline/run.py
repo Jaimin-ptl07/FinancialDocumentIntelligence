@@ -4,8 +4,9 @@ and successor scheduling. A stage stays a pure transform; all of that lives here
 import contextlib
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.schema import validate_finite
@@ -18,11 +19,13 @@ from fdi.pipeline.keys import (
 )
 from fdi.pipeline.registry import StageRegistry
 from fdi.pipeline.resolver import DagResolver
-from fdi.pipeline.stage import StageContext
+from fdi.pipeline.stage import Stage, StageContext
 from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
+
+log = structlog.get_logger(__name__)
 
 
 async def run_stage(
@@ -87,13 +90,47 @@ async def run_stage(
 
     key = artifact_key(doc_id, stage_name, stage.version, input_hash)
 
+    # 2. claim the run. A fan-in stage is dispatched once per dependency edge,
+    # and a cache hit re-dispatches its successors, so two deliveries of the
+    # same stage for the same document routinely arrive together (#59:
+    # tcs-2024-25 ran `ast` twice, `graph` three times and `graph_load` twice,
+    # the two graph_loads side by side for 22 minutes each, writing duplicate
+    # Neo4j nodes). Only one may work on a given artifact key at a time; a
+    # delivery that finds the key claimed exits -- no run row, no successors --
+    # because the holder dispatches them when it finishes. The claim is a
+    # transaction-scoped advisory lock held by `claim` for the whole run, so a
+    # worker that dies releases it with its connection: nothing to go stale.
+    async with session_factory() as claim:
+        if not await RegistryRepository(claim).try_claim_artifact(key):
+            log.info(
+                "stage.duplicate_in_flight",
+                doc_id=doc_id, stage=stage_name, artifact_key=key,
+            )
+            return []
+        return await _run_claimed(
+            stage=stage, key=key, input_hash=input_hash, doc_id=doc_id,
+            stage_name=stage_name, run_id=run_id, correlation_id=correlation_id,
+            session_factory=session_factory, store=store, resolver=resolver,
+            svcs=svcs, usage=usage, read_artifact=read_artifact,
+            read_source=read_source, azure_model=azure_model,
+        )
+
+
+async def _run_claimed(
+    *, stage: Stage, key: str, input_hash: str, doc_id: str, stage_name: str,
+    run_id: str, correlation_id: str | None,
+    session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
+    resolver: DagResolver, svcs: dict[str, object], usage: UsageAccumulator,
+    read_artifact: Callable[[str, str], Awaitable[object]],
+    read_source: Callable[[], Awaitable[bytes]], azure_model: str,
+) -> list[str]:
     async with session_factory() as s:
         await RegistryRepository(s).start_run(
             run_id, doc_id, stage_name, stage.version, input_hash, correlation_id
         )
         await s.commit()
 
-    # 2. cache hit: record and skip the body.
+    # 3. cache hit: record and skip the body.
     if await store.exists(key):
         existing = await store.get_json(key)
         async with session_factory() as s:
@@ -101,7 +138,7 @@ async def run_stage(
             await s.commit()
         return resolver.successors(stage_name)
 
-    # 3. cache miss: run, validate, store, record.
+    # 4. cache miss: run, validate, store, record.
     start = time.perf_counter()
     try:
         body = await stage.run(

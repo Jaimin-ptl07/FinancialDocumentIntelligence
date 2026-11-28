@@ -8,13 +8,37 @@ satisfies that protocol without importing it -- `platform` may not import
 
 `GraphDatabase` is imported at module level (rather than inside `__init__`) so
 tests can monkeypatch `fdi.platform.graphstore.GraphDatabase` with a fake --
-no live Neo4j call in the suite."""
+no live Neo4j call in the suite.
 
-from collections.abc import Mapping
+Writes are indexed and batched (#59). Every node also carries the shared label
+`GraphNode`, whose `id` is unique (constraint `graph_node_id`), and `load`
+sends one `UNWIND` per label and per relationship type: nodes MERGE on
+`(:GraphNode:<Label> {id})` and edge endpoints MATCH on `(:GraphNode {id})`,
+each an index seek. The edge write used to be `MATCH (a {id: $source}),
+(b {id: $target})` -- no label, so every edge scanned every node in the
+database, and graph_load grew slower with every Report already loaded.
+
+Graphs loaded before the label existed are brought up to date by
+`ensure_schema`, which the first `load` on each store runs before writing:
+it backfills `GraphNode` onto every Document/Section/Paragraph/Table/Figure
+node lacking it (else MERGE on GraphNode would create a second copy of each)
+and then creates the constraint. If nodes already share an id -- concurrent
+loads of one document, before #59 serialised them, did that -- the constraint
+cannot exist yet; a plain index on the same property takes its place, so
+loads still seek, and the affected documents are reported (`fdi-graph setup`;
+`fdi-graph repair` reloads them, after which the constraint is created)."""
+
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass
+
+import structlog
+from neo4j.exceptions import ClientError
 
 from fdi.core.graph import numeric_id_sort_key, order_reading_chain
 from fdi.platform.config import Settings
-from neo4j import Driver, GraphDatabase, ManagedTransaction
+from neo4j import Driver, GraphDatabase, ManagedTransaction, Session
+
+log = structlog.get_logger(__name__)
 
 _NODE_LABELS: Mapping[str, str] = {
     "document": "Document", "section": "Section", "paragraph": "Paragraph",
@@ -50,42 +74,166 @@ def _cypher_rel_type(edge_type: object) -> str:
     return _EDGE_REL_TYPES[edge_type]
 
 
+GRAPH_NODE_LABEL = "GraphNode"
+ID_CONSTRAINT = "graph_node_id"
+ID_FALLBACK_INDEX = "graph_node_id_index"
+# Rows per UNWIND. Bounds one query's parameter payload; every batch of a load
+# still runs in the same transaction, so a load is all-or-nothing as before.
+LOAD_BATCH_SIZE = 2000
+BACKFILL_BATCH_SIZE = 10000
+
+
+def node_merge_query(label: str) -> str:
+    """The batched node write for one label (a value of `_cypher_label`)."""
+    return (
+        f"UNWIND $rows AS row MERGE (n:{GRAPH_NODE_LABEL}:{label} {{id: row.id}}) "
+        "SET n.type = row.type, n.label = row.label, n.doc_id = row.doc_id"
+    )
+
+
+def edge_merge_query(rel: str) -> str:
+    """The batched edge write for one relationship type (a value of
+    `_cypher_rel_type`). Each endpoint is an index seek on GraphNode.id -- the
+    old single MATCH of two unlabeled patterns planned as a cartesian product
+    of two all-node scans. The target is sought inside a per-row subquery:
+    two adjacent independent MATCH clauses (even split by a WITH) are still
+    joined with a CartesianProduct operator -- of two one-row seeks, cheap,
+    but the shape this issue set out to remove. Measured on Neo4j 5.26."""
+    return (
+        "UNWIND $rows AS row "
+        f"MATCH (a:{GRAPH_NODE_LABEL} {{id: row.source}}) "
+        "CALL (row, a) { "
+        f"MATCH (b:{GRAPH_NODE_LABEL} {{id: row.target}}) "
+        f"MERGE (a)-[r:{rel}]->(b) SET r.type = row.type "
+        "}"
+    )
+
+
+@dataclass(frozen=True)
+class GraphSchemaStatus:
+    """What `ensure_schema` found and did."""
+
+    unique: bool  # graph_node_id exists: GraphNode.id is enforced unique
+    duplicate_doc_ids: tuple[str | None, ...]  # documents whose nodes share an id
+    labelled: int  # nodes the backfill gave the GraphNode label this time
+
+
+def _batches(rows: Sequence[dict[str, object]]) -> Iterator[list[dict[str, object]]]:
+    for start in range(0, len(rows), LOAD_BATCH_SIZE):
+        yield list(rows[start:start + LOAD_BATCH_SIZE])
+
+
 class Neo4jGraphStore:
     """GraphStore backed by Neo4j. Lives in platform (does I/O)."""
 
     def __init__(self, *, uri: str, user: str, password: str) -> None:
         self._driver: Driver = GraphDatabase.driver(uri, auth=(user, password))
+        self._schema_ready = False
 
     def load(
         self, nodes: list[Mapping[str, object]], edges: list[Mapping[str, object]]
     ) -> dict[str, object]:
+        node_rows, edge_rows = self._grouped_rows(nodes, edges)
+        if not self._schema_ready:
+            self.ensure_schema()
+            self._schema_ready = True
         with self._driver.session() as session:
-            loaded_nodes, loaded_edges = session.execute_write(
-                self._load_tx, nodes, edges
-            )
-        return {"loaded_nodes": loaded_nodes, "loaded_edges": loaded_edges}
+            session.execute_write(self._load_tx, node_rows, edge_rows)
+        return {"loaded_nodes": len(nodes), "loaded_edges": len(edges)}
+
+    @staticmethod
+    def _grouped_rows(
+        nodes: list[Mapping[str, object]], edges: list[Mapping[str, object]]
+    ) -> tuple[dict[str, list[dict[str, object]]], dict[str, list[dict[str, object]]]]:
+        """Rows per label and per relationship type, in input order. Every
+        type is validated here, before anything is written."""
+        node_rows: dict[str, list[dict[str, object]]] = {}
+        for node in nodes:
+            node_rows.setdefault(_cypher_label(node.get("type")), []).append({
+                "id": node["id"], "type": node["type"], "label": node["label"],
+                "doc_id": node.get("doc_id"),
+            })
+        edge_rows: dict[str, list[dict[str, object]]] = {}
+        for edge in edges:
+            edge_rows.setdefault(_cypher_rel_type(edge.get("type")), []).append({
+                "source": edge["source"], "target": edge["target"], "type": edge["type"],
+            })
+        return node_rows, edge_rows
 
     @staticmethod
     def _load_tx(
         tx: ManagedTransaction,
-        nodes: list[Mapping[str, object]],
-        edges: list[Mapping[str, object]],
-    ) -> tuple[int, int]:
-        for node in nodes:
-            label = _cypher_label(node.get("type"))
-            tx.run(
-                f"MERGE (n:{label} {{id: $id}}) "
-                "SET n.type = $type, n.label = $label, n.doc_id = $doc_id",
-                id=node["id"], type=node["type"], label=node["label"], doc_id=node.get("doc_id"),
+        node_rows: Mapping[str, list[dict[str, object]]],
+        edge_rows: Mapping[str, list[dict[str, object]]],
+    ) -> None:
+        for label, rows in node_rows.items():
+            for batch in _batches(rows):
+                tx.run(node_merge_query(label), rows=batch).consume()
+        for rel, rows in edge_rows.items():
+            for batch in _batches(rows):
+                tx.run(edge_merge_query(rel), rows=batch).consume()
+
+    def ensure_schema(self) -> GraphSchemaStatus:
+        """Idempotent: backfill the GraphNode label, then make GraphNode.id
+        indexed -- unique when no two nodes share an id, a plain index (and the
+        offending documents reported) when some do. See the module docstring.
+
+        A failed backfill raises: loading on top of unlabelled nodes would
+        duplicate them. A failed index step only logs -- two workers creating
+        the same index at once, say -- since loads stay correct without it."""
+        with self._driver.session() as session:
+            labelled = self._backfill_label(session)
+            try:
+                return self._ensure_id_index(session, labelled)
+            except ClientError as exc:
+                log.warning("graph.schema_index_failed", error=repr(exc))
+                return GraphSchemaStatus(unique=False, duplicate_doc_ids=(), labelled=labelled)
+
+    @staticmethod
+    def _backfill_label(session: Session) -> int:
+        labelled = 0
+        for label in _NODE_LABELS.values():
+            summary = session.run(
+                f"MATCH (n:{label}) WHERE NOT n:{GRAPH_NODE_LABEL} "
+                f"CALL (n) {{ SET n:{GRAPH_NODE_LABEL} }} "
+                f"IN TRANSACTIONS OF {BACKFILL_BATCH_SIZE} ROWS"
+            ).consume()
+            labelled += summary.counters.labels_added if summary is not None else 0
+        if labelled:
+            log.info("graph.label_backfilled", label=GRAPH_NODE_LABEL, nodes=labelled)
+        return labelled
+
+    @staticmethod
+    def _ensure_id_index(session: Session, labelled: int) -> GraphSchemaStatus:
+        exists = session.run(
+            "SHOW CONSTRAINTS YIELD name WHERE name = $name RETURN count(*) AS n",
+            name=ID_CONSTRAINT,
+        ).single()
+        if exists is not None and exists["n"]:
+            return GraphSchemaStatus(unique=True, duplicate_doc_ids=(), labelled=labelled)
+        duplicates = tuple(
+            r["doc_id"] for r in session.run(
+                f"MATCH (n:{GRAPH_NODE_LABEL}) WITH n.id AS id, count(*) AS c, "
+                "collect(DISTINCT n.doc_id) AS docs WHERE c > 1 "
+                "UNWIND docs AS doc_id RETURN DISTINCT doc_id ORDER BY doc_id"
             )
-        for edge in edges:
-            rel = _cypher_rel_type(edge.get("type"))
-            tx.run(
-                f"MATCH (a {{id: $source}}), (b {{id: $target}}) "
-                f"MERGE (a)-[r:{rel}]->(b) SET r.type = $type",
-                source=edge["source"], target=edge["target"], type=edge["type"],
+        )
+        if duplicates:
+            session.run(
+                f"CREATE INDEX {ID_FALLBACK_INDEX} IF NOT EXISTS "
+                f"FOR (n:{GRAPH_NODE_LABEL}) ON (n.id)"
+            ).consume()
+            log.warning(
+                "graph.duplicate_node_ids", doc_ids=list(duplicates), remedy="fdi-graph repair"
             )
-        return len(nodes), len(edges)
+            return GraphSchemaStatus(unique=False, duplicate_doc_ids=duplicates, labelled=labelled)
+        # A constraint cannot coexist with a plain index on the same property.
+        session.run(f"DROP INDEX {ID_FALLBACK_INDEX} IF EXISTS").consume()
+        session.run(
+            f"CREATE CONSTRAINT {ID_CONSTRAINT} IF NOT EXISTS "
+            f"FOR (n:{GRAPH_NODE_LABEL}) REQUIRE n.id IS UNIQUE"
+        ).consume()
+        return GraphSchemaStatus(unique=True, duplicate_doc_ids=(), labelled=labelled)
 
     def neighbors(self, node_id: str) -> list[dict[str, object]]:
         with self._driver.session() as session:
