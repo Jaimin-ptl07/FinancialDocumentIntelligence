@@ -22,7 +22,7 @@ from fdi.pipeline.semantic import FakeSemanticClient
 from fdi.pipeline.stages.ast import AstStage
 from fdi.pipeline.stages.normalize import NormalizeStage
 from fdi.pipeline.stages.ocr import OcrStage
-from fdi.pipeline.stages.semantic import SemanticStage
+from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
@@ -103,7 +103,7 @@ async def test_semantic_stage_runs_and_caches(  # fixtures from conftest
         facts = await RegistryRepository(s).runs_for_document(doc.id)
 
     semantic_key = artifact_key(
-        doc.id, "semantic", 1, derived_input_hash([facts["ast"].output_hash])
+        doc.id, "semantic", SemanticStage.version, derived_input_hash([facts["ast"].output_hash])
     )
     body = await store.get_json(semantic_key)
     assert body["sections"] == [
@@ -281,10 +281,94 @@ async def test_semantic_stage_degrades_a_failed_section_instead_of_failing(
     )
 
     key = artifact_key(
-        doc.id, "semantic", 1, derived_input_hash([run_facts["ast"].output_hash])
+        doc.id, "semantic", SemanticStage.version,
+        derived_input_hash([run_facts["ast"].output_hash]),
     )
     body = await store.get_json(key)
     by_heading = {s["heading"]: s["type"] for s in body["sections"]}
     assert by_heading["Balance Sheet"] == "BALANCE_SHEET"
     assert by_heading["Income Statement"] == "INCOME_STATEMENT"
     assert by_heading["Risk Factors"] == "OTHER"  # degraded, not lost
+    assert body["failed_sections"] == 1  # ...and the degradation is visible (#58)
+
+
+class _DownSemanticClient:
+    """A provider that is not answering at all: every classify() raises."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def classify(self, heading: str, text: str) -> ClassifyResult:
+        self.calls += 1
+        raise RuntimeError("simulated provider outage")
+
+
+async def test_a_semantic_outage_fails_the_run_stores_nothing_and_recomputes(
+    session_factory, store
+) -> None:
+    """#58: an outage used to finish `done` with every section OTHER, and that
+    artifact was then a permanent cache hit. Now the run fails, no artifact is
+    written under its key, and the next dispatch actually classifies."""
+    doc = await intake_document(
+        pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
+        filename="f.pdf",
+        doc_key=str(uuid.uuid4()),
+        content_type="application/pdf",
+        session_factory=session_factory,
+        store=store,
+    )
+    fake_ocr = FakeOcrClient(
+        {
+            "content": "ACME",
+            "pages": [{"pageNumber": 1, "lines": [], "words": []}],
+            "paragraphs": [
+                {"role": "title", "content": "ACME LTD"},
+                {"role": "sectionHeading", "content": "Balance Sheet"},
+                {"content": "Assets 100"},
+                {"role": "sectionHeading", "content": "Income Statement"},
+                {"content": "Revenue 50"},
+            ],
+            "tables": [],
+        }
+    )
+
+    reg = StageRegistry()
+    reg.register(OcrStage())
+    reg.register(NormalizeStage())
+    reg.register(AstStage())
+    reg.register(SemanticStage())
+    resolver = DagResolver(reg.all())
+
+    common = {
+        "doc_id": doc.id, "correlation_id": "c1", "session_factory": session_factory,
+        "store": store, "registry": reg, "resolver": resolver,
+    }
+    await run_stage(stage_name="ocr", run_id=str(uuid.uuid4()),
+                     services={"ocr": fake_ocr}, **common)
+    await run_stage(stage_name="normalize", run_id=str(uuid.uuid4()), services={}, **common)
+    await run_stage(stage_name="ast", run_id=str(uuid.uuid4()), services={}, **common)
+
+    with pytest.raises(SemanticClassificationError):
+        await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()),
+                         services={"semantic": _DownSemanticClient()}, **common)
+
+    async with session_factory() as s:
+        latest = await RegistryRepository(s).latest_runs(doc.id)
+        run_facts = await RegistryRepository(s).runs_for_document(doc.id)
+    assert latest["semantic"].status == "failed"
+    key = artifact_key(
+        doc.id, "semantic", SemanticStage.version,
+        derived_input_hash([run_facts["ast"].output_hash]),
+    )
+    assert not await store.exists(key)
+
+    healthy = FakeSemanticClient({
+        "Balance Sheet": SectionType.BALANCE_SHEET.value,
+        "Income Statement": SectionType.INCOME_STATEMENT.value,
+    })
+    await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()),
+                     services={"semantic": healthy}, **common)
+    assert healthy.calls == 2, "the re-dispatch classified instead of hitting a cache"
+    body = await store.get_json(key)
+    assert {s["type"] for s in body["sections"]} == {"BALANCE_SHEET", "INCOME_STATEMENT"}
+    assert body["failed_sections"] == 0
