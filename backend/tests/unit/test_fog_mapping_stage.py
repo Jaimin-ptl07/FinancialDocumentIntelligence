@@ -261,7 +261,8 @@ def test_the_stage_is_registered_with_the_right_deps():
     #    and lets a reply name only a candidate the prompt actually showed.
     # v9 drops the GROSS twin of a shared name on a statement face.
     # v10 emits each unmapped row's line_item.
-    assert stage.version == 10
+    # v11 bounds a statement face's candidates by its statement (#66).
+    assert stage.version == 11
 
 
 def test_the_dag_orders_fog_mapping_after_fog_objects():
@@ -360,3 +361,88 @@ async def test_no_client_is_its_own_reason():
     entry = next(u for u in body["bases"]["consolidated"]["unmapped"]
                  if u["label"] == "Facility expenses")
     assert entry["reason"] == "no_client"
+
+
+# Issue #66, MEASURED on TCS (both Reports, both bases): the P&L face line
+# "PROFIT BEFORE TAX" resolved to CFPBT -- the CASH-FLOW statement's opening
+# line -- instead of PBTR. CFPBT is NAMED "Profit before tax" (an exact name
+# hit, 1.0) while PBTR is named "Profit (loss) before tax" and reaches the
+# label only by alias (0.95), so the cash-flow concept won the lexical tier.
+# The concepts below are the v4.3 taxonomy's own, trimmed to what matters.
+_SCHEMA_PBT = {
+    "modules": [
+        {
+            "module_id": "profit_and_loss", "statement": "profit_and_loss",
+            "retrieval_units": [{"unit_id": "RU_PL", "fields": [
+                {"tag": "PBTR", "field_name": "Profit (loss) before tax",
+                 "origin": "extracted", "note_aliases": ["profit before tax"]},
+            ]}],
+        },
+        {
+            "module_id": "cash_flow", "statement": "cash_flow",
+            "retrieval_units": [{"unit_id": "RU_CF", "fields": [
+                {"tag": "CFPBT", "field_name": "Profit before tax",
+                 "origin": "extracted",
+                 "note_aliases": ["net profit before tax", "profit before tax"]},
+            ]}],
+        },
+    ]
+}
+
+
+def _fog_pbt(statement: str, label: str) -> dict[str, object]:
+    face = f"st:consolidated:{statement}"
+    return {
+        "doc_id": "doc-pbt",
+        "bases": {"consolidated": {
+            "statements": [{"id": face, "statement": statement}],
+            "notes": [],
+            "line_items": [
+                {"id": "li:pbt", "parent": face, "origin": "face",
+                 "label": label, "current": 65487.0, "kind": "currency"},
+            ],
+            "edges": [],
+        }},
+        "diagnostics": {},
+    }
+
+
+def _tag_of(body: Mapping[str, object], item_id: str) -> str | None:
+    proof = body["bases"]["consolidated"]["proof"]  # type: ignore[index]
+    return next((p["tag"] for p in proof if p["line_item"] == item_id), None)
+
+
+def test_the_PL_face_profit_before_tax_maps_to_PBTR_not_the_cash_flow_CFPBT():
+    from fdi.pipeline.stages.fog_mapping import build_mapping
+
+    body = build_mapping(
+        _fog_pbt("profit_and_loss", "PROFIT BEFORE TAX"), _SCHEMA_PBT,
+        client=None, store=None,
+    )
+    assert _tag_of(body, "li:pbt") == "PBTR"
+
+
+def test_the_cash_flow_face_profit_before_tax_still_maps_to_CFPBT():
+    """The same boundary, the other way: the cash-flow statement's opening
+    line belongs to the cash-flow concept, never to the P&L's PBTR."""
+    from fdi.pipeline.stages.fog_mapping import build_mapping
+
+    body = build_mapping(
+        _fog_pbt("cash_flow", "Profit before tax"), _SCHEMA_PBT,
+        client=None, store=None,
+    )
+    assert _tag_of(body, "li:pbt") == "CFPBT"
+
+
+def test_the_PL_face_never_SHOWS_the_model_a_cash_flow_concept():
+    """The boundary is on the unit's candidate set, so it binds every tier --
+    the paid one included -- and not only the lexical match."""
+    from fdi.pipeline.stages.fog_mapping import build_mapping
+
+    client = FakeExtractorClient([{"1": "CFPBT"}])
+    body = build_mapping(
+        _fog_pbt("profit_and_loss", "Surplus pre-levies"), _SCHEMA_PBT,
+        client=client, store=None,
+    )
+    assert _tag_of(body, "li:pbt") is None
+    assert "CFPBT" not in client.calls[0][1]

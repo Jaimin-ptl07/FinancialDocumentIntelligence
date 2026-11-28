@@ -47,7 +47,9 @@ from fdi.pipeline.registry import REGISTRY
 # three at once, which is the load-bearing part: it must be considered against
 # every stage that reads it, not only the one being worked on.
 EXPECTED: dict[str, tuple[int, str]] = {
-    "fog_mapping": (10, "025ee2938eea8758"),
+    # v11 (#66): a statement face is bounded by its statement -- the P&L's
+    # "PROFIT BEFORE TAX" had resolved to the cash-flow CFPBT.
+    "fog_mapping": (11, "6db0c8365f4f077b"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

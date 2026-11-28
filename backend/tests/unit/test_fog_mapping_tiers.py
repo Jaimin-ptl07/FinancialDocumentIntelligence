@@ -584,3 +584,119 @@ def test_a_gross_concept_with_no_net_twin_survives_on_the_face():
     from fdi.core.fog_mapping import drop_gross_twins
     cands = (_c("GRSONLY", "Capital work in progress"), _c("NETGW", "Goodwill"))
     assert len(drop_gross_twins(cands)) == 2
+
+
+def _cs(tag: str, name: str, aliases: tuple[str, ...], statement: str) -> ConceptCandidate:
+    return ConceptCandidate(
+        tag=tag, name=name, field_path=f"{statement}.{tag}", depth=1,
+        origin="extracted", aliases=aliases, statement=statement,
+    )
+
+
+# v4.3's own pair (issue #66). CFPBT is NAMED "Profit before tax", so on name
+# alone it is the exact hit and PBTR -- reached only by alias -- loses.
+_PBT_CANDS = (
+    _cs("PBTR", "Profit (loss) before tax", ("profit before tax",), "profit_and_loss"),
+    _cs("CFPBT", "Profit before tax",
+        ("net profit before tax", "profit before tax"), "cash_flow"),
+)
+
+
+def _pbt_region(statement: str, label: str) -> dict[str, object]:
+    face = f"st:consolidated:{statement}"
+    return {
+        "statements": [{"id": face, "statement": statement}],
+        "notes": [],
+        "line_items": [{"id": "li:pbt", "parent": face, "origin": "face",
+                        "label": label, "current": 65487.0}],
+        "edges": [],
+    }
+
+
+def test_a_PL_face_row_never_maps_to_a_cash_flow_concept():
+    """MEASURED on TCS, both Reports and both bases: the P&L face line
+    "PROFIT BEFORE TAX" resolved to CFPBT. A face row belongs to ITS OWN
+    statement -- the cash-flow statement restates P&L and balance-sheet
+    captions by the same words, so the statement is what tells them apart,
+    the way a row's section tells a current line from a non-current one."""
+    (unit,) = units_from_fog(
+        _pbt_region("profit_and_loss", "PROFIT BEFORE TAX"),
+        face_candidates=_PBT_CANDS, note_candidates=_PBT_CANDS,
+    )
+    assert [c.tag for c in unit.candidates] == ["PBTR"]
+    assert resolve_lexical(unit)["li:pbt"].tag == "PBTR"
+
+
+def test_a_cash_flow_face_row_maps_only_to_a_cash_flow_concept():
+    (unit,) = units_from_fog(
+        _pbt_region("cash_flow", "Profit before tax"),
+        face_candidates=_PBT_CANDS, note_candidates=_PBT_CANDS,
+    )
+    assert [c.tag for c in unit.candidates] == ["CFPBT"]
+    assert resolve_lexical(unit)["li:pbt"].tag == "CFPBT"
+
+
+def test_a_face_of_unknown_statement_keeps_every_candidate():
+    """No statement, no evidence: the boundary must never turn a missing
+    field into an empty candidate set."""
+    region = _pbt_region("profit_and_loss", "PROFIT BEFORE TAX")
+    region["statements"] = [{"id": "st:consolidated:profit_and_loss"}]
+    (unit,) = units_from_fog(
+        region, face_candidates=_PBT_CANDS, note_candidates=_PBT_CANDS,
+    )
+    assert len(unit.candidates) == 2
+
+
+def test_a_concept_with_no_statement_is_never_excluded():
+    untagged = _c("OTEXP", "Other expenses")
+    (unit,) = units_from_fog(
+        _pbt_region("cash_flow", "Other expenses"),
+        face_candidates=(*_PBT_CANDS, untagged), note_candidates=_PBT_CANDS,
+    )
+    assert "OTEXP" in [c.tag for c in unit.candidates]
+
+
+def test_a_NOTE_is_not_bounded_by_statement():
+    """Notes carry no statement, and a note's detail can serve either
+    statement -- the boundary is for the FACE."""
+    region = {
+        "statements": [],
+        "notes": [{"id": "nt:consolidated:30", "ref": "30", "title": "Tax"}],
+        "line_items": [{"id": "li:n", "parent": "nt:consolidated:30",
+                        "origin": "note", "label": "x", "current": 1.0}],
+        "edges": [],
+    }
+    (unit,) = units_from_fog(
+        region, face_candidates=_PBT_CANDS, note_candidates=_PBT_CANDS,
+    )
+    assert len(unit.candidates) == 2
+
+
+def test_a_fuzzy_guess_the_excluded_concepts_TIED_is_left_for_the_model():
+    """Removing candidates must never turn an ambiguity into a confident
+    answer. MEASURED on TCS FY2024-25: "PROFIT BEFORE EXCEPTIONAL ITEM AND
+    TAX" overlaps PBTR and CFPBT equally, so the lexical tier refused it and
+    the model placed it on PB3NTAX. With CFPBT merely removed, PBTR's overlap
+    stood alone and claimed the row -- a second, wrong PBTR on the face."""
+    (unit,) = units_from_fog(
+        _pbt_region("profit_and_loss", "PROFIT BEFORE EXCEPTIONAL ITEM AND TAX"),
+        face_candidates=_PBT_CANDS, note_candidates=_PBT_CANDS,
+    )
+    assert [c.tag for c in unit.excluded] == ["CFPBT"]
+    assert resolve_lexical(unit) == {}
+
+
+def test_a_fuzzy_guess_nothing_excluded_competes_with_still_resolves():
+    """The other side of the same rule: when the excluded concepts neither
+    beat nor tie the guess, the bound changes nothing."""
+    cands = (
+        *_PBT_CANDS,
+        _cs("RIO", "Revenue from operations", (), "profit_and_loss"),
+    )
+    (unit,) = units_from_fog(
+        _pbt_region("profit_and_loss", "Revenue from operations (net)"),
+        face_candidates=cands, note_candidates=cands,
+    )
+    got = resolve_lexical(unit)["li:pbt"]
+    assert got.tag == "RIO"
+    assert got.score < 0.95
