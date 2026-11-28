@@ -149,11 +149,53 @@ def test_the_standard_document_compiles_to_a_valid_schema() -> None:
 
 
 def test_a_dangling_standard_formula_is_never_computed() -> None:
+    doc = {"version": "t", "modules": [{"name": "P&L", "statement": "pl", "retrieval_units": [
+        {"unit_id": "PL", "fields": [
+            {"tag": "A", "field_name": "A", "origin": "extracted"},
+            {"tag": "T", "field_name": "Total", "origin": "derived",
+             "derivation": {"method": "sum", "inputs": [
+                 {"tag": "A", "weight": 1}, {"tag": "MISSING", "weight": -1}]}},
+        ]},
+    ]}]}
+    total = next(f for f in compile_standard_schema(doc).fields if f.tag == "T")
+    assert total.derivation is not None and total.derivation.inputs == ()
+    assert total.extra["unresolved_inputs"] == ["MISSING"]
+
+
+def test_every_standard_formula_resolves() -> None:
+    """#60: the merge stripped the tags of AUTOPL014-017 (and of every node a
+    formula named before it), so EOI imported with an empty formula."""
     compiled = compile_standard_schema(json.loads(STANDARD.read_text(encoding="utf-8")))
-    eoi = next(f for f in compiled.fields if f.tag == "EOI")
-    assert eoi.derivation is not None and eoi.derivation.inputs == ()
-    assert eoi.extra["unresolved_inputs"] == ["AUTOPL014", "AUTOPL015", "AUTOPL016",
-                                              "AUTOPL017"]
+    assert [f.tag or f.name for f in compiled.fields if "unresolved_inputs" in f.extra] == []
+    by_tag = {f.tag: f for f in compiled.fields if f.tag}
+    eoi = by_tag["EOI"]
+    assert eoi.derivation is not None
+    assert list(eoi.derivation.inputs) == [("AUTOPL014", 1.0), ("AUTOPL015", 1.0),
+                                           ("AUTOPL016", -1.0), ("AUTOPL017", -1.0)]
+    for tag in ("AUTOPL014", "AUTOPL015", "AUTOPL016", "AUTOPL017"):
+        assert by_tag[tag].origin == "derived"
+        assert by_tag[tag].derivation is not None and by_tag[tag].derivation.inputs
+
+
+def test_every_formula_input_in_the_standard_document_names_a_tag() -> None:
+    """A formula ref is a reference, never a claim: the merge must not strip
+    it to a bare `{"weight": 1}`."""
+    bare: list[object] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            inputs = node.get("inputs")
+            for i in inputs if isinstance(inputs, list) else []:
+                if isinstance(i, dict) and not i.get("tag"):
+                    bare.append(i)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(json.loads(STANDARD.read_text(encoding="utf-8")))
+    assert bare == []
 
 
 def test_standard_field_ids_are_stable_across_imports() -> None:
