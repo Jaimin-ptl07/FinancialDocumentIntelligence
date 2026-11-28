@@ -24,7 +24,19 @@ individually: a failure degrades THAT section to SectionType.OTHER and logs
 a warning, matching the "never crash the whole job over one bad input"
 posture fdi.core.extractor already uses throughout. No response means no
 usage to bill (costing spec decision 4) -- a guarded failure records
-nothing, exactly like a request that errored before any response arrived."""
+nothing, exactly like a request that errored before any response arrived.
+
+That degradation is bounded (#58). run_stage caches by artifact key alone, so
+an artifact built while the provider was DOWN (auth, quota, network, a wrong
+deployment) labels every section OTHER permanently -- three real Reports sat at
+100% OTHER for months that way. A healthy run fails zero calls; content-filter
+false positives are a handful per filing. So the stage tolerates at most
+`max(1, 5% of sections)` failures and never a run where EVERY call failed;
+past that it raises SemanticClassificationError, run_stage stores no artifact
+and marks the run failed, and a re-dispatch recomputes. It raises as soon as
+the tolerance is exceeded rather than calling a dead provider for every
+remaining section. Within tolerance the artifact records `failed_sections` so
+the degradation stays visible."""
 
 from collections.abc import Mapping
 from typing import cast
@@ -39,10 +51,25 @@ from fdi.pipeline.usage import UsageAccumulator
 
 log = structlog.get_logger(__name__)
 
+# The share of sections whose classify() may fail before the run is treated as
+# an outage rather than a few rejected paragraphs. See the module docstring.
+MAX_FAILED_FRACTION = 0.05
+
+
+class SemanticClassificationError(RuntimeError):
+    """Too many classify() calls failed for the artifact to be trusted."""
+
+
+def failure_tolerance(section_count: int) -> int:
+    """How many failed sections a run of `section_count` may absorb: 5%,
+    floored at one so a single rejected paragraph never blocks a short report.
+    (A run where every call failed is refused separately, whatever this says.)"""
+    return max(1, int(section_count * MAX_FAILED_FRACTION))
+
 
 class SemanticStage:
     name = "semantic"
-    version = 1
+    version = 2  # v2: the body records `failed_sections` (#58)
     deps: tuple[str, ...] = ("ast",)
 
     async def run(self, ctx: StageContext) -> object:
@@ -52,39 +79,57 @@ class SemanticStage:
 
         sections_out: list[dict[str, object]] = []
         sections_raw = ast.get("sections")
-        if isinstance(sections_raw, list):
-            for section in sections_raw:
-                if not isinstance(section, dict):
-                    continue
-                heading_raw = section.get("heading")
-                heading = heading_raw if isinstance(heading_raw, str) else ""
-                paragraphs_raw = section.get("paragraphs")
-                paragraphs = (
-                    [p for p in paragraphs_raw if isinstance(p, str)]
-                    if isinstance(paragraphs_raw, list)
-                    else []
+        sections = (
+            [s for s in sections_raw if isinstance(s, dict)]
+            if isinstance(sections_raw, list)
+            else []
+        )
+        tolerance = failure_tolerance(len(sections))
+        failed = 0
+        for section in sections:
+            heading_raw = section.get("heading")
+            heading = heading_raw if isinstance(heading_raw, str) else ""
+            paragraphs_raw = section.get("paragraphs")
+            paragraphs = (
+                [p for p in paragraphs_raw if isinstance(p, str)]
+                if isinstance(paragraphs_raw, list)
+                else []
+            )
+            snippet = build_snippet(paragraphs)
+            try:
+                result = client.classify(heading, snippet)
+            except Exception as exc:
+                log.warning(
+                    "semantic.classify_failed", doc_id=ctx.doc_id,
+                    heading=heading, error=repr(exc),
                 )
-                snippet = build_snippet(paragraphs)
-                try:
-                    result = client.classify(heading, snippet)
-                except Exception as exc:
-                    log.warning(
-                        "semantic.classify_failed", doc_id=ctx.doc_id,
-                        heading=heading, error=repr(exc),
-                    )
-                    result = ClassifyResult(label=SectionType.OTHER.value)
-                if result.usage is not None:
-                    usage.record_llm("semantic_classify", result.usage)
-                section_type = SectionType(result.label)
-                sections_out.append(
-                    {
-                        "heading": heading_raw,
-                        "type": section_type.value,
-                        "paragraph_count": len(paragraphs),
-                    }
-                )
+                failed += 1
+                if failed > tolerance:
+                    raise SemanticClassificationError(
+                        f"{failed} of {len(sections)} sections failed to "
+                        f"classify (tolerance {tolerance}); last error: {exc!r}"
+                    ) from exc
+                result = ClassifyResult(label=SectionType.OTHER.value)
+            if result.usage is not None:
+                usage.record_llm("semantic_classify", result.usage)
+            section_type = SectionType(result.label)
+            sections_out.append(
+                {
+                    "heading": heading_raw,
+                    "type": section_type.value,
+                    "paragraph_count": len(paragraphs),
+                }
+            )
 
-        return {"schema_version": 1, "sections": sections_out}
+        if sections and failed == len(sections):
+            raise SemanticClassificationError(
+                f"all {failed} sections failed to classify"
+            )
+        return {
+            "schema_version": 2,
+            "sections": sections_out,
+            "failed_sections": failed,
+        }
 
 
 REGISTRY.register(SemanticStage())
