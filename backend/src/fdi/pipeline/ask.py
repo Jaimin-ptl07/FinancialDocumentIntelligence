@@ -19,7 +19,7 @@ from fdi.platform.db.repository import RegistryRepository
 
 log = structlog.get_logger(__name__)
 
-_SYSTEM_PROMPT = (
+ASK_SYSTEM_PROMPT = (
     "You are a financial-document analyst. Answer the user's question using "
     "ONLY facts returned by your tools -- never rely on prior knowledge of a "
     "specific company or filing. Call tools as needed; when you have enough "
@@ -30,11 +30,17 @@ _SYSTEM_PROMPT = (
 )
 
 
+def exhausted_answer(max_rounds: int) -> str:
+    """The answer when the rounds run out -- shared with the `ask` Agent run
+    graph (fdi.pipeline.agent_graphs), which must answer exactly as this loop."""
+    return f"Could not fully answer within {max_rounds} tool-call round(s)."
+
+
 async def answer_question(
     *, question: str, ctx: AgentContext, agent_client: AgentClient, max_rounds: int = 5
 ) -> dict[str, object]:
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": _SYSTEM_PROMPT},
+        {"role": "system", "content": ASK_SYSTEM_PROMPT},
         {"role": "user", "content": question},
     ]
     tool_trace: list[dict[str, object]] = []
@@ -81,7 +87,7 @@ async def answer_question(
 
     log.warning("ask.max_rounds_exhausted", max_rounds=max_rounds)
     return {
-        "answer": f"Could not fully answer within {max_rounds} tool-call round(s).",
+        "answer": exhausted_answer(max_rounds),
         "citations": dedup_citations(raw_citations),
         "tool_trace": tool_trace,
     }

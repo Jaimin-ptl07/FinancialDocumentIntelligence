@@ -30,6 +30,16 @@ dependencies = [
     "sentry-sdk>=2.19",
     "pyjwt>=2.10",
     "argon2-cffi>=25.1",
+    # The agent runtime (S6, ADR-0008). Pinned EXACTLY: checkpoint layout and
+    # resume semantics are what a redelivered Agent run depends on, so an
+    # upgrade is a reviewed change with the resume tests re-run, never a
+    # resolver's choice. psycopg is the checkpointer's driver only (ADR-0009);
+    # application data stays on asyncpg.
+    "langgraph==1.2.24",
+    "langgraph-checkpoint==4.3.2",
+    "langgraph-checkpoint-postgres==3.2.1",
+    "psycopg[binary]==3.3.9",
+    "psycopg-pool==3.3.3",
 ]
 
 [dependency-groups]
@@ -62,6 +72,9 @@ fdi-schemas = "fdi.workers.schemas_cli:main"
 fdi-retrieval = "fdi.workers.retrieval_cli:main"
 # Projects Reports into Observations and Financial facts (S5, ADR-0006).
 fdi-facts = "fdi.workers.facts_cli:main"
+# Operates the agent runtime: checkpoint setup (deploy step), the outbox
+# relay, checkpoint retention (S6, ADR-0008/0009/0010).
+fdi-agent = "fdi.workers.agent_cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fdi"]

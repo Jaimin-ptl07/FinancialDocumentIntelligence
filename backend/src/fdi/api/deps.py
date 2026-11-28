@@ -8,13 +8,15 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.api.limits import RateLimits
+from fdi.core.agent_runtime import Budget
 from fdi.pipeline.agent import AgentClient
+from fdi.pipeline.agent_runs import GraphSpec
 from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CandidateRegistry
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.jobs import JobDispatcher
+from fdi.pipeline.outbox import OutboxDispatcher
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.obs.logging import get_correlation_id as _get_bound_correlation_id
@@ -78,11 +80,28 @@ def get_facts_dispatcher(request: Request) -> FactProjectionDispatcher | None:
     return dispatcher if isinstance(dispatcher, FactProjectionDispatcher) else None
 
 
-def get_job_dispatcher(request: Request) -> JobDispatcher:
-    """The API-job publisher (T5), built in lifespan beside `dispatcher` and
-    for the same reason: only the composition root may name the task."""
-    job_dispatcher: JobDispatcher = request.app.state.job_dispatcher
+def get_job_dispatcher(request: Request) -> OutboxDispatcher:
+    """The outbox publisher for API jobs and Agent runs (T5, S6), built in
+    lifespan beside `dispatcher` and for the same reason: only the
+    composition root may name the tasks."""
+    job_dispatcher: OutboxDispatcher = request.app.state.job_dispatcher
     return job_dispatcher
+
+
+def get_agent_budget(request: Request) -> Budget:
+    """Configuration's Agent run budget (S6): each run snapshots its own."""
+    budget: Budget = request.app.state.agent_budget
+    return budget
+
+
+def get_agent_graphs(request: Request) -> dict[str, GraphSpec]:
+    graphs: dict[str, GraphSpec] = request.app.state.agent_graphs
+    return graphs
+
+
+def get_run_event_notifier(request: Request) -> object | None:
+    """The Postgres LISTEN fan-out SSE streams wait on, or None (poll only)."""
+    return getattr(request.app.state, "run_event_notifier", None)
 
 
 def get_rate_limits(request: Request) -> RateLimits:
@@ -160,7 +179,10 @@ SessionDep = Annotated[AsyncSession, Depends(get_session)]
 StoreDep = Annotated[ArtifactStore, Depends(get_store)]
 CorrelationIdDep = Annotated[str, Depends(get_correlation_id)]
 DispatcherDep = Annotated[StageDispatcher, Depends(get_dispatcher)]
-JobDispatcherDep = Annotated[JobDispatcher, Depends(get_job_dispatcher)]
+JobDispatcherDep = Annotated[OutboxDispatcher, Depends(get_job_dispatcher)]
+AgentBudgetDep = Annotated[Budget, Depends(get_agent_budget)]
+AgentGraphsDep = Annotated[dict[str, GraphSpec], Depends(get_agent_graphs)]
+RunEventNotifierDep = Annotated[object | None, Depends(get_run_event_notifier)]
 FactsDispatcherDep = Annotated[FactProjectionDispatcher | None, Depends(get_facts_dispatcher)]
 RateLimitsDep = Annotated[RateLimits, Depends(get_rate_limits)]
 ResolverDep = Annotated[DagResolver, Depends(get_resolver)]

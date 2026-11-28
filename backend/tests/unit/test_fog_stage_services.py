@@ -96,10 +96,12 @@ async def test_services_carry_schema_and_extractor_when_available(
     # load_dotenv() picking up the developer's repo-root .env -- absent on CI,
     # and insufficient the moment auth_secret became required. Same pattern
     # tests/integration/conftest.py's stub_fdi_env documents.
+    import fdi.workers.composition as composition_mod
     import fdi.workers.tasks as tasks_mod
 
-    monkeypatch.setattr(tasks_mod, "make_engine", lambda url: _FakeEngine())
-    monkeypatch.setattr(tasks_mod, "make_session_factory", lambda engine: object())
+    # The engine is built by the shared composition seam (S6), not tasks.py.
+    monkeypatch.setattr(composition_mod, "make_engine", lambda url: _FakeEngine())
+    monkeypatch.setattr(composition_mod, "make_session_factory", lambda engine: object())
 
     schema_doc = {"modules": []}
 

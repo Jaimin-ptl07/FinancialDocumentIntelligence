@@ -153,6 +153,32 @@ services:
       resources:
         limits: {cpus: "2.0", memory: 3G}
 
+  agent-worker:
+    <<: [*service, *backend-image]
+    extends: {file: compose.yml, service: agent-worker}
+    environment:
+      <<: *edge-env
+      FDI_WORKER_CONCURRENCY: ${FDI_AGENT_WORKER_CONCURRENCY:-2}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      minio: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    deploy:
+      resources:
+        # BGE embeddings run in-process for the search tool.
+        limits: {cpus: "1.5", memory: 2G}
+
+  outbox-relay:
+    <<: [*service, *backend-image]
+    extends: {file: compose.yml, service: outbox-relay}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+    deploy:
+      resources:
+        limits: {cpus: "0.25", memory: 256M}
+
   frontend:
     <<: *service
     image: ghcr.io/jaimin-ptl07/fdi-frontend:${IMAGE_TAG:-latest}

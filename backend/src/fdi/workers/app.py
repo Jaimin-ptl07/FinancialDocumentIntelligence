@@ -15,11 +15,21 @@ FDI_WORKER_CONCURRENCY, so a CLI flag there would silently win over the env var
 and make it a lie.
 """
 
+from typing import Final
+
 from celery import Celery
 from sentry_sdk.integrations.celery import CeleryIntegration
 
 from fdi.platform.config import get_settings
 from fdi.platform.obs.sentry import init_sentry, tag_celery_correlation_ids
+
+# Agent runs' queue (S6, design §15). Its own worker service consumes it
+# (`-Q fdi.agent`, docker/compose.yml `agent-worker`); the pipeline worker
+# consumes only the default queue, so a long investigation never occupies a
+# slot an uploaded Report needs, and each pool has its own concurrency, time
+# limits and memory limit.
+AGENT_QUEUE: Final = "fdi.agent"
+DEFAULT_QUEUE: Final = "celery"
 
 
 def create_celery_app() -> Celery:
@@ -50,6 +60,17 @@ def create_celery_app() -> Celery:
         timezone="UTC",
         enable_utc=True,
         task_track_started=True,
+        task_default_queue=DEFAULT_QUEUE,
+        # Routing is publisher-side: whoever sends `fdi.run_agent` (the API's
+        # outbox fast path, the relay) reads this and puts it on AGENT_QUEUE.
+        task_routes={"fdi.run_agent": {"queue": AGENT_QUEUE}},
+        # A backstop above every run's wall-clock budget, which ends a run
+        # cleanly first. The soft limit raises inside the task -- the run is
+        # then marked failed with its checkpoint kept, so it can be resumed.
+        task_annotations={"fdi.run_agent": {
+            "soft_time_limit": settings.agent_soft_time_limit_seconds,
+            "time_limit": settings.agent_time_limit_seconds,
+        }},
     )
     # Lazy, NOT force=True. force=True discovers immediately, which imports
     # fdi.workers.tasks from inside this module's own body -- while `app` below is

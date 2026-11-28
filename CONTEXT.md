@@ -101,6 +101,10 @@ _Avoid_: "job" (the queueing mechanism), "session", "conversation" (one conversa
 One piece of an Agent run handed to one specialist agent, with its own status and result.
 _Avoid_: "step", "subtask"
 
+**Execution budget**:
+The limits an Agent run is held to by the runtime, never by the model — model steps, specialist dispatches, tool calls per Agent task, tokens and wall-clock time. Fixed when the run is submitted. A run that reaches one stops with what it has found (`completed_partial`) and says which limit stopped it.
+_Avoid_: "max rounds" (that is `/ask`'s name for its step limit), "quota" (a quota is the per-Invitee rate limit)
+
 **Run event**:
 A progress record an Agent run emits for the Invitee to follow — a specialist started, a tool was called, Evidence was found, the run finished. Never the model's private reasoning.
 _Avoid_: "log", "trace", "thought"

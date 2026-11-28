@@ -7,6 +7,7 @@ every other protected route."""
 
 from fastapi import APIRouter
 
+from fdi.api.v1.agent_runs import router as agent_runs_router
 from fdi.api.v1.companies import router as companies_router
 from fdi.api.v1.extraction_schemas import router as extraction_schemas_router
 from fdi.api.v1.extractions import router as extractions_router
@@ -23,3 +24,4 @@ v1_router.include_router(extraction_schemas_router)
 v1_router.include_router(extractions_router)
 v1_router.include_router(retrieval_router)
 v1_router.include_router(financial_router)
+v1_router.include_router(agent_runs_router)

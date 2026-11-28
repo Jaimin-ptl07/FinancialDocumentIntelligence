@@ -9,9 +9,21 @@ and publishes `fdi.run_job`. The worker calls `execute_job`, which walks the
 row queued -> running -> succeeded | failed and stores the body the route used
 to return inline.
 
-Layering mirrors stage dispatch exactly (see `fdi.pipeline.dispatch`): the
-API publishes through `JobDispatcher` and never names the Celery task; the
-worker builds `JobServices` from Settings and the tests build it from fakes.
+Dispatch goes through the transactional outbox (S6, ADR-0010): the route
+writes the job row and an `outbox_event` row in one transaction, and the
+row is published after commit (`fdi.pipeline.outbox`), so no job is ever
+stranded `queued` by a crash between the two. The worker builds
+`JobServices` from Settings and the tests build it from fakes.
+
+Delivery is at-least-once, so execution is guarded by a lease (migration
+0021): a delivery claims the job only while it is queued, or running under
+a stale heartbeat (its worker was lost). A duplicate of a job a live worker
+holds is a no-op; a job whose worker died is re-published by the relay's
+stale sweep and runs again.
+
+`ask` jobs are not run here any more: `/ask` is an Agent run (S6), which
+moves its job to `succeeded` itself. The handler below only drains `ask`
+messages queued before that deploy.
 
 Failure contract: a job that cannot be answered (an unconfigured client on the
 worker, a document deleted after submit, an unknown candidate) FAILS with a
@@ -35,7 +47,6 @@ from fdi.core.xbrl import calculation_arcs, export_instance
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.ask import answer_question
-from fdi.pipeline.dispatch import TaskSender
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.eval_service import run_evaluation
 from fdi.pipeline.evaluation import CandidateRegistry
@@ -43,8 +54,10 @@ from fdi.pipeline.extraction_runs import EngineDeps, execute_run
 from fdi.pipeline.extraction_runs import RunNotFound as ExtractionRunNotFound
 from fdi.pipeline.extractor import ExtractContext, ExtractorClient, extract_document
 from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.vectorstore import VectorStore
+from fdi.platform.db.agent_repository import JobLeaseRepository, LeaseLost
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
@@ -74,17 +87,6 @@ class DocumentNotIndexed(JobRejected):
     pass
 
 
-class JobDispatcher:
-    """Publishes an API job. Same seam as `StageDispatcher`: the composition
-    root injects the Celery task, routes only ever see this."""
-
-    def __init__(self, job_task: TaskSender) -> None:
-        self._job_task = job_task
-
-    def dispatch(self, job_id: str, correlation_id: str) -> None:
-        self._job_task.apply_async(args=[job_id], kwargs={"correlation_id": correlation_id})
-
-
 @dataclass(frozen=True)
 class JobServices:
     """Everything a job may need. Clients are optional exactly as they are on
@@ -100,6 +102,8 @@ class JobServices:
     entity_threshold: float
     extraction_schema_path: str
     candidates: CandidateRegistry
+    # The job lease (see the module docstring): renewed every quarter of it.
+    lease_seconds: int = 120
 
 
 async def indexed_document(session: AsyncSession, doc_key: str) -> Document:
@@ -140,9 +144,11 @@ async def execute_job(job_id: str, services: JobServices) -> None:
     """Run one job to a terminal status.
 
     At-least-once, like every task here (`task_acks_late`): a job already
-    succeeded or failed is left alone, but one a lost worker left `running`
-    is run again in full when its message is redelivered -- re-spending its
-    LLM calls is the price of never silently dropping a job."""
+    succeeded or failed is left alone; one a live worker holds is left to
+    it; one a lost worker left `running` (stale lease) is run again in full
+    -- re-spending its LLM calls is the price of never silently dropping a
+    job."""
+    token = str(uuid.uuid4())
     async with services.session_factory() as s:
         repo = JobRepository(s)
         job = await repo.get(job_id)
@@ -151,14 +157,25 @@ async def execute_job(job_id: str, services: JobServices) -> None:
         if job.status in TERMINAL_STATUSES:
             log.info("job.already_terminal", job_id=job_id, status=job.status)
             return
-        kind, params = job.kind, dict(job.params)
+        kind, params, seen_status = job.kind, dict(job.params), job.status
         ref = JobRef(job_id=job_id, correlation_id=job.correlation_id)
-        await repo.mark_running(job_id)
+        if not await JobLeaseRepository(s).claim(
+            job_id, lease_token=token, stale_seconds=services.lease_seconds
+        ):
+            await s.rollback()
+            log.info("job.held_elsewhere", job_id=job_id, status=seen_status)
+            return
         await s.commit()
+
+    async def renew() -> None:
+        async with services.session_factory() as rs:
+            await JobLeaseRepository(rs).renew(job_id, token)
+            await rs.commit()
 
     log.info("job.running", job_id=job_id, kind=kind)
     try:
-        result = await _HANDLERS[cast(JobKind, kind)](params, services, ref)
+        async with LeaseKeeper(renew, interval=renewal_interval(services.lease_seconds)):
+            result = await _HANDLERS[cast(JobKind, kind)](params, services, ref)
     except JobRejected as exc:
         await _record_failure(services, job_id, str(exc))
         return
@@ -168,8 +185,14 @@ async def execute_job(job_id: str, services: JobServices) -> None:
 
     try:
         async with services.session_factory() as s:
+            # Still ours? A worker whose lease went stale (and whose job was
+            # re-run elsewhere) must not overwrite the other run's outcome.
+            await JobLeaseRepository(s).renew(job_id, token)
             await JobRepository(s).mark_succeeded(job_id, result)
             await s.commit()
+    except LeaseLost:
+        log.warning("job.lease_lost_at_finish", job_id=job_id)
+        return
     except Exception as exc:
         # An unstorable result (not JSON-serialisable) or a DB blip here would
         # otherwise strand the row in `running` with the work already paid for.

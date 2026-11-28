@@ -296,6 +296,36 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = Field(default=86_400, ge=1)
     rate_limit_stale_job_seconds: int = Field(default=7_200, ge=1)
 
+    # The agent runtime (S6, ADR-0008). Every field defaulted: an operator
+    # who sets none gets design §4.1's budgets.
+    #
+    # Execution budget of one Agent run. Snapshotted onto the run when it is
+    # submitted, so changing these never re-budgets a run in flight.
+    agent_max_steps: int = Field(default=12, ge=1)
+    agent_max_dispatches: int = Field(default=10, ge=1)
+    agent_max_tool_calls_per_task: int = Field(default=8, ge=1)
+    agent_max_parallel_tasks: int = Field(default=3, ge=1)
+    agent_max_retries_per_task: int = Field(default=2, ge=0)
+    agent_max_tokens: int = Field(default=300_000, ge=1)
+    agent_wall_clock_seconds: int = Field(default=900, ge=1)
+    # `/ask`'s tool-call cap, which differs from the specialist default on
+    # purpose: today's loop is bounded by rounds only, and 4 of the 96 S1
+    # baseline items made 9 calls -- a cap of 8 would change their answers.
+    agent_ask_max_tool_calls: int = Field(default=25, ge=1)
+    # A worker running a run (or an API job) renews its lease every quarter of
+    # this; a lease older than this is a lost worker's, and the outbox relay
+    # re-dispatches the run so it resumes from its last checkpoint.
+    agent_lease_seconds: int = Field(default=120, ge=10)
+    # Celery limits on the agent task -- a backstop above the wall-clock
+    # budget, which ends a run cleanly long before these fire.
+    agent_soft_time_limit_seconds: int = Field(default=1_200, ge=60)
+    agent_time_limit_seconds: int = Field(default=1_260, ge=60)
+    # How long a finished run's checkpoints are kept. The run's own record,
+    # events and tool audit are kept regardless.
+    agent_checkpoint_retention_days: int = Field(default=14, ge=1)
+    # The outbox relay's poll interval.
+    outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
+
     @classmethod
     def settings_customise_sources(
         cls,

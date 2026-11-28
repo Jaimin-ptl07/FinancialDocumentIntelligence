@@ -36,14 +36,18 @@ app, so a worker with broken config still fails at import, not here.
 
 import asyncio
 import uuid
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 
 import structlog
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.pipeline import candidates as _candidates  # noqa: F401 - registers eval candidates
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
+from fdi.pipeline.agent_graphs import default_graphs
+from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.companies import resolve_and_commit
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
@@ -54,33 +58,18 @@ from fdi.pipeline.run import run_stage
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE
-from fdi.platform.agent import AzureOpenAIAgentClient
-from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.engine import make_engine, make_session_factory
-from fdi.platform.embeddings import BgeEmbeddingClient
-from fdi.platform.extractor import AzureOpenAIExtractorClient
-from fdi.platform.graphstore import Neo4jGraphStore
+from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
+from fdi.platform.config import get_settings
 from fdi.platform.obs.logging import (
     bind_correlation_id,
     clear_correlation_id,
     new_correlation_id,
 )
-from fdi.platform.ocr import AzureOcrClient
-from fdi.platform.semantic import AzureOpenAIClient
 from fdi.platform.storage.artifact_store import ArtifactStore
-from fdi.platform.vectorstore import MilvusVectorStore
-from fdi.workers.app import app
+from fdi.workers.app import AGENT_QUEUE, app
+from fdi.workers.composition import task_runtime
 
 log = structlog.get_logger(__name__)
-
-
-def _make_client(settings: Settings) -> Minio:
-    return Minio(
-        settings.s3_endpoint,
-        access_key=settings.s3_access_key,
-        secret_key=settings.s3_secret_key,
-        secure=settings.s3_secure,
-    )
 
 
 async def _run_stage_async(
@@ -95,46 +84,19 @@ async def _run_stage_async(
 ) -> list[str]:
     """The task's I/O on one event loop. Keyword args let tests inject containers;
     production passes none and reads Settings."""
-    engine = make_engine(db_url or get_settings().database_url)
-    try:
-        session_factory = make_session_factory(engine)
-        store = ArtifactStore(
-            client or _make_client(get_settings()),
-            bucket=store_bucket or get_settings().s3_bucket,
-        )
-        await store.ensure_bucket()
+    async with task_runtime(db_url=db_url, client=client, store_bucket=store_bucket) as rt:
+        session_factory, store = rt.session_factory, rt.store
         resolver = DagResolver(REGISTRY.all())
-        oc = AzureOcrClient.from_settings(get_settings())
-        sc = AzureOpenAIClient.from_settings(get_settings())
-        ec = BgeEmbeddingClient.from_settings(get_settings())
-        # `if ec is not None: services["embedder"] = ec` below is UNCHANGED -- `ec` can
-        # no longer be None (BgeEmbeddingClient.from_settings is unconditional), but
-        # the guard stays for uniform shape with oc/sc/gsc/vsc, not special-cased away.
-        gsc = Neo4jGraphStore.from_settings(get_settings())
-        vsc = MilvusVectorStore.from_settings(get_settings())
-        xc = AzureOpenAIExtractorClient.from_settings(get_settings())
-        services: dict[str, object] = {}
-        if oc is not None:
-            services["ocr"] = oc
-        if sc is not None:
-            services["semantic"] = sc
-        if ec is not None:
-            services["embedder"] = ec
-        if gsc is not None:
-            services["graph_store"] = gsc
-        if vsc is not None:
-            services["vector_store"] = vsc
-        if xc is not None:
-            services["extractor"] = xc
-        # Unlike the five clients above, this is I/O (a store read, maybe a file
-        # read) rather than inert construction, and it runs on EVERY stage for
-        # EVERY document -- including OCR, which has nothing to do with FOG
-        # mapping. A bad seed file or an unreachable bucket must degrade to "no
-        # schema key" (fog_mapping/fog_reason then map nothing and record that
+        services = rt.clients.stage_services()
+        # Unlike the clients, this is I/O (a store read, maybe a file read)
+        # rather than inert construction, and it runs on EVERY stage for EVERY
+        # document -- including OCR, which has nothing to do with FOG mapping. A
+        # bad seed file or an unreachable bucket must degrade to "no schema
+        # key" (fog_mapping/fog_reason then map nothing and record that
         # honestly in their own diagnostics), never take the whole DAG down.
         try:
             schema, _schema_source = await load_schema(
-                store=store, seed_path=get_settings().extraction_schema_path
+                store=store, seed_path=rt.settings.extraction_schema_path
             )
             services["schema"] = schema
         except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the DAG
@@ -146,7 +108,7 @@ async def _run_stage_async(
             doc_id=doc_id, stage_name=stage_name, run_id=run_id,
             correlation_id=correlation_id, session_factory=session_factory,
             store=store, registry=REGISTRY, resolver=resolver, services=services,
-            azure_model=get_settings().azure_di_model,
+            azure_model=rt.settings.azure_di_model,
         )
         if stage_name == ISSUER_STAGE:
             # Stages have no Postgres access, so filing the Report under its
@@ -171,8 +133,6 @@ async def _run_stage_async(
             # posture as filing: a failure never fails the stage.
             await _project_facts(session_factory, store, doc_id, services)
         return successors
-    finally:
-        await engine.dispose()
 
 
 # The stages whose completion can make a Report's facts projectable.
@@ -232,20 +192,15 @@ async def _project_facts_async(doc_id: str, *, force: bool = False) -> None:
     """Re-project one Report's Financial facts outside the stage DAG -- after
     an Invitee re-files it under another Company or corrects its Fiscal year
     (S2.3), or for a backfill."""
-    settings = get_settings()
-    engine = make_engine(settings.database_url)
-    try:
-        session_factory = make_session_factory(engine)
-        store = ArtifactStore(_make_client(settings), bucket=settings.s3_bucket)
+    async with task_runtime(ensure_bucket=False) as rt:
         services: dict[str, object] = {}
         try:
-            schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
+            schema, _ = await load_schema(store=rt.store,
+                                          seed_path=rt.settings.extraction_schema_path)
             services["schema"] = schema
         except Exception as exc:  # noqa: BLE001 -- project without composed sums
             log.warning("facts.schema_load_failed", doc_id=doc_id, error=repr(exc))
-        await _project_facts(session_factory, store, doc_id, services, force=force)
-    finally:
-        await engine.dispose()
+        await _project_facts(rt.session_factory, rt.store, doc_id, services, force=force)
 
 
 @app.task(name="fdi.project_facts", bind=False)  # type: ignore[untyped-decorator]
@@ -262,26 +217,22 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
     """One API job (T5) on one event loop -- rule 4: the engine lives and dies
     inside it. Clients are built exactly as the API builds them in lifespan,
     so a job sees the same configuration its route validated against."""
-    settings = get_settings()
-    engine = make_engine(db_url or settings.database_url)
-    try:
-        store = ArtifactStore(_make_client(settings), bucket=settings.s3_bucket)
-        await store.ensure_bucket()
+    async with task_runtime(db_url=db_url) as rt:
+        c = rt.clients
         services = JobServices(
-            session_factory=make_session_factory(engine),
-            store=store,
-            embedder=BgeEmbeddingClient.from_settings(settings),
-            vector_store=MilvusVectorStore.from_settings(settings),
-            graph_store=Neo4jGraphStore.from_settings(settings),
-            agent_client=AzureOpenAIAgentClient.from_settings(settings),
-            extractor_client=AzureOpenAIExtractorClient.from_settings(settings),
-            entity_threshold=settings.entity_sim_threshold,
-            extraction_schema_path=settings.extraction_schema_path,
+            session_factory=rt.session_factory,
+            store=rt.store,
+            embedder=c.embedder,
+            vector_store=c.vector_store,
+            graph_store=c.graph_store,
+            agent_client=c.agent,
+            extractor_client=c.extractor,
+            entity_threshold=rt.settings.entity_sim_threshold,
+            extraction_schema_path=rt.settings.extraction_schema_path,
             candidates=CANDIDATES,
+            lease_seconds=rt.settings.agent_lease_seconds,
         )
         await execute_job(job_id, services)
-    finally:
-        await engine.dispose()
 
 
 # Same `type: ignore` as run_stage_task, same reason (Celery is untyped).
@@ -296,3 +247,59 @@ def run_job_task(job_id: str, correlation_id: str = "") -> None:
         asyncio.run(_run_job_async(job_id))
     finally:
         clear_correlation_id()
+
+
+# --------------------------------------------------------------------------
+# S6: Agent runs, on their own queue and worker pool (`fdi.agent`, design
+# §15) so a long investigation never takes a slot ingestion needs.
+# --------------------------------------------------------------------------
+
+
+async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | None = None
+                           ) -> str:
+    """One delivery of one Agent run, on one event loop (rule 4: the engine
+    and the checkpointer's connection live and die inside it)."""
+    async with task_runtime(db_url=db_url) as rt:
+        ready: list[bool] = []
+
+        @asynccontextmanager
+        async def checkpointer() -> AsyncIterator[BaseCheckpointSaver]:  # type: ignore[type-arg]
+            if not ready:
+                if not await checkpoints_ready(rt.database_url):
+                    raise RunRejected(
+                        "the checkpoint tables do not exist: run `fdi-agent setup-checkpoints` "
+                        "(a deploy step beside `alembic upgrade head`), then resume this run"
+                    )
+                ready.append(True)
+            async with open_checkpointer(rt.database_url) as saver:
+                yield saver
+
+        c = rt.clients
+        deps = RuntimeDeps(
+            session_factory=rt.session_factory, store=rt.store, checkpointer=checkpointer,
+            agent_client=c.agent, embedder=c.embedder, vector_store=c.vector_store,
+            graph_store=c.graph_store, entity_threshold=rt.settings.entity_sim_threshold,
+            lease_seconds=rt.settings.agent_lease_seconds,
+            graphs=default_graphs(ask_max_tool_calls=rt.settings.agent_ask_max_tool_calls),
+        )
+        return await AgentRunService(deps).execute(run_id, dispatch_version)
+
+
+# Routed to AGENT_QUEUE and time-limited by fdi.workers.app's config, not
+# here: the decorator runs at import, and the routing must be visible to the
+# publisher (the API, the relay) as well as to the worker.
+@app.task(name="fdi.run_agent", bind=False)  # type: ignore[untyped-decorator]
+def run_agent_task(run_id: str, dispatch_version: int, correlation_id: str = "") -> str:
+    """Sync wrapper (rules 1-3, as run_stage_task). Idempotent per delivery:
+    a duplicate or superseded message returns why it did nothing."""
+    bind_correlation_id(correlation_id or new_correlation_id())
+    try:
+        return run_coroutine(_run_agent_async(run_id, int(dispatch_version)))
+    finally:
+        clear_correlation_id()
+
+
+__all__ = [
+    "AGENT_QUEUE", "FACT_PROJECTION_TRIGGERS", "project_facts_task", "run_agent_task",
+    "run_job_task", "run_stage_task",
+]
