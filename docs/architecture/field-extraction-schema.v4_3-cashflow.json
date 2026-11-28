@@ -78,7 +78,7 @@
               "waterfall": {"method":"sum","inputs":[{"tag":"CFOPWC","weight":1},{"tag":"CFWC","weight":1}]}},
 
             {"tag":"CFTAX","field_name":"Income taxes paid (net of refunds)","sr_no":"A.6","origin":"extracted","data_type":"decimal",
-             "note_aliases":["taxes paid","direct taxes paid","income taxes paid","tax expense"],
+             "note_aliases":["taxes paid","direct taxes paid","income taxes paid"],
              "definition":"Cash actually paid, which is NOT the P&L tax charge -- the gap is current-tax provisioning and refunds."},
 
             { "tag": "CFO", "field_name": "Net cash from operating activities", "sr_no": "A",

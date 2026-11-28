@@ -700,3 +700,30 @@ def test_a_fuzzy_guess_nothing_excluded_competes_with_still_resolves():
     got = resolve_lexical(unit)["li:pbt"]
     assert got.tag == "RIO"
     assert got.score < 0.95
+
+
+def test_a_cash_flow_tax_expense_add_back_is_not_taxes_paid():
+    """Issue #66 follow-up. The cash-flow statement adds back the P&L charge as
+    "Tax expense"; CFTAX is cash actually PAID. Once the face was limited to
+    cash-flow concepts, CFTAX's old alias "tax expense" became an exact hit
+    for that add-back row and turned TCS's CFTAX from -14,384 into 16,033.
+    The standard schema must not carry that alias."""
+    import json
+    from pathlib import Path
+
+    from fdi.core.concepts import all_concepts
+    from fdi.core.fog_mapping import candidates_for_statement
+
+    standard = Path(__file__).resolve().parents[3] / "docs" / "architecture" / \
+        "field-extraction-schema.v4_3.json"
+    schema = json.loads(standard.read_text(encoding="utf-8"))
+    unit = MapUnit(
+        unit_id="st:consolidated:cash_flow",
+        kind="face",
+        title="Statement of cash flows",
+        labels=("Tax expense", "Income taxes paid (net of refunds)"),
+        candidates=candidates_for_statement("cash_flow", all_concepts(schema)),
+    )
+    got = resolve_lexical(unit)
+    assert got.get("Tax expense") is None or got["Tax expense"].tag != "CFTAX"
+    assert got["Income taxes paid (net of refunds)"].tag == "CFTAX"
