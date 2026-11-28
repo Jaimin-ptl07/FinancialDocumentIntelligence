@@ -168,3 +168,118 @@ async def test_a_service_derived_schema_change_busts_the_cache(session_factory, 
 
     await run_stage(run_id=str(uuid.uuid4()), services={"schema": schema_b}, **common)
     assert stage.calls == 2, "a changed schema must be a cache MISS, or I4 is still open"
+
+
+class _Gated:
+    """A root stage whose body waits on a gate: holds a run in flight so a
+    second delivery of the same stage can arrive while the first is working."""
+
+    name = "gated"
+    version = 1
+    deps: tuple[str, ...] = ()
+
+    def __init__(self) -> None:
+        import asyncio
+
+        self.calls = 0
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run(self, ctx: StageContext) -> object:
+        self.calls += 1
+        self.entered.set()
+        await self.release.wait()
+        return {"kind": "gated", "schema_version": 1}
+
+
+class _After:
+    name = "after"
+    version = 1
+    deps: tuple[str, ...] = ("gated",)
+
+    async def run(self, ctx: StageContext) -> object:
+        return {"kind": "after", "schema_version": 1}
+
+
+async def test_a_duplicate_delivery_while_the_same_run_is_in_flight_exits(
+    session_factory, store
+) -> None:
+    """#59: a fan-in stage is dispatched once per dependency edge, so two
+    deliveries of one stage for one document can run at once (tcs-2024-25:
+    two `graph_load` runs, 22 minutes each, side by side). The second must
+    exit without running the body, recording a run or dispatching successors
+    -- the run in flight will dispatch them when it finishes."""
+    import asyncio
+
+    import sqlalchemy
+
+    from fdi.platform.db.models import StageRun
+    from fdi.platform.db.repository import RegistryRepository
+
+    stage = _Gated()
+    reg = StageRegistry()
+    reg.register(stage)
+    reg.register(_After())
+    resolver = DagResolver(reg.all())
+    doc = str(uuid.uuid4())
+    async with session_factory() as s:
+        await RegistryRepository(s).create_document(doc)
+        await s.commit()
+
+    common = {
+        "doc_id": doc, "stage_name": "gated", "correlation_id": "c1",
+        "session_factory": session_factory, "store": store,
+        "registry": reg, "resolver": resolver,
+    }
+    first = asyncio.create_task(run_stage(run_id=str(uuid.uuid4()), **common))
+    await asyncio.wait_for(stage.entered.wait(), timeout=30)
+
+    duplicate = await asyncio.wait_for(run_stage(run_id=str(uuid.uuid4()), **common), timeout=30)
+    assert duplicate == [], "a duplicate must not re-dispatch successors"
+
+    stage.release.set()
+    assert await asyncio.wait_for(first, timeout=30) == ["after"]
+    assert stage.calls == 1, "the duplicate must not run the body a second time"
+
+    async with session_factory() as s:
+        runs = (await s.execute(
+            sqlalchemy.select(StageRun.status).where(StageRun.doc_id == doc)
+        )).scalars().all()
+    assert runs == ["done"], "the duplicate must leave no stage_run row behind"
+
+    # Once the first has finished, a later delivery is an ordinary cache hit.
+    assert await run_stage(run_id=str(uuid.uuid4()), **common) == ["after"]
+    assert stage.calls == 1
+
+
+async def test_in_flight_runs_of_other_documents_do_not_block_each_other(
+    session_factory, store
+) -> None:
+    """The claim is per (document, stage, version, input): one document's
+    long run must not turn another document's run into a skipped duplicate."""
+    import asyncio
+
+    from fdi.platform.db.repository import RegistryRepository
+
+    stage = _Gated()
+    reg = StageRegistry()
+    reg.register(stage)
+    reg.register(_After())
+    resolver = DagResolver(reg.all())
+    doc_a, doc_b = str(uuid.uuid4()), str(uuid.uuid4())
+    async with session_factory() as s:
+        await RegistryRepository(s).create_document(doc_a)
+        await RegistryRepository(s).create_document(doc_b)
+        await s.commit()
+
+    common = {
+        "stage_name": "gated", "correlation_id": "c1", "session_factory": session_factory,
+        "store": store, "registry": reg, "resolver": resolver,
+    }
+    first = asyncio.create_task(run_stage(doc_id=doc_a, run_id=str(uuid.uuid4()), **common))
+    await asyncio.wait_for(stage.entered.wait(), timeout=30)
+    second = asyncio.create_task(run_stage(doc_id=doc_b, run_id=str(uuid.uuid4()), **common))
+    stage.release.set()
+    assert await asyncio.wait_for(first, timeout=30) == ["after"]
+    assert await asyncio.wait_for(second, timeout=30) == ["after"]
+    assert stage.calls == 2
