@@ -138,8 +138,10 @@ async def test_ask_job_walks_to_succeeded_and_serves_the_inline_body(
     assert polled["status"] == "succeeded"
     assert polled["error"] is None
     assert result.status_code == 200
-    # The shape /ask used to return inline (AskResponse).
-    assert result.json() == {"answer": "Revenue was 42.", "citations": [], "tool_trace": []}
+    # The shape /ask used to return inline (AskResponse), plus S7's optional
+    # supervisor fields at their empty defaults.
+    assert result.json() == {"answer": "Revenue was 42.", "citations": [], "tool_trace": [],
+                             "kind": "answer", "scope": {}, "claims": [], "not_verified": []}
     assert len(agent.calls) == 1
 
 
