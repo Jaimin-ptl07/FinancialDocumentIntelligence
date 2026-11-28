@@ -72,6 +72,8 @@ fdi-schemas = "fdi.workers.schemas_cli:main"
 fdi-retrieval = "fdi.workers.retrieval_cli:main"
 # Projects Reports into Observations and Financial facts (S5, ADR-0006).
 fdi-facts = "fdi.workers.facts_cli:main"
+# Neo4j graph schema setup (GraphNode label + id constraint) and duplicate repair (#59).
+fdi-graph = "fdi.workers.graph_cli:main"
 # Operates the agent runtime: checkpoint setup (deploy step), the outbox
 # relay, checkpoint retention (S6, ADR-0008/0009/0010).
 fdi-agent = "fdi.workers.agent_cli:main"

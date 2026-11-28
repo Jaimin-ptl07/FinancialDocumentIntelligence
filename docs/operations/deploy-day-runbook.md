@@ -296,6 +296,16 @@ again and it re-dispatches every one of them.
       Look at the `index` and `graph_load` rows: a `failed` group whose `max` is after the replay
       means a rebuild failed — `select doc_id, error from stage_run where status = 'failed' order by
       updated_at desc limit 5` (in `psql`) says why.
+- [ ] Set up the graph schema (#59) and confirm it: `dc exec api fdi-graph setup` should print
+      `graph_node_id constraint: present` and exit 0. It gives every graph node the shared
+      `GraphNode` label and makes `GraphNode.id` unique — the index graph_load's edge writes seek
+      through. The first graph_load does this on its own; running it here makes it visible. It
+      is idempotent and safe on a graph loaded before #59.
+      If it prints `DUPLICATED <doc_id>` lines and exits 1, those Reports were loaded by two
+      concurrent graph_load runs before #59 and hold every node twice (a plain index stands in
+      for the constraint meanwhile, so loads stay fast). `dc exec api fdi-graph repair --dry-run`,
+      then `dc exec api fdi-graph repair` reloads each from its stored `graph` artifact (no
+      Azure); once those graph_load runs finish, run `fdi-graph setup` again.
 - [ ] Remove the bundle from the VM once 5c and 5d pass: `sudo rm -rf mirror fdi-mirror.tgz`.
 
 ---
@@ -427,4 +437,5 @@ When every box is ticked, send the invitations.
 | Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d` |
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
+| Graph schema / duplicated graphs (#59) | `dc exec api fdi-graph setup` (exit 1 lists duplicated Reports); `dc exec api fdi-graph repair` reloads them |
 | Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
