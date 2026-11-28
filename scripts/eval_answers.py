@@ -419,6 +419,44 @@ class AskJobAdapter:
         ), _tool_results(body.get("tool_trace"))
 
 
+class ConversationAdapter(AskJobAdapter):
+    """Answers a benchmark item through the Conversations API (S7): one new
+    Conversation per item, one message. Each message is admitted as an `ask`
+    API job carrying the same result body as `/ask` (answer, citations, tool
+    trace), so polling, the result, usage and resume are `AskJobAdapter`'s."""
+
+    async def _attempt(
+        self, item: BenchmarkItem
+    ) -> tuple[EndpointAnswer, str | None, tuple[str, ...]]:
+        def failed(error: str) -> EndpointAnswer:
+            return EndpointAnswer(item_id=item.id, answer=None, error=error)
+
+        try:
+            created = await self._client.post(
+                "/api/v1/conversations", json={"title": f"S1 {item.id}"[:200]})
+            if created.status_code != 201:
+                return failed(f"POST /api/v1/conversations returned {created.status_code}: "
+                              f"{created.text}"), None, ()
+            conversation_id = created.json()["conversation_id"]
+            posted = await self._client.post(
+                f"/api/v1/conversations/{conversation_id}/messages",
+                json={"message": item.question})
+        except httpx.HTTPError as exc:
+            return failed(f"{type(exc).__name__}: {exc}"), None, ()
+        if posted.status_code != 202:
+            return failed(f"POST .../messages returned {posted.status_code}: "
+                          f"{posted.text}"), None, ()
+        job_id = str(posted.json()["job_id"])
+        try:
+            answer, evidence = await self._await_answer(item, job_id, failed)
+        except httpx.HTTPError as exc:
+            answer, evidence = failed(f"{type(exc).__name__}: {exc}"), ()
+        return answer, job_id, evidence
+
+
+ADAPTERS = {"ask": AskJobAdapter, "conversation": ConversationAdapter}
+
+
 def _tool_names(raw: object) -> tuple[str, ...]:
     """The tools an `/ask` tool trace (AskToolTraceEntryView entries) called,
     in call order, repeats kept. An entry with no string `tool` is dropped."""
@@ -1189,6 +1227,7 @@ async def _run(
         "git_commit": git_commit(),
         "endpoint": args.endpoint,
         "mode": args.mode,
+        "surface": getattr(args, "surface", "ask"),
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     if args.mode == "retrieval":
@@ -1208,7 +1247,8 @@ async def _run(
     async with httpx.AsyncClient(
         base_url=args.endpoint, timeout=60.0, transport=transport
     ) as client:
-        adapter = AskJobAdapter(client, poll_interval=args.poll_interval, timeout=args.timeout)
+        adapter = ADAPTERS[getattr(args, "surface", "ask")](
+            client, poll_interval=args.poll_interval, timeout=args.timeout)
         try:
             await adapter.login(email, password)
             recent = await adapter.recent_item_costs()
@@ -1295,6 +1335,9 @@ def main(
                           "their jobs (not billed again) and ask only the rest")
     run.add_argument("--timeout", type=float, default=300.0, help="seconds per item")
     run.add_argument("--poll-interval", type=float, default=2.0)
+    run.add_argument("--surface", choices=tuple(ADAPTERS), default="ask",
+                     help="answers mode: ask through POST /ask (default) or through the "
+                          "Conversations API (S7)")
     run.add_argument("--mode", choices=("answers", "retrieval"), default="answers",
                      help="answers: /ask (billed); retrieval: POST /retrieve only, "
                           "Recall@K and MRR, no model call")

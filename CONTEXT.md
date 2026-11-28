@@ -117,6 +117,14 @@ _Avoid_: "chat session", "thread" (a thread is the runtime's checkpoint identity
 One checkable statement inside an answer — a figure ("TCS's FY2025-26 consolidated PAT was ₹49,454 crore") or a qualitative statement ("margins fell because of higher employee costs") — tied to the Evidence it rests on. Every Claim is verified, unsupported, contradicted or inconclusive.
 _Avoid_: "fact" (a Financial fact is FDI's stored value; a Claim is something an answer asserts), "finding" for a single statement
 
+**Specialist**:
+A role inside an Agent run -- Research, Verification (S7); Extraction, Analytics, Comparison, Reporting (S8) -- with its own prompt, the tools it may call and its own budget. Not a service.
+_Avoid_: "sub-agent", "worker" (a worker is a Celery process)
+
+**Verified**:
+A Claim whose checks passed: for a figure, every deterministic check against its Evidence, the Financial facts and the recomputed Metric; for a qualitative Claim, its Evidence exists and the verifier judged it supported. Only verified Claims reach an answer; the others are listed apart as not verified, with why.
+_Avoid_: "confirmed", "validated" (validation is the graph's reconciliation checks on a Report)
+
 **Approval**:
 An Agent run's request for an Invitee's yes or no before an action that changes or deletes data. The run waits until it is answered.
 _Avoid_: "confirmation dialog", "review" (review is for Extracted values)

@@ -110,7 +110,6 @@ from fdi.core.extractor import parse_field_specs
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.pricing import llm_cost_inr, ocr_cost_inr
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
-from fdi.pipeline.agent_graphs import ASK_GRAPH
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
@@ -134,6 +133,7 @@ from fdi.pipeline.jobs import (
 )
 from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.broker.health import check_broker
 from fdi.platform.config import Settings, get_settings
@@ -1153,7 +1153,8 @@ async def ask(
             status_code=503,
             detail="ask is not configured: missing agent_client (set FDI_GPT_ENDPOINT/FDI_GPT_KEY)",
         )
-    spec = graphs[ASK_GRAPH]
+    # S7: the supervisor (plan, research, verify, answer) serves /ask.
+    spec = graphs[SUPERVISOR_GRAPH]
 
     async def enqueue(job_id: str) -> str:
         submitted = await AgentRunService.submit(

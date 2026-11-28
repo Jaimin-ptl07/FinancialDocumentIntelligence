@@ -464,6 +464,13 @@ class AskResponse(BaseModel):
     answer: str
     citations: list[AskCitationView]
     tool_trace: list[AskToolTraceEntryView]
+    # S7, additive: what the answer is (an answer, a clarifying question, a
+    # refusal), the scope it used, every Claim with its verification, and the
+    # Claims FDI could not verify -- listed apart from the answer text.
+    kind: str = "answer"
+    scope: dict[str, object] = Field(default_factory=dict)
+    claims: list[dict[str, object]] = Field(default_factory=list)
+    not_verified: list[dict[str, object]] = Field(default_factory=list)
 
 
 class ExtractRequest(BaseModel):

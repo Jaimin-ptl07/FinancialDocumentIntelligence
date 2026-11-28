@@ -284,6 +284,7 @@ class AgentRunRepository:
     async def finish(
         self, run_id: str, lease_token: str, *, status: RunStatus,
         result: object = None, error: str | None = None, stop_reason: str | None = None,
+        versions: Mapping[str, object] | None = None,
     ) -> None:
         """Move a run this worker holds to a terminal status (or to
         `awaiting_approval`) and release its lease."""
@@ -295,6 +296,7 @@ class AgentRunRepository:
             .values(
                 status=status.value, result=result, error=error, stop_reason=stop_reason,
                 lease_token=None, heartbeat_at=None,
+                **({"versions": dict(versions)} if versions is not None else {}),
                 finished_at=func.now() if terminal else None,
             )
         )

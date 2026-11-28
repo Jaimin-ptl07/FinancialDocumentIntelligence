@@ -210,6 +210,10 @@ class EventType(StrEnum):
     EVIDENCE_FOUND = "evidence.found"
     APPROVAL_REQUESTED = "approval.requested"
     APPROVAL_DECIDED = "approval.decided"
+    # S7: the supervisor's milestones.
+    SCOPE_RESOLVED = "scope.resolved"
+    PLAN_CREATED = "plan.created"
+    CLAIMS_VERIFIED = "claims.verified"
 
 
 # Every payload value is a scalar or a flat list of scalars: what an SSE

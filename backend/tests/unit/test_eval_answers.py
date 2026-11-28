@@ -814,3 +814,43 @@ def test_eval_credentials_in_the_environment_do_not_stop_the_stack_settings_load
 
     assert take_eval_credentials(args) == ("eval@example.org", "pw")
     Settings()
+
+
+async def test_the_conversation_adapter_asks_through_a_new_conversation_and_reads_its_job() -> None:
+    """S7: S1 scores the Conversations API too. Each item gets its own
+    Conversation; the message's API job carries /ask's result body."""
+    from eval_answers import ConversationAdapter
+
+    seen: list[tuple[str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        path = request.url.path
+        if path == "/api/v1/conversations" and request.method == "POST":
+            return httpx.Response(201, json={"conversation_id": "conv1"})
+        if path == "/api/v1/conversations/conv1/messages":
+            body = json.loads(request.content)
+            assert body == {"message": _ITEM.question}
+            return httpx.Response(202, json={"conversation_id": "conv1", "message_id": "m1",
+                                             "run_id": "r1", "job_id": "j9",
+                                             "status": "queued"})
+        if path == "/jobs/j9":
+            return httpx.Response(200, json={"status": "succeeded"})
+        if path == "/jobs/j9/result":
+            return httpx.Response(200, json={
+                "answer": "Revenue was ₹2,71,423 crore [1].",
+                "citations": [{"doc_key": "tcs-2025-26", "page": 362}],
+                "tool_trace": [{"tool": "get_financial_fact", "arguments": {},
+                                "result": {"fact": {"doc_key": "tcs-2025-26", "page": 362}}}]})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        m = await ConversationAdapter(http, poll_interval=0.0).measure(_ITEM)
+
+    assert m.answer.error is None and m.job_id == "j9"
+    assert m.answer.citations[0].page == 362
+    assert m.answer.tool_trace == ("get_financial_fact",)
+    assert m.evidence  # the cited tool result reaches the judge
+    assert seen[:2] == [("POST", "/api/v1/conversations"),
+                        ("POST", "/api/v1/conversations/conv1/messages")]

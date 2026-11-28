@@ -190,6 +190,25 @@ def extract_citations(
                             ))
         return out
 
+    # S7's research tools (fdi.pipeline.agent_tool_registry) share one result
+    # shape: an `evidence` list of Evidence views, a `fact`, or `results` of a
+    # Metric whose inputs carry their own Evidence.
+    evidence = result.get("evidence")
+    if isinstance(evidence, list):
+        return [
+            _cite(doc_id=e.get("doc_id"), doc_key=e.get("doc_key"), version=e.get("version"),
+                  heading=e.get("section"), page=e.get("page"),
+                  table_index=e.get("table_index"))
+            for e in evidence if isinstance(e, Mapping)
+        ]
+    fact = result.get("fact")
+    if isinstance(fact, Mapping):
+        return [_cite(doc_id=fact.get("doc_id"), doc_key=fact.get("doc_key"),
+                      page=fact.get("page"), row_label=fact.get("label"))]
+    facts = result.get("facts")
+    if isinstance(facts, list):
+        return [_cite(doc_id=f.get("doc_id"), doc_key=f.get("doc_key"), page=f.get("page"),
+                      row_label=f.get("label")) for f in facts if isinstance(f, Mapping)]
     return []  # unregistered tool name -- defensive, should not happen
 
 
