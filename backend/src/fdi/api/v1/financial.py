@@ -67,6 +67,9 @@ class UnitOut(BaseModel):
     currency: str | None
     scale: str
     printed: str
+    # Where it was read: "table", "line_kind", or -- inherited from the note
+    # (#68) -- "note_heading" / "notes_declaration"; "" when unknown.
+    source: str
 
 
 class ObservationOut(BaseModel):
@@ -166,7 +169,7 @@ class HistoryOut(BaseModel):
 def _unit(o: Observation) -> UnitOut:
     u = o.unit
     return UnitOut(label=u.label, currency=u.currency, scale=format(u.scale, "f"),
-                   printed=u.printed)
+                   printed=u.printed, source=u.source)
 
 
 def observation_out(o: Observation) -> ObservationOut:

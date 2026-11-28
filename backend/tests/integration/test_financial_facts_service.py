@@ -108,6 +108,7 @@ async def test_a_three_year_consolidated_history_with_sources_and_validation(
     assert (rev26.status, rev26.value, rev26.selected.printed) == (
         FactStatus.REPORTED, Decimal("267021"), "2,67,021")
     assert rev26.unit.label == "INR crore"
+    assert rev26.unit.source == "table"                       # stored where it was read (#68)
     assert rev26.selected.doc_id == acme.docs["2026"]          # v2, never the superseded v1
     assert rev26.selected.evidence_id == f"{acme.docs['2026']}:fact:consolidated:RFOGRS"
 

@@ -124,7 +124,7 @@ def _to_row(o: Observation) -> FinancialObservationRow:
         source=o.source.value, doc_key=o.doc_key, version=o.version,
         report_fiscal_year=o.report_fiscal_year, value=o.value, printed=o.printed,
         currency=o.unit.currency, scale=o.unit.scale, unit=o.unit.label,
-        unit_printed=o.unit.printed, normalised=o.normalised,
+        unit_printed=o.unit.printed, unit_source=o.unit.source, normalised=o.normalised,
         period_kind=o.period_kind.value, period_end=o.period_end, label=o.label,
         line_item=o.line_item, page=o.page, table_index=o.table_index,
         evidence_id=o.evidence_id, validation=o.validation.value, confidence=o.confidence,
@@ -141,7 +141,8 @@ def _from_row(r: FinancialObservationRow) -> Observation:
         # NUMERIC comes back as Decimal with the stored exponent: "2681.75"
         # stays two places, which is what rounding tolerance reads.
         value=r.value, printed=r.printed,
-        unit=ReportingUnit(r.currency, Decimal(r.scale), r.unit, r.unit_printed),
+        unit=ReportingUnit(r.currency, Decimal(r.scale), r.unit, r.unit_printed,
+                           r.unit_source),
         period_kind=PeriodKind(r.period_kind), period_end=r.period_end, label=r.label,
         line_item=r.line_item, page=r.page, table_index=r.table_index,
         evidence_id=r.evidence_id, validation=Validation(r.validation),

@@ -58,7 +58,7 @@ async def test_financial_facts_with_observations_and_gaps(make_client, invitee, 
     assert restated["restatement"]["original"]["value"] == "255324"
     assert restated["restatement"]["original"]["printed"] == "2,55,324"
     assert restated["unit"] == {"label": "INR crore", "currency": "INR", "scale": "10000000",
-                                "printed": "₹ crore"}
+                                "printed": "₹ crore", "source": "table"}
     assert restated["normalised"] == "2550000000000"
     assert len(restated["observations"]) == 2
     assert all(e.endswith(":fact:consolidated:RFOGRS") for e in restated["evidence_ids"])
