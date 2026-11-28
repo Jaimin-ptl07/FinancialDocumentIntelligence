@@ -1,0 +1,373 @@
+"""`/api/v1/conversations`: an Invitee's Conversations (S7, design §8.4).
+
+    POST   /conversations                       start one (optionally about a Company)
+    GET    /conversations                       mine, most recently active first
+    GET    /conversations/{id}                  one
+    PATCH  /conversations/{id}                  rename
+    DELETE /conversations/{id}                  delete (in-flight runs are cancelled)
+    POST   /conversations/{id}/messages         ask -> {conversation_id, message_id,
+                                                        run_id, status: queued}
+    GET    /conversations/{id}/messages         the thread, in order
+    GET    /conversations/{id}/events           Run events across its runs (page or SSE)
+
+Each question is an Agent run of the supervisor graph, admitted exactly like
+`/ask` (`submit_job`: the same per-Invitee concurrency limit and daily quota,
+one admission path), so its answer is also an API job body. A Conversation
+belongs to its Invitee: anyone else's is a 404, the same as none.
+"""
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator
+from datetime import datetime
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+from fdi.api.auth import CurrentUserDep
+from fdi.api.deps import (
+    AgentBudgetDep,
+    AgentClientDep,
+    AgentGraphsDep,
+    CorrelationIdDep,
+    JobDispatcherDep,
+    RateLimitsDep,
+    RunEventNotifierDep,
+    SessionDep,
+    SessionFactoryDep,
+)
+from fdi.api.job_submit import submit_job
+from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
+from fdi.pipeline.agent_runs import RunNotFound, RunRejected
+from fdi.pipeline.conversations import ConversationService, Posted
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
+from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.conversation_repository import ConversationRepository
+from fdi.platform.db.models import ConversationMessageRow, ConversationRow
+from fdi.platform.db.notify import RunEventNotifier
+
+router = APIRouter(prefix="/conversations", tags=["conversations"])
+
+_TERMINAL = frozenset(s.value for s in TERMINAL_RUN_STATUSES)
+KEEPALIVE_SECONDS = 15.0
+POLL_SECONDS = 1.0
+
+_FY = Annotated[str, Field(pattern=r"^FY\d{4}(-\d{2})?$")]
+
+
+class ConversationIn(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    company_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+
+
+class RenameIn(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class MessageContext(BaseModel):
+    fiscal_years: list[_FY] = Field(default_factory=list, max_length=10)
+    basis: Literal["consolidated", "standalone"] | None = None
+
+
+class MessageIn(BaseModel):
+    message: str = Field(min_length=1, max_length=4_000)
+    context: MessageContext = Field(default_factory=MessageContext)
+
+
+class ConversationOut(BaseModel):
+    conversation_id: str
+    title: str
+    company_id: str | None
+    messages: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ConversationListOut(BaseModel):
+    conversations: list[ConversationOut]
+
+
+class MessageOut(BaseModel):
+    message_id: str
+    seq: int
+    role: str
+    kind: str
+    text: str
+    run_id: str | None
+    run_status: str | None = None
+    claims: list[dict[str, object]] = Field(default_factory=list)
+    not_verified: list[dict[str, object]] = Field(default_factory=list)
+    citations: list[dict[str, object]] = Field(default_factory=list)
+    scope: dict[str, object] | None = None
+    created_at: datetime
+
+
+class MessageListOut(BaseModel):
+    conversation_id: str
+    messages: list[MessageOut]
+
+
+class PostedOut(BaseModel):
+    conversation_id: str
+    message_id: str
+    run_id: str
+    job_id: str
+    status: str = "queued"
+
+
+class ConversationEventOut(BaseModel):
+    id: str
+    run_id: str
+    seq: int
+    type: str
+    payload: dict[str, object]
+    created_at: datetime
+
+
+class ConversationEventPageOut(BaseModel):
+    conversation_id: str
+    events: list[ConversationEventOut]
+    finished: bool
+
+
+def _refused(exc: Exception) -> HTTPException:
+    if isinstance(exc, RunNotFound):
+        return HTTPException(status_code=404, detail=str(exc))
+    return HTTPException(status_code=422, detail=str(exc))
+
+
+def _conversation_out(c: ConversationRow) -> ConversationOut:
+    return ConversationOut(conversation_id=c.id, title=c.title, company_id=c.company_id,
+                           messages=c.last_seq, created_at=c.created_at,
+                           updated_at=c.updated_at)
+
+
+def _message_out(m: ConversationMessageRow, run_status: str | None) -> MessageOut:
+    return MessageOut(
+        message_id=m.id, seq=m.seq, role=m.role, kind=m.kind, text=m.text, run_id=m.run_id,
+        run_status=run_status, claims=list(m.claims or []), not_verified=list(m.not_verified or []),
+        citations=list(m.citations or []), scope=m.scope, created_at=m.created_at,
+    )
+
+
+@router.post("", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
+async def create_conversation(body: ConversationIn, session: SessionDep,
+                              user_id: CurrentUserDep) -> ConversationOut:
+    try:
+        row = await ConversationService(session).create(user_id, title=body.title,
+                                                       company_id=body.company_id)
+    except RunRejected as exc:
+        await session.rollback()
+        raise _refused(exc) from exc
+    await session.commit()
+    return _conversation_out(row)
+
+
+@router.get("", response_model=ConversationListOut)
+async def list_conversations(
+    session: SessionDep, user_id: CurrentUserDep,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> ConversationListOut:
+    rows = await ConversationService(session).list_for(user_id, limit=limit)
+    return ConversationListOut(conversations=[_conversation_out(r) for r in rows])
+
+
+@router.get("/{conversation_id}", response_model=ConversationOut)
+async def get_conversation(conversation_id: str, session: SessionDep,
+                           user_id: CurrentUserDep) -> ConversationOut:
+    try:
+        return _conversation_out(await ConversationService(session).get(conversation_id, user_id))
+    except RunNotFound as exc:
+        raise _refused(exc) from exc
+
+
+@router.patch("/{conversation_id}", response_model=ConversationOut)
+async def rename_conversation(conversation_id: str, body: RenameIn, session: SessionDep,
+                              user_id: CurrentUserDep) -> ConversationOut:
+    try:
+        row = await ConversationService(session).rename(conversation_id, user_id, body.title)
+    except RunRejected as exc:
+        await session.rollback()
+        raise _refused(exc) from exc
+    await session.commit()
+    return _conversation_out(row)
+
+
+@router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_conversation(conversation_id: str, session: SessionDep,
+                              user_id: CurrentUserDep) -> Response:
+    try:
+        await ConversationService(session).delete(conversation_id, user_id)
+    except RunRejected as exc:
+        await session.rollback()
+        raise _refused(exc) from exc
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{conversation_id}/messages", response_model=PostedOut,
+             status_code=status.HTTP_202_ACCEPTED)
+async def post_message(
+    conversation_id: str, body: MessageIn, session: SessionDep, user_id: CurrentUserDep,
+    agent_client: AgentClientDep, dispatcher: JobDispatcherDep, limits: RateLimitsDep,
+    budget: AgentBudgetDep, graphs: AgentGraphsDep, correlation_id: CorrelationIdDep,
+    response: Response,
+) -> PostedOut:
+    """Ask a question in the Conversation: it becomes an Agent run of the
+    supervisor, admitted like `/ask`; the answer is written back as the
+    next message when the run finishes (follow `/events`)."""
+    if agent_client is None:
+        raise HTTPException(
+            status_code=503,
+            detail="conversations are not configured: missing agent_client "
+                   "(set FDI_GPT_ENDPOINT/FDI_GPT_KEY)")
+    service = ConversationService(session)
+    try:
+        await service.get(conversation_id, user_id)
+    except RunNotFound as exc:
+        raise _refused(exc) from exc
+    posted: list[Posted] = []
+
+    async def enqueue(job_id: str) -> str:
+        result = await service.post(
+            conversation_id, user_id, text=body.message, spec=graphs[SUPERVISOR_GRAPH],
+            base_budget=budget, correlation_id=correlation_id,
+            context=body.context.model_dump(exclude_none=True), api_job_id=job_id)
+        posted.append(result)
+        return result.outbox_id
+
+    try:
+        accepted = await submit_job(
+            session, dispatcher, limits, response, user_id=user_id, kind="ask",
+            params={"question": body.message, "conversation_id": conversation_id},
+            correlation_id=correlation_id, enqueue=enqueue)
+    except RunRejected as exc:
+        raise _refused(exc) from exc
+    p = posted[0]
+    return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
+                     run_id=p.run_id, job_id=accepted.job_id)
+
+
+@router.get("/{conversation_id}/messages", response_model=MessageListOut)
+async def list_messages(
+    conversation_id: str, session: SessionDep, user_id: CurrentUserDep,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> MessageListOut:
+    service = ConversationService(session)
+    try:
+        rows = await service.messages(conversation_id, user_id, after_seq=after, limit=limit)
+    except RunNotFound as exc:
+        raise _refused(exc) from exc
+    repo = AgentRunRepository(session)
+    statuses: dict[str, str] = {}
+    for m in rows:
+        if m.run_id and m.run_id not in statuses:
+            run = await repo.get(m.run_id)
+            if run is not None:
+                statuses[m.run_id] = run.status
+    return MessageListOut(conversation_id=conversation_id, messages=[
+        _message_out(m, statuses.get(m.run_id) if m.run_id else None) for m in rows])
+
+
+def _parse_cursor(value: str | None) -> tuple[str, int] | None:
+    if not value or ":" not in value:
+        return None
+    run_id, _, seq = value.rpartition(":")
+    try:
+        return run_id, max(int(seq), 0)
+    except ValueError:
+        return None
+
+
+async def _events_after(session_factory: SessionFactoryDep, conversation_id: str,
+                        cursor: tuple[str, int] | None, limit: int
+                        ) -> tuple[list[ConversationEventOut], bool, str | None]:
+    """Events of the Conversation's runs in run order, after `cursor`
+    (run id, seq); whether every run is finished and drained; and the run a
+    stream should wait on next."""
+    out: list[ConversationEventOut] = []
+    async with session_factory() as s:
+        runs = await ConversationRepository(s).runs(conversation_id)
+        repo = AgentRunRepository(s)
+        ids = [r.id for r in runs]
+        start = 0
+        after_seq = 0
+        if cursor is not None and cursor[0] in ids:
+            start, after_seq = ids.index(cursor[0]), cursor[1]
+        waiting: str | None = None
+        for i, run in enumerate(runs[start:], start):
+            rows = await repo.events(run.id, after_seq=after_seq if i == start else 0,
+                                     limit=limit - len(out))
+            out.extend(ConversationEventOut(
+                id=f"{run.id}:{r.seq}", run_id=run.id, seq=r.seq, type=r.type,
+                payload=dict(r.payload), created_at=r.created_at) for r in rows)
+            if run.status not in _TERMINAL and waiting is None:
+                waiting = run.id
+            if len(out) >= limit:
+                return out, False, waiting
+        finished = all(r.status in _TERMINAL for r in runs)
+        return out, finished, waiting
+
+
+@router.get("/{conversation_id}/events", response_model=None)
+async def conversation_events(
+    conversation_id: str, request: Request, session: SessionDep,
+    session_factory: SessionFactoryDep, notifier: RunEventNotifierDep, user_id: CurrentUserDep,
+    after: str | None = None, stream: bool | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 500,
+    last_event_id: Annotated[str | None, Header()] = None,
+) -> ConversationEventPageOut | StreamingResponse:
+    """Run events across every run of the Conversation, in order. Event ids
+    are `{run_id}:{seq}`; pass one as `after` (or `Last-Event-ID`) to resume."""
+    try:
+        await ConversationService(session).get(conversation_id, user_id)
+    except RunNotFound as exc:
+        raise _refused(exc) from exc
+    cursor = _parse_cursor(last_event_id or after)
+    wants_stream = stream if stream is not None else \
+        "text/event-stream" in request.headers.get("accept", "")
+    if not wants_stream:
+        events, finished, _ = await _events_after(session_factory, conversation_id, cursor,
+                                                  limit)
+        return ConversationEventPageOut(conversation_id=conversation_id, events=events,
+                                        finished=finished and len(events) < limit)
+    await session.close()
+    listener = notifier if isinstance(notifier, RunEventNotifier) else None
+    return StreamingResponse(
+        _stream(request, session_factory, listener, conversation_id, cursor),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+async def _stream(request: Request, session_factory: SessionFactoryDep,
+                  notifier: RunEventNotifier | None, conversation_id: str,
+                  cursor: tuple[str, int] | None) -> AsyncIterator[str]:
+    last_write = time.monotonic()
+    yield "retry: 3000\n\n"
+    while True:
+        if await request.is_disconnected():
+            return
+        events, finished, waiting = await _events_after(session_factory, conversation_id,
+                                                        cursor, 200)
+        for e in events:
+            data = json.dumps(e.model_dump(mode="json"), default=str)
+            yield f"id: {e.id}\nevent: {e.type}\ndata: {data}\n\n"
+            cursor = (e.run_id, e.seq)
+            last_write = time.monotonic()
+        if len(events) == 200:
+            continue
+        if finished:
+            return
+        if notifier is not None and notifier.connected and waiting is not None:
+            woke = await notifier.wait(waiting, KEEPALIVE_SECONDS)
+        else:
+            await asyncio.sleep(POLL_SECONDS)
+            woke = False
+        if not woke and time.monotonic() - last_write >= KEEPALIVE_SECONDS:
+            yield ": keep-alive\n\n"
+            last_write = time.monotonic()

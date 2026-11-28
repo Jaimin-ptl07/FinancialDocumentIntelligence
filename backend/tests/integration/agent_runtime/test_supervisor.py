@@ -1,0 +1,229 @@
+"""The supervisor graph end to end (S7): what an Invitee gets for a question --
+the answer, each Claim's status, the citations, a clarifying question or a
+refusal -- over a real two-year Company fixture and real tools, with a
+scripted model. Never node order."""
+
+import uuid
+
+import pytest
+
+from fdi.core.agent_runtime import Budget
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.models import Company
+from tests.integration.agent_runtime.conftest import BIG_BUDGET, event_types, run_row
+from tests.integration.agent_runtime.supervisor_support import (
+    Acme,
+    RoleAgent,
+    call,
+    reply,
+    seed_acme,
+    text,
+)
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+async def acme(session_factory, store) -> Acme:
+    return await seed_acme(session_factory, store)
+
+
+async def _submit(session_factory, user_id, question: str, budget: Budget = BIG_BUDGET) -> str:
+    from fdi.pipeline.agent_runs import AgentRunService
+
+    async with session_factory() as s:
+        submitted = await AgentRunService.submit(
+            s, SupervisorGraph(), user_id=user_id, request=question, params={},
+            base_budget=budget, correlation_id=str(uuid.uuid4()))
+        await s.commit()
+    return submitted.run_id
+
+
+def _runtime(make_runtime, agent):  # type: ignore[no-untyped-def]
+    return make_runtime(agent, graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+
+
+def _revenue_claim(acme: Acme, value: str = "2,67,021") -> dict[str, object]:
+    return {"text": f"Revenue from operations was ₹{value} crore in FY2025-26",
+            "kind": "figure", "evidence_ids": [acme.fact("RFOGRS")], "concept": "RFOGRS",
+            "fiscal_year": "FY2025-26", "basis": "consolidated", "value": value,
+            "unit": "crore"}
+
+
+async def test_a_lookup_takes_the_fast_path_and_answers_with_a_verified_cited_figure(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"], "basis": "consolidated"})],
+        "research": [call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
+                     reply({"summary": "found", "claims": [_revenue_claim(acme)]})],
+        "synthesize": [text(f"{acme.name}'s FY2025-26 consolidated revenue from operations "
+                            "was ₹2,67,021 crore [1].")],
+    })
+    run_id = await _submit(session_factory, user_id, "What was ACME's revenue in FY2025-26?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    assert agent.roles() == ["understand", "research", "research", "synthesize"]  # no planner
+    run = await run_row(session_factory, run_id)
+    result = run.result
+    assert result["kind"] == "answer" and "2,67,021" in result["answer"]
+    assert not result["policy_replaced"]
+    (claim,) = result["claims"]
+    assert claim["status"] == "verified"
+    assert {c["check"]: c["passed"] for c in claim["checks"]}["value"] is True
+    (citation,) = result["citations"]
+    assert citation["doc_id"] == acme.doc_2026 and citation["page"] == 4
+    assert citation["claims"] == [1]
+    assert result["scope"]["company_id"] == acme.company_id
+    assert run.versions["prompts"]["research"] >= 1 and run.versions["models"] == ["gpt-test"]
+    types = await event_types(session_factory, run_id)
+    assert {"scope.resolved", "plan.created", "claims.verified"} <= set(types)
+    async with session_factory() as s:
+        tasks = await AgentRunRepository(s).tasks(run_id)
+    assert sorted(t.specialist for t in tasks) == ["research", "supervisor", "verification"]
+
+
+async def test_a_hallucinated_figure_is_caught_researched_again_and_never_answered(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    wrong_pat = {"text": "Profit after tax was ₹52,000 crore in FY2025-26", "kind": "figure",
+                 "evidence_ids": [acme.fact("PATR")], "concept": "PATR",
+                 "fiscal_year": "FY2025-26", "basis": "consolidated", "value": "52,000",
+                 "unit": "crore"}
+    right_pat = {**wrong_pat, "text": "Profit after tax was ₹49,454 crore in FY2025-26",
+                 "value": "49,454"}
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"]})],
+        "research:revenue and profit": [
+            reply({"claims": [_revenue_claim(acme), wrong_pat]})],
+        "research:establishes these figures": [
+            call("get_financial_fact", concept="PATR", fiscal_year="FY2025-26"),
+            reply({"claims": [right_pat]})],
+        # The writer misbehaves and restates the unverified figure.
+        "synthesize": [text("Revenue was ₹2,67,021 crore [1] and profit ₹52,000 crore.")],
+    })
+    run_id = await _submit(session_factory, user_id,
+                           "What were ACME's revenue and profit in FY2025-26?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    result = (await run_row(session_factory, run_id)).result
+    statuses = {c["text"]: c["status"] for c in result["claims"]}
+    assert statuses[wrong_pat["text"]] == "contradicted"
+    assert statuses[right_pat["text"]] == "verified"
+    assert result["policy_replaced"]
+    assert "52,000" not in result["answer"]
+    assert "49,454" in result["answer"] and "2,67,021" in result["answer"]
+    (listed,) = result["not_verified"]
+    assert listed["status"] == "contradicted" and "49,454" in listed["reason"]
+
+
+async def test_an_investigation_plans_follows_a_note_and_verifies_an_explanation(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    explanation = {"text": "Other income rose mainly on higher interest income from treasury "
+                           "investments", "kind": "qualitative", "evidence_ids": [acme.note]}
+    figure = {"text": "Other income was ₹4,402 crore in FY2025-26", "kind": "figure",
+              "evidence_ids": [acme.fact("TOTOTIN")], "concept": "TOTOTIN",
+              "fiscal_year": "FY2025-26", "basis": "consolidated", "value": "4,402",
+              "unit": "crore"}
+    agent = RoleAgent({
+        "understand": [reply({"intent": "investigation", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"], "basis": "consolidated"})],
+        "plan": [reply({"tasks": [
+            {"key": "t1", "specialist": "research", "description": "Find other income"},
+            {"key": "t2", "specialist": "research", "depends_on": ["t1"],
+             "description": "Explain the change in other income"}]})],
+        "research:Find other income": [
+            call("get_financial_fact", concept="TOTOTIN", fiscal_year="FY2025-26"),
+            reply({"claims": [figure]})],
+        "research:Explain the change": [
+            call("get_note_references", evidence_id=acme.other_income_line),
+            reply({"claims": [explanation]})],
+        "verify": [reply({"verdicts": [{"claim_id": "t2.1", "verdict": "supported",
+                                        "rationale": "note 24 says so"}]})],
+        "synthesize": [text("Other income was ₹4,402 crore [1], mainly on higher treasury "
+                            "interest income [2].")],
+    })
+    run_id = await _submit(session_factory, user_id, "Why did ACME's other income rise?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    result = (await run_row(session_factory, run_id)).result
+    assert [c["status"] for c in result["claims"]] == ["verified", "verified"]
+    support = next(c for c in result["claims"] if c["kind"] == "qualitative")
+    assert any(ch["check"] == "qualitative_support" and ch["detail"].startswith(
+        "model judgement") for ch in support["checks"])
+    assert {c["kind"] for c in result["citations"]} == {"fact", "note"}
+    # The note's text reached the verifier as DATA, inside its block.
+    verifier_prompt = next(m for r, m, _ in agent.calls if r == "verify")[1]["content"]
+    assert "<report_data>" in str(verifier_prompt) and "treasury" in str(verifier_prompt)
+    # The dependent task ran after the one it depends on.
+    roles = agent.roles()
+    assert roles.index("research:Explain the change") > roles.index("research:Find other income")
+
+
+async def test_an_ambiguous_company_gets_a_clarifying_question_not_a_guess(
+    session_factory, make_runtime, user_id, store
+) -> None:
+    tag = uuid.uuid4().hex[:6]
+    async with session_factory() as s:
+        for i, suffix in enumerate(("Industries", "Laboratories")):
+            s.add(Company(id=str(uuid.uuid4()), cin=f"U{tag.upper()}{i}".ljust(21, "0")[:21],
+                          name=f"Globex{tag} {suffix}"))
+        await s.commit()
+    agent = RoleAgent({"understand": [reply({"intent": "lookup",
+                                             "company_names": [f"Globex{tag}"]})]})
+    run_id = await _submit(session_factory, user_id, f"Revenue of Globex{tag}?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "clarification"
+    assert "Industries" in result["answer"] and "Laboratories" in result["answer"]
+    assert agent.roles() == ["understand"]  # nothing researched
+
+
+async def test_out_of_scope_is_said_plainly(session_factory, make_runtime, user_id) -> None:
+    agent = RoleAgent({"understand": [reply({"intent": "out_of_scope"})]})
+    run_id = await _submit(session_factory, user_id, "What's the weather in Pune?")
+    await _runtime(make_runtime, agent).execute(run_id, 1)
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "refusal" and result["claims"] == []
+
+
+async def test_budget_exhaustion_answers_inconclusively_never_with_a_guess(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name]}, tokens=900)],
+        "research": [call("search_company_documents", query="revenue", tokens=900)],
+    })
+    budget = Budget(max_steps=12, max_tokens=1_500)
+    run_id = await _submit(session_factory, user_id, "Revenue?", budget=budget)
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed_partial"
+    run = await run_row(session_factory, run_id)
+    assert run.stop_reason == "max_tokens"
+    assert "could not verify" in run.result["answer"]
+    assert "synthesize" not in agent.roles()  # no model call after the token budget
+
+
+async def test_research_tools_are_refused_when_not_allowed_or_invalid(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name]})],
+        "research": [
+            call("delete_report", doc_id=acme.doc_2026),
+            call("get_financial_fact", call_id="c2", concept="RFOGRS", fiscal_year="2026"),
+            reply({"claims": []}),
+            reply({"claims": []}),
+        ],
+    })
+    run_id = await _submit(session_factory, user_id, "Revenue?")
+    await _runtime(make_runtime, agent).execute(run_id, 1)
+    async with session_factory() as s:
+        made = await AgentRunRepository(s).invocations(run_id)
+    errors = [str(i.error) for i in made]
+    assert any("unknown tool 'delete_report'" in e for e in errors)
+    assert any("invalid arguments" in e and "fiscal_year" in e for e in errors)
+    assert all(i.write_class == "read_only" for i in made)

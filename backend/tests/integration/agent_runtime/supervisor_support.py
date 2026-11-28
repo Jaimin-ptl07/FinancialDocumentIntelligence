@@ -1,0 +1,144 @@
+"""Support for the supervisor's whole-graph tests (S7): a Company with two
+Fiscal years of Reports (statements, a note a statement line refers to,
+projected Financial facts), and a scripted model that answers by ROLE --
+which prompt it was sent, and for research which task -- so tasks that run in
+parallel still get deterministic replies."""
+
+from __future__ import annotations
+
+import copy
+import json
+import threading
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from sqlalchemy import text as sa_text
+
+from fdi.core.agent import AgentResponse, ToolCall
+from fdi.core.evidence import ref_for_fog_node
+from fdi.core.pricing import LlmCallUsage
+from fdi.pipeline.agent_prompts import PLAN, RESEARCH, SYNTHESIZE, UNDERSTAND, VERIFY
+from fdi.pipeline.financial_facts import FinancialFactService
+from tests.integration.financial_fixtures import (
+    SCHEMA,
+    Seeded,
+    _artifacts,
+    acme_specs,
+    put_artifact,
+    seed_company,
+)
+
+NOTE_TEXT = ("24. Other income\nOther income rose to ₹4,402 crore, mainly on higher "
+             "interest income from treasury investments as yields rose.")
+
+
+@dataclass(frozen=True)
+class Acme:
+    company_id: str
+    name: str
+    doc_2026: str
+    doc_2025: str
+
+    def fact(self, tag: str, doc: str | None = None) -> str:
+        return f"{doc or self.doc_2026}:fact:consolidated:{tag}"
+
+    @property
+    def other_income_line(self) -> str:
+        ref = ref_for_fog_node(self.doc_2026, "li:st:consolidated:profit_and_loss:r1")
+        assert ref is not None
+        return ref.id
+
+    @property
+    def note(self) -> str:
+        return f"{self.doc_2026}:note:consolidated:24"
+
+
+async def seed_acme(session_factory, store, *, name: str = "ACME") -> Acme:  # type: ignore[no-untyped-def]
+    specs = acme_specs()
+    chosen = {"2026": specs["2026"], "2025": specs["2025"]}
+    async with session_factory() as s:
+        await FinancialFactService(session=s, store=store, formulas_schema=SCHEMA) \
+            .seed_concepts(SCHEMA)
+        await s.commit()
+        seeded: Seeded = await seed_company(s, store, chosen, name=name)
+        company = (await s.execute(sa_text(
+            "SELECT name FROM company WHERE id = :id"), {"id": seeded.company_id})).scalar_one()
+    doc = seeded.docs["2026"]
+    # The FY2025-26 Report's "Other income" line refers to note 24.
+    arts = _artifacts(doc, chosen["2026"])
+    ocr = copy.deepcopy(dict(arts["ocr"]))
+    start = len(str(ocr["content"]))
+    ocr["content"] = str(ocr["content"]) + "\n" + NOTE_TEXT
+    fog = copy.deepcopy(dict(arts["fog_objects"]))
+    region = fog["bases"]["consolidated"]  # type: ignore[index]
+    region["notes"] = [{"id": "nt:consolidated:24", "ref": "24", "title": "Other income",
+                        "start_offset": start + 1, "end_offset": start + 1 + len(NOTE_TEXT),
+                        "page": 30, "table_indices": []}]
+    region["edges"] = [{"type": "REFERENCES", "source": "li:st:consolidated:profit_and_loss:r1",
+                        "target": "nt:consolidated:24"}]
+    async with session_factory() as s:
+        await put_artifact(s, store, doc, "ocr", ocr)
+        await put_artifact(s, store, doc, "fog_objects", fog)
+        await s.commit()
+    for d in seeded.docs.values():
+        async with session_factory() as s:
+            await FinancialFactService(session=s, store=store, formulas_schema=SCHEMA).project(d)
+    return Acme(seeded.company_id, str(company), doc, seeded.docs["2025"])
+
+
+def usage(tokens: int = 100) -> LlmCallUsage:
+    return LlmCallUsage(model="gpt-test", input_tokens=tokens, output_tokens=10, duration_ms=1)
+
+
+def reply(body: Mapping[str, object], tokens: int = 100) -> AgentResponse:
+    return AgentResponse(content=json.dumps(body), usage=usage(tokens))
+
+
+def text(content: str, tokens: int = 100) -> AgentResponse:
+    return AgentResponse(content=content, usage=usage(tokens))
+
+
+def call(name: str, tokens: int = 100, call_id: str = "c1", **arguments: object
+         ) -> AgentResponse:
+    return AgentResponse(tool_calls=[ToolCall(id=call_id, name=name, arguments=arguments)],
+                         usage=usage(tokens))
+
+
+class RoleAgent:
+    """Answers each call from the script for its role. Research scripts are
+    keyed by a substring of the task description. An unscripted call fails
+    loudly (AssertionError), as FakeAgentClient does."""
+
+    _ROLES = {UNDERSTAND.text[:40]: "understand", PLAN.text[:40]: "plan",
+              RESEARCH.text[:40]: "research", VERIFY.text[:40]: "verify",
+              SYNTHESIZE.text[:40]: "synthesize"}
+
+    def __init__(self, script: Mapping[str, Sequence[AgentResponse]]) -> None:
+        self._script = {k: list(v) for k, v in script.items()}
+        self._lock = threading.Lock()
+        self.calls: list[tuple[str, list[dict[str, object]], list[dict[str, object]]]] = []
+
+    def _role(self, messages: list[dict[str, object]]) -> str:
+        system = str(messages[0].get("content", ""))
+        for prefix, role in self._ROLES.items():
+            if system.startswith(prefix[:30]):
+                if role != "research":
+                    return role
+                task = json.loads(str(messages[1]["content"])).get("task", "")
+                for key in self._script:
+                    if key.startswith("research:") and key[len("research:"):] in task:
+                        return key
+                return "research"
+        return "plan" if "plan an investigation" in system else "unknown"
+
+    def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        role = self._role(messages)
+        with self._lock:
+            self.calls.append((role, copy.deepcopy(messages), list(tools)))
+            queue = self._script.get(role)
+            if not queue:
+                raise AssertionError(f"RoleAgent: no scripted reply left for {role!r}")
+            return queue.pop(0)
+
+    def roles(self) -> list[str]:
+        return [r for r, _, _ in self.calls]

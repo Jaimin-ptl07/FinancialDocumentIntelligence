@@ -61,6 +61,7 @@ from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
+from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
@@ -98,15 +99,31 @@ class RunConflict(RunRejected):
 
 
 @dataclass(frozen=True)
+class ConversationReply:
+    """The assistant message a run in a Conversation leaves behind (S7)."""
+
+    kind: str  # answer | clarification | refusal
+    text: str
+    claims: Sequence[Mapping[str, object]] = ()
+    not_verified: Sequence[Mapping[str, object]] = ()
+    citations: Sequence[Mapping[str, object]] = ()
+    scope: Mapping[str, object] | None = None
+
+
+@dataclass(frozen=True)
 class RunOutcome:
     """What a finished graph amounts to: the run's status and result, and --
-    for a run behind an API job -- the body that job serves."""
+    for a run behind an API job -- the body that job serves; for a run in a
+    Conversation, the message it answers with; and the prompt/model versions
+    it was made with."""
 
     status: RunStatus
     result: Mapping[str, object]
     stop_reason: StopReason | None = None
     job_result: object = None
     citations: int = 0
+    reply: ConversationReply | None = None
+    versions: Mapping[str, object] | None = None
 
 
 class GraphSpec(Protocol):
@@ -216,14 +233,17 @@ class RunContext:
             await s.commit()
 
     async def record_model_step(self, usage: LlmCallUsage | None, *, step: int,
-                                source: str) -> None:
-        """Count one model step against the budget, record its spend in the
-        LLM usage ledger against this run (and its API job), and tell the
-        Invitee -- one transaction."""
+                                source: str, count_step: bool = True,
+                                agent: str | None = None) -> None:
+        """Record one model call's spend in the LLM usage ledger against this
+        run (and its API job), count it against the budget -- as a step when
+        `count_step` (a supervisor iteration); a specialist's calls are
+        bounded by its own tool budget instead -- and tell the Invitee. One
+        transaction."""
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(
-                self.run_id, self._token, steps=1,
+                self.run_id, self._token, steps=1 if count_step else 0,
                 input_tokens=usage.input_tokens if usage else 0,
                 output_tokens=usage.output_tokens if usage else 0,
             )
@@ -235,8 +255,42 @@ class RunContext:
                     input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
                     duration_ms=usage.duration_ms,
                 )
-            await repo.append_event(self.run_id, event(EventType.AGENT_STEP, step=step))
+            await repo.append_event(self.run_id, event(EventType.AGENT_STEP, step=step,
+                                                       agent=agent))
             await s.commit()
+
+    async def add_task(self, *, specialist: str, description: str,
+                       dependencies: Sequence[str] = ()) -> str:
+        """A new Agent task in this run (a supervisor's plan), counted as one
+        dispatch against the budget, and announced."""
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            await repo.renew(self.run_id, self._token, dispatches=1)
+            task = await repo.create_task(run_id=self.run_id, specialist=specialist,
+                                          description=description, dependencies=dependencies)
+            await repo.set_task_status(task.id, TaskStatus.RUNNING, attempt=True)
+            await repo.append_event(self.run_id, event(
+                EventType.TASK_STARTED, task_id=task.id, specialist=specialist))
+            await repo.append_event(self.run_id, event(
+                EventType.AGENT_STARTED, agent=specialist, task_id=task.id))
+            await s.commit()
+            return task.id
+
+    async def finish_task(self, task_id: str, status: TaskStatus, *,
+                          error: str | None = None) -> None:
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            await repo.renew(self.run_id, self._token)
+            await repo.set_task_status(task_id, status, error=error,
+                                       result_ref=f"agent_run:{self.run_id}")
+            await repo.append_event(self.run_id, event(
+                EventType.TASK_COMPLETED, task_id=task_id, status=status.value))
+            await s.commit()
+
+    async def models_used(self) -> list[str]:
+        """The model(s) this run's calls were billed to, from the usage ledger."""
+        async with self.session() as s:
+            return await RegistryRepository(s).run_models(self.run_id)
 
     async def invocation(self, step: int, tool_call_id: str) -> AgentToolInvocationRow | None:
         async with self.session() as s:
@@ -370,6 +424,7 @@ class AgentRunService:
             if updated.api_job_id:
                 await JobRepository(session).mark_failed(updated.api_job_id,
                                                          "cancelled by the Invitee")
+            await _conversation_notice(session, updated, "cancelled by the Invitee")
         elif first_request:
             await repo.append_event(run_id, event(EventType.RUN_CANCEL_REQUESTED))
         return updated
@@ -496,7 +551,9 @@ class AgentRunService:
                     "configurable": {"thread_id": run_id},
                     # A backstop under the budget, never the thing that stops
                     # a run: two supersteps per model step, plus slack.
-                    "recursion_limit": 2 * (budget.max_steps or 50) + 10,
+                    "recursion_limit": (
+                        spec.recursion_limit(budget) if hasattr(spec, "recursion_limit")
+                        else 2 * (budget.max_steps or 50) + 10),
                 }
                 snapshot = await graph.aget_state(config)
                 if snapshot.interrupts:
@@ -548,7 +605,15 @@ class AgentRunService:
                 await repo.finish(run.id, token, status=outcome.status,
                                   result=dict(outcome.result),
                                   stop_reason=outcome.stop_reason.value if outcome.stop_reason
+                                  else None,
+                                  versions=dict(outcome.versions) if outcome.versions
                                   else None)
+                if run.conversation_id and outcome.reply is not None:
+                    r = outcome.reply
+                    await ConversationRepository(s).add_message(
+                        run.conversation_id, role="assistant", kind=r.kind, text=r.text,
+                        run_id=run.id, claims=r.claims, not_verified=r.not_verified,
+                        citations=r.citations, scope=r.scope)
                 if task_id is not None:
                     await repo.set_task_status(task_id, TaskStatus.COMPLETED,
                                                result_ref=f"agent_run:{run.id}")
@@ -592,6 +657,7 @@ class AgentRunService:
                 if run.api_job_id:
                     await JobRepository(s).mark_failed(run.api_job_id,
                                                        "cancelled by the Invitee")
+                await _conversation_notice(s, run, "cancelled by the Invitee")
                 await s.commit()
         except LeaseLost:
             log.warning("agent_run.lease_lost_at_cancel", run_id=run.id)
@@ -613,7 +679,20 @@ class AgentRunService:
                                                                    error=error))
                 if run.api_job_id:
                     await JobRepository(s).mark_failed(run.api_job_id, error)
+                await _conversation_notice(s, run, "it failed; resume the run to try again")
                 await s.commit()
         except Exception as exc:  # noqa: BLE001 -- must not mask the cause
             log.error("agent_run.mark_failed_failed", run_id=run.id, error=repr(exc))
 
+
+
+async def _conversation_notice(session: AsyncSession, run: AgentRunRow, why: str) -> None:
+    """A run in a Conversation that ends without an answer still leaves a
+    message saying so, so the thread never shows a question left hanging."""
+    if not run.conversation_id:
+        return
+    repo = ConversationRepository(session)
+    if await repo.answer_for_run(run.id) is not None:
+        return
+    await repo.add_message(run.conversation_id, role="assistant", kind="failure",
+                           text=f"This question was not answered: {why}.", run_id=run.id)

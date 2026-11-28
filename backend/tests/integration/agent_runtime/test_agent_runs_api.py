@@ -3,6 +3,11 @@
 The app is wired to real Postgres, MinIO, RabbitMQ and Redis; no worker
 consumes the broker, so a test plays the worker by executing the run
 eagerly -- the same split as tests/integration/test_jobs.py.
+
+Since S7, `/ask` submits a `supervisor` run (its whole-graph contract is
+tests/integration/agent_runtime/test_conversations_api.py). The API tests
+here drive a plain `ask` graph run, submitted directly: they are about the
+runtime's HTTP surface, which is the same for every graph.
 """
 
 import json
@@ -14,9 +19,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
 from fdi.core.agent import AgentResponse, ToolCall
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
-from tests.integration.agent_runtime.conftest import RecordingAgent, new_user
+from tests.integration.agent_runtime.conftest import RecordingAgent, new_user, submit_run
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate
 
 pytestmark = pytest.mark.integration
@@ -69,6 +75,12 @@ async def _ask(client, question: str = "What were total assets?") -> tuple[str, 
     raise AssertionError(f"no Agent run behind job {job_id}")
 
 
+async def _ask_run(make_client, session_factory):  # type: ignore[no-untyped-def]
+    """A client and an `ask` graph run owned by its Invitee, still queued."""
+    uid = await new_user(session_factory)
+    return make_client(uid), await submit_run(session_factory, uid, "What were total assets?")
+
+
 def _script() -> list[AgentResponse]:
     return [
         AgentResponse(tool_calls=[ToolCall(id="c1", name="search", arguments={"query": "x"})]),
@@ -76,14 +88,14 @@ def _script() -> list[AgentResponse]:
     ]
 
 
-async def test_ask_is_an_agent_run_behind_the_same_job_contract(
-    make_client, make_runtime, session_factory
+async def test_ask_queues_a_supervisor_run_behind_the_same_job_contract(
+    make_client, session_factory
 ) -> None:
     async with make_client() as client:
         job_id, run_id = await _ask(client)
         assert (await client.get(f"/jobs/{job_id}")).json()["status"] == "queued"
         run = (await client.get(f"/api/v1/agent-runs/{run_id}")).json()
-        assert (run["status"], run["graph"]) == ("queued", "ask")
+        assert (run["status"], run["graph"]) == ("queued", SUPERVISOR_GRAPH)
         # Committed with the run and published by the API's fast path.
         async with session_factory() as s:
             published = (await s.execute(text(
@@ -91,12 +103,16 @@ async def test_ask_is_an_agent_run_behind_the_same_job_contract(
                 "WHERE payload->>'run_id' = :id"), {"id": run_id})).scalar_one()
         assert published
 
-        assert await make_runtime(RecordingAgent(_script())).execute(run_id, 1) == "completed"
 
-        body = (await client.get(f"/jobs/{job_id}/result")).json()
-        assert set(body) == {"answer", "citations", "tool_trace"}
-        assert body["answer"] == "The answer."
-        assert body["tool_trace"][0]["tool"] == "search"
+async def test_a_run_is_followed_over_the_api_from_queued_to_completed(
+    make_client, make_runtime, session_factory
+) -> None:
+    opened, run_id = await _ask_run(make_client, session_factory)
+    async with opened as client:
+        run = (await client.get(f"/api/v1/agent-runs/{run_id}")).json()
+        assert (run["status"], run["graph"]) == ("queued", "ask")
+
+        assert await make_runtime(RecordingAgent(_script())).execute(run_id, 1) == "completed"
 
         run = (await client.get(f"/api/v1/agent-runs/{run_id}")).json()
         assert run["status"] == "completed"
@@ -105,15 +121,15 @@ async def test_ask_is_an_agent_run_behind_the_same_job_contract(
         assert run["usage"]["duration_s"] is not None
 
         tasks = (await client.get(f"/api/v1/agent-runs/{run_id}/tasks")).json()["tasks"]
-        assert [(t["specialist"], t["status"], t["tool_calls"]) for t in tasks] == \
-            [("ask", "completed", 1)]
+        assert [(t["specialist"], t["status"], t["tool_calls"]) for t in tasks] == [
+            ("ask", "completed", 1)]
 
 
 async def test_events_replay_in_pages_and_resume_after_a_sequence_number(
-    make_client, make_runtime
+    make_client, make_runtime, session_factory
 ) -> None:
-    async with make_client() as client:
-        _, run_id = await _ask(client)
+    opened, run_id = await _ask_run(make_client, session_factory)
+    async with opened as client:
         await make_runtime(RecordingAgent(_script())).execute(run_id, 1)
 
         page = (await client.get(f"/api/v1/agent-runs/{run_id}/events?limit=3")).json()
@@ -136,10 +152,10 @@ def _parse_sse(body: str) -> list[dict[str, object]]:
 
 
 async def test_the_stream_delivers_every_event_once_in_order_and_resumes(
-    make_client, make_runtime
+    make_client, make_runtime, session_factory
 ) -> None:
-    async with make_client() as client:
-        _, run_id = await _ask(client)
+    opened, run_id = await _ask_run(make_client, session_factory)
+    async with opened as client:
         await make_runtime(RecordingAgent(_script())).execute(run_id, 1)
 
         r = await client.get(f"/api/v1/agent-runs/{run_id}/events",
@@ -158,11 +174,12 @@ async def test_the_stream_delivers_every_event_once_in_order_and_resumes(
         assert [e["id"] for e in resumed] == [e["id"] for e in full][4:]
 
 
-async def test_a_live_stream_follows_a_run_as_it_happens(make_client, make_runtime) -> None:
+async def test_a_live_stream_follows_a_run_as_it_happens(make_client, make_runtime,
+                                                      session_factory) -> None:
     import asyncio
 
-    async with make_client() as client:
-        _, run_id = await _ask(client)
+    opened, run_id = await _ask_run(make_client, session_factory)
+    async with opened as client:
         service = make_runtime(RecordingAgent(_script()))
 
         async def follow() -> list[dict[str, object]]:
@@ -198,7 +215,7 @@ async def test_a_run_is_visible_only_to_its_invitee(make_client) -> None:
                               (await other.get("/api/v1/agent-runs")).json()["runs"]}
 
 
-async def test_cancel_over_http(make_client, make_runtime) -> None:
+async def test_cancel_over_http(make_client, make_runtime, session_factory) -> None:
     async with make_client() as client:
         job_id, run_id = await _ask(client)
         r = await client.post(f"/api/v1/agent-runs/{run_id}/cancel")
@@ -207,8 +224,12 @@ async def test_cancel_over_http(make_client, make_runtime) -> None:
         assert again.status_code == 202 and again.json()["status"] == "cancelled"
         assert (await client.get(f"/jobs/{job_id}")).json()["status"] == "failed"
 
-        _, done = await _ask(client)
-        await make_runtime(RecordingAgent([AgentResponse(content="ok")])).execute(done, 1)
+        async with session_factory() as s:
+            uid = str((await s.execute(text("SELECT user_id FROM agent_run WHERE id = :id"),
+                                       {"id": run_id})).scalar_one())
+        done = await submit_run(session_factory, uid, "q")
+        service = make_runtime(RecordingAgent([AgentResponse(content="ok")]))
+        assert await service.execute(done, 1) == "completed"
         assert (await client.post(f"/api/v1/agent-runs/{done}/cancel")).status_code == 409
         assert (await client.post(f"/api/v1/agent-runs/{done}/resume")).status_code == 409
 

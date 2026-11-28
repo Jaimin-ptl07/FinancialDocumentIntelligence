@@ -273,7 +273,8 @@ class LlmUsageEvent(Base):
     __table_args__ = (
         CheckConstraint(
             "source IN ('semantic_classify','fog_mapping','extract_document',"
-            "'ask_agent','eval_judge')",
+            "'ask_agent','eval_judge','agent_supervisor','agent_research',"
+            "'agent_verification')",
             name="ck_llm_usage_event_source",
         ),
     )
@@ -821,7 +822,9 @@ class AgentRunRow(Base):
     company_id: Mapped[str | None] = mapped_column(
         ForeignKey("company.id", ondelete="SET NULL"), nullable=True
     )
-    conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversation.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     api_job_id: Mapped[str | None] = mapped_column(
         ForeignKey("api_job.id"), nullable=True, unique=True
     )
@@ -851,6 +854,8 @@ class AgentRunRow(Base):
     checkpoint_purged_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # The prompt versions and model(s) the run used (migration 0022, S7).
+    versions: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -1003,5 +1008,69 @@ class OutboxEventRow(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+# --------------------------------------------------------------------------
+# Conversations (S7, migration 0022, ADR-0011).
+# --------------------------------------------------------------------------
+
+
+class ConversationRow(Base):
+    """An Invitee's thread of questions and answers, optionally about one
+    Company. Owned by the Invitee; nobody else may read it."""
+
+    __tablename__ = "conversation"
+    __table_args__ = (
+        CheckConstraint("length(title) BETWEEN 1 AND 200", name="ck_conversation_title"),
+        Index("ix_conversation_user_updated", "user_id", "updated_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"), nullable=False)
+    company_id: Mapped[str | None] = mapped_column(
+        ForeignKey("company.id", ondelete="SET NULL"), nullable=True
+    )
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    last_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class ConversationMessageRow(Base):
+    """One question (role user) or answer (role assistant), in order."""
+
+    __tablename__ = "conversation_message"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "seq", name="uq_conversation_message_seq"),
+        CheckConstraint("role IN ('user','assistant')", name="ck_conversation_message_role"),
+        CheckConstraint(
+            "kind IN ('question','answer','clarification','refusal','failure')",
+            name="ck_conversation_message_kind"),
+        Index("ix_conversation_message_run_id", "run_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversation.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agent_run.id", ondelete="SET NULL"), nullable=True
+    )
+    # JSON, not JSONB: replayed to the model as conversation memory.
+    claims: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
+    not_verified: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
+    citations: Mapped[list[dict[str, object]] | None] = mapped_column(JSON, nullable=True)
+    scope: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
