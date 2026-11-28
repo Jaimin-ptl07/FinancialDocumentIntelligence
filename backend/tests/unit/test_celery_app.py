@@ -79,6 +79,35 @@ def test_celery_app_config() -> None:
     assert app.conf.worker_concurrency == 2
 
 
+def test_agent_runs_have_their_own_queue_and_time_limits() -> None:
+    """S6, design §15: research must never take a slot ingestion needs.
+    Routing is publisher-side, so the API and the relay put `fdi.run_agent`
+    on AGENT_QUEUE; the pipeline worker consumes only the default queue."""
+    from fdi.workers.app import AGENT_QUEUE, DEFAULT_QUEUE, create_celery_app
+
+    app = create_celery_app()
+    assert app.conf.task_default_queue == DEFAULT_QUEUE == "celery"
+    assert app.conf.task_routes == {"fdi.run_agent": {"queue": AGENT_QUEUE}}
+    assert AGENT_QUEUE == "fdi.agent"
+    limits = app.conf.task_annotations["fdi.run_agent"]
+    assert limits == {"soft_time_limit": 1_200, "time_limit": 1_260}
+    # The backstop sits above the run's own wall-clock budget (900 s).
+    assert limits["soft_time_limit"] > 900
+
+
+def test_compose_runs_each_pool_on_its_own_queue() -> None:
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[3] / "docker" / "compose.yml").read_text(
+        encoding="utf-8")
+    worker = compose[compose.index("\n  worker:"):compose.index("\n  agent-worker:")]
+    agent = compose[compose.index("\n  agent-worker:"):compose.index("\n  outbox-relay:")]
+    assert "- -Q\n      - celery\n" in worker
+    assert "- -Q\n      - fdi.agent\n" in agent
+    assert "fdi-agent setup-checkpoints" in compose  # the deploy step
+    assert 'command: ["fdi-agent", "relay"]' in compose
+
+
 def test_task_discovery_is_deferred_not_forced() -> None:
     """`force=True` is not a stronger version of this call. It is a circular import.
 

@@ -19,12 +19,14 @@ from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware
 from fdi.api.routes import public_router, router
 from fdi.api.v1 import v1_router
+from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import Neo4jGraphStore
@@ -137,8 +139,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # DAG itself, but the resolver's registry must still be populated for anything
     # downstream that inspects it.
     from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
-    from fdi.pipeline.jobs import JobDispatcher
-    from fdi.workers.tasks import project_facts_task, run_job_task, run_stage_task
+    from fdi.pipeline.outbox import OutboxDispatcher, OutboxPublisher
+    from fdi.workers.tasks import (
+        project_facts_task,
+        run_agent_task,
+        run_job_task,
+        run_stage_task,
+    )
 
     # REGISTRY is populated as a side effect of the import above (tasks.py does
     # `from fdi.pipeline import stages as _stages`), so it must be built AFTER
@@ -163,9 +170,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     run_stage_task.app.conf.result_backend = settings.result_backend
 
     app.state.dispatcher = StageDispatcher(run_stage_task)
-    # T5: the expensive routes publish API jobs. Same Celery app as the stage
-    # task, so the broker re-assertion above covers it too.
-    app.state.job_dispatcher = JobDispatcher(run_job_task)
+    # T5/S6: the expensive routes queue API jobs and Agent runs through the
+    # transactional outbox (ADR-0010) -- the row commits with the request,
+    # then this publishes it; the relay (`fdi-agent relay`) publishes what
+    # this could not. Same Celery app as the stage task, so the broker
+    # re-assertion above covers both tasks too.
+    app.state.job_dispatcher = OutboxDispatcher(
+        app.state.session_factory,
+        OutboxPublisher(agent_run=run_agent_task, api_job=run_job_task),
+    )
+    # S6: configuration's Agent run budget and the graphs a run can be.
+    app.state.agent_budget = budget_from_settings(settings)
+    app.state.agent_graphs = default_graphs(
+        ask_max_tool_calls=settings.agent_ask_max_tool_calls
+    )
+    # S6: wakes Run event streams on Postgres NOTIFY; streams poll without it.
+    app.state.run_event_notifier = RunEventNotifier(settings.database_url)
+    app.state.run_event_notifier.start()
     # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
     app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
 
@@ -200,6 +221,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        await app.state.run_event_notifier.stop()
         await redis.aclose()
         await engine.dispose()
 

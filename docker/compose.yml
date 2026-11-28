@@ -81,6 +81,21 @@ x-backend-env: &backend-env
   FDI_RATE_LIMIT_MAX_CONCURRENT_JOBS: ${FDI_RATE_LIMIT_MAX_CONCURRENT_JOBS}
   FDI_RATE_LIMIT_WINDOW_SECONDS: ${FDI_RATE_LIMIT_WINDOW_SECONDS}
   FDI_RATE_LIMIT_STALE_JOB_SECONDS: ${FDI_RATE_LIMIT_STALE_JOB_SECONDS}
+  # The agent runtime (S6). All optional: unset = design §4.1's budgets,
+  # a 120 s lease, 14 days of checkpoints, a 2 s relay tick.
+  FDI_AGENT_MAX_STEPS: ${FDI_AGENT_MAX_STEPS}
+  FDI_AGENT_MAX_DISPATCHES: ${FDI_AGENT_MAX_DISPATCHES}
+  FDI_AGENT_MAX_TOOL_CALLS_PER_TASK: ${FDI_AGENT_MAX_TOOL_CALLS_PER_TASK}
+  FDI_AGENT_MAX_PARALLEL_TASKS: ${FDI_AGENT_MAX_PARALLEL_TASKS}
+  FDI_AGENT_MAX_RETRIES_PER_TASK: ${FDI_AGENT_MAX_RETRIES_PER_TASK}
+  FDI_AGENT_MAX_TOKENS: ${FDI_AGENT_MAX_TOKENS}
+  FDI_AGENT_WALL_CLOCK_SECONDS: ${FDI_AGENT_WALL_CLOCK_SECONDS}
+  FDI_AGENT_ASK_MAX_TOOL_CALLS: ${FDI_AGENT_ASK_MAX_TOOL_CALLS}
+  FDI_AGENT_LEASE_SECONDS: ${FDI_AGENT_LEASE_SECONDS}
+  FDI_AGENT_SOFT_TIME_LIMIT_SECONDS: ${FDI_AGENT_SOFT_TIME_LIMIT_SECONDS}
+  FDI_AGENT_TIME_LIMIT_SECONDS: ${FDI_AGENT_TIME_LIMIT_SECONDS}
+  FDI_AGENT_CHECKPOINT_RETENTION_DAYS: ${FDI_AGENT_CHECKPOINT_RETENTION_DAYS}
+  FDI_OUTBOX_RELAY_INTERVAL_SECONDS: ${FDI_OUTBOX_RELAY_INTERVAL_SECONDS}
 
 x-backend-build: &backend-build
   build:
@@ -173,7 +188,10 @@ services:
   migrate:
     <<: *backend-build
     environment: *backend-env
-    command: ["alembic", "upgrade", "head"]
+    # Two schema steps, in order: the application's tables (Alembic), then
+    # LangGraph's checkpoint tables in their own `langgraph` schema (S6,
+    # ADR-0009) -- never created at task start. Both idempotent.
+    command: ["sh", "-c", "alembic upgrade head && fdi-agent setup-checkpoints"]
     restart: "no"
     depends_on:
       postgres: {condition: service_healthy}
@@ -203,11 +221,17 @@ services:
     # FDI_WORKER_CONCURRENCY -> Settings -> app.conf.worker_concurrency (Task 13).
     # A CLI flag here would be a SECOND source of truth that silently wins over the
     # env var, making FDI_WORKER_CONCURRENCY look configurable while doing nothing.
+    #
+    # `-Q celery`: the pipeline pool consumes the default queue ONLY. Agent
+    # runs go to `fdi.agent` (fdi.workers.app.AGENT_QUEUE) and are consumed by
+    # `agent-worker` below, so research never starves ingestion (S6, §15).
     command:
       - celery
       - -A
       - fdi.workers.app
       - worker
+      - -Q
+      - celery
       - --pool=prefork
       - --loglevel=INFO
     depends_on:
@@ -220,6 +244,51 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
+
+  # Agent runs (S6, ADR-0008): its own pool on its own queue, with its own
+  # concurrency (FDI_AGENT_WORKER_CONCURRENCY -> this container's
+  # FDI_WORKER_CONCURRENCY, still the one source of truth inside it), its own
+  # task time limits (fdi.workers.app) and its own memory limit. A distinct
+  # node name (-n agent@...) so `inspect ping` tells the pools apart.
+  agent-worker:
+    <<: *backend-build
+    environment:
+      <<: *backend-env
+      FDI_WORKER_CONCURRENCY: ${FDI_AGENT_WORKER_CONCURRENCY:-2}
+    command:
+      - celery
+      - -A
+      - fdi.workers.app
+      - worker
+      - -Q
+      - fdi.agent
+      - -n
+      - agent@%h
+      - --pool=prefork
+      - --loglevel=INFO
+    mem_limit: 2g
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      minio: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A fdi.workers.app inspect ping -d agent@$$HOSTNAME"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # The outbox relay (S6, ADR-0010): publishes queued runs and jobs the API's
+  # fast path could not, re-owes work whose worker was lost, and purges old
+  # checkpoints. Stateless; restartable at any moment.
+  outbox-relay:
+    <<: *backend-build
+    environment: *backend-env
+    command: ["fdi-agent", "relay"]
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
 
   neo4j:
     # Pinned exactly: neo4j:latest is the CalVer line, a DIFFERENT lineage from

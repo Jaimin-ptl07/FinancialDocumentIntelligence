@@ -1,0 +1,619 @@
+"""The Agent run lifecycle -- the one interface the API and the worker use (S6).
+
+    submit   validate, create the run (+ its Agent task) and its outbox row in
+             ONE transaction; publish after commit (ADR-0010)
+    execute  claim the run's lease for this delivery, build its graph, start
+             it or resume it from its last checkpoint, persist the outcome
+    cancel   flag the run; its worker stops at the next step and writes
+             nothing more
+    decide   answer a pending Approval; the run is re-dispatched and resumes
+    resume   re-dispatch a failed run that has a checkpoint
+    reads    status, tasks, events from a sequence number
+
+Where things live (design §5.3, ADR-0008): the run's application record
+(request, status, budget and usage, result, error) is `agent_run`; its graph
+state is ONLY in LangGraph's checkpoints, thread id = run id. Large content
+(tool results) stays out of graph state: it is on `agent_tool_invocation`,
+and state carries the calls, not their results.
+
+The runtime, not the model, enforces everything that bounds a run: the
+budget (`fdi.core.agent_runtime.budget_stop`) and cancellation are checked by
+`RunContext.guard` before every model step and every tool call; a
+consequential tool call pauses for an Approval; every write is conditional on
+the lease this worker holds, so a worker that lost its run stops cold.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Final, Protocol
+
+import structlog
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import StateGraph
+from langgraph.types import Command
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from fdi.core.agent_runtime import (
+    TERMINAL_RUN_STATUSES,
+    ApprovalStatus,
+    Budget,
+    EventType,
+    RunEvent,
+    RunStatus,
+    StopReason,
+    TaskStatus,
+    Usage,
+    approval_summary,
+    budget_stop,
+    event,
+    run_finished_event,
+)
+from fdi.core.pricing import LlmCallUsage
+from fdi.pipeline.agent import AgentClient
+from fdi.pipeline.agent_tools import AgentContext
+from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.leases import LeaseKeeper, renewal_interval
+from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
+from fdi.pipeline.vectorstore import VectorStore
+from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
+from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
+from fdi.platform.db.repository import JobRepository, RegistryRepository
+from fdi.platform.storage.artifact_store import ArtifactStore
+
+log = structlog.get_logger(__name__)
+
+
+# Each step's checkpoint is written BEFORE the next step starts (LangGraph's
+# default, "async", overlaps them): a worker killed mid-run then loses at most
+# the step it was in, never one it finished. One small write per step.
+DURABILITY: Final = "sync"
+
+
+class RunCancelled(Exception):
+    """The Invitee cancelled the run; stop before the next write."""
+
+
+class RunRejected(Exception):
+    """A request the lifecycle refuses; its message is what the caller reads."""
+
+
+class RunNotFound(RunRejected):
+    pass
+
+
+class RunConflict(RunRejected):
+    """The run is not in a state that allows the request (409)."""
+
+
+# --------------------------------------------------------------------------
+# Graph specs: what one kind of run looks like. The runtime is generic over
+# them; S6 registers one (`ask`, fdi.pipeline.agent_graphs), S7/S8 add the
+# supervisor and the specialists.
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    """What a finished graph amounts to: the run's status and result, and --
+    for a run behind an API job -- the body that job serves."""
+
+    status: RunStatus
+    result: Mapping[str, object]
+    stop_reason: StopReason | None = None
+    job_result: object = None
+    citations: int = 0
+
+
+class GraphSpec(Protocol):
+    name: str
+
+    def budget(self, base: Budget, params: Mapping[str, object]) -> Budget: ...
+
+    def tasks(self, request: str) -> Sequence[tuple[str, str]]:
+        """(specialist, description) of the Agent tasks created at submit."""
+        ...
+
+    def build(self, ctx: "RunContext") -> StateGraph: ...  # type: ignore[type-arg]
+
+    def initial_state(self, run: AgentRunRow) -> dict[str, object]: ...
+
+    async def outcome(
+        self, ctx: "RunContext", final: Mapping[str, object]
+    ) -> RunOutcome: ...
+
+
+@dataclass(frozen=True)
+class RuntimeDeps:
+    """Everything an executing run may need. Clients are optional exactly as
+    on the API: an unconfigured one fails the run that needs it."""
+
+    session_factory: "async_sessionmaker[AsyncSession]"
+    store: ArtifactStore
+    checkpointer: Callable[[], AbstractAsyncContextManager[BaseCheckpointSaver]]  # type: ignore[type-arg]
+    agent_client: AgentClient | None
+    embedder: EmbeddingClient | None = None
+    vector_store: VectorStore | None = None
+    graph_store: GraphStore | None = None
+    entity_threshold: float = 0.85
+    lease_seconds: int = 120
+    graphs: Mapping[str, GraphSpec] = field(default_factory=dict)
+
+
+# --------------------------------------------------------------------------
+# The per-execution context the graph's nodes call into.
+# --------------------------------------------------------------------------
+
+
+class RunContext:
+    """One execution of one run, as its graph's nodes see it.
+
+    Every method that writes renews the lease in the same transaction, so a
+    worker that lost its run raises `LeaseLost` instead of writing; every
+    guard reads the cancel flag, so a cancelled run raises `RunCancelled`
+    before its next model call or tool call."""
+
+    def __init__(self, deps: RuntimeDeps, run: AgentRunRow, lease_token: str,
+                 task_id: str | None, keeper: LeaseKeeper | None = None) -> None:
+        self.deps = deps
+        self.run_id = run.id
+        self.request = run.request
+        self.params: Mapping[str, object] = dict(run.params)
+        self.api_job_id = run.api_job_id
+        self.correlation_id = run.correlation_id
+        self.budget = Budget.from_dict(run.budget)
+        self.task_id = task_id
+        self._token = lease_token
+        self.keeper = keeper
+
+    @property
+    def agent_client(self) -> AgentClient:
+        if self.deps.agent_client is None:
+            raise RunRejected("the agent is not configured: missing agent_client")
+        return self.deps.agent_client
+
+    @asynccontextmanager
+    async def session(self) -> AsyncIterator[AsyncSession]:
+        async with self.deps.session_factory() as s:
+            yield s
+
+    def tool_context(self, session: AsyncSession) -> AgentContext:
+        return AgentContext(
+            session=session, store=self.deps.store, embedder=self.deps.embedder,
+            vector_store=self.deps.vector_store, graph_store=self.deps.graph_store,
+            default_entity_threshold=self.deps.entity_threshold,
+            correlation_id=self.correlation_id, api_job_id=self.api_job_id,
+        )
+
+    async def guard(self, next_step: str, *, task_tool_calls: int = 0) -> StopReason | None:
+        """Before a step: is the lease still ours, was the run cancelled, is
+        there budget left? Raises on the first two; returns the stop reason
+        (or None) for the third, which the graph turns into a partial answer."""
+        if self.keeper is not None:
+            self.keeper.check()
+        async with self.session() as s:
+            progress = await AgentRunRepository(s).renew(self.run_id, self._token)
+            await s.commit()
+        if progress.cancel_requested:
+            raise RunCancelled(self.run_id)
+        usage = Usage(steps=progress.steps, dispatches=progress.dispatches,
+                      tool_calls=progress.tool_calls, input_tokens=progress.input_tokens,
+                      output_tokens=progress.output_tokens)
+        return budget_stop(self.budget, usage, started_at=progress.started_at,
+                           now=datetime.now(UTC), next_step=next_step,
+                           task_tool_calls=task_tool_calls)
+
+    async def emit(self, *events: RunEvent) -> None:
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            await repo.renew(self.run_id, self._token)
+            for ev in events:
+                await repo.append_event(self.run_id, ev)
+            await s.commit()
+
+    async def record_model_step(self, usage: LlmCallUsage | None, *, step: int,
+                                source: str) -> None:
+        """Count one model step against the budget, record its spend in the
+        LLM usage ledger against this run (and its API job), and tell the
+        Invitee -- one transaction."""
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            await repo.renew(
+                self.run_id, self._token, steps=1,
+                input_tokens=usage.input_tokens if usage else 0,
+                output_tokens=usage.output_tokens if usage else 0,
+            )
+            if usage is not None:
+                await RegistryRepository(s).record_llm_usage(
+                    str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=source,
+                    correlation_id=self.correlation_id, api_job_id=self.api_job_id,
+                    agent_run_id=self.run_id, model=usage.model,
+                    input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+                    duration_ms=usage.duration_ms,
+                )
+            await repo.append_event(self.run_id, event(EventType.AGENT_STEP, step=step))
+            await s.commit()
+
+    async def invocation(self, step: int, tool_call_id: str) -> AgentToolInvocationRow | None:
+        async with self.session() as s:
+            return await AgentRunRepository(s).invocation(self.run_id, step, tool_call_id)
+
+    async def invocations(self) -> list[AgentToolInvocationRow]:
+        async with self.session() as s:
+            return await AgentRunRepository(s).invocations(self.run_id)
+
+    async def record_tool_call(self, row: AgentToolInvocationRow, *events: RunEvent) -> None:
+        """Record one tool call, count it, and announce it -- one transaction.
+        A call already recorded (a resumed step) is not counted twice."""
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            inserted = await repo.record_invocation(row)
+            await repo.renew(self.run_id, self._token, tool_calls=1 if inserted else 0)
+            if inserted:
+                if row.task_id is not None:
+                    await repo.set_task_status(row.task_id, TaskStatus.RUNNING,
+                                               tool_calls_delta=1)
+                for ev in events:
+                    await repo.append_event(self.run_id, ev)
+            await s.commit()
+
+    async def task_tool_calls(self) -> int:
+        if self.task_id is None:
+            return 0
+        async with self.session() as s:
+            task = await AgentRunRepository(s).get_task(self.task_id)
+            return 0 if task is None else task.tool_calls
+
+    async def approval(self, *, tool_call_key: str, action: str,
+                       arguments: Mapping[str, object]) -> AgentApprovalRow:
+        """This tool call's Approval, requested (and announced) on first ask."""
+        async with self.session() as s:
+            repo = AgentRunRepository(s)
+            await repo.renew(self.run_id, self._token)
+            existing = await repo.approvals(self.run_id)
+            known = {a.tool_call_key for a in existing}
+            row = await repo.request_approval(
+                run_id=self.run_id, tool_call_key=tool_call_key, action=action,
+                arguments_summary=approval_summary(arguments),
+            )
+            if tool_call_key not in known:
+                await repo.append_event(self.run_id, event(
+                    EventType.APPROVAL_REQUESTED, approval_id=row.id, action=action))
+            await s.commit()
+            return row
+
+
+# --------------------------------------------------------------------------
+# The service.
+# --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Submitted:
+    run_id: str
+    outbox_id: str
+
+
+class AgentRunService:
+    def __init__(self, deps: RuntimeDeps) -> None:
+        self._deps = deps
+
+    def _spec(self, graph: str) -> GraphSpec:
+        spec = self._deps.graphs.get(graph)
+        if spec is None:
+            raise RunRejected(f"unknown agent graph {graph!r}")
+        return spec
+
+    # ------------------------------------------------------------- submit
+
+    @staticmethod
+    async def submit(
+        session: AsyncSession,
+        spec: GraphSpec,
+        *,
+        user_id: str,
+        request: str,
+        params: Mapping[str, object],
+        base_budget: Budget,
+        correlation_id: str,
+        api_job_id: str | None = None,
+        company_id: str | None = None,
+        conversation_id: str | None = None,
+    ) -> Submitted:
+        """Create the run, its Agent tasks, its first event and its outbox
+        row in the CALLER's transaction (the caller commits, then publishes
+        the outbox row). Static: submitting needs no runtime clients."""
+        if not request.strip():
+            raise RunRejected("the request is empty")
+        budget = spec.budget(base_budget, params)
+        run_id = str(uuid.uuid4())
+        repo = AgentRunRepository(session)
+        await repo.create(
+            run_id=run_id, user_id=user_id, graph=spec.name, request=request, params=params,
+            budget=budget.as_dict(), correlation_id=correlation_id, api_job_id=api_job_id,
+            company_id=company_id, conversation_id=conversation_id,
+        )
+        for specialist, description in spec.tasks(request):
+            await repo.create_task(run_id=run_id, specialist=specialist,
+                                   description=description)
+        await repo.append_event(run_id, event(EventType.RUN_QUEUED, graph=spec.name))
+        outbox_id = await OutboxRepository(session).add(
+            TOPIC_AGENT_RUN, agent_run_message(run_id, 1, correlation_id))
+        return Submitted(run_id=run_id, outbox_id=outbox_id)
+
+    # ------------------------------------------------------------- control
+
+    @staticmethod
+    async def cancel(session: AsyncSession, run_id: str, user_id: str) -> AgentRunRow:
+        """Request cancellation of one of the caller's runs. A run no worker
+        holds is cancelled at once; a running one at its worker's next step.
+        Idempotent; a finished run is a conflict."""
+        repo = AgentRunRepository(session)
+        run = await repo.get_for_user(run_id, user_id)
+        if run is None:
+            raise RunNotFound(f"agent run {run_id} not found")
+        if run.status in TERMINAL_RUN_STATUSES:
+            if run.status == RunStatus.CANCELLED.value:
+                return run
+            raise RunConflict(f"agent run {run_id} has already finished: it is {run.status}")
+        first_request = run.cancel_requested_at is None
+        updated = await repo.request_cancel(run_id)
+        if updated is None:
+            raise RunConflict(f"agent run {run_id} has already finished")
+        if updated.status == RunStatus.CANCELLED.value:
+            await repo.withdraw_pending_approvals(run_id)
+            await repo.append_event(run_id, event(EventType.RUN_CANCELLED))
+            if updated.api_job_id:
+                await JobRepository(session).mark_failed(updated.api_job_id,
+                                                         "cancelled by the Invitee")
+        elif first_request:
+            await repo.append_event(run_id, event(EventType.RUN_CANCEL_REQUESTED))
+        return updated
+
+    @staticmethod
+    async def decide_approval(
+        session: AsyncSession, run_id: str, approval_id: str, *, user_id: str, approve: bool
+    ) -> tuple[AgentRunRow, str]:
+        """Record the caller's decision on a pending Approval of their run and
+        re-dispatch the run (returns the run and the outbox row to publish)."""
+        repo = AgentRunRepository(session)
+        run = await repo.get_for_user(run_id, user_id)
+        if run is None:
+            raise RunNotFound(f"agent run {run_id} not found")
+        approval = await repo.approval(run_id, approval_id)
+        if approval is None:
+            raise RunNotFound(f"approval {approval_id} not found")
+        if approval.status != ApprovalStatus.PENDING.value:
+            raise RunConflict(f"approval {approval_id} is already {approval.status}")
+        if run.status != RunStatus.AWAITING_APPROVAL.value:
+            raise RunConflict(f"agent run {run_id} is not awaiting approval: it is {run.status}")
+        if not await repo.decide_approval(run_id, approval_id, approve=approve, user_id=user_id):
+            raise RunConflict(f"approval {approval_id} was decided concurrently")
+        version = await repo.redispatch(run_id, from_statuses=(RunStatus.AWAITING_APPROVAL.value,))
+        if version is None:
+            raise RunConflict(f"agent run {run_id} is no longer awaiting approval")
+        await repo.append_event(run_id, event(
+            EventType.APPROVAL_DECIDED, approval_id=approval_id,
+            decision="approved" if approve else "rejected"))
+        outbox_id = await OutboxRepository(session).add(
+            TOPIC_AGENT_RUN, agent_run_message(run_id, version, run.correlation_id))
+        refreshed = await repo.get(run_id)
+        assert refreshed is not None
+        return refreshed, outbox_id
+
+    @staticmethod
+    async def resume(session: AsyncSession, run_id: str, user_id: str) -> tuple[AgentRunRow, str]:
+        """Re-dispatch one of the caller's FAILED runs from its last checkpoint.
+        A run that never took a step, or whose checkpoints were purged, has
+        nothing to resume from."""
+        repo = AgentRunRepository(session)
+        run = await repo.get_for_user(run_id, user_id)
+        if run is None:
+            raise RunNotFound(f"agent run {run_id} not found")
+        if run.status != RunStatus.FAILED.value:
+            raise RunConflict(f"only a failed run can be resumed; agent run {run_id} is "
+                              f"{run.status}")
+        if run.checkpoint_purged_at is not None or run.steps == 0:
+            raise RunConflict(f"agent run {run_id} has no checkpoint to resume from")
+        version = await repo.redispatch(run_id, from_statuses=(RunStatus.FAILED.value,))
+        if version is None:
+            raise RunConflict(f"agent run {run_id} is no longer failed")
+        if run.api_job_id:
+            job = await JobRepository(session).get(run.api_job_id)
+            if job is not None:
+                job.status, job.error = "queued", None
+        outbox_id = await OutboxRepository(session).add(
+            TOPIC_AGENT_RUN, agent_run_message(run_id, version, run.correlation_id))
+        refreshed = await repo.get(run_id)
+        assert refreshed is not None
+        return refreshed, outbox_id
+
+    # ------------------------------------------------------------- execute
+
+    async def execute(self, run_id: str, dispatch_version: int) -> str:
+        """Run one delivery of one run to its next resting point: finished,
+        awaiting an Approval, cancelled -- or nothing, if this delivery is a
+        duplicate. Returns what happened (for logs and tests).
+
+        An unexpected exception marks the run failed (its checkpoint kept, so
+        it can be resumed) and re-raises, so Celery and Sentry see the crash."""
+        token = str(uuid.uuid4())
+        deps = self._deps
+        async with deps.session_factory() as s:
+            repo = AgentRunRepository(s)
+            claim = await repo.claim(run_id, dispatch_version, lease_token=token,
+                                     stale_seconds=deps.lease_seconds)
+            if not claim.claimed:
+                await s.rollback()
+                log.info("agent_run.not_claimed", run_id=run_id,
+                         dispatch_version=dispatch_version, reason=claim.reason)
+                return claim.reason
+            run = claim.run
+            assert run is not None
+            tasks = await repo.tasks(run_id)
+            task_id = tasks[0].id if tasks else None
+            if claim.resumed:
+                await repo.append_event(run_id, event(EventType.RUN_RESUMED,
+                                                      dispatch_version=dispatch_version))
+            else:
+                await repo.append_event(run_id, event(EventType.RUN_STARTED))
+                for task in tasks:
+                    await repo.set_task_status(task.id, TaskStatus.RUNNING, attempt=True)
+                    await repo.append_event(run_id, event(
+                        EventType.TASK_STARTED, task_id=task.id, specialist=task.specialist))
+                    await repo.append_event(run_id, event(
+                        EventType.AGENT_STARTED, agent=task.specialist, task_id=task.id))
+            if run.api_job_id:
+                await JobRepository(s).mark_running(run.api_job_id)
+            await s.commit()
+
+        log.info("agent_run.claimed", run_id=run_id, dispatch_version=dispatch_version,
+                 resumed=claim.resumed, graph=run.graph)
+        try:
+            spec = self._spec(run.graph)
+        except RunRejected as exc:
+            await self._finish_failed(run, token, task_id, str(exc))
+            return "failed"
+
+        async def renew() -> None:
+            async with deps.session_factory() as rs:
+                await AgentRunRepository(rs).renew(run_id, token)
+                await rs.commit()
+
+        try:
+            async with (
+                LeaseKeeper(renew, interval=renewal_interval(deps.lease_seconds)) as keeper,
+                deps.checkpointer() as saver,
+            ):
+                ctx = RunContext(deps, run, token, task_id, keeper)
+                graph = spec.build(ctx).compile(checkpointer=saver)
+                budget = ctx.budget
+                config: RunnableConfig = {
+                    "configurable": {"thread_id": run_id},
+                    # A backstop under the budget, never the thing that stops
+                    # a run: two supersteps per model step, plus slack.
+                    "recursion_limit": 2 * (budget.max_steps or 50) + 10,
+                }
+                snapshot = await graph.aget_state(config)
+                if snapshot.interrupts:
+                    # The decision itself is read from agent_approval by the
+                    # node; the resume value only releases the interrupt.
+                    final = await graph.ainvoke(Command(resume=True), config,
+                                                durability=DURABILITY)
+                elif snapshot.values and not snapshot.next:
+                    # The graph finished, but its outcome was never recorded
+                    # (the worker died in between): record it, run nothing.
+                    final = dict(snapshot.values)
+                elif snapshot.values:
+                    final = await graph.ainvoke(None, config, durability=DURABILITY)
+                else:
+                    final = await graph.ainvoke(spec.initial_state(run), config,
+                                                durability=DURABILITY)
+                if "__interrupt__" in final:
+                    await self._park(run, token)
+                    return "awaiting_approval"
+                outcome = await spec.outcome(ctx, final)
+        except RunCancelled:
+            await self._finish_cancelled(run, token, task_id)
+            return "cancelled"
+        except LeaseLost:
+            log.warning("agent_run.lease_lost", run_id=run_id)
+            return "lease_lost"
+        except RunRejected as exc:
+            await self._finish_failed(run, token, task_id, str(exc))
+            return "failed"
+        except Exception as exc:
+            await self._finish_failed(run, token, task_id, f"{type(exc).__name__}: {exc}")
+            raise
+        return await self._finish_done(run, token, task_id, outcome)
+
+    # ------------------------------------------------------------- finishing
+
+    async def _finish_done(self, run: AgentRunRow, token: str, task_id: str | None,
+                           outcome: RunOutcome) -> str:
+        try:
+            async with self._deps.session_factory() as s:
+                repo = AgentRunRepository(s)
+                progress = await repo.renew(run.id, token)
+                if progress.cancel_requested:
+                    # Cancelled after the last step but before this write:
+                    # the Invitee asked first, so nothing is published.
+                    await s.rollback()
+                    await self._finish_cancelled(run, token, task_id)
+                    return "cancelled"
+                await repo.finish(run.id, token, status=outcome.status,
+                                  result=dict(outcome.result),
+                                  stop_reason=outcome.stop_reason.value if outcome.stop_reason
+                                  else None)
+                if task_id is not None:
+                    await repo.set_task_status(task_id, TaskStatus.COMPLETED,
+                                               result_ref=f"agent_run:{run.id}")
+                    await repo.append_event(run.id, event(
+                        EventType.TASK_COMPLETED, task_id=task_id, status="completed"))
+                await repo.append_event(run.id, run_finished_event(
+                    outcome.status, stop_reason=outcome.stop_reason,
+                    citations=outcome.citations))
+                if run.api_job_id:
+                    await JobRepository(s).mark_succeeded(run.api_job_id, outcome.job_result)
+                await s.commit()
+        except LeaseLost:
+            log.warning("agent_run.lease_lost_at_finish", run_id=run.id)
+            return "lease_lost"
+        log.info("agent_run.finished", run_id=run.id, status=outcome.status.value,
+                 stop_reason=outcome.stop_reason)
+        return outcome.status.value
+
+    async def _park(self, run: AgentRunRow, token: str) -> None:
+        """Release the run while it waits on a person."""
+        try:
+            async with self._deps.session_factory() as s:
+                await AgentRunRepository(s).finish(run.id, token,
+                                                   status=RunStatus.AWAITING_APPROVAL)
+                await s.commit()
+        except LeaseLost:
+            log.warning("agent_run.lease_lost_at_park", run_id=run.id)
+            return
+        log.info("agent_run.awaiting_approval", run_id=run.id)
+
+    async def _finish_cancelled(self, run: AgentRunRow, token: str,
+                                task_id: str | None) -> None:
+        try:
+            async with self._deps.session_factory() as s:
+                repo = AgentRunRepository(s)
+                await repo.finish(run.id, token, status=RunStatus.CANCELLED)
+                await repo.withdraw_pending_approvals(run.id)
+                if task_id is not None:
+                    await repo.set_task_status(task_id, TaskStatus.CANCELLED)
+                await repo.append_event(run.id, event(EventType.RUN_CANCELLED))
+                if run.api_job_id:
+                    await JobRepository(s).mark_failed(run.api_job_id,
+                                                       "cancelled by the Invitee")
+                await s.commit()
+        except LeaseLost:
+            log.warning("agent_run.lease_lost_at_cancel", run_id=run.id)
+            return
+        log.info("agent_run.cancelled", run_id=run.id)
+
+    async def _finish_failed(self, run: AgentRunRow, token: str, task_id: str | None,
+                             error: str) -> None:
+        """Best-effort: bookkeeping must never mask the cause (workers/tasks.py
+        rule 5)."""
+        log.warning("agent_run.failed", run_id=run.id, error=error)
+        try:
+            async with self._deps.session_factory() as s:
+                repo = AgentRunRepository(s)
+                await repo.finish(run.id, token, status=RunStatus.FAILED, error=error)
+                if task_id is not None:
+                    await repo.set_task_status(task_id, TaskStatus.FAILED, error=error)
+                await repo.append_event(run.id, run_finished_event(RunStatus.FAILED,
+                                                                   error=error))
+                if run.api_job_id:
+                    await JobRepository(s).mark_failed(run.api_job_id, error)
+                await s.commit()
+        except Exception as exc:  # noqa: BLE001 -- must not mask the cause
+            log.error("agent_run.mark_failed_failed", run_id=run.id, error=repr(exc))
+

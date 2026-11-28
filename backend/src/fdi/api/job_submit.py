@@ -1,9 +1,14 @@
-"""Admitting, persisting and publishing an API job (T5, T7).
+"""Admitting, persisting and publishing an API job (T5, T7, S6).
 
 Shared by every route that queues expensive work -- the unversioned routes
 (`fdi.api.routes`) and the `/api/v1/` resources (Extraction runs) -- so there
 is exactly one admission path: one rate limit, one refund rule, one place
 the job row becomes visible before its message is published.
+
+Publishing goes through the transactional outbox (ADR-0010): the job row and
+its outbox row commit together, then the outbox row is published. A crash or
+broker outage after the commit can delay a job (the relay publishes it), but
+never strand it `queued` forever.
 """
 
 import uuid
@@ -15,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
 from fdi.api.schemas import JobAccepted
-from fdi.pipeline.jobs import JobDispatcher
+from fdi.pipeline.outbox import OutboxDispatcher
 from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)
@@ -23,7 +28,7 @@ log = structlog.get_logger(__name__)
 
 async def submit_job(
     session: AsyncSession,
-    dispatcher: JobDispatcher,
+    dispatcher: OutboxDispatcher,
     limits: ratelimit.RateLimits,
     response: Response,
     *,
@@ -32,17 +37,22 @@ async def submit_job(
     params: dict[str, object],
     correlation_id: str,
     before_commit: Callable[[str], Awaitable[None]] | None = None,
+    enqueue: Callable[[str], Awaitable[str]] | None = None,
 ) -> JobAccepted:
-    """Admit (T7), persist, THEN publish: a worker that wins the race must
-    find the row. The submitting request's correlation id becomes the job's,
-    so the 202 the caller holds names every log line the worker writes.
+    """Admit (T7), persist with its outbox row, THEN publish: a worker that
+    wins the race must find the row. The submitting request's correlation id
+    becomes the job's, so the 202 the caller holds names every log line the
+    worker writes.
 
     Admission holds the caller's submission lock until the commit below, so
     the row is visible before the next submission counts jobs in flight.
 
     `before_commit(job_id)` runs inside the same transaction, after the job
     row exists -- so a row that points at the job (an Extraction run) commits
-    atomically with it, and the worker can never see one without the other."""
+    atomically with it, and the worker can never see one without the other.
+
+    `enqueue(job_id)` replaces the job's own outbox row with another's (it
+    returns that row's id): `/ask` queues an Agent run, not the job."""
     quota = await ratelimit.admit_job(session, limits, user_id)
     job_id = str(uuid.uuid4())
     try:
@@ -52,21 +62,16 @@ async def submit_job(
         )
         if before_commit is not None:
             await before_commit(job_id)
+        if enqueue is not None:
+            outbox_id = await enqueue(job_id)
+        else:
+            outbox_id = await dispatcher.enqueue_job(session, job_id, correlation_id)
         await session.commit()
-        try:
-            dispatcher.dispatch(job_id, correlation_id)
-        except Exception:
-            # No message means no worker will ever touch this row: fail it
-            # now, or it sits `queued` in the caller's job list forever (and
-            # holds their concurrency slot). The publish error itself still
-            # propagates as the 500.
-            await JobRepository(session).mark_failed(job_id, "the job could not be queued")
-            await session.commit()
-            raise
     except Exception:
-        # Admitted but never queued: nothing will be spent, so charge nothing.
+        # Nothing committed, so nothing will be spent: charge nothing.
         await ratelimit.refund(limits, ratelimit.JOBS, user_id)
         raise
+    await dispatcher.flush([outbox_id])
     log.info("job.queued", job_id=job_id, kind=kind)
     ratelimit.set_quota_headers(response, quota)
     return JobAccepted(job_id=job_id, correlation_id=correlation_id, status="queued")

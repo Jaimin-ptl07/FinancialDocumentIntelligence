@@ -195,6 +195,20 @@ _DISPATCH: dict[str, tuple[type[BaseModel], _Handler]] = {
 }
 
 
+def validated_arguments(name: str, arguments: Mapping[str, object]) -> dict[str, object] | None:
+    """The arguments as `execute_tool` will use them -- validated and with
+    defaults filled -- or None when the name is unknown or they do not
+    validate (the call then fails with `execute_tool`'s own error). What an
+    Agent run's tool audit records (S6)."""
+    entry = _DISPATCH.get(name)
+    if entry is None:
+        return None
+    try:
+        return entry[0].model_validate(dict(arguments)).model_dump(mode="json")
+    except ValidationError:
+        return None
+
+
 async def execute_tool(
     name: str, arguments: Mapping[str, object], *, ctx: AgentContext
 ) -> dict[str, object]:

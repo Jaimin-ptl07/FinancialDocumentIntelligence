@@ -23,7 +23,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.api import limits as ratelimit
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
+    AgentBudgetDep,
     AgentClientDep,
+    AgentGraphsDep,
     CandidatesDep,
     CorrelationIdDep,
     DispatcherDep,
@@ -108,6 +110,8 @@ from fdi.core.extractor import parse_field_specs
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.pricing import llm_cost_inr, ocr_cost_inr
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
+from fdi.pipeline.agent_graphs import ASK_GRAPH
+from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
 from fdi.pipeline.financial_facts import FinancialFactService
@@ -1130,20 +1134,38 @@ async def ask(
     session: SessionDep,
     agent_client: AgentClientDep,
     dispatcher: JobDispatcherDep,
+    budget: AgentBudgetDep,
+    graphs: AgentGraphsDep,
     limits: RateLimitsDep,
     response: Response,
     user_id: CurrentUserDep,
     correlation_id: CorrelationIdDep,
 ) -> JobAccepted:
-    """Queue the agent loop (T5); poll GET /jobs/{id}, read /result."""
+    """Queue the agent (T5); poll GET /jobs/{id}, read /result.
+
+    Since S6 the work is an Agent run (`ask` graph) on the agent runtime:
+    the job and the run commit together, the run is what is dispatched, and
+    the run moves the job to its terminal status with the same result body.
+    The run itself is readable at /api/v1/agent-runs (its id is not in this
+    202 -- the contract is unchanged; list your runs to find it)."""
     if agent_client is None:
         raise HTTPException(
             status_code=503,
             detail="ask is not configured: missing agent_client (set FDI_GPT_ENDPOINT/FDI_GPT_KEY)",
         )
+    spec = graphs[ASK_GRAPH]
+
+    async def enqueue(job_id: str) -> str:
+        submitted = await AgentRunService.submit(
+            session, spec, user_id=user_id, request=body.question,
+            params=body.model_dump(exclude_none=True), base_budget=budget,
+            correlation_id=correlation_id, api_job_id=job_id,
+        )
+        return submitted.outbox_id
+
     return await _submit_job(
         session, dispatcher, limits, response, user_id=user_id, kind="ask",
-        params=body.model_dump(), correlation_id=correlation_id,
+        params=body.model_dump(), correlation_id=correlation_id, enqueue=enqueue,
     )
 
 

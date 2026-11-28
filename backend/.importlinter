@@ -11,6 +11,10 @@
 
 [importlinter]
 root_package = fdi
+# Needed by the core-no-langgraph contract below (it forbids EXTERNAL
+# packages); it only adds third-party packages to the graph, it does not
+# loosen any fdi-internal contract.
+include_external_packages = True
 
 [importlinter:contract:fdi-layers]
 name = FDI layered architecture
@@ -62,3 +66,17 @@ exhaustive = true
 #   "No matches for ignored import fdi.api.app -> fdi.workers.tasks." -> exit 1
 ignore_imports =
     fdi.api.app -> fdi.workers.tasks
+
+# S6 (ADR-0008): the agent runtime is LangGraph, and it stays out of `core`.
+# Budget arithmetic, Run event payloads and write classes are pure
+# (`fdi.core.agent_runtime`); graphs and nodes live in `pipeline`, the
+# checkpointer in `platform`. A `core` that imported langgraph would make the
+# domain rules depend on a framework's release cadence.
+[importlinter:contract:core-no-langgraph]
+name = core does not import LangGraph
+type = forbidden
+source_modules =
+    fdi.core
+forbidden_modules =
+    langgraph
+    langchain_core

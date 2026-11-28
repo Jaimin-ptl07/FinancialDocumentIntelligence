@@ -433,8 +433,10 @@ class ConceptComparisonView(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str
-    max_rounds: int | None = None
+    question: str = Field(min_length=1, max_length=4_000)
+    # Model steps before a best-effort answer (default 5). Bounded: it is
+    # the run's step budget, and configuration's cap still applies.
+    max_rounds: int | None = Field(default=None, ge=1, le=50)
 
 
 class AskCitationView(BaseModel):

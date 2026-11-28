@@ -27,7 +27,12 @@
 	# shapes (/jobs, /auth/login, ...). The refresh cookie is scoped to the
 	# PUBLIC path, which is why compose.prod.yml pins FDI_AUTH_COOKIE_PATH=/api/auth.
 	handle_path /api/* {
-		reverse_proxy api:8000
+		reverse_proxy api:8000 {
+			# Run event streams (SSE, S6) must reach the browser as they are
+			# written. Caddy flushes text/event-stream on its own; this makes
+			# it unconditional, so a stream is never held in a buffer.
+			flush_interval -1
+		}
 	}
 
 	# Everything else is the Next.js standalone server.

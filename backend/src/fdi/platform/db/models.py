@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -15,6 +16,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    PrimaryKeyConstraint,
     String,
     Text,
     UniqueConstraint,
@@ -291,6 +293,10 @@ class LlmUsageEvent(Base):
     api_job_id: Mapped[str | None] = mapped_column(
         ForeignKey("api_job.id"), index=True, nullable=True
     )
+    # The Agent run that spent it (migration 0021), NULL outside one.
+    agent_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agent_run.id"), index=True, nullable=True
+    )
     model: Mapped[str] = mapped_column(String(64), nullable=False)
     input_tokens: Mapped[int] = mapped_column(nullable=False)
     output_tokens: Mapped[int] = mapped_column(nullable=False)
@@ -354,6 +360,11 @@ class ApiJob(Base):
     result: Mapped[object | None] = mapped_column(JSONB, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     correlation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    # The lease the worker running this job holds (migration 0021): a
+    # duplicate or redelivered message claims the job only once its holder's
+    # heartbeat has gone stale. See fdi.pipeline.leases.
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -779,3 +790,216 @@ class FinancialValidationRow(Base):
     actual: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     delta: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     tolerance: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
+
+
+# --------------------------------------------------------------------------
+# The agent runtime (S6, migration 0021, ADR-0008). The application record
+# of each Agent run; its graph state lives only in LangGraph's checkpoints.
+# --------------------------------------------------------------------------
+
+
+class AgentRunRow(Base):
+    """One execution of one Invitee request. Status vocabulary:
+    `fdi.core.agent_runtime.RunStatus`."""
+
+    __tablename__ = "agent_run"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('queued','running','awaiting_approval','completed',"
+            "'completed_partial','failed','cancelled')",
+            name="ck_agent_run_status",
+        ),
+        CheckConstraint("dispatch_version >= 1", name="ck_agent_run_dispatch_version"),
+        Index("ix_agent_run_user_created", "user_id", "created_at"),
+        Index("ix_agent_run_status_heartbeat", "status", "heartbeat_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"), nullable=False)
+    company_id: Mapped[str | None] = mapped_column(
+        ForeignKey("company.id", ondelete="SET NULL"), nullable=True
+    )
+    conversation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    api_job_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_job.id"), nullable=True, unique=True
+    )
+    graph: Mapped[str] = mapped_column(String(32), nullable=False)
+    request: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    params: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    stop_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    plan: Mapped[object | None] = mapped_column(JSONB, nullable=True)
+    budget: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    dispatches: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    result: Mapped[object | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    correlation_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    dispatch_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_event_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    checkpoint_purged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class AgentTaskRow(Base):
+    """One piece of an Agent run handed to one specialist."""
+
+    __tablename__ = "agent_task"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending','running','completed','failed','cancelled','needs_review')",
+            name="ck_agent_task_status",
+        ),
+        Index("ix_agent_task_run_id", "run_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_run.id", ondelete="CASCADE"), nullable=False
+    )
+    specialist: Mapped[str] = mapped_column(String(32), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    dependencies: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
+    tool_calls: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    result_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class AgentEventRow(Base):
+    """One Run event; `seq` is gap-free and monotonic per run."""
+
+    __tablename__ = "agent_event"
+    __table_args__ = (
+        PrimaryKeyConstraint("run_id", "seq", name="pk_agent_event"),
+        CheckConstraint("seq >= 1", name="ck_agent_event_seq"),
+    )
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_run.id", ondelete="CASCADE"), nullable=False
+    )
+    seq: Mapped[int] = mapped_column(Integer, nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentApprovalRow(Base):
+    """An Invitee's yes/no before one consequential tool call."""
+
+    __tablename__ = "agent_approval"
+    __table_args__ = (
+        UniqueConstraint("run_id", "tool_call_key", name="uq_agent_approval_call"),
+        CheckConstraint(
+            "status IN ('pending','approved','rejected','withdrawn')",
+            name="ck_agent_approval_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_run.id", ondelete="CASCADE"), nullable=False
+    )
+    tool_call_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    arguments_summary: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class AgentToolInvocationRow(Base):
+    """One tool call an Agent run made -- the audit, and the record that lets
+    a resumed step skip calls already made."""
+
+    __tablename__ = "agent_tool_invocation"
+    __table_args__ = (
+        UniqueConstraint("run_id", "step", "tool_call_id", name="uq_agent_tool_invocation_call"),
+        CheckConstraint(
+            "write_class IN ('read_only','controlled_write','consequential_write')",
+            name="ck_agent_tool_invocation_write_class",
+        ),
+        CheckConstraint(
+            "status IN ('completed','failed','rejected')",
+            name="ck_agent_tool_invocation_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("agent_run.id", ondelete="CASCADE"), nullable=False
+    )
+    task_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agent_task.id", ondelete="CASCADE"), nullable=True
+    )
+    step: Mapped[int] = mapped_column(Integer, nullable=False)
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    tool_call_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    tool: Mapped[str] = mapped_column(String(64), nullable=False)
+    write_class: Mapped[str] = mapped_column(String(24), nullable=False)
+    arguments: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    # JSON, not JSONB: key order must survive (see migration 0021).
+    result: Mapped[object | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evidence_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class OutboxEventRow(Base):
+    """A broker message owed, written in the transaction that made it owed
+    (ADR-0010). The relay publishes it and stamps `published_at`."""
+
+    __tablename__ = "outbox_event"
+    __table_args__ = (
+        CheckConstraint("topic IN ('agent_run','api_job')", name="ck_outbox_event_topic"),
+        Index(
+            "ix_outbox_event_unsent", "available_at",
+            postgresql_where="published_at IS NULL",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    topic: Mapped[str] = mapped_column(String(32), nullable=False)
+    payload: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
