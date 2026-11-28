@@ -24,6 +24,9 @@ Those tables are a deterministic projection of the artifacts plus Invitee-review
 - **The unit is read from the page.** `(₹ crore)`, `(₹ in lakhs)` and similar are read from the text just above each table, and a little way into it, because Azure DI split `(₹ c|rore)` across the table boundary on TCS FY2024-25.
   - Per-share lines are rupees; counts and ratios carry no currency.
   - An unread unit is `unknown`, never assumed. Its Observation has no normalised value, and the Calculation engine refuses it.
+  - **A note table with no unit line inherits its note's unit (#68)**: the unit the note declared under its own heading, else the notes' general declaration ("All amounts in ₹ crore, unless otherwise stated"). Only when the table prints no currency or other quantity of its own: a foreign currency (`$`, `USD`, `EUR`, `GBP`, "Foreign currency", "Notional", "Exchange rate"), a `%`, a "No. of", or a unit per column in its header or caption, or a foreign unit line beside it, leaves it `unknown`. A statement face never inherits.
+  - Every unit records where it was read (`financial_observation.unit_source`: `table`, `line_kind`, `note_heading`, `notes_declaration`), so an inherited unit is never mistaken for a printed one.
+  - **Measured on both TCS Reports:** 294 of 2,726 note line items (10.8%) had no unit; inheritance resolves 5 (a gratuity-cost table whose `(₹` the OCR lost), checked by hand. The rest are not money in the note's unit at all: hedge notionals in foreign currency, promoters' share counts, revenue-by-geography percentages, the subsidiaries' share-of-net-assets table (a % column beside each amount) and AOC-1 exchange rates. None of the 599 projected note Observations had an unknown unit before or after: every one of these lines is unmapped.
 - **The fact rule is one pure function** (`fdi.core.financial_facts.select_fact`):
   1. An Invitee correction wins.
   2. Otherwise the latest Report by Fiscal year, then version. Within a Report: face, then note, then an accepted Extracted value, then composed.
@@ -57,4 +60,4 @@ Those tables are a deterministic projection of the artifacts plus Invitee-review
   - `not_processed`: a Report covers it, but isn't projected.
   - `missed`: FDI asked and got no answer, which is our defect.
   - `not_found`: FDI found no line. The graph cannot yet prove non-disclosure; see the follow-up ticket.
-- A note table with no unit line keeps `unknown` units. Some are foreign-currency tables, where any guess would be wrong.
+- A note table with no unit line keeps `unknown` units unless its note declared one and it prints no currency or other quantity of its own (#68). Foreign-currency tables are never given INR.
