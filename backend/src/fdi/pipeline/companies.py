@@ -245,6 +245,8 @@ class ReportView:
     # "confirmed_by_invitee"; and the latest manual change, who and when.
     fiscal_year_method: str | None = None
     last_change: "ChangeView | None" = None
+    # S9: how many pages the Report has, as OCR billed them (None before OCR).
+    page_count: int | None = None
 
 
 def _str_or_none(value: object) -> str | None:
@@ -672,6 +674,7 @@ class CompanyRegistry:
             link_status=doc.link_status, link_method=doc.link_method,
             bases_present=tuple(bases_present(basis)) if basis is not None else (),
             processing_status=processing_status(latest),
+            page_count=await registry.page_count(doc.id),
         )
 
 

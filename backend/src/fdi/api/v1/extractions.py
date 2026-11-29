@@ -383,7 +383,9 @@ async def retry_extraction(
     )
 
 
-@router.get("/extractions/{run_id}/results", response_model=None)
+@router.get("/extractions/{run_id}/results", response_model=None,
+            responses={200: {"model": ResultTableOut,
+                             "description": "Reports x Fields, or `format=csv`."}})
 async def extraction_results(
     run_id: str, request: Request, session: SessionDep, user_id: CurrentUserDep,
     fmt: Literal["json", "csv"] = Query(default="json", alias="format"),

@@ -83,6 +83,8 @@ class ReportOut(BaseModel):
     last_change: ChangeOut | None
     bases_present: list[str]
     processing_status: str
+    # Pages as OCR read them; None before OCR has run.
+    page_count: int | None = None
 
 
 class ReportListOut(BaseModel):
@@ -124,6 +126,7 @@ def report_out(r: ReportView) -> ReportOut:
         ),
         last_change=change_out(r.last_change) if r.last_change is not None else None,
         bases_present=list(r.bases_present), processing_status=r.processing_status,
+        page_count=r.page_count,
     )
 
 

@@ -20,7 +20,8 @@ export function RefMark({
   active,
   onClick,
 }: {
-  page: number;
+  /** Null when the source's page is not known yet: the mark still opens it. */
+  page: number | null;
   label: string;
   active?: boolean;
   onClick: () => void;
@@ -54,7 +55,7 @@ export function RefMark({
       <span aria-hidden="true" style={{ fontSize: "0.85em", opacity: active ? 1 : 0.6 }}>
         &raquo;
       </span>
-      p{page}
+      {page ? `p${page}` : "src"}
     </button>
   );
 }

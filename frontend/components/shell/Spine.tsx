@@ -1,18 +1,35 @@
 "use client";
 
+import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useSyncExternalStore } from "react";
 
+import { listWorkspaces } from "@/lib/api/v1client";
+
 /** Destinations are named by what the analyst does there, not by the noun the
- *  system stores. "Add a filing", not "Upload". */
+ *  system stores. "Add a filing", not "Upload". Companies come first (S9,
+ *  #38): the research starts from the issuer. The document-centric screens
+ *  stay, below, as the operator's views. */
 const DESTINATIONS = [
-  { href: "/", label: "Filings" },
+  { href: "/companies", label: "Companies" },
+  { href: "/research", label: "Research" },
+  { href: "/schemas", label: "Schema builder" },
+  { href: "/activity", label: "Agent activity" },
+] as const;
+
+const OPERATOR = [
+  { href: "/documents", label: "Filings" },
   { href: "/ingest", label: "Add a filing" },
   { href: "/schema", label: "Extraction schema" },
   { href: "/analytics", label: "Quality" },
   { href: "/costing", label: "Costing" },
 ] as const;
+
+/** `/schema` must not light up for `/schemas`, nor `/documents` for a
+ *  path that merely starts with the same letters. */
+const isActive = (pathname: string, href: string) =>
+  pathname === href || pathname.startsWith(`${href}/`);
 
 const THEME_KEY = "fdi-theme";
 const THEME_CHANGE_EVENT = "fdi-theme-change";
@@ -128,34 +145,20 @@ export function Spine({ onSignOut }: { onSignOut?: () => void } = {}) {
       </div>
 
       <ul className="spine-nav">
-        {DESTINATIONS.map((d) => {
-          const active =
-            d.href === "/" ? pathname === "/" : pathname.startsWith(d.href);
-          return (
-            <li key={d.href}>
-              <Link
-                href={d.href}
-                aria-current={active ? "page" : undefined}
-                className={
-                  active
-                    ? "block whitespace-nowrap text-ink"
-                    : "block whitespace-nowrap text-ink-soft transition-colors duration-150 hover:bg-leaf-2 hover:text-ink"
-                }
-                style={{
-                  padding: "var(--sp-2) var(--sp-3)",
-                  marginBottom: "2px",
-                  borderRadius: "var(--radius-sm)",
-                  background: active ? "var(--leaf-2)" : undefined,
-                  boxShadow: active ? "inset 2px 0 0 0 var(--ink)" : undefined,
-                  fontSize: "var(--text-sm)",
-                  fontWeight: active ? 600 : 400,
-                }}
-              >
-                {d.label}
-              </Link>
-            </li>
-          );
-        })}
+        {DESTINATIONS.map((d) => (
+          <NavLink key={d.href} href={d.href} label={d.label} active={isActive(pathname, d.href)} />
+        ))}
+      </ul>
+
+      <WorkspaceNav pathname={pathname} />
+
+      <div className="eyebrow" style={{ padding: "var(--sp-4) var(--sp-5) var(--sp-1)" }}>
+        Operator views
+      </div>
+      <ul className="spine-nav">
+        {OPERATOR.map((d) => (
+          <NavLink key={d.href} href={d.href} label={d.label} active={isActive(pathname, d.href)} />
+        ))}
       </ul>
 
       <div className="spine-foot">
@@ -180,5 +183,59 @@ export function Spine({ onSignOut }: { onSignOut?: () => void } = {}) {
         ) : null}
       </div>
     </nav>
+  );
+}
+
+function NavLink({ href, label, active }: { href: string; label: string; active: boolean }) {
+  return (
+    <li>
+      <Link
+        href={href}
+        aria-current={active ? "page" : undefined}
+        className={
+          active
+            ? "block whitespace-nowrap text-ink"
+            : "block whitespace-nowrap text-ink-soft transition-colors duration-150 hover:bg-leaf-2 hover:text-ink"
+        }
+        style={{
+          padding: "var(--sp-2) var(--sp-3)",
+          marginBottom: "2px",
+          borderRadius: "var(--radius-sm)",
+          background: active ? "var(--leaf-2)" : undefined,
+          boxShadow: active ? "inset 2px 0 0 0 var(--ink)" : undefined,
+          fontSize: "var(--text-sm)",
+          fontWeight: active ? 600 : 400,
+        }}
+      >
+        {label}
+      </Link>
+    </li>
+  );
+}
+
+/** Workspaces as a filter in the navigation, never a gate: each one opens
+ *  the Companies list narrowed to its Companies. */
+function WorkspaceNav({ pathname }: { pathname: string }) {
+  const search = useSearchParams();
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
+  const list = workspaces.data?.workspaces ?? [];
+  if (list.length === 0) return null;
+  const current = pathname === "/companies" ? search.get("workspace") : null;
+  return (
+    <div>
+      <div className="eyebrow" style={{ padding: "var(--sp-3) var(--sp-5) var(--sp-1)" }}>
+        Workspaces
+      </div>
+      <ul className="spine-nav" aria-label="Workspaces">
+        {list.map((w) => (
+          <NavLink
+            key={w.id}
+            href={`/companies?workspace=${w.id}`}
+            label={w.name}
+            active={current === w.id}
+          />
+        ))}
+      </ul>
+    </div>
   );
 }

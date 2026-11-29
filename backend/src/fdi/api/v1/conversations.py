@@ -313,7 +313,10 @@ async def _events_after(session_factory: SessionFactoryDep, conversation_id: str
         return out, finished, waiting
 
 
-@router.get("/{conversation_id}/events", response_model=None)
+@router.get("/{conversation_id}/events", response_model=None,
+            responses={200: {"model": ConversationEventPageOut,
+                             "description": "A page of events, or with "
+                             "`Accept: text/event-stream` the live SSE stream."}})
 async def conversation_events(
     conversation_id: str, request: Request, session: SessionDep,
     session_factory: SessionFactoryDep, notifier: RunEventNotifierDep, user_id: CurrentUserDep,

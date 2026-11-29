@@ -120,12 +120,13 @@ def make_runtime(session_factory, store, _checkpoints):
 async def submit_run(
     session_factory: async_sessionmaker[AsyncSession], user_id: str, question: str, *,
     spec: GraphSpec | None = None, params: Mapping[str, object] | None = None,
-    budget: Budget = BIG_BUDGET, api_job_id: str | None = None,
+    budget: Budget = BIG_BUDGET, api_job_id: str | None = None, company_id: str | None = None,
 ) -> str:
     async with session_factory() as s:
         submitted = await AgentRunService.submit(
             s, spec or AskGraph(), user_id=user_id, request=question, params=params or {},
             base_budget=budget, correlation_id=str(uuid.uuid4()), api_job_id=api_job_id,
+            company_id=company_id,
         )
         await s.commit()
     return submitted.run_id

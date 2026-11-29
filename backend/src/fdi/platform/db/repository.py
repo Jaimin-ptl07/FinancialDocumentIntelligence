@@ -159,6 +159,15 @@ class RegistryRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
 
+    async def page_count(self, doc_id: str) -> int | None:
+        """The Report's page count as OCR read it -- the largest billed call,
+        since a forced re-read records another event for the same pages.
+        None before OCR has run (or when every read was a cache hit)."""
+        count: int | None = await self._s.scalar(
+            select(func.max(OcrUsageEvent.page_count)).where(OcrUsageEvent.doc_id == doc_id)
+        )
+        return count
+
     async def create_document(self, doc_id: str, checksum: str | None = None) -> None:
         self._s.add(Document(id=doc_id, checksum=checksum))
         await self._s.flush()

@@ -239,3 +239,28 @@ async def test_ask_validates_its_request(make_client) -> None:
         assert (await client.post("/ask", json={"question": ""})).status_code == 422
         r = await client.post("/ask", json={"question": "q", "max_rounds": 0})
         assert r.status_code == 422
+
+
+async def test_the_activity_list_narrows_to_a_company_and_says_what_each_run_spent(
+    make_client, session_factory
+) -> None:
+    """S9: a Company overview's recent agent activity, and the activity
+    page's columns, without opening each run."""
+    from sqlalchemy import text as sa_text
+
+    async with session_factory() as s:
+        company_id = (await s.execute(sa_text(
+            "INSERT INTO company (id, cin, name) VALUES (:id, :cin, 'Acme') RETURNING id"),
+            {"id": str(uuid.uuid4()), "cin": f"L{uuid.uuid4().hex[:20].upper()}"})).scalar_one()
+        await s.commit()
+    uid = await new_user(session_factory)
+    about = await submit_run(session_factory, uid, "About Acme", company_id=company_id)
+    await submit_run(session_factory, uid, "About nothing in particular")
+    async with make_client(uid) as client:
+        listed = await client.get("/api/v1/agent-runs", params={"company_id": company_id})
+    runs = listed.json()["runs"]
+    assert [r["run_id"] for r in runs] == [about]
+    assert runs[0]["company_id"] == company_id
+    assert {k: runs[0][k] for k in ("tool_calls", "input_tokens", "output_tokens",
+                                    "dispatch_version")} == {
+        "tool_calls": 0, "input_tokens": 0, "output_tokens": 0, "dispatch_version": 1}

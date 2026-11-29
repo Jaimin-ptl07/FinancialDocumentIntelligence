@@ -69,6 +69,12 @@ jobs:
       - run: corepack enable
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
+      - run: pnpm run typecheck
+      # lib/api/v1.d.ts must be what lib/api/v1-openapi.json generates; the
+      # backend job's test_v1_openapi_snapshot.py checks the JSON against the
+      # backend. Together a /api/v1 shape change cannot drift from the UI.
+      - run: pnpm run check:api
+      - run: pnpm exec vitest run
       - run: pnpm run build
 
   # Renders both compose files exactly as an operator would, with .env.example

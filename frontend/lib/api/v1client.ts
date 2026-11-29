@@ -1,0 +1,318 @@
+/** The `/api/v1` endpoint catalogue (S9, #38). Every shape comes from the
+ *  generated types (lib/api/v1.d.ts via ./schema), never a hand-written one,
+ *  so a backend change that is not regenerated fails the type check. Calls
+ *  ride the same session as every other request (lib/auth: bearer attached,
+ *  one silent refresh on a 401). */
+
+import { request } from "../api";
+import { ApiError, authorizedFetch, detailOf } from "../auth";
+import type { components } from "./v1";
+import type * as S from "./schema";
+
+type In = components["schemas"];
+
+const V1 = "/api/v1";
+
+const json = (method: string, body: unknown): RequestInit & { method: string } => ({
+  method,
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+const qs = (params: Record<string, string | number | boolean | string[] | null | undefined>) => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === null || value === undefined) continue;
+    if (Array.isArray(value)) value.forEach((v) => search.append(key, v));
+    else search.set(key, String(value));
+  }
+  const text = search.toString();
+  return text ? `?${text}` : "";
+};
+
+const enc = encodeURIComponent;
+
+/** DELETE answering 204: nothing to parse. */
+async function remove(path: string): Promise<void> {
+  const response = await authorizedFetch(path, { method: "DELETE" });
+  if (!response.ok) {
+    throw new ApiError(
+      `DELETE ${path} failed (${response.status}): ${await detailOf(response)}`,
+      response.status,
+    );
+  }
+}
+
+// ------------------------------------------------------------------ Companies
+
+export const listCompanies = (q?: string) =>
+  request<{ companies: S.Company[] }>(`${V1}/companies${qs({ q: q?.trim() || null })}`);
+
+export const getCompany = (companyId: string) =>
+  request<S.Company>(`${V1}/companies/${enc(companyId)}`);
+
+export const listCompanyReports = (companyId: string) =>
+  request<{ reports: S.CompanyReport[] }>(`${V1}/companies/${enc(companyId)}/reports`);
+
+export const listIdentifiers = (companyId: string) =>
+  request<{ identifiers: S.Identifier[] }>(`${V1}/companies/${enc(companyId)}/identifiers`);
+
+// ------------------------------------------------------------------- Reports
+
+export const getReport = (docId: string) =>
+  request<S.CompanyReport>(`${V1}/reports/${enc(docId)}`);
+
+export const listAwaitingConfirmation = () =>
+  request<{ reports: S.CompanyReport[] }>(`${V1}/reports/awaiting-confirmation`);
+
+/** Confirm (same id) or correct (another id) a Report's Company. */
+export const setReportCompany = (docId: string, companyId: string) =>
+  request<S.CompanyReport>(
+    `${V1}/reports/${enc(docId)}/company`,
+    json("PUT", { company_id: companyId } satisfies In["CompanyLinkIn"]),
+  );
+
+export const setReportFiscalYear = (docId: string, fiscalYear: string) =>
+  request<S.CompanyReport>(
+    `${V1}/reports/${enc(docId)}/fiscal-year`,
+    json("PUT", { fiscal_year: fiscalYear } satisfies In["FiscalYearIn"]),
+  );
+
+// ---------------------------------------------------------------- Workspaces
+
+export const listWorkspaces = () =>
+  request<{ workspaces: S.WorkspaceSummary[] }>(`${V1}/workspaces`);
+
+export const getWorkspace = (workspaceId: string) =>
+  request<S.Workspace>(`${V1}/workspaces/${enc(workspaceId)}`);
+
+export const createWorkspace = (name: string) =>
+  request<S.Workspace>(`${V1}/workspaces`, json("POST", { name } satisfies In["WorkspaceIn"]));
+
+export const addToWorkspace = (workspaceId: string, companyId: string) =>
+  request<S.Workspace>(`${V1}/workspaces/${enc(workspaceId)}/companies/${enc(companyId)}`, {
+    method: "PUT",
+  });
+
+export const removeFromWorkspace = (workspaceId: string, companyId: string) =>
+  request<S.Workspace>(`${V1}/workspaces/${enc(workspaceId)}/companies/${enc(companyId)}`, {
+    method: "DELETE",
+  });
+
+// ------------------------------------------------------- Extraction schemas
+
+export const listSchemas = () =>
+  request<{ schemas: S.ExtractionSchemaSummary[] }>(`${V1}/extraction-schemas`);
+
+export const getSchemaSummary = (schemaId: string) =>
+  request<S.ExtractionSchemaSummary>(`${V1}/extraction-schemas/${enc(schemaId)}`);
+
+export const createSchema = (body: In["SchemaCreate"]) =>
+  request<S.ExtractionSchemaSummary>(`${V1}/extraction-schemas`, json("POST", body));
+
+export const listSchemaVersions = (schemaId: string) =>
+  request<{ versions: S.SchemaVersionSummary[] }>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/versions`,
+  );
+
+export const getLatestVersion = (schemaId: string) =>
+  request<S.SchemaVersion>(`${V1}/extraction-schemas/${enc(schemaId)}/versions/latest`);
+
+export const getDraft = (schemaId: string) =>
+  request<S.SchemaDraft>(`${V1}/extraction-schemas/${enc(schemaId)}/draft`);
+
+export const addDraftField = (schemaId: string, revision: number, field: S.FieldInput) =>
+  request<S.SchemaDraft>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/fields`,
+    json("POST", { revision, field } satisfies In["FieldCreate"]),
+  );
+
+export const updateDraftField = (
+  schemaId: string,
+  fieldId: string,
+  revision: number,
+  changes: S.FieldPatch,
+) =>
+  request<S.SchemaDraft>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/fields/${enc(fieldId)}`,
+    json("PATCH", { revision, changes } satisfies In["FieldUpdate"]),
+  );
+
+export const removeDraftField = (schemaId: string, fieldId: string, revision: number) =>
+  request<S.SchemaDraft>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/fields/${enc(fieldId)}${qs({ revision })}`,
+    { method: "DELETE" },
+  );
+
+export const publishDraft = (schemaId: string, revision: number, notes: string) =>
+  request<S.SchemaVersion>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/publish`,
+    json("POST", { revision, notes } satisfies In["PublishIn"]),
+  );
+
+// --------------------------------------------------------------- Extractions
+
+export const planExtraction = (body: In["ExtractionIn"]) =>
+  request<S.ExtractionPlan>(`${V1}/extractions/plan`, json("POST", body));
+
+export const startExtraction = (body: In["ExtractionIn"]) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions`, json("POST", body));
+
+export const listExtractionRuns = () => request<{ runs: S.ExtractionRun[] }>(`${V1}/extractions`);
+
+export const getExtractionRun = (runId: string) =>
+  request<S.ExtractionRun>(`${V1}/extractions/${enc(runId)}`);
+
+export const getExtractionResults = (runId: string) =>
+  request<S.ResultTable>(`${V1}/extractions/${enc(runId)}/results`);
+
+export const getReportValues = (docId: string, schemaId: string, version?: number | null) =>
+  request<S.ResultTable>(
+    `${V1}/reports/${enc(docId)}/extracted-values${qs({ schema_id: schemaId, version })}`,
+  );
+
+export const reviewValue = (readId: string, body: In["ReviewIn"]) =>
+  request<In["ValueOut"]>(`${V1}/extracted-values/${enc(readId)}/review`, json("POST", body));
+
+// ----------------------------------------------------------------- Evidence
+
+export const inspectEvidence = (evidenceId: string) =>
+  request<S.InspectedEvidence>(`${V1}/evidence/${enc(evidenceId)}`);
+
+// --------------------------------------------------------- Financial facts
+
+export const getFinancialHistory = (
+  companyId: string,
+  concepts: string[],
+  basis: S.Basis,
+  fiscalYears?: string[],
+) =>
+  request<S.History>(
+    `${V1}/companies/${enc(companyId)}/financial-history${qs({
+      concepts,
+      basis,
+      fiscal_years: fiscalYears && fiscalYears.length ? fiscalYears : null,
+    })}`,
+  );
+
+export const listMetrics = () => request<S.MetricDefinition[]>(`${V1}/analytics/metrics`);
+
+export const calculateMetric = (body: In["CalculateIn"]) =>
+  request<S.Calculation>(`${V1}/analytics/calculate`, json("POST", body));
+
+export const comparePeriods = (body: In["CalculateIn"]) =>
+  request<S.Comparison>(`${V1}/analytics/compare-periods`, json("POST", body));
+
+export const compareCompanies = (body: In["CompareCompaniesIn"]) =>
+  request<S.Comparison>(`${V1}/analytics/compare-companies`, json("POST", body));
+
+// ---------------------------------------------------------------- Agent runs
+
+export const listAgentRuns = (
+  filter: { status?: string; companyId?: string; limit?: number } = {},
+) =>
+  request<{ runs: S.AgentRunSummary[] }>(
+    `${V1}/agent-runs${qs({ status: filter.status, company_id: filter.companyId, limit: filter.limit ?? 50 })}`,
+  );
+
+export const getAgentRun = (runId: string) => request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}`);
+
+export const getAgentTasks = (runId: string) =>
+  request<{ tasks: S.AgentTask[] }>(`${V1}/agent-runs/${enc(runId)}/tasks`);
+
+export const runEventsPath = (runId: string) => `${V1}/agent-runs/${enc(runId)}/events`;
+
+export const cancelAgentRun = (runId: string) =>
+  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/cancel`, { method: "POST" });
+
+export const resumeAgentRun = (runId: string) =>
+  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, { method: "POST" });
+
+export const decideApproval = (runId: string, approvalId: string, decision: "approve" | "reject") =>
+  request<S.AgentRun>(
+    `${V1}/agent-runs/${enc(runId)}/approvals/${enc(approvalId)}`,
+    json("POST", { decision } satisfies In["ApprovalDecisionIn"]),
+  );
+
+// ------------------------------------------------------------ Conversations
+
+export const listConversations = () =>
+  request<{ conversations: S.Conversation[] }>(`${V1}/conversations`);
+
+export const getConversation = (conversationId: string) =>
+  request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`);
+
+export const createConversation = (body: In["ConversationIn"]) =>
+  request<S.Conversation>(`${V1}/conversations`, json("POST", body));
+
+export const renameConversation = (conversationId: string, title: string) =>
+  request<S.Conversation>(
+    `${V1}/conversations/${enc(conversationId)}`,
+    json("PATCH", { title } satisfies In["RenameIn"]),
+  );
+
+export const deleteConversation = (conversationId: string) =>
+  remove(`${V1}/conversations/${enc(conversationId)}`);
+
+export const listMessages = (conversationId: string) =>
+  request<{ conversation_id: string; messages: S.Message[] }>(
+    `${V1}/conversations/${enc(conversationId)}/messages`,
+  );
+
+export const postMessage = (conversationId: string, body: In["MessageIn"]) =>
+  request<S.Posted>(`${V1}/conversations/${enc(conversationId)}/messages`, json("POST", body));
+
+export const conversationEventsPath = (conversationId: string) =>
+  `${V1}/conversations/${enc(conversationId)}/events`;
+
+// --------------------------------------------------------- Research sessions
+
+export const listResearchSessions = (companyId?: string) =>
+  request<{ sessions: S.ResearchSession[] }>(
+    companyId ? `${V1}/companies/${enc(companyId)}/research` : `${V1}/research`,
+  );
+
+export const getResearchSession = (sessionId: string) =>
+  request<S.ResearchSession>(`${V1}/research/${enc(sessionId)}`);
+
+export const createResearchSession = (body: In["SessionIn"]) =>
+  request<S.ResearchSession>(`${V1}/research`, json("POST", body));
+
+export const updateResearchSession = (sessionId: string, body: In["SessionPatch"]) =>
+  request<S.ResearchSession>(`${V1}/research/${enc(sessionId)}`, json("PATCH", body));
+
+export const listFindings = (sessionId: string) =>
+  request<{ research_session_id: string; findings: S.Finding[] }>(
+    `${V1}/research/${enc(sessionId)}/findings`,
+  );
+
+export const listSessionEvidence = (sessionId: string) =>
+  request<{ research_session_id: string; evidence: S.EvidenceSnapshot[] }>(
+    `${V1}/research/${enc(sessionId)}/evidence`,
+  );
+
+export const getSessionResults = (sessionId: string) =>
+  request<S.SessionResults>(`${V1}/research/${enc(sessionId)}/results`);
+
+export const postSessionMessage = (sessionId: string, body: In["MessageIn"]) =>
+  request<S.Posted>(`${V1}/research/${enc(sessionId)}/messages`, json("POST", body));
+
+// ---------------------------------------------------------- Research reports
+
+export const generateResearchReport = (body: In["ReportIn"]) =>
+  request<S.ResearchReportAccepted>(`${V1}/research-reports`, json("POST", body));
+
+export const listResearchReports = (sessionId?: string) =>
+  request<{ reports: S.ResearchReport[] }>(
+    `${V1}/research-reports${qs({ research_session_id: sessionId })}`,
+  );
+
+export const getResearchReport = (reportId: string) =>
+  request<S.ResearchReport>(`${V1}/research-reports/${enc(reportId)}`);
+
+/** The existing presigned-URL download path: the API answers a short-lived
+ *  URL to the stored export, and the browser follows it. */
+export const exportResearchReport = (reportId: string, format: "markdown" | "html") =>
+  request<S.ResearchReportExport>(
+    `${V1}/research-reports/${enc(reportId)}/export${qs({ format })}`,
+  );
