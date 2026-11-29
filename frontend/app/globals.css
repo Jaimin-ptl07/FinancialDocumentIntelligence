@@ -1585,3 +1585,32 @@ body {
   border-bottom: 1px solid var(--rule-soft);
   font-size: var(--text-sm);
 }
+
+/* --- the Audit log (UX8, #89) ------------------------------------------- */
+
+.audit-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: var(--sp-3);
+  align-items: end;
+}
+
+/* A row's summary opens its detail drawer: a button that reads as text.
+   Never the tether (provenance only): ink, and a focus ring of its own. */
+.audit-open {
+  all: unset;
+  cursor: pointer;
+  display: block;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.audit-open:hover {
+  color: var(--ink-soft);
+}
+
+.audit-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}

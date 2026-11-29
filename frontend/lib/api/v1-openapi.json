@@ -7802,6 +7802,45 @@
               "description": "Exclusive, with a timezone.",
               "title": "To"
             }
+          },
+          {
+            "description": "Free text: a case-insensitive match anywhere in the summary or the action.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Free text: a case-insensitive match anywhere in the summary or the action.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals).",
+            "in": "query",
+            "name": "agent_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals).",
+              "title": "Agent Run Id"
+            }
           }
         ],
         "responses": {
@@ -7993,6 +8032,45 @@
               ],
               "description": "Exclusive, with a timezone.",
               "title": "To"
+            }
+          },
+          {
+            "description": "Free text: a case-insensitive match anywhere in the summary or the action.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Free text: a case-insensitive match anywhere in the summary or the action.",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals).",
+            "in": "query",
+            "name": "agent_run_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals).",
+              "title": "Agent Run Id"
             }
           }
         ],

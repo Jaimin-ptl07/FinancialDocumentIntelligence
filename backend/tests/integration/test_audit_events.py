@@ -368,6 +368,97 @@ async def test_one_event_links_its_agent_run_without_copying_its_events(
     assert got["agent_run"]["id"] == run_id
     assert got["agent_run"]["activity_summary"] == {"events": {"tool.called": 3}}
     assert got["agent_run"]["events_path"] == f"/api/v1/agent-runs/{run_id}/events"
+    assert got["agent_run"]["approvals"] == []
+
+
+# -- free-text search and run lookup (#89) -----------------------------------------
+
+
+async def test_free_text_search_over_summary_and_action(
+    make_client, invitee, another_invitee
+) -> None:
+    start = datetime.now(UTC) - timedelta(seconds=1)
+    tag = uuid.uuid4().hex[:8]
+    async with make_client(invitee) as client:
+        a = (await client.post("/api/v1/workspaces", json={"name": f"Steel {tag}"})).json()
+        b = (await client.post("/api/v1/workspaces", json={"name": f"100% Cement {tag}"})).json()
+        await client.patch(f"/api/v1/workspaces/{a['id']}", json={"name": f"Iron {tag}"})
+        since = {"from": start.isoformat()}
+        by_summary = (await client.get(EVENTS, params={"q": f"STEEL {tag}"} | since)).json()
+        by_action = (await client.get(EVENTS, params={"q": "RENAMED"} | since)).json()
+        # LIKE's wildcards match only themselves: `%` is not "anything".
+        percent = (await client.get(EVENTS, params={"q": "100% c"} | since)).json()
+        wildcard = (await client.get(EVENTS, params={"q": f"%{tag}"} | since)).json()
+        underscore = (await client.get(EVENTS, params={"q": "workspace_"} | since)).json()
+        blank = (await client.get(EVENTS, params={"q": "   "} | since)).json()
+        exported = await client.get(f"{EVENTS}/export", params={"q": f"cement {tag}"} | since)
+        too_long = await client.get(EVENTS, params={"q": "x" * 201})
+    async with make_client(another_invitee) as theirs:
+        not_theirs = (await theirs.get(EVENTS, params={"q": tag})).json()
+
+    # The created and the renamed event both name "Steel"; both are about `a`.
+    assert {e["subject_id"] for e in by_summary["events"]} == {a["id"]}
+    assert len(by_summary["events"]) == 2
+    assert [e["action"] for e in by_action["events"]] == ["workspace.renamed"]
+    assert {e["subject_id"] for e in percent["events"]} == {b["id"]}
+    assert wildcard["events"] == []
+    assert underscore["events"] == []
+    assert len(blank["events"]) == 3
+    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    assert [r["subject_id"] for r in rows] == [b["id"]]
+    assert too_long.status_code == 422
+    # The access rule still holds: someone else's matching events stay hidden.
+    assert not_theirs["events"] == []
+
+
+async def test_events_about_one_agent_run(make_client, invitee, another_invitee,
+                                          session_factory) -> None:
+    from fdi.platform.db.models import AgentApprovalRow, AgentRunRow
+
+    user_id = await _user_id(session_factory, invitee)
+    run_id, approval_id = str(uuid.uuid4()), str(uuid.uuid4())
+    async with session_factory() as s:
+        s.add(AgentRunRow(
+            id=run_id, user_id=user_id, graph="supervisor", request="What was PAT?",
+            params={}, status="completed", budget={}, correlation_id=str(uuid.uuid4())))
+        await s.flush()
+        s.add(AgentApprovalRow(
+            id=approval_id, run_id=run_id, tool_call_key="k1", action="run_extraction",
+            arguments_summary="cells=4", status="approved", decided_by=user_id,
+            decided_at=datetime.now(UTC)))
+        asked = record_audit(s, action="conversation.message_posted", path=AuditPath.RESEARCH,
+                             subject_type="conversation", subject_id=str(uuid.uuid4()),
+                             user_id=user_id, actor_kind=ActorKind.USER,
+                             summary="asked: What was PAT?",
+                             details={"agent_run_id": run_id, "question": "What was PAT?"})
+        decided = record_audit(s, action="approval.decided", path=AuditPath.RESEARCH,
+                               subject_type="agent_approval", subject_id=approval_id,
+                               user_id=user_id, actor_kind=ActorKind.USER,
+                               summary="approved the agent's request to run_extraction",
+                               details={"agent_run_id": run_id, "decision": "approved"})
+        cancelled = record_audit(s, action="agent_run.cancelled", path=AuditPath.RESEARCH,
+                                 subject_type="agent_run", subject_id=run_id, user_id=user_id,
+                                 actor_kind=ActorKind.USER, summary="cancelled")
+        record_audit(s, action="conversation.message_posted", path=AuditPath.RESEARCH,
+                     subject_type="conversation", subject_id=str(uuid.uuid4()),
+                     user_id=user_id, actor_kind=ActorKind.USER, summary="asked: other",
+                     details={"agent_run_id": str(uuid.uuid4())})
+        await s.commit()
+        ids = {asked.id, decided.id, cancelled.id}
+        asked_id = asked.id
+    async with make_client(invitee) as client:
+        about = (await client.get(EVENTS, params={"agent_run_id": run_id})).json()
+        detail = (await client.get(f"{EVENTS}/{asked_id}")).json()
+    async with make_client(another_invitee) as theirs:
+        hidden = (await theirs.get(EVENTS, params={"agent_run_id": run_id})).json()
+
+    assert {e["id"] for e in about["events"]} == ids
+    assert hidden["events"] == []
+    (approval,) = detail["agent_run"]["approvals"]
+    assert approval["approval_id"] == approval_id
+    assert approval["status"] == "approved"
+    assert approval["decided_by_email"] == invitee[0]
+    assert approval["decided_at"] is not None
 
 
 # -- the backfill ------------------------------------------------------------------

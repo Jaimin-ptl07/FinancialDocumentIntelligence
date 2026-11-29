@@ -208,3 +208,69 @@ export function resultParts(result: unknown) {
     notVerified: asArray<NotVerified>(body.not_verified),
   };
 }
+
+// ----------------------------------------------------------------- audit log
+
+export type AuditEvent = Schemas["AuditEventOut"];
+export type AuditEventList = Schemas["AuditEventListOut"];
+export type AuditEventDetail = Schemas["AuditEventDetailOut"];
+export type AuditSubject = Schemas["AuditSubjectOut"];
+
+/** An Approval as the Audit log's run summary carries it
+ *  (`fdi.pipeline.audit.agent_run_summary`): who answered it, and when. */
+export interface AuditApproval {
+  approval_id: string;
+  action: string;
+  arguments_summary: string;
+  status: string;
+  decided_by_email: string | null;
+  decided_at: string | null;
+}
+
+/** The linked Agent run's summary on `GET /audit-events/{id}`
+ *  (`fdi.pipeline.audit.agent_run_summary`), untyped JSON on the wire. A
+ *  run that is gone has only `id` and `exists: false`. */
+export interface AuditRunSummary {
+  id: string;
+  exists: boolean;
+  status: string | null;
+  stop_reason: string | null;
+  request: string | null;
+  conversation_id: string | null;
+  research_session_id: string | null;
+  company_id: string | null;
+  steps: number | null;
+  tool_calls: number | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  created_at: string | null;
+  finished_at: string | null;
+  approvals: AuditApproval[];
+  events_path: string | null;
+}
+
+export function auditRunSummary(raw: unknown): AuditRunSummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.id !== "string") return null;
+  const s = (k: string) => (typeof r[k] === "string" ? (r[k] as string) : null);
+  const n = (k: string) => (typeof r[k] === "number" ? (r[k] as number) : null);
+  return {
+    id: r.id,
+    exists: r.exists !== false,
+    status: s("status"),
+    stop_reason: s("stop_reason"),
+    request: s("request"),
+    conversation_id: s("conversation_id"),
+    research_session_id: s("research_session_id"),
+    company_id: s("company_id"),
+    steps: n("steps"),
+    tool_calls: n("tool_calls"),
+    input_tokens: n("input_tokens"),
+    output_tokens: n("output_tokens"),
+    created_at: s("created_at"),
+    finished_at: s("finished_at"),
+    approvals: asArray<AuditApproval>(r.approvals),
+    events_path: s("events_path"),
+  };
+}

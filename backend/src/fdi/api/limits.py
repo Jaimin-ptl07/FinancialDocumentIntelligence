@@ -41,7 +41,9 @@ JOBS = "jobs"
 UPLOADS = "uploads"
 
 # Headers a cross-origin browser may read: CORSMiddleware's expose_headers.
-EXPOSED_HEADERS = ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Retry-After"]
+# `X-Audit-Truncated` tells the Audit log's CSV export (#89) it was cut short.
+EXPOSED_HEADERS = ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Retry-After",
+                   "X-Audit-Truncated"]
 
 
 @dataclass(frozen=True)

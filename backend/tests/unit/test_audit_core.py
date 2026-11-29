@@ -20,6 +20,7 @@ from fdi.core.audit import (
     clip_summary,
     decode_cursor,
     encode_cursor,
+    like_contains,
     like_prefix,
     to_csv,
     validate_action,
@@ -94,6 +95,13 @@ def test_like_prefix_escapes_wildcards() -> None:
     assert like_prefix("company") == "company%"
     assert like_prefix("report.link_") == "report.link\\_%"
     assert like_prefix("50%") == "50\\%%"
+
+
+def test_like_contains_escapes_wildcards() -> None:
+    assert like_contains("Reliance") == "%Reliance%"
+    assert like_contains("100%") == "%100\\%%"
+    assert like_contains("a_b") == "%a\\_b%"
+    assert like_contains("c:\\x") == "%c:\\\\x%"
 
 
 def test_csv_has_a_header_and_one_line_per_event() -> None:

@@ -33,6 +33,7 @@ from fdi.platform.db.audit_repository import (
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentRunRow,
+    AppUser,
     AuditEventRow,
     Company,
     CompanyChange,
@@ -195,6 +196,21 @@ async def agent_run_summary(session: AsyncSession, run_id: str) -> dict[str, obj
     run = await session.get(AgentRunRow, run_id)
     if run is None:
         return {"id": run_id, "exists": False}
+    decided = await session.execute(
+        select(AgentApprovalRow, AppUser.email)
+        .outerjoin(AppUser, AppUser.id == AgentApprovalRow.decided_by)
+        .where(AgentApprovalRow.run_id == run_id)
+        .order_by(AgentApprovalRow.created_at, AgentApprovalRow.id)
+    )
+    # Who answered each Approval, and when: the run's own view
+    # (`/agent-runs/{id}`) says what was asked, not who answered it.
+    approvals = [
+        {"approval_id": a.id, "action": a.action,
+         "arguments_summary": clip(a.arguments_summary, 500), "status": a.status,
+         "decided_by_email": email,
+         "decided_at": a.decided_at.isoformat() if a.decided_at else None}
+        for a, email in decided.all()
+    ]
     return {
         "id": run.id, "exists": True, "graph": run.graph, "status": run.status,
         "stop_reason": run.stop_reason, "request": clip(run.request, 500),
@@ -204,7 +220,7 @@ async def agent_run_summary(session: AsyncSession, run_id: str) -> dict[str, obj
         "input_tokens": run.input_tokens, "output_tokens": run.output_tokens,
         "created_at": run.created_at.isoformat() if run.created_at else None,
         "finished_at": run.finished_at.isoformat() if run.finished_at else None,
-        "activity_summary": run.activity_summary,
+        "activity_summary": run.activity_summary, "approvals": approvals,
         "events_path": f"/api/v1/agent-runs/{run.id}/events",
     }
 
