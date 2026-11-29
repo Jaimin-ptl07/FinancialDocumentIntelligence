@@ -46,13 +46,45 @@ async function remove(path: string): Promise<void> {
 // ------------------------------------------------------------------ Companies
 
 export const listCompanies = (q?: string) =>
-  request<{ companies: S.Company[] }>(`${V1}/companies${qs({ q: q?.trim() || null })}`);
+  request<{ companies: S.CompanySummary[] }>(`${V1}/companies${qs({ q: q?.trim() || null })}`);
 
 export const getCompany = (companyId: string) =>
   request<S.Company>(`${V1}/companies/${enc(companyId)}`);
 
+/** A Company by hand, with its sector and aliases (UX2). 409 when the CIN or
+ *  an alias is taken; nothing is then created. */
+export const createCompany = (body: In["CompanyIn"]) =>
+  request<S.Company>(`${V1}/companies`, json("POST", body));
+
+/** Rename, correct the CIN, or set the sector (null clears it). */
+export const updateCompany = (companyId: string, patch: In["CompanyPatch"]) =>
+  request<S.Company>(`${V1}/companies/${enc(companyId)}`, json("PATCH", patch));
+
 export const listCompanyReports = (companyId: string) =>
   request<{ reports: S.CompanyReport[] }>(`${V1}/companies/${enc(companyId)}/reports`);
+
+/** Upload an annual report into a Company and start reading it (UX2). The
+ *  same Fiscal year and type again -- or `replaces` -- is the next version of
+ *  that Report. */
+export function uploadCompanyReport(
+  companyId: string,
+  file: File,
+  options: { fiscalYear?: string | null; reportType?: string; replaces?: string | null } = {},
+) {
+  const form = new FormData();
+  form.append("file", file);
+  if (options.fiscalYear) form.append("fiscal_year", options.fiscalYear);
+  if (options.reportType) form.append("report_type", options.reportType);
+  if (options.replaces) form.append("replaces", options.replaces);
+  return request<S.CompanyUpload>(`${V1}/companies/${enc(companyId)}/reports`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+/** Delete one version of a Report filed under this Company. */
+export const deleteCompanyReport = (companyId: string, docId: string) =>
+  remove(`${V1}/companies/${enc(companyId)}/reports/${enc(docId)}`);
 
 export const listIdentifiers = (companyId: string) =>
   request<{ identifiers: S.Identifier[] }>(`${V1}/companies/${enc(companyId)}/identifiers`);

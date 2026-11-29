@@ -312,14 +312,16 @@ export interface paths {
         /**
          * List Companies
          * @description Every Company, or with `q` those found by name, alias, exchange
-         *     identifier or CIN ("RIL", "Reliance Industries Ltd.").
+         *     identifier or CIN ("RIL", "Reliance Industries Ltd."); each with its
+         *     Report count, newest Fiscal year and last activity (one query for all).
          */
         get: operations["list_companies_api_v1_companies_get"];
         put?: never;
         /**
          * Create Company
-         * @description Add a Company by hand. A Report ingested later that prints this CIN is
-         *     filed under it. 409 when the CIN already has a Company.
+         * @description Add a Company by hand, with its sector and aliases. A Report ingested
+         *     later that prints this CIN is filed under it. 409 when the CIN or an
+         *     alias already belongs to a Company (and nothing is created).
          */
         post: operations["create_company_api_v1_companies_post"];
         delete?: never;
@@ -478,8 +480,46 @@ export interface paths {
         /** Company Reports */
         get: operations["company_reports_api_v1_companies__company_id__reports_get"];
         put?: never;
-        post?: never;
+        /**
+         * Upload Report
+         * @description Upload an annual report PDF into this Company and start reading it.
+         *
+         *     It wraps the same intake as `POST /documents` (dedup by checksum, next
+         *     version of a key) and files the Report under this Company as the
+         *     Invitee's assertion. Uploading for the same Fiscal year and report type
+         *     -- or naming the Report it `replaces` -- adds the next version of that
+         *     Report (S2.6). Once read, a Report printing another Company's CIN awaits
+         *     confirmation here rather than being re-filed.
+         *
+         *     201 with the new Report; 200 when the same bytes were already this
+         *     Company's Report; 404 no such Company; 409 the bytes are a Report filed
+         *     elsewhere; 413 too large; 415 not a PDF; 422 a malformed Fiscal year,
+         *     report type or `replaces`.
+         */
+        post: operations["upload_report_api_v1_companies__company_id__reports_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companies/{company_id}/reports/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Report
+         * @description Delete one version of a Report filed under this Company, from every
+         *     store it left data in; its Company's Financial facts are re-derived from
+         *     what remains. 404 when the Report is not this Company's.
+         */
+        delete: operations["delete_report_api_v1_companies__company_id__reports__doc_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1718,6 +1758,20 @@ export interface components {
          * @enum {string}
          */
         BasisIn: "consolidated" | "standalone" | "unknown";
+        /** Body_upload_report_api_v1_companies__company_id__reports_post */
+        Body_upload_report_api_v1_companies__company_id__reports_post: {
+            /** File */
+            file: string;
+            /** Fiscal Year */
+            fiscal_year?: string | null;
+            /** Replaces */
+            replaces?: string | null;
+            /**
+             * Report Type
+             * @default annual_report
+             */
+            report_type: string;
+        };
         /** CalculateIn */
         CalculateIn: {
             /** @default consolidated */
@@ -1814,10 +1868,14 @@ export interface components {
         };
         /** CompanyIn */
         CompanyIn: {
+            /** Aliases */
+            aliases?: string[];
             /** Cin */
             cin: string;
             /** Name */
             name: string;
+            /** Sector */
+            sector?: string | null;
         };
         /** CompanyLinkIn */
         CompanyLinkIn: {
@@ -1827,7 +1885,7 @@ export interface components {
         /** CompanyListOut */
         CompanyListOut: {
             /** Companies */
-            companies: components["schemas"]["CompanyOut"][];
+            companies: components["schemas"]["CompanySummaryOut"][];
         };
         /** CompanyOut */
         CompanyOut: {
@@ -1837,6 +1895,8 @@ export interface components {
             id: string;
             /** Name */
             name: string;
+            /** Sector */
+            sector?: string | null;
         };
         /** CompanyPatch */
         CompanyPatch: {
@@ -1844,6 +1904,39 @@ export interface components {
             cin?: string | null;
             /** Name */
             name?: string | null;
+            /** Sector */
+            sector?: string | null;
+        };
+        /**
+         * CompanySummaryOut
+         * @description A Company as the Companies list shows it (UX2, #83).
+         */
+        CompanySummaryOut: {
+            /** Cin */
+            cin: string;
+            /** Id */
+            id: string;
+            /** Last Activity At */
+            last_activity_at: string | null;
+            /** Latest Fiscal Year */
+            latest_fiscal_year: string | null;
+            /** Name */
+            name: string;
+            /** Report Count */
+            report_count: number;
+            /** Sector */
+            sector?: string | null;
+        };
+        /**
+         * CompanyUploadOut
+         * @description The Report an upload into a Company made (or found).
+         */
+        CompanyUploadOut: {
+            /** Created */
+            created: boolean;
+            /** Ingestion Started */
+            ingestion_started: boolean;
+            report: components["schemas"]["fdi__api__v1__companies__ReportOut"];
         };
         /** CompareCompaniesIn */
         CompareCompaniesIn: {
@@ -3483,6 +3576,8 @@ export interface components {
             doc_id: string;
             /** Doc Key */
             doc_key: string | null;
+            /** Failed Stage */
+            failed_stage?: string | null;
             /** Filename */
             filename: string | null;
             /** Fiscal Year */
@@ -3510,6 +3605,18 @@ export interface components {
             processing_status: string;
             /** Report Type */
             report_type: string | null;
+            /**
+             * Stages Done
+             * @default 0
+             */
+            stages_done: number;
+            /**
+             * Stages Total
+             * @default 0
+             */
+            stages_total: number;
+            /** Uploaded At */
+            uploaded_at?: string | null;
             /** Version */
             version: number | null;
         };
@@ -4439,6 +4546,71 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["fdi__api__v1__companies__ReportListOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_report_api_v1_companies__company_id__reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_report_api_v1_companies__company_id__reports_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyUploadOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_report_api_v1_companies__company_id__reports__doc_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

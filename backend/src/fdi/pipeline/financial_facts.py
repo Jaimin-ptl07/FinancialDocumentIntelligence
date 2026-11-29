@@ -274,6 +274,10 @@ class FinancialFactService:
         skip_reason = ""
         if doc.company_id is None:
             skip_reason = "not filed under a Company"
+        elif doc.link_status == "awaiting_confirmation":
+            # Uploaded into a Company whose CIN it contradicts (UX2, #83):
+            # its figures are no Company's until an Invitee confirms one.
+            skip_reason = "awaiting confirmation of its Company"
         elif not doc.fiscal_year:
             skip_reason = "no Fiscal year"
         registry = RegistryRepository(self._s)

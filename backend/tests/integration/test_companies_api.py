@@ -26,7 +26,7 @@ async def test_every_invitee_sees_every_company(
             "id": filed_report["company_id"],
             "cin": filed_report["cin"],
             "name": "Acme Widgets Limited",
-        } in r.json()["companies"]
+        } in [{k: c[k] for k in ("id", "cin", "name")} for c in r.json()["companies"]]
 
 
 async def test_a_company_shows_its_registered_name_cin_and_reports(
@@ -40,11 +40,14 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
     assert company.status_code == 200
     assert company.json() == {
         "id": company_id, "cin": filed_report["cin"], "name": "Acme Widgets Limited",
+        "sector": None,
     }
     assert reports.status_code == 200
     (report,) = reports.json()["reports"]
     assert report.pop("link_reason").startswith("CIN printed beside the issuer's name")
     report.pop("page_count")  # what OCR billed; its own test below
+    assert report.pop("uploaded_at") is not None
+    assert report.pop("stages_total") >= 8
     assert report == {
         "doc_id": filed_report["doc_id"],
         "doc_key": filed_report["doc_key"],
@@ -64,6 +67,9 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
         "last_change": None,
         "bases_present": [],
         "processing_status": "processing",
+        # ocr .. issuer: the chain `ingest` ran.
+        "stages_done": 8,
+        "failed_stage": None,
     }
 
 

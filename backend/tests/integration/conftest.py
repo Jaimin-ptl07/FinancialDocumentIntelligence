@@ -328,6 +328,32 @@ async def ingest(
     section heading `headings[N]`, if any -- and run the stage chain up to and
     including `through`."""
     from fdi.pipeline.intake import intake_document
+
+    doc = await intake_document(
+        pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
+        filename=f"{doc_key}.pdf",
+        doc_key=doc_key,
+        content_type="application/pdf",
+        session_factory=session_factory,
+        store=store,
+    )
+    await read_through(
+        session_factory, store, doc.id, lines=lines, through=through, headings=headings
+    )
+    return doc.id
+
+
+async def read_through(
+    session_factory,
+    store,
+    doc_id: str,
+    *,
+    lines: list[str],
+    through: str = "issuer",
+    headings: dict[int, str] | None = None,
+) -> None:
+    """Run an already-uploaded Report's stage chain up to and including
+    `through`, its page N carrying `lines[N-1]` (as `ingest`)."""
     from fdi.pipeline.ocr import FakeOcrClient
     from fdi.pipeline.registry import StageRegistry
     from fdi.pipeline.resolver import DagResolver
@@ -341,14 +367,6 @@ async def ingest(
     from fdi.pipeline.stages.provenance import ProvenanceStage
     from fdi.pipeline.stages.structure import StructureStage
 
-    doc = await intake_document(
-        pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
-        filename=f"{doc_key}.pdf",
-        doc_key=doc_key,
-        content_type="application/pdf",
-        session_factory=session_factory,
-        store=store,
-    )
     headings = headings or {}
     paragraphs = [_paragraph("Annual Report", 1, "title")]
     for n, line in enumerate(lines, start=1):
@@ -370,11 +388,10 @@ async def ingest(
     resolver = DagResolver(reg.all())
     for name in COMPANY_CHAIN[: COMPANY_CHAIN.index(through) + 1]:
         await run_stage(
-            doc_id=doc.id, stage_name=name, run_id=str(uuid.uuid4()), correlation_id="c1",
+            doc_id=doc_id, stage_name=name, run_id=str(uuid.uuid4()), correlation_id="c1",
             session_factory=session_factory, store=store, registry=reg, resolver=resolver,
             services={"ocr": ocr} if name == "ocr" else {},
         )
-    return doc.id
 
 
 def fresh_cin() -> str:

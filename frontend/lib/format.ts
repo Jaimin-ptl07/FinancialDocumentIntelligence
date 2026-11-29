@@ -98,3 +98,12 @@ export function duration(start: string | null | undefined, end: string | null | 
   const s = Math.round(ms / 1000);
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
+
+const DAY = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+/** "29 Nov 2026" for an ISO timestamp; "—" for none or an unreadable one. */
+export function formatDay(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "—" : DAY.format(at);
+}

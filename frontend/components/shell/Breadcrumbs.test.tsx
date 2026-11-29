@@ -19,7 +19,7 @@ describe("Breadcrumbs", () => {
     const trail = within(screen.getByRole("navigation", { name: "Breadcrumb" }));
     expect(trail.getByRole("link", { name: "Companies" })).toHaveAttribute("href", "/companies");
     expect(await trail.findByRole("link", { name: "Bharti Airtel Limited" })).toHaveAttribute("href", "/companies/c1");
-    const here = trail.getByText("Financial data");
+    const here = trail.getByText("Financials");
     expect(here).toHaveAttribute("aria-current", "page");
     expect(here.closest("a")).toBeNull();
   });

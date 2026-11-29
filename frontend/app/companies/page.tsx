@@ -1,9 +1,11 @@
 "use client";
 
-/** Companies: the first thing an Invitee sees (S9, #38). Searchable by any
- *  name, alias, ticker or CIN; narrowed by a Workspace when one is chosen in
- *  the navigation; and it flags Reports waiting for the Invitee to confirm
- *  their Company or Fiscal year. */
+/** Companies: the first thing an Invitee sees (S9, #38; UX2, #83). A
+ *  sortable table -- name, CIN, sector, how many filings, the latest Fiscal
+ *  year, the last activity -- searchable by any name, alias, ticker or CIN;
+ *  narrowed by a Workspace (a filter, never a gate); and it flags Reports
+ *  waiting for the Invitee to confirm their Company or Fiscal year. Reports
+ *  are added from inside a Company, so a new one starts with Create company. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -18,14 +20,16 @@ import {
   listWorkspaces,
   removeFromWorkspace,
 } from "@/lib/api/v1client";
-import { AddFilingButton } from "@/components/companies/AddFiling";
+import { CreateCompanyButton } from "@/components/companies/CompanyForm";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { Table, type Column } from "@/components/ui/Table";
-import type { Company } from "@/lib/api/schema";
+import type { CompanySummary } from "@/lib/api/schema";
+import { formatDay } from "@/lib/format";
 
-const COLUMNS: Column<Company>[] = [
+const COLUMNS: Column<CompanySummary>[] = [
   {
     key: "name",
     header: "Company",
@@ -44,6 +48,35 @@ const COLUMNS: Column<Company>[] = [
       <span className="data" style={{ fontSize: "var(--text-xs)" }}>
         {c.cin}
       </span>
+    ),
+  },
+  {
+    key: "sector",
+    header: "Sector",
+    sortValue: (c) => c.sector ?? null,
+    cell: (c) => c.sector ?? <span style={{ color: "var(--ink-faint)" }}>—</span>,
+  },
+  {
+    key: "filings",
+    header: "Filings",
+    numeric: true,
+    sortValue: (c) => c.report_count,
+    cell: (c) => c.report_count,
+  },
+  {
+    key: "latest",
+    header: "Latest year",
+    sortValue: (c) => c.latest_fiscal_year ?? null,
+    cell: (c) => <span className="data">{c.latest_fiscal_year ?? "—"}</span>,
+  },
+  {
+    key: "activity",
+    header: "Last activity",
+    sortValue: (c) => (c.last_activity_at ? new Date(c.last_activity_at) : null),
+    cell: (c) => (
+      <time dateTime={c.last_activity_at ?? undefined} style={{ fontSize: "var(--text-sm)" }}>
+        {formatDay(c.last_activity_at)}
+      </time>
     ),
   },
   { key: "workspaces", header: "Workspaces", cell: (c) => <WorkspaceToggle companyId={c.id} /> },
@@ -66,6 +99,7 @@ export default function CompaniesPage() {
     enabled: Boolean(workspaceId),
   });
   const awaiting = useQuery({ queryKey: ["awaiting-confirmation"], queryFn: listAwaitingConfirmation });
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
 
   const members = workspace.data ? new Set(workspace.data.companies.map((c) => c.id)) : null;
   const rows = (companies.data?.companies ?? []).filter((c) => !members || members.has(c.id));
@@ -79,7 +113,7 @@ export default function CompaniesPage() {
         lede="Start from the issuer: its Reports by Fiscal year, its financial history, and the research on it."
       >
         {workspaceId ? <Button onClick={() => router.push("/companies")}>Show every Company</Button> : null}
-        <AddFilingButton />
+        <CreateCompanyButton />
       </PageHeader>
 
       <div style={{ padding: "var(--sp-6) var(--sp-8)", maxWidth: "72rem" }}>
@@ -98,7 +132,7 @@ export default function CompaniesPage() {
               {waiting.slice(0, 8).map((r) => (
                 <li key={r.doc_id} style={{ fontSize: "var(--text-sm)" }}>
                   <Link
-                    href={r.company_id ? `/companies/${r.company_id}/reports?confirm=${r.doc_id}` : `/documents/${r.doc_id}`}
+                    href={r.company_id ? `/companies/${r.company_id}?confirm=${r.doc_id}` : `/documents/${r.doc_id}`}
                     style={{ textDecoration: "underline", textUnderlineOffset: "2px" }}
                   >
                     {r.filename ?? r.doc_key ?? r.doc_id}
@@ -110,15 +144,32 @@ export default function CompaniesPage() {
           </section>
         ) : null}
 
-        <div style={{ maxWidth: "36rem" }}>
-          <Input
-            id="company-search"
-            label="Find a Company"
-            type="search"
-            value={query}
-            placeholder="Name, alias, NSE/BSE code, ISIN or CIN"
-            onChange={(e) => setQuery(e.target.value)}
-          />
+        <div className="flex items-end" style={{ gap: "var(--sp-4)", flexWrap: "wrap" }}>
+          <div style={{ flex: "1 1 20rem", maxWidth: "36rem" }}>
+            <Input
+              id="company-search"
+              label="Find a Company"
+              type="search"
+              value={query}
+              placeholder="Name, alias, NSE/BSE code, ISIN or CIN"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {(workspaces.data?.workspaces ?? []).length > 0 ? (
+            <div style={{ flex: "0 1 16rem" }}>
+              <Select
+                label="Workspace"
+                value={workspaceId ?? ""}
+                onChange={(e) =>
+                  router.push(e.target.value ? `/companies?workspace=${encodeURIComponent(e.target.value)}` : "/companies")
+                }
+                options={[
+                  { value: "", label: "Every Company" },
+                  ...(workspaces.data?.workspaces ?? []).map((w) => ({ value: w.id, label: w.name })),
+                ]}
+              />
+            </div>
+          ) : null}
         </div>
 
         {companies.isError ? (
@@ -140,7 +191,7 @@ export default function CompaniesPage() {
                   ? `No Company matches “${deferred}”.`
                   : workspaceId
                     ? "This Workspace has no Companies yet."
-                    : "No Companies are registered yet. Add a filing to start."
+                    : "No Companies are registered yet. Create one to start adding its filings."
                 : null
             }
           />

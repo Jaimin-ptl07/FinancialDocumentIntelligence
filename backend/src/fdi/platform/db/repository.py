@@ -17,6 +17,7 @@ from fdi.core.facts import RunFacts
 from fdi.platform.db.models import (
     ApiJob,
     AppUser,
+    AuditEventRow,
     Company,
     CompanyChange,
     CompanyIdentifier,
@@ -29,6 +30,17 @@ from fdi.platform.db.models import (
     ReportLinkChange,
     StageRun,
 )
+
+
+class CompanySummaryRow(TypedDict):
+    """What the Companies list shows beside each Company (UX2, #83): how
+    many Reports its history holds (each Fiscal year once, as
+    `CompanyRepository.latest_documents` counts them), its newest Fiscal year,
+    and when anything last happened to it."""
+
+    report_count: int
+    latest_fiscal_year: str | None
+    last_activity_at: datetime
 
 
 class CorpusTotals(TypedDict):
@@ -1150,6 +1162,12 @@ class CompanyRepository:
     async def get(self, company_id: str) -> Company | None:
         return await self._s.get(Company, company_id)
 
+    async def get_by_cin(self, cin: str) -> Company | None:
+        found: Company | None = (
+            await self._s.execute(select(Company).where(Company.cin == cin))
+        ).scalar_one_or_none()
+        return found
+
     async def get_or_create_by_cin(self, *, cin: str, name: str) -> tuple[Company, bool]:
         """(the Company with this CIN, whether this call created it).
 
@@ -1178,14 +1196,16 @@ class CompanyRepository:
 
     # --- hand curation (S2.4) ------------------------------------------------
 
-    async def create(self, *, cin: str, name: str) -> Company | None:
+    async def create(
+        self, *, cin: str, name: str, sector: str | None = None
+    ) -> Company | None:
         """A new Company, or None when its CIN is already taken -- decided by
         `uq_company_cin`, not by a read first, so two Invitees creating the
         same Company at once still end with one."""
         inserted = (
             await self._s.execute(
                 pg_insert(Company)
-                .values(id=str(uuid.uuid4()), cin=cin, name=name)
+                .values(id=str(uuid.uuid4()), cin=cin, name=name, sector=sector)
                 .on_conflict_do_nothing(constraint="uq_company_cin")
                 .returning(Company.id)
             )
@@ -1194,16 +1214,18 @@ class CompanyRepository:
             return None
         return await self._s.get(Company, inserted)
 
-    async def update(self, company: Company, *, cin: str, name: str) -> bool:
-        """Set the Company's CIN and name; False (and nothing changed) when the
-        CIN belongs to another Company. A savepoint keeps the caller's
-        transaction usable after the constraint fires."""
+    async def update(
+        self, company: Company, *, cin: str, name: str, sector: str | None
+    ) -> bool:
+        """Set the Company's CIN, name and sector; False (and nothing changed)
+        when the CIN belongs to another Company. A savepoint keeps the
+        caller's transaction usable after the constraint fires."""
         try:
             async with self._s.begin_nested():
                 await self._s.execute(
                     sqlalchemy.update(Company)
                     .where(Company.id == company.id)
-                    .values(cin=cin, name=name)
+                    .values(cin=cin, name=name, sector=sector)
                 )
         except IntegrityError:
             return False
@@ -1365,6 +1387,61 @@ class CompanyRepository:
         ).scalars().all()
         return list(rows)
 
+    @staticmethod
+    def _history(company_id: str | None) -> sqlalchemy.Subquery:
+        """The ids (and Company) of the Reports a Company's history shows --
+        of one Company, or of every Company at once when `company_id` is
+        None. The rule is `latest_documents`'; this is its only statement."""
+        group = func.coalesce(Document.doc_key, Document.id)
+        per_doc_key = (
+            select(
+                Document.id.label("id"),
+                Document.company_id.label("company_id"),
+                Document.fiscal_year.label("fiscal_year"),
+                Document.report_type.label("report_type"),
+                Document.created_at.label("created_at"),
+                func.row_number()
+                .over(
+                    partition_by=(Document.company_id, group),
+                    order_by=(
+                        Document.version.desc().nullslast(),
+                        Document.created_at.desc(),
+                        Document.id,
+                    ),
+                )
+                .label("rn"),
+            )
+            .where(
+                Document.company_id == company_id
+                if company_id is not None else Document.company_id.is_not(None)
+            )
+            .subquery()
+        )
+        latest = select(per_doc_key).where(per_doc_key.c.rn == 1).subquery()
+        # An undated Report partitions on its own id, so it is never merged.
+        undated_own_key = sqlalchemy.case(
+            (latest.c.fiscal_year.is_(None), latest.c.id), else_=None
+        )
+        per_year = (
+            select(
+                latest.c.id.label("id"),
+                latest.c.company_id.label("company_id"),
+                func.row_number()
+                .over(
+                    partition_by=(
+                        latest.c.company_id, latest.c.fiscal_year, latest.c.report_type,
+                        undated_own_key,
+                    ),
+                    order_by=(latest.c.created_at.desc(), latest.c.id),
+                )
+                .label("rn"),
+            )
+            .subquery()
+        )
+        return (
+            select(per_year.c.id, per_year.c.company_id).where(per_year.c.rn == 1).subquery()
+        )
+
     async def latest_documents(self, company_id: str) -> list[Document]:
         """The Company's Reports -- its history, each Fiscal year once (S2.6).
 
@@ -1383,48 +1460,11 @@ class CompanyRepository:
         THE one ordering of a Company's Reports: newest Fiscal year first (by
         period end), a Report with no Fiscal year yet after every dated one,
         then newest upload first."""
-        group = func.coalesce(Document.doc_key, Document.id)
-        per_doc_key = (
-            select(
-                Document.id.label("id"),
-                Document.fiscal_year.label("fiscal_year"),
-                Document.report_type.label("report_type"),
-                Document.created_at.label("created_at"),
-                func.row_number()
-                .over(
-                    partition_by=group,
-                    order_by=(
-                        Document.version.desc().nullslast(),
-                        Document.created_at.desc(),
-                        Document.id,
-                    ),
-                )
-                .label("rn"),
-            )
-            .where(Document.company_id == company_id)
-            .subquery()
-        )
-        latest = select(per_doc_key).where(per_doc_key.c.rn == 1).subquery()
-        # An undated Report partitions on its own id, so it is never merged.
-        undated_own_key = sqlalchemy.case(
-            (latest.c.fiscal_year.is_(None), latest.c.id), else_=None
-        )
-        per_year = (
-            select(
-                latest.c.id.label("id"),
-                func.row_number()
-                .over(
-                    partition_by=(latest.c.fiscal_year, latest.c.report_type, undated_own_key),
-                    order_by=(latest.c.created_at.desc(), latest.c.id),
-                )
-                .label("rn"),
-            )
-            .subquery()
-        )
+        history = self._history(company_id)
         rows = (
             await self._s.execute(
                 select(Document)
-                .where(Document.id.in_(select(per_year.c.id).where(per_year.c.rn == 1)))
+                .where(Document.id.in_(select(history.c.id)))
                 .order_by(
                     Document.period_end.desc().nullslast(),
                     Document.created_at.desc(),
@@ -1434,6 +1474,94 @@ class CompanyRepository:
             )
         ).scalars().all()
         return list(rows)
+
+    async def summaries(self) -> dict[str, CompanySummaryRow]:
+        """Every Company's list summary in one statement -- never a query per
+        Company: its history's Report count and newest Fiscal year, and its
+        last activity, the latest of its creation, a Report uploaded under it
+        and an Audit event naming it."""
+        history = self._history(None)
+        counts = (
+            select(history.c.company_id.label("company_id"), func.count().label("n"))
+            .group_by(history.c.company_id)
+            .subquery()
+        )
+        newest = (
+            select(Document.company_id.label("company_id"), Document.fiscal_year)
+            .where(Document.id.in_(select(history.c.id)), Document.fiscal_year.is_not(None))
+            .order_by(
+                Document.company_id, Document.period_end.desc().nullslast(),
+                Document.created_at.desc(),
+            )
+            .distinct(Document.company_id)
+            .subquery()
+        )
+        uploads = (
+            select(Document.company_id.label("company_id"),
+                   func.max(Document.created_at).label("at"))
+            .where(Document.company_id.is_not(None))
+            .group_by(Document.company_id)
+            .subquery()
+        )
+        events = (
+            select(AuditEventRow.company_id.label("company_id"),
+                   func.max(AuditEventRow.occurred_at).label("at"))
+            .where(AuditEventRow.company_id.is_not(None))
+            .group_by(AuditEventRow.company_id)
+            .subquery()
+        )
+        stmt = (
+            select(
+                Company.id,
+                func.coalesce(counts.c.n, 0),
+                newest.c.fiscal_year,
+                # GREATEST ignores NULLs: a Company with no Report and no
+                # event was last active when it was created.
+                func.greatest(Company.created_at, uploads.c.at, events.c.at),
+            )
+            .outerjoin(counts, counts.c.company_id == Company.id)
+            .outerjoin(newest, newest.c.company_id == Company.id)
+            .outerjoin(uploads, uploads.c.company_id == Company.id)
+            .outerjoin(events, events.c.company_id == Company.id)
+        )
+        return {
+            company_id: CompanySummaryRow(
+                report_count=int(n), latest_fiscal_year=fy, last_activity_at=at
+            )
+            for company_id, n, fy, at in (await self._s.execute(stmt)).all()
+        }
+
+    async def current_report(
+        self, company_id: str, *, fiscal_year: str, report_type: str
+    ) -> Document | None:
+        """The Report that stands for this Fiscal year and type in the
+        Company's history -- what an upload for the same year and type
+        becomes the next version of (S2.6). None while the year is open."""
+        history = self._history(company_id)
+        stmt = (
+            select(Document)
+            .where(
+                Document.id.in_(select(history.c.id)),
+                Document.fiscal_year == fiscal_year,
+                Document.report_type == report_type,
+            )
+            .order_by(Document.created_at.desc(), Document.id)
+            .limit(1)
+        )
+        found: Document | None = (await self._s.execute(stmt)).scalars().first()
+        return found
+
+    async def asserted_by(self, doc_id: str) -> str | None:
+        """The Invitee who uploaded the Report into a Company (its latest
+        `assert_company` change), if one did."""
+        value: str | None = await self._s.scalar(
+            select(ReportLinkChange.invitee_id)
+            .where(ReportLinkChange.doc_id == doc_id,
+                   ReportLinkChange.action == "assert_company")
+            .order_by(ReportLinkChange.at.desc(), ReportLinkChange.id.desc())
+            .limit(1)
+        )
+        return value
 
 
 class UserRepository:

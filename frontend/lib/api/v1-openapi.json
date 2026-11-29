@@ -980,6 +980,47 @@
         "title": "BasisIn",
         "type": "string"
       },
+      "Body_upload_report_api_v1_companies__company_id__reports_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "fiscal_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Year"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
+          },
+          "report_type": {
+            "default": "annual_report",
+            "title": "Report Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_report_api_v1_companies__company_id__reports_post",
+        "type": "object"
+      },
       "CalculateIn": {
         "additionalProperties": false,
         "properties": {
@@ -1272,6 +1313,14 @@
       },
       "CompanyIn": {
         "properties": {
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Aliases",
+            "type": "array"
+          },
           "cin": {
             "title": "Cin",
             "type": "string"
@@ -1279,6 +1328,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
           }
         },
         "required": [
@@ -1305,7 +1365,7 @@
         "properties": {
           "companies": {
             "items": {
-              "$ref": "#/components/schemas/CompanyOut"
+              "$ref": "#/components/schemas/CompanySummaryOut"
             },
             "title": "Companies",
             "type": "array"
@@ -1330,6 +1390,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
           }
         },
         "required": [
@@ -1363,9 +1434,108 @@
               }
             ],
             "title": "Name"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
           }
         },
         "title": "CompanyPatch",
+        "type": "object"
+      },
+      "CompanySummaryOut": {
+        "description": "A Company as the Companies list shows it (UX2, #83).",
+        "properties": {
+          "cin": {
+            "title": "Cin",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Activity At"
+          },
+          "latest_fiscal_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Fiscal Year"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "report_count": {
+            "title": "Report Count",
+            "type": "integer"
+          },
+          "sector": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sector"
+          }
+        },
+        "required": [
+          "id",
+          "cin",
+          "name",
+          "report_count",
+          "latest_fiscal_year",
+          "last_activity_at"
+        ],
+        "title": "CompanySummaryOut",
+        "type": "object"
+      },
+      "CompanyUploadOut": {
+        "description": "The Report an upload into a Company made (or found).",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "ingestion_started": {
+            "title": "Ingestion Started",
+            "type": "boolean"
+          },
+          "report": {
+            "$ref": "#/components/schemas/fdi__api__v1__companies__ReportOut"
+          }
+        },
+        "required": [
+          "report",
+          "created",
+          "ingestion_started"
+        ],
+        "title": "CompanyUploadOut",
         "type": "object"
       },
       "CompareCompaniesIn": {
@@ -6518,6 +6688,17 @@
             ],
             "title": "Doc Key"
           },
+          "failed_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Stage"
+          },
           "filename": {
             "anyOf": [
               {
@@ -6665,6 +6846,28 @@
               }
             ],
             "title": "Report Type"
+          },
+          "stages_done": {
+            "default": 0,
+            "title": "Stages Done",
+            "type": "integer"
+          },
+          "stages_total": {
+            "default": 0,
+            "title": "Stages Total",
+            "type": "integer"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
           },
           "version": {
             "anyOf": [
@@ -7865,7 +8068,7 @@
     },
     "/api/v1/companies": {
       "get": {
-        "description": "Every Company, or with `q` those found by name, alias, exchange\nidentifier or CIN (\"RIL\", \"Reliance Industries Ltd.\").",
+        "description": "Every Company, or with `q` those found by name, alias, exchange\nidentifier or CIN (\"RIL\", \"Reliance Industries Ltd.\"); each with its\nReport count, newest Fiscal year and last activity (one query for all).",
         "operationId": "list_companies_api_v1_companies_get",
         "parameters": [
           {
@@ -7913,7 +8116,7 @@
         ]
       },
       "post": {
-        "description": "Add a Company by hand. A Report ingested later that prints this CIN is\nfiled under it. 409 when the CIN already has a Company.",
+        "description": "Add a Company by hand, with its sector and aliases. A Report ingested\nlater that prints this CIN is filed under it. 409 when the CIN or an\nalias already belongs to a Company (and nothing is created).",
         "operationId": "create_company_api_v1_companies_post",
         "requestBody": {
           "content": {
@@ -8507,6 +8710,102 @@
           }
         },
         "summary": "Company Reports",
+        "tags": [
+          "companies"
+        ]
+      },
+      "post": {
+        "description": "Upload an annual report PDF into this Company and start reading it.\n\nIt wraps the same intake as `POST /documents` (dedup by checksum, next\nversion of a key) and files the Report under this Company as the\nInvitee's assertion. Uploading for the same Fiscal year and report type\n-- or naming the Report it `replaces` -- adds the next version of that\nReport (S2.6). Once read, a Report printing another Company's CIN awaits\nconfirmation here rather than being re-filed.\n\n201 with the new Report; 200 when the same bytes were already this\nCompany's Report; 404 no such Company; 409 the bytes are a Report filed\nelsewhere; 413 too large; 415 not a PDF; 422 a malformed Fiscal year,\nreport type or `replaces`.",
+        "operationId": "upload_report_api_v1_companies__company_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_report_api_v1_companies__company_id__reports_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyUploadOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Report",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
+    "/api/v1/companies/{company_id}/reports/{doc_id}": {
+      "delete": {
+        "description": "Delete one version of a Report filed under this Company, from every\nstore it left data in; its Company's Financial facts are re-derived from\nwhat remains. 404 when the Report is not this Company's.",
+        "operationId": "delete_report_api_v1_companies__company_id__reports__doc_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Report",
         "tags": [
           "companies"
         ]
