@@ -33,6 +33,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
     AgentBudgetDep,
@@ -49,6 +50,7 @@ from fdi.api.deps import (
 from fdi.api.job_submit import submit_job
 from fdi.api.v1.conversations import MessageIn, PostedOut
 from fdi.core.agent_runtime import RunStatus
+from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_report import ReportKind
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
@@ -63,6 +65,7 @@ from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,
@@ -306,7 +309,18 @@ async def _report_out(session: SessionDep, r: ResearchReportRow) -> ReportOut:
 # --------------------------------------------------------------------------
 
 
+def _audit(session: SessionDep, user_id: str, action: str, research_session_id: str,
+           company_id: str | None, summary: str,
+           details: dict[str, object] | None = None) -> None:
+    record_audit(
+        session, action=action, path=AuditPath.RESEARCH, subject_type="research_session",
+        subject_id=research_session_id, company_id=company_id, user_id=user_id,
+        actor_kind=ActorKind.USER, summary=summary, details=details,
+    )
+
+
 @router.post("/research", response_model=SessionOut, status_code=status.HTTP_201_CREATED)
+@audited("research_session.created")
 async def create_session(body: SessionIn, session: SessionDep, user_id: CurrentUserDep,
                          store: StoreDep, embedder: EmbedderDep,
                          vector_store: VectorStoreDep) -> SessionOut:
@@ -320,6 +334,9 @@ async def create_session(body: SessionIn, session: SessionDep, user_id: CurrentU
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit(session, user_id, "research_session.created", row.id, row.company_id,
+           f"saved the Research session {row.title}",
+           {"title": row.title, "conversation_id": row.conversation_id})
     await session.commit()
     await session.refresh(row)
     return _session_out(row)
@@ -352,6 +369,7 @@ async def get_session(session_id: str, session: SessionDep,
 
 
 @router.patch("/research/{session_id}", response_model=SessionOut)
+@audited("research_session.updated")
 async def update_session(session_id: str, body: SessionPatch, session: SessionDep,
                          user_id: CurrentUserDep) -> SessionOut:
     try:
@@ -361,19 +379,29 @@ async def update_session(session_id: str, body: SessionPatch, session: SessionDe
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    verb = "archived" if body.status == "archived" else "updated"
+    _audit(session, user_id, "research_session.updated", session_id, row.company_id,
+           f"{verb} the Research session {body.title or row.title}",
+           body.model_dump(exclude_none=True))
     await session.commit()
     await session.refresh(row)
     return _session_out(row)
 
 
 @router.delete("/research/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@audited("research_session.deleted")
 async def delete_session(session_id: str, session: SessionDep,
                          user_id: CurrentUserDep) -> Response:
+    service = ResearchService(session)
     try:
-        await ResearchService(session).delete(session_id, user_id)
+        row = await service.get(session_id, user_id)
+        title, company_id = row.title, row.company_id
+        await service.delete(session_id, user_id)
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit(session, user_id, "research_session.deleted", session_id, company_id,
+           f"deleted the Research session {title}", {"title": title})
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -426,6 +454,7 @@ async def list_results(session_id: str, session: SessionDep,
 
 @router.post("/research/{session_id}/messages", response_model=PostedOut,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("research_session.message_posted")
 async def extend_session(
     session_id: str, body: MessageIn, session: SessionDep, user_id: CurrentUserDep,
     agent_client: AgentClientDep, dispatcher: JobDispatcherDep, limits: RateLimitsDep,
@@ -441,6 +470,7 @@ async def extend_session(
     research = ResearchService(session)
     try:
         conversation_id = await research.ensure_conversation(session_id, user_id)
+        company_id = (await research.get(session_id, user_id)).company_id
     except RunNotFound as exc:
         raise _refused(exc) from exc
     posted: list[Posted] = []
@@ -452,6 +482,11 @@ async def extend_session(
             context=body.context.model_dump(exclude_none=True), api_job_id=job_id,
             spend_cap=limits.spend)
         posted.append(result)
+        _audit(session, user_id, "research_session.message_posted", session_id, company_id,
+               f"asked: {clip(body.message, 200)}",
+               {"agent_run_id": result.run_id, "message_id": result.message_id,
+                "conversation_id": conversation_id, "job_id": job_id,
+                "question": body.message})
         return result.outbox_id
 
     try:
@@ -499,6 +534,7 @@ async def get_comparison_result(result_id: str, session: SessionDep,
 
 @router.post("/research-reports", response_model=ReportAccepted,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("research_report.created")
 async def generate_report(
     body: ReportIn, session: SessionDep, user_id: CurrentUserDep, agent_client: AgentClientDep,
     dispatcher: JobDispatcherDep, limits: RateLimitsDep, budget: AgentBudgetDep,
@@ -512,9 +548,12 @@ async def generate_report(
         raise HTTPException(status_code=503, detail="research reports are not configured: "
                                                     "missing agent_client")
     try:
-        await ResearchService(session).get(body.research_session_id, user_id)
+        research_session = await ResearchService(session).get(body.research_session_id,
+                                                               user_id)
     except RunNotFound as exc:
         raise _refused(exc) from exc
+    company_id, session_title = research_session.company_id, research_session.title
+    kind_label = body.kind.value.replace("_", " ")
     made: list[ReportSubmitted] = []
 
     async def enqueue(job_id: str) -> str:
@@ -524,6 +563,15 @@ async def generate_report(
             instructions=body.instructions, base_budget=budget,
             correlation_id=correlation_id, api_job_id=job_id, spend_cap=limits.spend)
         made.append(submitted)
+        record_audit(
+            session, action="research_report.created", path=AuditPath.RESEARCH,
+            subject_type="research_report", subject_id=submitted.report_id,
+            company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
+            summary=f"asked for a {kind_label} report on the Research session {session_title}",
+            details={"agent_run_id": submitted.run.run_id, "kind": body.kind.value,
+                     "research_session_id": body.research_session_id, "job_id": job_id,
+                     "title": body.title},
+        )
         return submitted.run.outbox_id
 
     try:

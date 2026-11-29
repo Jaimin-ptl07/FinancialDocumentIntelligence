@@ -17,8 +17,10 @@ from datetime import datetime
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import SessionDep
+from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import (
     FieldDefinition,
     FieldDiff,
@@ -27,6 +29,7 @@ from fdi.core.extraction_schema import (
     field_to_mapping,
     group_to_mapping,
 )
+from fdi.pipeline.audit import schema_name
 from fdi.pipeline.extraction_schemas import (
     DraftView,
     FieldNotFound,
@@ -40,6 +43,7 @@ from fdi.pipeline.extraction_schemas import (
     VersionSummary,
     VersionView,
 )
+from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 
@@ -317,6 +321,28 @@ async def _call[T](op: Callable[[], Awaitable[T]]) -> T:
         ) from None
 
 
+async def _audit(
+    session: SessionDep, user_id: str, action: str, schema_id: str, summary: str,
+    details: dict[str, object] | None = None,
+) -> None:
+    """One Audit event about a schema; `{name}` in `summary` is its name."""
+    name = await schema_name(session, schema_id) or schema_id
+    record_audit(
+        session, action=action, path=AuditPath.SCHEMA, subject_type="extraction_schema",
+        subject_id=schema_id, user_id=user_id, actor_kind=ActorKind.USER,
+        summary=summary.format(name=name), details=details,
+    )
+
+
+async def _draft_edited(
+    session: SessionDep, user_id: str, draft: DraftView, what: str,
+    details: dict[str, object],
+) -> None:
+    await _audit(session, user_id, "schema.draft_edited", draft.schema_id,
+                 f"{what} in the draft of {{name}}",
+                 {"edit": what, "revision": draft.revision} | details)
+
+
 # -- routes -----------------------------------------------------------------
 
 
@@ -328,6 +354,7 @@ async def list_schemas(session: SessionDep, user_id: CurrentUserDep) -> SchemaLi
 
 
 @router.post("", response_model=SchemaOut, status_code=status.HTTP_201_CREATED)
+@audited("schema.created", "schema.forked")
 async def create_schema(
     payload: SchemaCreate, session: SessionDep, user_id: CurrentUserDep
 ) -> SchemaOut:
@@ -340,6 +367,14 @@ async def create_schema(
         copy_from=payload.copy_from.schema_id if payload.copy_from else None,
         copy_version=payload.copy_from.version if payload.copy_from else None,
     ))
+    if payload.copy_from is not None:
+        await _audit(session, user_id, "schema.forked", created.id,
+                     "copied a schema as {name}",
+                     {"name": created.name, "copied_from": payload.copy_from.schema_id,
+                      "copied_version": payload.copy_from.version})
+    else:
+        await _audit(session, user_id, "schema.created", created.id,
+                     "created the schema {name}", {"name": created.name})
     await session.commit()
     return _schema_out(created)
 
@@ -351,6 +386,7 @@ async def get_schema(schema_id: str, session: SessionDep, user_id: CurrentUserDe
 
 
 @router.patch("/{schema_id}", response_model=SchemaOut)
+@audited("schema.updated")
 async def rename_schema(
     schema_id: str, payload: SchemaPatch, session: SessionDep, user_id: CurrentUserDep
 ) -> SchemaOut:
@@ -358,6 +394,8 @@ async def rename_schema(
     updated = await _call(lambda: service.update(
         schema_id, name=payload.name, description=payload.description
     ))
+    await _audit(session, user_id, "schema.updated", schema_id, "updated the schema {name}",
+                 payload.model_dump(exclude_none=True))
     await session.commit()
     return _schema_out(updated)
 
@@ -411,6 +449,7 @@ async def get_draft(schema_id: str, session: SessionDep, user_id: CurrentUserDep
 
 
 @router.put("/{schema_id}/draft", response_model=DraftOut)
+@audited("schema.draft_edited")
 async def replace_draft(
     schema_id: str, payload: DraftReplace, session: SessionDep, user_id: CurrentUserDep
 ) -> DraftOut:
@@ -421,12 +460,15 @@ async def replace_draft(
         groups=[g.model_dump() for g in payload.groups],
         review_threshold=payload.review_threshold,
     ))
+    await _draft_edited(session, user_id, draft, "replaced every Field",
+                        {"fields": len(payload.fields), "groups": len(payload.groups)})
     await session.commit()
     return _draft_out(draft)
 
 
 @router.post("/{schema_id}/draft/fields", response_model=DraftOut,
              status_code=status.HTTP_201_CREATED)
+@audited("schema.draft_edited")
 async def add_field(
     schema_id: str, payload: FieldCreate, session: SessionDep, user_id: CurrentUserDep
 ) -> DraftOut:
@@ -435,11 +477,14 @@ async def add_field(
     body.pop("field_id", None)
     draft = await _call(lambda: service.add_field(schema_id, revision=payload.revision,
                                                   field=body))
+    await _draft_edited(session, user_id, draft, f"added the Field {payload.field.name}",
+                        {"field_name": payload.field.name})
     await session.commit()
     return _draft_out(draft)
 
 
 @router.patch("/{schema_id}/draft/fields/{field_id}", response_model=DraftOut)
+@audited("schema.draft_edited")
 async def update_field(
     schema_id: str, field_id: str, payload: FieldUpdate, session: SessionDep,
     user_id: CurrentUserDep,
@@ -448,11 +493,15 @@ async def update_field(
     draft = await _call(lambda: service.update_field(
         schema_id, field_id, revision=payload.revision, changes=_field_body(payload.changes)
     ))
+    await _draft_edited(session, user_id, draft, "changed a Field",
+                        {"field_id": field_id,
+                         "changed": sorted(_field_body(payload.changes))})
     await session.commit()
     return _draft_out(draft)
 
 
 @router.delete("/{schema_id}/draft/fields/{field_id}", response_model=DraftOut)
+@audited("schema.draft_edited")
 async def delete_field(
     schema_id: str, field_id: str, session: SessionDep, user_id: CurrentUserDep,
     revision: int = Query(ge=0),
@@ -461,12 +510,14 @@ async def delete_field(
     so do its past Extracted values."""
     service = SchemaService(session, user_id)
     draft = await _call(lambda: service.delete_field(schema_id, field_id, revision=revision))
+    await _draft_edited(session, user_id, draft, "removed a Field", {"field_id": field_id})
     await session.commit()
     return _draft_out(draft)
 
 
 @router.post("/{schema_id}/draft/publish", response_model=VersionOut,
              status_code=status.HTTP_201_CREATED)
+@audited("schema.published")
 async def publish_draft(
     schema_id: str, payload: PublishIn, session: SessionDep, user_id: CurrentUserDep
 ) -> VersionOut:
@@ -475,5 +526,10 @@ async def publish_draft(
     service = SchemaService(session, user_id)
     version = await _call(lambda: service.publish(schema_id, revision=payload.revision,
                                                   notes=payload.notes))
+    await _audit(session, user_id, "schema.published", schema_id,
+                 f"published version {version.summary.version} of {{name}}",
+                 {"version": version.summary.version,
+                  "definition_hash": version.summary.definition_hash,
+                  "field_count": version.summary.field_count, "notes": payload.notes})
     await session.commit()
     return _version_out(version)

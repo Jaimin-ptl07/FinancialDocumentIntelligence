@@ -11,6 +11,7 @@ import structlog
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import FactsDispatcherDep, SessionDep, StoreDep
 from fdi.api.v1.companies import (
@@ -21,8 +22,11 @@ from fdi.api.v1.companies import (
     refused,
     report_out,
 )
+from fdi.core.audit import ActorKind, AuditPath
+from fdi.pipeline.audit import company_of_report, fiscal_year_of_report
 from fdi.pipeline.companies import CompanyCurationError, CompanyRegistry
 from fdi.pipeline.dispatch import FactProjectionDispatcher
+from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.obs.logging import get_correlation_id
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -71,12 +75,14 @@ async def get_report(doc_id: str, session: SessionDep, store: StoreDep) -> Repor
 
 
 @router.put("/{doc_id}/company", response_model=ReportOut)
+@audited("report.link_confirmed", "report.link_corrected")
 async def link_report(
     doc_id: str, body: CompanyLinkIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
 ) -> ReportOut:
     """Confirm the Report's Company, or correct it to another. 422 when the
     Company does not exist."""
+    previous = await company_of_report(session, doc_id)
     try:
         report = await CompanyRegistry(session, store).link_report(
             doc_id, company_id=body.company_id, invitee_id=invitee_id
@@ -85,18 +91,29 @@ async def link_report(
         raise refused(exc) from exc
     if report is None:
         raise _not_found(doc_id)
+    corrected = previous is not None and previous != body.company_id
+    record_audit(
+        session, action="report.link_corrected" if corrected else "report.link_confirmed",
+        path=AuditPath.FILINGS, subject_type="report", subject_id=doc_id,
+        company_id=body.company_id, user_id=invitee_id, actor_kind=ActorKind.USER,
+        summary=(f"{'corrected' if corrected else 'confirmed'} the Company of Report "
+                 f"{report.filename or doc_id}"),
+        details={"company_id": [previous, body.company_id] if corrected else body.company_id},
+    )
     await session.commit()
     _reproject(facts, doc_id)
     return report_out(report)
 
 
 @router.put("/{doc_id}/fiscal-year", response_model=ReportOut)
+@audited("report.fiscal_year_corrected")
 async def correct_fiscal_year(
     doc_id: str, body: FiscalYearIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
 ) -> ReportOut:
     """Correct the Report's Fiscal year; its period and its place in its
     Company's history follow. 422 for a label that is not one Fiscal year."""
+    before = await fiscal_year_of_report(session, doc_id)
     try:
         report = await CompanyRegistry(session, store).correct_fiscal_year(
             doc_id, fiscal_year=body.fiscal_year, invitee_id=invitee_id
@@ -105,6 +122,14 @@ async def correct_fiscal_year(
         raise refused(exc) from exc
     if report is None:
         raise _not_found(doc_id)
+    record_audit(
+        session, action="report.fiscal_year_corrected", path=AuditPath.FILINGS,
+        subject_type="report", subject_id=doc_id, company_id=report.company_id,
+        user_id=invitee_id, actor_kind=ActorKind.USER,
+        summary=(f"set the Fiscal year of Report {report.filename or doc_id} to "
+                 f"{report.fiscal_year}"),
+        details={"fiscal_year": [before, report.fiscal_year]},
+    )
     await session.commit()
     _reproject(facts, doc_id)
     return report_out(report)

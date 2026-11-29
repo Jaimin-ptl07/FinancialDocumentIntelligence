@@ -27,6 +27,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, 
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
     AgentBudgetDep,
@@ -41,10 +42,12 @@ from fdi.api.deps import (
 )
 from fdi.api.job_submit import submit_job
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
+from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.notify import RunEventNotifier
@@ -153,7 +156,17 @@ def _message_out(m: ConversationMessageRow, run_status: str | None) -> MessageOu
     )
 
 
+def _audit(session: SessionDep, user_id: str, action: str, row: ConversationRow,
+           summary: str, details: dict[str, object] | None = None) -> None:
+    record_audit(
+        session, action=action, path=AuditPath.RESEARCH, subject_type="conversation",
+        subject_id=row.id, company_id=row.company_id, user_id=user_id,
+        actor_kind=ActorKind.USER, summary=summary, details=details,
+    )
+
+
 @router.post("", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
+@audited("conversation.created")
 async def create_conversation(body: ConversationIn, session: SessionDep,
                               user_id: CurrentUserDep) -> ConversationOut:
     try:
@@ -162,6 +175,8 @@ async def create_conversation(body: ConversationIn, session: SessionDep,
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit(session, user_id, "conversation.created", row,
+           f"started the Conversation {row.title}", {"title": row.title})
     await session.commit()
     return _conversation_out(row)
 
@@ -185,6 +200,7 @@ async def get_conversation(conversation_id: str, session: SessionDep,
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
+@audited("conversation.renamed")
 async def rename_conversation(conversation_id: str, body: RenameIn, session: SessionDep,
                               user_id: CurrentUserDep) -> ConversationOut:
     try:
@@ -192,24 +208,37 @@ async def rename_conversation(conversation_id: str, body: RenameIn, session: Ses
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit(session, user_id, "conversation.renamed", row,
+           f"renamed a Conversation to {row.title}", {"title": row.title})
     await session.commit()
     return _conversation_out(row)
 
 
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@audited("conversation.deleted")
 async def delete_conversation(conversation_id: str, session: SessionDep,
                               user_id: CurrentUserDep) -> Response:
+    service = ConversationService(session)
     try:
-        await ConversationService(session).delete(conversation_id, user_id)
+        row = await service.get(conversation_id, user_id)
+        title, company_id = row.title, row.company_id
+        await service.delete(conversation_id, user_id)
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    record_audit(
+        session, action="conversation.deleted", path=AuditPath.RESEARCH,
+        subject_type="conversation", subject_id=conversation_id, company_id=company_id,
+        user_id=user_id, actor_kind=ActorKind.USER,
+        summary=f"deleted the Conversation {title}", details={"title": title},
+    )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/{conversation_id}/messages", response_model=PostedOut,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("conversation.message_posted")
 async def post_message(
     conversation_id: str, body: MessageIn, session: SessionDep, user_id: CurrentUserDep,
     agent_client: AgentClientDep, dispatcher: JobDispatcherDep, limits: RateLimitsDep,
@@ -226,7 +255,7 @@ async def post_message(
                    "(set FDI_GPT_ENDPOINT/FDI_GPT_KEY)")
     service = ConversationService(session)
     try:
-        await service.get(conversation_id, user_id)
+        conversation = await service.get(conversation_id, user_id)
     except RunNotFound as exc:
         raise _refused(exc) from exc
     posted: list[Posted] = []
@@ -238,6 +267,10 @@ async def post_message(
             context=body.context.model_dump(exclude_none=True), api_job_id=job_id,
             spend_cap=limits.spend)
         posted.append(result)
+        _audit(session, user_id, "conversation.message_posted", conversation,
+               f"asked: {clip(body.message, 200)}",
+               {"agent_run_id": result.run_id, "message_id": result.message_id,
+                "job_id": job_id, "question": body.message})
         return result.outbox_id
 
     try:

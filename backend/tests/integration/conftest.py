@@ -463,3 +463,90 @@ async def file_report(session_factory, store) -> dict[str, str]:
 @pytest.fixture
 async def filed_report(session_factory, store) -> dict[str, str]:
     return await file_report(session_factory, store)
+
+
+# --- Audit sentinel (UX7, #88, ADR-0018) -------------------------------------
+#
+# Every integration test that drives an `@audited` route through an app is
+# also an Audit event test: a request answered 2xx must have written EXACTLY
+# one `audit_event` row (with one of the route's declared actions) under its
+# request id, and a request answered otherwise must have written none -- its
+# transaction rolled back. The sentinel watches requests at the correlation-id
+# middleware every app installs, so no test has to opt in.
+
+# Routes allowed to answer 2xx without a row: re-uploading bytes FDI already
+# holds returns the existing Report and changes nothing.
+_AUDIT_MAY_SKIP = frozenset({"report.uploaded"})
+
+
+@pytest.fixture(autouse=True)
+def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    import asyncio
+
+    from sqlalchemy import text
+
+    from fdi.api import middleware
+    from fdi.api.audit import AUDITED
+
+    seen: list[tuple[object, str, str, int | None, str | None]] = []
+    original = middleware.CorrelationIdMiddleware.__call__
+
+    async def watched(self, scope, receive, send):  # type: ignore[no-untyped-def]
+        if scope["type"] != "http":
+            await original(self, scope, receive, send)
+            return
+        answer: dict[str, object] = {}
+
+        async def capture(message):  # type: ignore[no-untyped-def]
+            if message["type"] == "http.response.start":
+                answer["status"] = message["status"]
+                for name, value in message.get("headers", []):
+                    if name.decode().lower() == middleware.HEADER:
+                        answer["request_id"] = value.decode()
+            await send(message)
+
+        try:
+            await original(self, scope, receive, capture)
+        finally:
+            seen.append((scope.get("endpoint"), scope["method"], scope["path"],
+                         answer.get("status"), answer.get("request_id")))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(middleware.CorrelationIdMiddleware, "__call__", watched)
+    yield
+    checks = [s for s in seen if s[0] in AUDITED and s[4]]
+    if not checks:
+        return
+    url = request.getfixturevalue("postgres_url")
+
+    async def actions_by_request() -> dict[str, list[str]]:
+        engine = create_async_engine(url)
+        try:
+            async with engine.connect() as conn:
+                rows = (await conn.execute(
+                    text("SELECT request_id, action FROM audit_event "
+                         "WHERE request_id = ANY(:ids)"),
+                    {"ids": [s[4] for s in checks]},
+                )).all()
+        finally:
+            await engine.dispose()
+        found: dict[str, list[str]] = {}
+        for rid, action in rows:
+            found.setdefault(rid, []).append(action)
+        return found
+
+    found = asyncio.run(actions_by_request())
+    problems = []
+    for endpoint, method, path, status, rid in checks:
+        declared = AUDITED[endpoint]  # type: ignore[index]
+        actions = found.get(rid or "", [])
+        ok_status = status is not None and 200 <= status < 300
+        if ok_status:
+            if len(actions) == 1 and actions[0] in declared:
+                continue
+            if not actions and declared <= _AUDIT_MAY_SKIP:
+                continue
+            problems.append(f"{method} {path} -> {status}: expected one of {sorted(declared)} "
+                            f"once, found {actions}")
+        elif actions:
+            problems.append(f"{method} {path} -> {status}: refused, yet wrote {actions}")
+    assert not problems, "Audit events do not match the requests:\n" + "\n".join(problems)

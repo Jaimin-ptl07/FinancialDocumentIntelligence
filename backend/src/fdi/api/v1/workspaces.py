@@ -10,14 +10,17 @@ tables; the Company routes never consult Workspaces."""
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import SessionDep
+from fdi.core.audit import ActorKind, AuditPath
 from fdi.pipeline.workspaces import (
     UnknownCompany,
     WorkspaceService,
     WorkspaceSummary,
     WorkspaceView,
 )
+from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 
@@ -59,15 +62,29 @@ def _summary_out(w: WorkspaceSummary) -> WorkspaceSummaryOut:
     return WorkspaceSummaryOut(id=w.id, name=w.name)
 
 
+def _audit(
+    session: SessionDep, user_id: str, action: str, workspace_id: str, summary: str,
+    *, company_id: str | None = None, details: dict[str, object] | None = None,
+) -> None:
+    record_audit(
+        session, action=action, path=AuditPath.RESEARCH, subject_type="workspace",
+        subject_id=workspace_id, workspace_id=workspace_id, company_id=company_id,
+        user_id=user_id, actor_kind=ActorKind.USER, summary=summary, details=details,
+    )
+
+
 def _not_found(workspace_id: str) -> HTTPException:
     return HTTPException(status_code=404, detail=f"workspace {workspace_id} not found")
 
 
 @router.post("", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED)
+@audited("workspace.created")
 async def create_workspace(
     payload: WorkspaceIn, session: SessionDep, user_id: CurrentUserDep
 ) -> WorkspaceOut:
     workspace = await WorkspaceService(session, user_id).create(payload.name)
+    _audit(session, user_id, "workspace.created", workspace.id,
+           f"created the Workspace {workspace.name}", details={"name": workspace.name})
     await session.commit()
     return _out(workspace)
 
@@ -89,26 +106,39 @@ async def get_workspace(
 
 
 @router.patch("/{workspace_id}", response_model=WorkspaceOut)
+@audited("workspace.renamed")
 async def rename_workspace(
     workspace_id: str, payload: WorkspaceIn, session: SessionDep, user_id: CurrentUserDep
 ) -> WorkspaceOut:
-    workspace = await WorkspaceService(session, user_id).rename(workspace_id, payload.name)
-    if workspace is None:
+    service = WorkspaceService(session, user_id)
+    before = await service.get(workspace_id)
+    workspace = await service.rename(workspace_id, payload.name)
+    if workspace is None or before is None:
         raise _not_found(workspace_id)
+    _audit(session, user_id, "workspace.renamed", workspace_id,
+           f"renamed the Workspace {before.name} to {workspace.name}",
+           details={"name": [before.name, workspace.name]})
     await session.commit()
     return _out(workspace)
 
 
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
+@audited("workspace.deleted")
 async def delete_workspace(
     workspace_id: str, session: SessionDep, user_id: CurrentUserDep
 ) -> None:
-    if not await WorkspaceService(session, user_id).delete(workspace_id):
+    service = WorkspaceService(session, user_id)
+    before = await service.get(workspace_id)
+    if before is None or not await service.delete(workspace_id):
         raise _not_found(workspace_id)
+    _audit(session, user_id, "workspace.deleted", workspace_id,
+           f"deleted the Workspace {before.name}",
+           details={"name": before.name, "company_ids": [c.id for c in before.companies]})
     await session.commit()
 
 
 @router.put("/{workspace_id}/companies/{company_id}", response_model=WorkspaceOut)
+@audited("workspace.company_added")
 async def add_company(
     workspace_id: str, company_id: str, session: SessionDep, user_id: CurrentUserDep
 ) -> WorkspaceOut:
@@ -123,11 +153,15 @@ async def add_company(
         ) from None
     if workspace is None:
         raise _not_found(workspace_id)
+    name = next((c.name for c in workspace.companies if c.id == company_id), company_id)
+    _audit(session, user_id, "workspace.company_added", workspace_id,
+           f"added {name} to the Workspace {workspace.name}", company_id=company_id)
     await session.commit()
     return _out(workspace)
 
 
 @router.delete("/{workspace_id}/companies/{company_id}", response_model=WorkspaceOut)
+@audited("workspace.company_removed")
 async def remove_company(
     workspace_id: str, company_id: str, session: SessionDep, user_id: CurrentUserDep
 ) -> WorkspaceOut:
@@ -137,5 +171,7 @@ async def remove_company(
     )
     if workspace is None:
         raise _not_found(workspace_id)
+    _audit(session, user_id, "workspace.company_removed", workspace_id,
+           f"removed a Company from the Workspace {workspace.name}", company_id=company_id)
     await session.commit()
     return _out(workspace)

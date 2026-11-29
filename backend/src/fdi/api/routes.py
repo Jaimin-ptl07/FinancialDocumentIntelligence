@@ -21,6 +21,7 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
     AgentBudgetDep,
@@ -106,6 +107,7 @@ from fdi.api.schemas import (
     VectorSearchResultsView,
     VectorSearchResultView,
 )
+from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extractor import parse_field_specs
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.pricing import llm_cost_inr, ocr_cost_inr
@@ -137,6 +139,7 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.broker.health import check_broker
 from fdi.platform.config import Settings, get_settings
+from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import ApiJob, Document
 from fdi.platform.db.repository import (
     CostBySource,
@@ -434,6 +437,7 @@ def _view(doc: Document) -> DocumentView:
 
 
 @router.post("/documents", status_code=status.HTTP_201_CREATED, response_model=DocumentView)
+@audited("report.uploaded")
 async def upload_document(
     session_factory: SessionFactoryDep,
     store: StoreDep,
@@ -453,6 +457,17 @@ async def upload_document(
         )
     # Metered only once the upload is acceptable (T7): a 415/413 costs nothing.
     quota = await ratelimit.admit_upload(limits, user_id)
+
+    async def audit(session: AsyncSession, doc: Document) -> None:
+        # Only a new Report version is a change; re-sending known bytes is not.
+        record_audit(
+            session, action="report.uploaded", path=AuditPath.FILINGS, subject_type="report",
+            subject_id=doc.id, user_id=user_id, actor_kind=ActorKind.USER,
+            summary=f"uploaded {doc.filename} as version {doc.version} of {doc.doc_key}",
+            details={"filename": doc.filename, "doc_key": doc.doc_key, "version": doc.version,
+                     "byte_size": doc.byte_size, "checksum": doc.checksum},
+        )
+
     try:
         doc = await intake_document(
             pdf=data,
@@ -461,6 +476,7 @@ async def upload_document(
             content_type="application/pdf",
             session_factory=session_factory,
             store=store,
+            on_created=audit,
         )
     except Exception:
         await ratelimit.refund(limits, ratelimit.UPLOADS, user_id)
@@ -524,12 +540,14 @@ async def list_documents(
 
 
 @router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+@audited("report.deleted")
 async def delete_document(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
     graph_store: GraphStoreDep,
     vector_store: VectorStoreDep,
+    user_id: CurrentUserDep,
 ) -> None:
     """Erase a filing so the same file can be re-uploaded and re-run from
     scratch -- Document.checksum is unique, so without this a re-upload of
@@ -547,6 +565,8 @@ async def delete_document(
     if doc is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     company_id = doc.company_id
+    filename, doc_key, version, fiscal_year = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
 
     await store.delete_prefix(f"artifacts/{doc_id}/")
     await store.delete_prefix(f"extractions/{doc_id}/")
@@ -556,6 +576,13 @@ async def delete_document(
         vector_store.delete_document(doc_id)
 
     await repo.delete(doc_id)
+    record_audit(
+        session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
+        subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
+        summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
+        details={"filename": filename, "doc_key": doc_key, "version": version,
+                 "fiscal_year": fiscal_year},
+    )
     await session.commit()
     if company_id is not None:
         # Its Observations went with it (ON DELETE CASCADE); the Company's
