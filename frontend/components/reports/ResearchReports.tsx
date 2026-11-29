@@ -21,6 +21,7 @@ import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { CitationMark } from "@/components/research/CitationMark";
 import { NotVerifiedBlock } from "@/components/research/AnswerView";
 import { Panels } from "@/components/shell/Panels";
+import { Button } from "@/components/ui/Button";
 
 const KINDS = [
   { value: "financial_analysis", label: "Financial analysis" },
@@ -193,9 +194,9 @@ function GenerateForm({ sessions, onStarted }: {
         Instructions (optional)
         <textarea className="input" rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} style={{ marginTop: 2 }} />
       </label>
-      <button type="submit" className="btn btn-primary" disabled={!chosen || generate.isPending} style={{ marginTop: "var(--sp-2)" }}>
+      <Button variant="primary" type="submit" disabled={!chosen || generate.isPending} style={{ marginTop: "var(--sp-2)" }}>
         {generate.isPending ? "Starting" : "Generate"}
-      </button>
+      </Button>
       {generate.isError ? <p role="alert" style={{ fontSize: "var(--text-xs)" }}>{(generate.error as Error).message}</p> : null}
     </form>
   );
@@ -249,10 +250,10 @@ export function ReportBodyView({ report, activeEvidence, onOpenEvidence }: {
         <span className="eyebrow">{report.kind.replace(/_/g, " ")} · {report.status}</span>
         <span className="flex" style={{ gap: "var(--sp-2)" }}>
           {(report.formats ?? []).includes("markdown") ? (
-            <button type="button" className="btn" onClick={() => void download("markdown")}>Download Markdown</button>
+            <Button onClick={() => void download("markdown")}>Download Markdown</Button>
           ) : null}
           {(report.formats ?? []).includes("html") ? (
-            <button type="button" className="btn" onClick={() => void download("html")}>Download HTML</button>
+            <Button onClick={() => void download("html")}>Download HTML</Button>
           ) : null}
         </span>
       </div>

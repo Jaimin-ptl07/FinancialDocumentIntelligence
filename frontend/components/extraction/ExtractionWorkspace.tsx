@@ -26,6 +26,7 @@ import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { Panels } from "@/components/shell/Panels";
 import { defaultSchema } from "@/components/companies/CompanyReports";
 import { ValueCell } from "./ValueCell";
+import { Button } from "@/components/ui/Button";
 
 const TERMINAL = new Set(["succeeded", "partial", "failed"]);
 
@@ -253,9 +254,9 @@ function RunLauncher({
     <section aria-label="Extraction run" className="sheet-flat" style={{ padding: "var(--sp-3) var(--sp-4)" }}>
       <div className="flex items-center justify-between">
         <h2 className="eyebrow">Extraction run</h2>
-        <button type="button" className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Button aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? "Close" : "Start an extraction"}
-        </button>
+        </Button>
       </div>
       {open ? (
         <div style={{ marginTop: "var(--sp-3)" }}>
@@ -298,13 +299,12 @@ function RunLauncher({
             ) : null}
           </fieldset>
           <div className="flex items-center" style={{ gap: "var(--sp-2)", marginTop: "var(--sp-3)" }}>
-            <button type="button" className="btn" disabled={reportIds.length === 0 || planning.isPending} onClick={() => planning.mutate()}>
+            <Button disabled={reportIds.length === 0 || planning.isPending} onClick={() => planning.mutate()}>
               {planning.isPending ? "Checking" : "Check what it will cost"}
-            </button>
-            <button type="button" className="btn btn-primary" disabled={!plan || starting.isPending || Boolean(runId && !finished)}
-              onClick={() => starting.mutate()}>
+            </Button>
+            <Button variant="primary" disabled={!plan || starting.isPending || Boolean(runId && !finished)} onClick={() => starting.mutate()}>
               {starting.isPending ? "Starting" : "Start"}
-            </button>
+            </Button>
           </div>
           {plan ? (
             <div role="status" style={{ marginTop: "var(--sp-2)", fontSize: "var(--text-sm)" }}>

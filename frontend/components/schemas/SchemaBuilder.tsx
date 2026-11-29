@@ -24,6 +24,7 @@ import {
   updateDraftField,
 } from "@/lib/api/v1client";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { Button } from "@/components/ui/Button";
 
 const DATA_TYPES = ["decimal", "integer", "string", "text", "date", "boolean", "enum", "list"] as const;
 
@@ -57,7 +58,7 @@ export function SchemaList() {
               ))}
             </select>
           </label>
-          <button type="submit" className="btn btn-primary" disabled={!name.trim() || create.isPending}>Create</button>
+          <Button variant="primary" type="submit" disabled={!name.trim() || create.isPending}>Create</Button>
         </form>
         {create.isError ? <p role="alert" style={{ fontSize: "var(--text-sm)" }}>{(create.error as Error).message}</p> : null}
         <table className="ledger-table sheet" style={{ marginTop: "var(--sp-5)" }}>
@@ -136,9 +137,9 @@ export function SchemaEditor({ schemaId }: { schemaId: string }) {
                   onSubmit={(e) => { e.preventDefault(); publish.mutate(); }}>
                   <label className="sr-only" htmlFor="publish-notes">Release notes</label>
                   <input id="publish-notes" className="input" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="What changed (optional)" style={{ width: "20rem" }} />
-                  <button type="submit" className="btn btn-primary" disabled={!d.unpublished || publish.isPending}>
+                  <Button variant="primary" type="submit" disabled={!d.unpublished || publish.isPending}>
                     {publish.isPending ? "Publishing" : "Publish"}
-                  </button>
+                  </Button>
                 </form>
               </div>
               {changes && changed > 0 ? (
@@ -153,7 +154,7 @@ export function SchemaEditor({ schemaId }: { schemaId: string }) {
 
             <div className="flex items-center justify-between" style={{ marginTop: "var(--sp-5)" }}>
               <h2 className="eyebrow">Fields ({d.fields.length})</h2>
-              <button type="button" className="btn" onClick={() => setEditing("new")} disabled={editing === "new"}>Add a Field</button>
+              <Button onClick={() => setEditing("new")} disabled={editing === "new"}>Add a Field</Button>
             </div>
             {editing === "new" ? (
               <FieldForm schemaId={schemaId} draft={d} field={null} onSaved={(nd) => { setDraft(nd); setEditing(null); }} onCancel={() => setEditing(null)} onStale={onStale} />
@@ -174,9 +175,8 @@ export function SchemaEditor({ schemaId }: { schemaId: string }) {
                       <td className="data" style={{ fontSize: "var(--text-xs)" }}>{f.data_type}{f.unit ? ` · ${f.unit}` : ""}{f.origin === "derived" ? " · derived" : ""}</td>
                       <td style={{ fontSize: "var(--text-xs)" }}>{f.group ?? "—"}</td>
                       <td style={{ whiteSpace: "nowrap" }}>
-                        <button type="button" className="btn" style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} onClick={() => setEditing(f.field_id)}>Edit</button>{" "}
-                        <button type="button" className="btn" style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} disabled={remove.isPending}
-                          aria-label={`Remove ${f.name}`} onClick={() => remove.mutate(f.field_id)}>Remove</button>
+                        <Button style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} onClick={() => setEditing(f.field_id)}>Edit</Button>{" "}
+                        <Button style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} disabled={remove.isPending} aria-label={`Remove ${f.name}`} onClick={() => remove.mutate(f.field_id)}>Remove</Button>
                       </td>
                     </tr>
                   )
@@ -258,8 +258,8 @@ function FieldForm({ schemaId, draft, field, onSaved, onCancel, onStale }: {
         <input type="checkbox" checked={form.required} onChange={(e) => set("required", e.target.checked)} /> Required (a missing value needs review)
       </label>
       <div className="flex" style={{ gap: "var(--sp-2)", gridColumn: "1 / -1" }}>
-        <button type="submit" className="btn btn-primary" disabled={!body.name || save.isPending}>{save.isPending ? "Saving" : "Save to draft"}</button>
-        <button type="button" className="btn" onClick={onCancel}>Cancel</button>
+        <Button variant="primary" type="submit" disabled={!body.name || save.isPending}>{save.isPending ? "Saving" : "Save to draft"}</Button>
+        <Button onClick={onCancel}>Cancel</Button>
       </div>
       {save.isError ? (
         <p role="alert" style={{ fontSize: "var(--text-xs)", gridColumn: "1 / -1" }}>

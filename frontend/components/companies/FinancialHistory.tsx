@@ -17,6 +17,7 @@ import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { RefMark } from "@/components/data/RefMark";
 import { Panels } from "@/components/shell/Panels";
 import { MetricWorkbench } from "./MetricWorkbench";
+import { Button } from "@/components/ui/Button";
 
 export function factTarget(fact: Fact, label: string): EvidenceTarget {
   const o = fact.selected;
@@ -183,11 +184,10 @@ function ConceptPicker({ options, chosen, onChange }: {
       <ul className="flex" style={{ gap: "var(--sp-1)", flexWrap: "wrap", marginTop: "var(--sp-1)" }}>
         {chosen.map((tag) => (
           <li key={tag}>
-            <button type="button" className="btn" style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }}
-              aria-label={`Remove ${options.find((o) => o.tag === tag)?.label ?? tag}`}
+            <Button style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} aria-label={`Remove ${options.find((o) => o.tag === tag)?.label ?? tag}`}
               onClick={() => onChange(chosen.filter((t) => t !== tag))}>
               {options.find((o) => o.tag === tag)?.label ?? tag} <span aria-hidden="true">✕</span>
-            </button>
+            </Button>
           </li>
         ))}
         <li>

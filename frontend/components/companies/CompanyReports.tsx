@@ -20,6 +20,7 @@ import {
   setReportFiscalYear,
 } from "@/lib/api/v1client";
 import { completeness } from "@/lib/extraction";
+import { Button } from "@/components/ui/Button";
 
 const PROCESSING: Record<string, string> = {
   ready: "Ready",
@@ -160,15 +161,10 @@ function ReportRow({
               {r.link_method === "confirmed_by_invitee" || r.fiscal_year_method === "confirmed_by_invitee" ? "Confirmed" : "Filed"}
             </span>
           )}
-          <button
-            type="button"
-            className="btn"
-            style={{ marginLeft: "var(--sp-2)", padding: "0 var(--sp-2)", fontSize: "var(--text-2xs)" }}
-            aria-expanded={open}
-            onClick={() => setOpen(!open)}
+          <Button style={{ marginLeft: "var(--sp-2)", padding: "0 var(--sp-2)", fontSize: "var(--text-2xs)" }} aria-expanded={open} onClick={() => setOpen(!open)}
           >
             {awaiting ? "Confirm" : "Correct"}
-          </button>
+          </Button>
         </td>
       </tr>
       {open ? (
@@ -253,12 +249,12 @@ export function ConfirmLink({
           style={{ marginTop: 2, width: "12ch" }}
         />
       </label>
-      <button type="submit" className="btn btn-primary" disabled={save.isPending}>
+      <Button variant="primary" type="submit" disabled={save.isPending}>
         {save.isPending ? "Saving" : "Confirm"}
-      </button>
-      <button type="button" className="btn" onClick={onDone}>
+      </Button>
+      <Button onClick={onDone}>
         Cancel
-      </button>
+      </Button>
       {save.isError ? (
         <p role="alert" style={{ flexBasis: "100%", fontSize: "var(--text-xs)" }}>
           {(save.error as Error).message}
