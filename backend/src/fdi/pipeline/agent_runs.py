@@ -38,6 +38,9 @@ from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent_runtime import (
+    APPROVAL_NOTE_MAX_CHARS,
+    APPROVAL_TEXT_MAX_CHARS,
+    ERROR_SUMMARY_MAX_CHARS,
     TERMINAL_RUN_STATUSES,
     ApprovalStatus,
     Budget,
@@ -47,10 +50,13 @@ from fdi.core.agent_runtime import (
     StopReason,
     TaskStatus,
     Usage,
+    approval_note,
     approval_summary,
+    bounded,
     budget_stop,
     event,
     run_finished_event,
+    task_title,
 )
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent import AgentClient
@@ -288,17 +294,19 @@ class RunContext:
             await s.commit()
 
     async def add_task(self, *, specialist: str, description: str,
-                       dependencies: Sequence[str] = ()) -> str:
+                       dependencies: Sequence[str] = (), key: str | None = None) -> str:
         """A new Agent task in this run (a supervisor's plan), counted as one
-        dispatch against the budget, and announced."""
+        dispatch against the budget, and announced. `key` is the plan item it
+        carries out (`plan.created`'s `task_keys`), so the activity block ticks
+        that item; a retried step starts a new task under the same key."""
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(self.run_id, self._token, dispatches=1)
             task = await repo.create_task(run_id=self.run_id, specialist=specialist,
                                           description=description, dependencies=dependencies)
             await repo.set_task_status(task.id, TaskStatus.RUNNING, attempt=True)
-            await repo.append_event(self.run_id, event(
-                EventType.TASK_STARTED, task_id=task.id, specialist=specialist))
+            await repo.append_event(self.run_id, task_started_event(
+                task.id, specialist, description, key=key))
             await repo.append_event(self.run_id, event(
                 EventType.AGENT_STARTED, agent=specialist, task_id=task.id))
             await s.commit()
@@ -311,8 +319,10 @@ class RunContext:
             await repo.renew(self.run_id, self._token)
             await repo.set_task_status(task_id, status, error=error,
                                        result_ref=f"agent_run:{self.run_id}")
-            await repo.append_event(self.run_id, event(
-                EventType.TASK_COMPLETED, task_id=task_id, status=status.value))
+            task = await repo.get_task(task_id)
+            await repo.append_event(self.run_id, task_completed_event(
+                task_id, status.value, specialist=task.specialist if task else None,
+                description=task.description if task else None, error=error))
             await s.commit()
 
     async def models_used(self) -> list[str]:
@@ -351,8 +361,13 @@ class RunContext:
             return 0 if task is None else task.tool_calls
 
     async def approval(self, *, tool_call_key: str, action: str,
-                       arguments: Mapping[str, object]) -> AgentApprovalRow:
-        """This tool call's Approval, requested (and announced) on first ask."""
+                       arguments: Mapping[str, object], reason: str = "",
+                       impact: str | None = None, tool: str | None = None,
+                       agent: str | None = None, call_id: str | None = None,
+                       task_id: str | None = None) -> AgentApprovalRow:
+        """This tool call's Approval, requested (and announced) on first ask.
+        The event carries what the inline card shows (UX4, #85): the action,
+        why it is asked, its impact, and what the call would do."""
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(self.run_id, self._token)
@@ -364,9 +379,30 @@ class RunContext:
             )
             if tool_call_key not in known:
                 await repo.append_event(self.run_id, event(
-                    EventType.APPROVAL_REQUESTED, approval_id=row.id, action=action))
+                    EventType.APPROVAL_REQUESTED, approval_id=row.id, action=action,
+                    reason=bounded(reason, APPROVAL_TEXT_MAX_CHARS) or None,
+                    impact=bounded(impact, APPROVAL_TEXT_MAX_CHARS),
+                    summary=row.arguments_summary, tool=tool, agent=agent,
+                    call_id=call_id, task_id=task_id or self.task_id))
             await s.commit()
             return row
+
+
+def task_started_event(task_id: str, specialist: str, description: str, *,
+                       key: str | None = None) -> RunEvent:
+    """`task.started`: the task, the agent doing it and its bounded title
+    (UX4, #85), and the plan item it carries out when there is one."""
+    return event(EventType.TASK_STARTED, task_id=task_id, specialist=specialist,
+                 agent=specialist, title=task_title(description), key=key)
+
+
+def task_completed_event(task_id: str, status: str, *, specialist: str | None,
+                         description: str | None, error: str | None = None) -> RunEvent:
+    """`task.completed`: as `task.started`, plus how it ended."""
+    return event(EventType.TASK_COMPLETED, task_id=task_id, status=status,
+                 specialist=specialist, agent=specialist,
+                 title=task_title(description) if description is not None else None,
+                 error=bounded(error, ERROR_SUMMARY_MAX_CHARS))
 
 
 # --------------------------------------------------------------------------
@@ -472,10 +508,15 @@ class AgentRunService:
 
     @staticmethod
     async def decide_approval(
-        session: AsyncSession, run_id: str, approval_id: str, *, user_id: str, approve: bool
+        session: AsyncSession, run_id: str, approval_id: str, *, user_id: str, approve: bool,
+        note: str | None = None,
     ) -> tuple[AgentRunRow, str]:
-        """Record the caller's decision on a pending Approval of their run and
-        re-dispatch the run (returns the run and the outbox row to publish)."""
+        """Record the caller's decision on a pending Approval of their run --
+        with their optional note (UX4, #85) -- and re-dispatch the run
+        (returns the run and the outbox row to publish)."""
+        note = approval_note(note)
+        if note is not None and len(note) > APPROVAL_NOTE_MAX_CHARS:
+            raise RunRejected(f"a note is at most {APPROVAL_NOTE_MAX_CHARS} characters")
         repo = AgentRunRepository(session)
         run = await repo.get_for_user(run_id, user_id)
         if run is None:
@@ -487,14 +528,17 @@ class AgentRunService:
             raise RunConflict(f"approval {approval_id} is already {approval.status}")
         if run.status != RunStatus.AWAITING_APPROVAL.value:
             raise RunConflict(f"agent run {run_id} is not awaiting approval: it is {run.status}")
-        if not await repo.decide_approval(run_id, approval_id, approve=approve, user_id=user_id):
+        if not await repo.decide_approval(run_id, approval_id, approve=approve, user_id=user_id,
+                                          note=note):
             raise RunConflict(f"approval {approval_id} was decided concurrently")
         version = await repo.redispatch(run_id, from_statuses=(RunStatus.AWAITING_APPROVAL.value,))
         if version is None:
             raise RunConflict(f"agent run {run_id} is no longer awaiting approval")
         await repo.append_event(run_id, event(
             EventType.APPROVAL_DECIDED, approval_id=approval_id,
-            decision="approved" if approve else "rejected"))
+            decision="approved" if approve else "rejected", note=note,
+            action=approval.action, decided_by=user_id,
+            decided_by_email=await repo.user_email(user_id)))
         outbox_id = await OutboxRepository(session).add(
             TOPIC_AGENT_RUN, agent_run_message(run_id, version, run.correlation_id))
         refreshed = await repo.get(run_id)
@@ -588,8 +632,8 @@ class AgentRunService:
                 await repo.append_event(run_id, event(EventType.RUN_STARTED))
                 for task in tasks:
                     await repo.set_task_status(task.id, TaskStatus.RUNNING, attempt=True)
-                    await repo.append_event(run_id, event(
-                        EventType.TASK_STARTED, task_id=task.id, specialist=task.specialist))
+                    await repo.append_event(run_id, task_started_event(
+                        task.id, task.specialist, task.description))
                     await repo.append_event(run_id, event(
                         EventType.AGENT_STARTED, agent=task.specialist, task_id=task.id))
             if run.api_job_id:
@@ -698,8 +742,11 @@ class AgentRunService:
                 if task_id is not None:
                     await repo.set_task_status(task_id, TaskStatus.COMPLETED,
                                                result_ref=f"agent_run:{run.id}")
-                    await repo.append_event(run.id, event(
-                        EventType.TASK_COMPLETED, task_id=task_id, status="completed"))
+                    task = await repo.get_task(task_id)
+                    await repo.append_event(run.id, task_completed_event(
+                        task_id, TaskStatus.COMPLETED.value,
+                        specialist=task.specialist if task else None,
+                        description=task.description if task else None))
                 await repo.append_event(run.id, run_finished_event(
                     outcome.status, stop_reason=outcome.stop_reason,
                     citations=outcome.citations))

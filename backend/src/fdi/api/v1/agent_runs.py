@@ -29,16 +29,16 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import JobDispatcherDep, RunEventNotifierDep, SessionDep, SessionFactoryDep
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, RunStatus
+from fdi.core.agent_runtime import APPROVAL_NOTE_MAX_CHARS, TERMINAL_RUN_STATUSES, RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.pricing import llm_cost_inr
-from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound
+from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound, RunRejected
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
@@ -73,6 +73,8 @@ class ApprovalOut(BaseModel):
     arguments_summary: str
     status: str
     decided_at: datetime | None
+    # UX4 (#85): what the Invitee wrote with their decision.
+    note: str | None = None
 
 
 class AgentRunOut(BaseModel):
@@ -159,6 +161,9 @@ class RunEventPageOut(BaseModel):
 
 class ApprovalDecisionIn(BaseModel):
     decision: Literal["approve", "reject"]
+    # UX4 (#85): an optional note, kept on the Approval, in its
+    # `approval.decided` Run event and in the Audit event.
+    note: str | None = Field(default=None, max_length=APPROVAL_NOTE_MAX_CHARS)
 
 
 def _not_found(run_id: str) -> HTTPException:
@@ -201,7 +206,7 @@ async def _run_out(session: SessionDep, run: AgentRunRow) -> AgentRunOut:
         result=run.result,
         approvals=[ApprovalOut(approval_id=a.id, action=a.action,
                                arguments_summary=a.arguments_summary, status=a.status,
-                               decided_at=a.decided_at) for a in approvals],
+                               decided_at=a.decided_at, note=a.note) for a in approvals],
         last_event_seq=run.last_event_seq, dispatch_version=run.dispatch_version,
         correlation_id=run.correlation_id,
         created_at=run.created_at, started_at=run.started_at, finished_at=run.finished_at,
@@ -404,26 +409,36 @@ async def decide_approval(
     run_id: str, approval_id: str, body: ApprovalDecisionIn, session: SessionDep,
     dispatcher: JobDispatcherDep, user_id: CurrentUserDep, response: Response,
 ) -> AgentRunOut:
-    """Approve or reject the run's pending Approval; the run resumes. On
-    approve the action is taken; on reject it is not, and the run stops with
-    what it has (`completed_partial`, `approval_rejected`)."""
+    """Approve or reject the run's pending Approval, with an optional note;
+    the run resumes. On approve the action is taken; on reject it is not, and
+    the run stops with what it has (`completed_partial`, `approval_rejected`)."""
     try:
         run, outbox_id = await AgentRunService.decide_approval(
-            session, run_id, approval_id, user_id=user_id, approve=body.decision == "approve")
+            session, run_id, approval_id, user_id=user_id, approve=body.decision == "approve",
+            note=body.note)
     except (RunNotFound, RunConflict) as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    except RunRejected as exc:
+        await session.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     # A column read, not an ORM load: nothing stale enters the identity map.
-    requested = (await session.execute(
-        select(AgentApprovalRow.action).where(AgentApprovalRow.id == approval_id)
-    )).scalar_one_or_none()
+    decided = (await session.execute(
+        select(AgentApprovalRow.action, AgentApprovalRow.note)
+        .where(AgentApprovalRow.id == approval_id)
+    )).one_or_none()
+    requested, note = (decided[0], decided[1]) if decided is not None else (None, None)
     verb = "approved" if body.decision == "approve" else "rejected"
+    details: dict[str, object] = {"agent_run_id": run.id, "decision": verb,
+                                  "action": requested}
+    if note is not None:
+        details["note"] = note
     record_audit(
         session, action="approval.decided", path=AuditPath.RESEARCH,
         subject_type="agent_approval", subject_id=approval_id, company_id=run.company_id,
         user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"{verb} the agent's request to {requested or 'act'}",
-        details={"agent_run_id": run.id, "decision": verb, "action": requested},
+        details=details,
     )
     await session.commit()
     await dispatcher.flush([outbox_id])

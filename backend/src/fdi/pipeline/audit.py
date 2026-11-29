@@ -208,7 +208,8 @@ async def agent_run_summary(session: AsyncSession, run_id: str) -> dict[str, obj
         {"approval_id": a.id, "action": a.action,
          "arguments_summary": clip(a.arguments_summary, 500), "status": a.status,
          "decided_by_email": email,
-         "decided_at": a.decided_at.isoformat() if a.decided_at else None}
+         "decided_at": a.decided_at.isoformat() if a.decided_at else None,
+         "note": clip(a.note, 1000) if a.note else None}
         for a, email in decided.all()
     ]
     return {
@@ -416,7 +417,8 @@ async def _approvals(s: AsyncSession, before: datetime) -> list[BackfillRow]:
             path=AuditPath.RESEARCH, subject_type="agent_approval", subject_id=a.id,
             company_id=company_id,
             summary=f"{a.status} the agent's request to {a.action}",
-            details={"agent_run_id": a.run_id, "decision": a.status, "action": a.action}))
+            details={"agent_run_id": a.run_id, "decision": a.status, "action": a.action}
+            | ({"note": a.note} if a.note else {})))
     return out
 
 

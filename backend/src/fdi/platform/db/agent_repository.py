@@ -37,6 +37,7 @@ from fdi.platform.db.models import (
     AgentTaskRow,
     AgentToolInvocationRow,
     ApiJob,
+    AppUser,
     OutboxEventRow,
 )
 
@@ -529,18 +530,25 @@ class AgentRunRepository:
         return list(rows)
 
     async def decide_approval(
-        self, run_id: str, approval_id: str, *, approve: bool, user_id: str
+        self, run_id: str, approval_id: str, *, approve: bool, user_id: str,
+        note: str | None = None,
     ) -> bool:
-        """Record a decision on a pending Approval. False if it was not
-        pending (decided already, or withdrawn)."""
+        """Record a decision (and its optional note) on a pending Approval.
+        False if it was not pending (decided already, or withdrawn)."""
         res = await self._s.execute(
             update(AgentApprovalRow)
             .where(AgentApprovalRow.id == approval_id, AgentApprovalRow.run_id == run_id,
                    AgentApprovalRow.status == ApprovalStatus.PENDING.value)
             .values(status=(ApprovalStatus.APPROVED if approve else ApprovalStatus.REJECTED).value,
-                    decided_by=user_id, decided_at=func.now())
+                    decided_by=user_id, decided_at=func.now(), note=note)
         )
         return bool(res.rowcount == 1)  # type: ignore[attr-defined]
+
+    async def user_email(self, user_id: str) -> str | None:
+        """Who decided an Approval, as the chat names them."""
+        email: str | None = await self._s.scalar(
+            select(AppUser.email).where(AppUser.id == user_id))
+        return email
 
     async def withdraw_pending_approvals(self, run_id: str) -> None:
         await self._s.execute(

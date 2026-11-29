@@ -955,6 +955,11 @@ class AgentApprovalRow(Base):
             "status IN ('pending','approved','rejected','withdrawn')",
             name="ck_agent_approval_status",
         ),
+        # UX4 (migration 0030): the decision's optional note, bounded.
+        CheckConstraint(
+            "note IS NULL OR char_length(note) <= 1000",
+            name="ck_agent_approval_note_len",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -967,6 +972,8 @@ class AgentApprovalRow(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     decided_by: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"), nullable=True)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # UX4 (#85, migration 0030): what the Invitee wrote with their decision.
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

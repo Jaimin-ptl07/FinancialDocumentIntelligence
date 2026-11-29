@@ -15,21 +15,33 @@ from __future__ import annotations
 
 import json
 import sys
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from fdi.api.v1 import v1_router
+from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
 
 TITLE = "Financial Document Intelligence /api/v1"
 VERSION = "1"
 
 
-def v1_openapi() -> dict[str, object]:
-    """The OpenAPI document of every `/api/v1` route."""
+def v1_openapi() -> dict[str, Any]:
+    """The OpenAPI document of every `/api/v1` route, plus the Run event
+    payload components (`fdi.api.v1.run_events`)."""
     app = FastAPI()
     app.include_router(v1_router)
-    return get_openapi(title=TITLE, version=VERSION, routes=app.routes)
+    document = get_openapi(title=TITLE, version=VERSION, routes=app.routes)
+    # UX4 (#85): the Run event payloads the chat's activity block reads.
+    # No route returns them by name (an event's payload is a free-form
+    # object), so they are added as components for the generated types.
+    components = document.setdefault("components", {})
+    schemas = components.setdefault("schemas", {})
+    for model in RUN_EVENT_PAYLOADS.values():
+        schemas[model.__name__] = model.model_json_schema(
+            ref_template="#/components/schemas/{model}")
+    return document
 
 
 def render() -> str:

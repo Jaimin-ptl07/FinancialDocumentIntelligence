@@ -44,6 +44,8 @@ from fdi.core.agent_runtime import (
     StopReason,
     event,
     needs_approval,
+    tool_argument_summary,
+    tool_result_preview,
 )
 from fdi.pipeline.agent_runs import (
     GraphSpec,
@@ -52,6 +54,7 @@ from fdi.pipeline.agent_runs import (
     RunOutcome,
     traced_node,
 )
+from fdi.pipeline.agent_tool_registry import consequential_reason
 from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
 from fdi.pipeline.ask import ASK_SYSTEM_PROMPT, exhausted_answer
 from fdi.platform.config import Settings
@@ -220,9 +223,14 @@ class AskGraph:
         name, arguments = call["name"], call["arguments"]
         tool = self._toolbox.get(name)
         write_class = tool.write_class if tool is not None else None
+        # What the activity row shows (UX4, #85): bounded, never the prose.
+        shown = {"call_id": call["id"], "task_id": ctx.task_id,
+                 "args": tool_argument_summary(arguments)}
         if tool is not None and needs_approval(tool.write_class):
             approval = await ctx.approval(tool_call_key=f"{step}:{call['id']}", action=name,
-                                          arguments=arguments)
+                                          arguments=arguments,
+                                          reason=consequential_reason(name), tool=name,
+                                          call_id=call["id"])
             if approval.status == ApprovalStatus.PENDING.value:
                 # Pause here; the checkpoint keeps this step. When the
                 # decision arrives the run is re-dispatched, this step runs
@@ -240,10 +248,11 @@ class AskGraph:
                     status="rejected", result={"error": "the Invitee rejected this action"},
                     error="approval_rejected", evidence_count=0, duration_ms=0,
                 ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
-                         rejected=True))
+                         rejected=True, duration_ms=0, evidence=0,
+                         preview="not run: you rejected it", **shown))
                 return True
 
-        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step))
+        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, **shown))
         started = time.monotonic()
         async with ctx.session() as s:
             if tool is None:
@@ -257,7 +266,8 @@ class AskGraph:
         citations = extract_citations(name, arguments, result)
         validated = tool.validate(arguments) if tool is not None else None
         events = [event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=error is None,
-                        duration_ms=duration_ms, evidence=len(citations))]
+                        duration_ms=duration_ms, evidence=len(citations),
+                        preview=tool_result_preview(result), **shown)]
         if citations:
             events.append(event(EventType.EVIDENCE_FOUND, tool=name, count=len(citations)))
         await ctx.record_tool_call(AgentToolInvocationRow(

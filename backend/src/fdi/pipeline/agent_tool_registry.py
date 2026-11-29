@@ -136,6 +136,16 @@ class Gate:
     action: str
     write_class: WriteClass
     summary: Mapping[str, object] = field(default_factory=dict)
+    # UX4 (#85): why the Invitee is asked, and what it would cost or change,
+    # as deterministic sentences the inline Approval card shows.
+    reason: str = ""
+    impact: str | None = None
+
+
+def consequential_reason(tool: str) -> str:
+    """Why a consequential write waits for the Invitee (UX4, #85)."""
+    return (f"{tool.replace('_', ' ')} changes data FDI holds and cannot be undone by "
+            "the agent, so it waits for your decision.")
 
 
 GateCheck = Callable[[BaseModel, ToolEnv], Awaitable[Gate | None]]
@@ -232,7 +242,8 @@ class ToolRegistry:
         tool, args = admitted
         if tool.write_class is WriteClass.CONSEQUENTIAL_WRITE:
             return Gate(action=name, write_class=WriteClass.CONSEQUENTIAL_WRITE,
-                        summary=args.model_dump(mode="json"))
+                        summary=args.model_dump(mode="json"),
+                        reason=consequential_reason(name))
         if tool.gate is not None:
             try:
                 return await tool.gate(args, env)

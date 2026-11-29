@@ -49,7 +49,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, TypedDict
 
 import openai
@@ -79,6 +79,9 @@ from fdi.core.agent_runtime import (
     TaskStatus,
     WriteClass,
     event,
+    task_title,
+    tool_argument_summary,
+    tool_result_preview,
 )
 from fdi.core.answer_policy import enforce, not_verified_section, render_answer
 from fdi.core.claims import (
@@ -163,6 +166,18 @@ _TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.R
 # Stops after which no model may be called again in this run.
 _HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
                                 StopReason.DAILY_SPEND_CAP.value})
+# Stops that end the research (UX4, #85): the hard ones, and the Invitee
+# rejecting an Approval. Unlike a hard stop, a rejection still lets the writer
+# answer from what was verified.
+_ENDING_STOPS: Final = _HARD_STOPS | {StopReason.APPROVAL_REJECTED.value}
+
+
+@dataclass(frozen=True)
+class _Called:
+    """How one tool call went: waiting on an Approval, or rejected."""
+
+    awaiting: str | None = None
+    rejected: bool = False
 
 
 def _list(value: object) -> list[Any]:
@@ -539,8 +554,17 @@ class SupervisorGraph:
                     planned = single_task_plan(question, RESEARCH_AGENT)
         tasks = [_task_state(t, i) for i, t in enumerate(planned)]
         specialists = sorted({t.specialist for t in planned} | ({REPORTING} if report else set()))
+        # The checklist the activity block ticks off (UX4, #85): one item per
+        # planned task, in plan order -- the deferred report last.
+        items = [(t.key, t.specialist, t.description) for t in planned]
+        if report:
+            items.append((str(report["key"]), REPORTING,
+                          f"Write a {str(report['kind']).replace('_', ' ')}"))
         await ctx.emit(event(EventType.PLAN_CREATED, tasks=len(tasks) + (1 if report else 0),
-                             specialists=specialists))
+                             specialists=specialists,
+                             task_keys=[k for k, _, _ in items],
+                             task_specialists=[sp for _, sp, _ in items],
+                             task_titles=[task_title(d) for _, _, d in items]))
         return {"tasks": tasks, "report": report}
 
     # ------------------------------------------------------------ work
@@ -569,7 +593,9 @@ class SupervisorGraph:
             interrupt({"approval_ids": awaiting})
         by_key = {str(a["key"]): a for a in acted}
         tasks = [by_key.get(str(t["key"]), t) for t in tasks]
-        hard = next((a.get("_stop") for a in acted if a.get("_stop") in _HARD_STOPS), None)
+        # A rejected Approval ends the run's work too (UX4, #85): nothing more
+        # is dispatched, and the answer is written from what is verified.
+        hard = next((a.get("_stop") for a in acted if a.get("_stop") in _ENDING_STOPS), None)
 
         # 2. Start what is ready (after the calls: a pause never re-dispatches).
         plan = [PlannedTask(key=str(t["key"]), specialist=str(t["specialist"]),
@@ -589,7 +615,7 @@ class SupervisorGraph:
                 t = next(x for x in tasks if x["key"] == p.key)
                 t["task_id"] = await ctx.add_task(specialist=p.specialist,
                                                   description=p.description,
-                                                  dependencies=list(p.depends_on))
+                                                  dependencies=list(p.depends_on), key=p.key)
                 t["status"] = "running"
         if stop_reason is not None or hard is not None:
             # No budget to start what is left: those tasks never ran.
@@ -733,13 +759,16 @@ class SupervisorGraph:
             if stop is not None:
                 stopped = stop.value
                 break
-            awaiting = await self._call_tool(ctx, state, t, step_key, ordinal, call)
-            if awaiting is not None:
-                return t | {"_awaiting": awaiting}
+            called = await self._call_tool(ctx, state, t, step_key, ordinal, call)
+            if called.awaiting is not None:
+                return t | {"_awaiting": called.awaiting}
             made += 1
+            if called.rejected:
+                stopped = StopReason.APPROVAL_REJECTED.value
+                break
         rounds = [*_list(t.get("rounds")), {"step": step_key, "calls": calls[:made]}]
         out = t | {"rounds": rounds, "tool_calls": tool_calls + made, "pending": None}
-        if stopped in _HARD_STOPS:
+        if stopped in _ENDING_STOPS:
             await ctx.finish_task(str(t["task_id"]), TaskStatus.CANCELLED,
                                   error=f"stopped: {stopped}")
             out |= {"status": "stopped", "_stop": stopped}
@@ -765,13 +794,16 @@ class SupervisorGraph:
 
     async def _call_tool(self, ctx: RunContext, state: SupervisorState,
                          t: Mapping[str, object], step: int, ordinal: int,
-                         call: Mapping[str, object]) -> str | None:
-        """Make one tool call and record it. Returns the Approval id when the
-        call waits on the Invitee (nothing was made)."""
+                         call: Mapping[str, object]) -> _Called:
+        """Make one tool call and record it. Says whether the call waits on
+        the Invitee (its Approval id; nothing was made) or was rejected."""
         name = str(call["name"])
         specialist = str(t.get("specialist") or RESEARCH)
         arguments = call["arguments"] if isinstance(call["arguments"], Mapping) else {}
         key = f"{step}:{call['id']}"
+        # What the activity row shows (UX4, #85): bounded, never the prose.
+        shown = {"call_id": str(call["id"]), "task_id": str(t["task_id"]),
+                 "args": tool_argument_summary(arguments)}
         async with ctx.session() as s:
             outside = await _outside_scope(s, state, arguments)
             gate = None if outside else await self._registry.gate(
@@ -786,14 +818,17 @@ class SupervisorGraph:
                 status="failed", result={"error": outside}, error="outside_scope",
                 evidence_count=0, duration_ms=0,
             ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
-                     agent=specialist))
-            return None
+                     agent=specialist, duration_ms=0, evidence=0,
+                     preview=tool_result_preview({"error": outside}), **shown))
+            return _Called()
         approved = False
         if gate is not None:
             approval = await ctx.approval(tool_call_key=key, action=gate.action,
-                                          arguments=gate.summary)
+                                          arguments=gate.summary, reason=gate.reason,
+                                          impact=gate.impact, tool=name, agent=specialist,
+                                          call_id=str(call["id"]), task_id=str(t["task_id"]))
             if approval.status == ApprovalStatus.PENDING.value:
-                return approval.id
+                return _Called(awaiting=approval.id)
             if approval.status == ApprovalStatus.WITHDRAWN.value:
                 raise RunCancelled(ctx.run_id)
             if approval.status != ApprovalStatus.APPROVED.value:
@@ -805,10 +840,12 @@ class SupervisorGraph:
                     result={"error": "the Invitee rejected this action; do not retry it"},
                     error="approval_rejected", evidence_count=0, duration_ms=0,
                 ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
-                         rejected=True, agent=specialist))
-                return None
+                         rejected=True, agent=specialist, duration_ms=0, evidence=0,
+                         preview="not run: you rejected it", **shown))
+                return _Called(rejected=True)
             approved = True
-        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, agent=specialist))
+        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, agent=specialist,
+                             **shown))
         started = asyncio.get_running_loop().time()
         async with ctx.session() as s:
             env = self._env(ctx, state, s, step, str(call["id"]))
@@ -822,7 +859,8 @@ class SupervisorGraph:
         evidence = len(outcome.evidence_ids)
         events = [event(EventType.TOOL_COMPLETED, tool=name, step=step,
                         ok=outcome.error is None, duration_ms=duration_ms, evidence=evidence,
-                        agent=specialist)]
+                        agent=specialist, preview=tool_result_preview(outcome.result),
+                        **shown)]
         if evidence:
             events.append(event(EventType.EVIDENCE_FOUND, tool=name, count=evidence))
         if name == "run_extraction" and outcome.error is None:
@@ -840,7 +878,7 @@ class SupervisorGraph:
             status="failed" if outcome.error else "completed", result=outcome.result,
             error=outcome.error, evidence_count=evidence, duration_ms=duration_ms,
         ), *events)
-        return None
+        return _Called()
 
     # ------------------------------------------------------------ verify
 
@@ -1090,7 +1128,8 @@ class SupervisorGraph:
             await s.commit()
         task = next((t for t in tasks if t.specialist == REPORTING), None)
         task_id = task.id if task is not None else await ctx.add_task(
-            specialist=REPORTING, description=f"Write a {kind.value.replace('_', ' ')}")
+            specialist=REPORTING, description=f"Write a {kind.value.replace('_', ' ')}",
+            key=str(request["key"]) if request.get("key") else None)
         written = await self._writer.write(ctx, session_id=session_id, task_id=task_id,
                                            step_base=_REPORT_STEP, instructions=instructions)
         await ctx.finish_task(task_id, TaskStatus.COMPLETED)
