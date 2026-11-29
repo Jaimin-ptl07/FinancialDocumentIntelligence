@@ -101,6 +101,8 @@ class Company(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     cin: Mapped[str] = mapped_column(String(21), nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
+    # Free text an Invitee enters (UX2, #83, migration 0029); never identity.
+    sector: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

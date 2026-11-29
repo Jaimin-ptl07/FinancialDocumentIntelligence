@@ -115,7 +115,7 @@ from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
-from fdi.pipeline.financial_facts import FinancialFactService
+from fdi.pipeline.filings import erase_report, rebuild_after_erase
 from fdi.pipeline.graphquery import (
     document_structure as document_structure_query,
 )
@@ -568,14 +568,9 @@ async def delete_document(
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
 
-    await store.delete_prefix(f"artifacts/{doc_id}/")
-    await store.delete_prefix(f"extractions/{doc_id}/")
-    if graph_store is not None:
-        graph_store.delete_document(doc_id)
-    if vector_store is not None:
-        vector_store.delete_document(doc_id)
-
-    await repo.delete(doc_id)
+    await erase_report(
+        session, doc=doc, store=store, graph_store=graph_store, vector_store=vector_store
+    )
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -584,11 +579,7 @@ async def delete_document(
                  "fiscal_year": fiscal_year},
     )
     await session.commit()
-    if company_id is not None:
-        # Its Observations went with it (ON DELETE CASCADE); the Company's
-        # Financial facts are re-derived from what remains (S5), so a fact the
-        # deleted Report had won falls back to the next Report's figure.
-        await FinancialFactService(session=session, store=store).rebuild_company(company_id)
+    await rebuild_after_erase(session, store=store, company_id=company_id)
 
 
 @router.post(
