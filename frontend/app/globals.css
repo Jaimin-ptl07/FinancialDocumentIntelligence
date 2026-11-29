@@ -431,3 +431,102 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--rule) transparent;
 }
+
+/* ---------------------------------------------------------------------------
+   Workspaces (S9): three panels side by side at >= 1280px; below that the
+   panels collapse into tabs instead of overflowing. `.workspace-panel`
+   carries `data-active` from the Panels component; the tab strip exists only
+   under the breakpoint.
+   ------------------------------------------------------------------------ */
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: calc(100vh - 129px);
+}
+
+.workspace-tabs {
+  display: flex;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-4);
+  border-bottom: var(--hairline);
+  background: var(--leaf);
+}
+
+.workspace-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.workspace-panel {
+  display: none;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  background: var(--leaf);
+}
+
+.workspace-panel[data-active="true"] {
+  display: flex;
+}
+
+@media (min-width: 1280px) {
+  .workspace-tabs {
+    display: none;
+  }
+
+  .workspace-panel {
+    display: flex;
+    border-right: var(--hairline);
+  }
+
+  .workspace-panel:last-child {
+    border-right: none;
+  }
+
+  .workspace-panel[data-width="narrow"] {
+    flex: 0 0 240px;
+  }
+
+  .workspace-panel[data-width="wide"] {
+    flex: 0 0 440px;
+  }
+}
+
+/* A data table in the ledger's ruling. */
+.ledger-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.ledger-table th {
+  text-align: left;
+  font-family: var(--font-data);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: var(--hairline);
+  white-space: nowrap;
+}
+
+.ledger-table td {
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--rule-soft);
+  vertical-align: top;
+}
+
+.ledger-table td.num,
+.ledger-table th.num {
+  text-align: right;
+}
+
+.ledger-table tbody tr:hover {
+  background: var(--leaf-2);
+}

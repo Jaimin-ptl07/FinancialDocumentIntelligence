@@ -44,6 +44,7 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
     assert reports.status_code == 200
     (report,) = reports.json()["reports"]
     assert report.pop("link_reason").startswith("CIN printed beside the issuer's name")
+    report.pop("page_count")  # what OCR billed; its own test below
     assert report == {
         "doc_id": filed_report["doc_id"],
         "doc_key": filed_report["doc_key"],
@@ -167,3 +168,26 @@ async def test_an_unknown_company_is_404(make_client, invitee) -> None:
 async def test_companies_need_a_login(make_client) -> None:
     async with make_client(None) as client:
         assert (await client.get("/api/v1/companies")).status_code == 401
+
+
+async def test_a_report_shows_its_page_count_as_ocr_read_it(
+    make_client, invitee, filed_report, session_factory
+) -> None:
+    """S9: the Report explorer's page count -- the largest OCR call, since a
+    forced re-read bills the same pages again."""
+    from fdi.platform.db.repository import RegistryRepository
+
+    doc_id = filed_report["doc_id"]
+    async with session_factory() as s:
+        repo = RegistryRepository(s)
+        for pages in (312, 312, 40):  # two full reads and a partial one
+            run_id = str(uuid.uuid4())
+            await repo.start_run(run_id, doc_id, "ocr", 1, "in", "c1")
+            await repo.record_ocr_usage(
+                str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id, correlation_id=None,
+                page_count=pages, azure_model="prebuilt-layout", duration_ms=1)
+        await s.commit()
+    async with make_client(invitee) as client:
+        r = await client.get(f"/api/v1/companies/{filed_report['company_id']}/reports")
+    (report,) = r.json()["reports"]
+    assert report["page_count"] == 312

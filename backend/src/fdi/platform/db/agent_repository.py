@@ -196,11 +196,14 @@ class AgentRunRepository:
         return row
 
     async def list_for_user(
-        self, user_id: str, *, status: str | None = None, limit: int = 50
+        self, user_id: str, *, status: str | None = None, company_id: str | None = None,
+        limit: int = 50,
     ) -> list[AgentRunRow]:
         stmt = select(AgentRunRow).where(AgentRunRow.user_id == user_id)
         if status is not None:
             stmt = stmt.where(AgentRunRow.status == status)
+        if company_id is not None:
+            stmt = stmt.where(AgentRunRow.company_id == company_id)
         rows = await self._s.scalars(
             stmt.order_by(AgentRunRow.created_at.desc(), AgentRunRow.id).limit(limit)
         )

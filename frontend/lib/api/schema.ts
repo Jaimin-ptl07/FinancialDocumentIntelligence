@@ -1,0 +1,207 @@
+/** Names for the generated `/api/v1` shapes (lib/api/v1.d.ts, generated from
+ *  the backend's OpenAPI document -- never edit that file by hand).
+ *
+ *  A few v1 bodies carry JSON objects the backend types as `dict` (a Claim,
+ *  a citation, a bounding region): those are stored documents with a shape
+ *  defined in the backend's core (`fdi.core.claims.claim_body`,
+ *  `fdi.pipeline.verification.citation_of`), not request models. Their
+ *  shapes are written out below, beside the function that produces them, and
+ *  every reader treats a missing key as absent rather than trusting it. */
+
+import type { components } from "./v1";
+
+type Schemas = components["schemas"];
+
+export type Company = Schemas["CompanyOut"];
+export type CompanyReport = Schemas["fdi__api__v1__companies__ReportOut"];
+export type Identifier = Schemas["IdentifierOut"];
+export type WorkspaceSummary = Schemas["WorkspaceSummaryOut"];
+export type Workspace = Schemas["WorkspaceOut"];
+export type ChangeEntry = Schemas["ChangeOut"];
+
+export type ExtractionSchemaSummary = Schemas["SchemaOut"];
+export type SchemaVersion = Schemas["VersionOut"];
+export type SchemaVersionSummary = Schemas["VersionSummaryOut"];
+export type SchemaDraft = Schemas["DraftOut"];
+export type SchemaField = Schemas["FieldOut"];
+export type FieldInput = Schemas["FieldIn"];
+export type FieldPatch = Schemas["FieldPatch"];
+export type VersionDiff = Schemas["VersionDiffOut"];
+export type ExtractionPlan = Schemas["PlanOut"];
+export type ExtractionRun = Schemas["RunOut"];
+export type ExtractionRunAccepted = Schemas["RunAccepted"];
+export type ResultTable = Schemas["ResultTableOut"];
+export type ResultRow = Schemas["ReportRowOut"];
+export type ResultColumn = Schemas["ColumnOut"];
+export type ExtractedValue = Schemas["ValueOut"];
+export type Review = Schemas["ReviewOut"];
+
+export type Evidence = Schemas["EvidenceOut"];
+export type InspectedEvidence = Schemas["InspectedEvidenceOut"];
+
+export type Fact = Schemas["FactOut"];
+export type Observation = Schemas["ObservationOut"];
+export type History = Schemas["HistoryOut"];
+export type HistoryRow = Schemas["HistoryRowOut"];
+export type HistoryCell = Schemas["HistoryCellOut"];
+export type MetricDefinition = Schemas["MetricOut"];
+export type MetricResult = Schemas["MetricResultOut"];
+export type Calculation = Schemas["CalculationOut"];
+export type Comparison = Schemas["ComparisonOut"];
+export type Basis = "consolidated" | "standalone";
+
+export type AgentRun = Schemas["AgentRunOut"];
+export type AgentRunSummary = Schemas["AgentRunSummaryOut"];
+export type AgentTask = Schemas["AgentTaskOut"];
+export type Approval = Schemas["ApprovalOut"];
+export type RunEvent = Schemas["RunEventOut"];
+export type RunEventPage = Schemas["RunEventPageOut"];
+
+export type Conversation = Schemas["ConversationOut"];
+export type ConversationEvent = Schemas["ConversationEventOut"];
+export type ConversationEventPage = Schemas["ConversationEventPageOut"];
+export type Message = Schemas["MessageOut"];
+export type Posted = Schemas["PostedOut"];
+
+export type ResearchSession = Schemas["SessionOut"];
+export type Finding = Schemas["FindingOut"];
+export type EvidenceSnapshot = Schemas["SnapshotOut"];
+export type SessionResults = Schemas["ResultsOut"];
+export type AnalyticsResult = Schemas["AnalyticsResultOut"];
+export type ComparisonResult = Schemas["ComparisonResultOut"];
+export type ResearchReport = Schemas["fdi__api__v1__research__ReportOut"];
+export type ResearchReportAccepted = Schemas["ReportAccepted"];
+export type ResearchReportExport = Schemas["ExportOut"];
+
+// ----------------------------------------------------------------- documents
+
+export type ClaimStatus = "pending" | "verified" | "unsupported" | "contradicted" | "inconclusive";
+
+/** One verification check of a Claim (`fdi.core.claims.CheckResult`).
+ *  `passed: null` means the check did not apply. */
+export interface ClaimCheck {
+  check: string;
+  passed: boolean | null;
+  detail: string;
+}
+
+/** A Claim as `fdi.core.claims.claim_body` writes it. */
+export interface Claim {
+  claim_id: string;
+  text: string;
+  kind: "figure" | "qualitative";
+  evidence_ids: string[];
+  company_id: string | null;
+  concept: string | null;
+  metric: string | null;
+  fiscal_year: string | null;
+  basis: string | null;
+  value: string | null;
+  unit: string | null;
+  status: ClaimStatus;
+  checks: ClaimCheck[];
+  reason: string | null;
+  task_id: string | null;
+}
+
+/** An answer's "not verified" entry (`fdi.core.answer_policy.not_verified_section`). */
+export interface NotVerified {
+  claim_id: string;
+  text: string;
+  status: Exclude<ClaimStatus, "verified" | "pending">;
+  reason: string;
+}
+
+/** A bounding region on a PDF page, in inches from the top-left corner.
+ *  Azure Document Intelligence writes `pageNumber`; FDI's own projections
+ *  write `page_number` -- both are read. */
+export interface Region {
+  page_number?: number | null;
+  pageNumber?: number | null;
+  polygon: number[];
+}
+
+/** A cited Evidence of an answer (`fdi.pipeline.verification.citation_of`).
+ *  `claims` are the 1-based numbers of the verified Claims it supports --
+ *  the `[n]` marks in the answer text. */
+export interface Citation {
+  evidence_id: string;
+  kind: string;
+  claims: number[];
+  doc_id: string;
+  doc_key: string | null;
+  version: number | null;
+  company_id: string | null;
+  fiscal_year: string | null;
+  page: number | null;
+  section: string | null;
+  basis: string | null;
+  table_index: number | null;
+  row_label: string | null;
+  column_header: string | null;
+  chunk_id: string | null;
+  bounding_regions: Region[];
+}
+
+/** Where a Research report's cited Evidence was found
+ *  (`fdi.core.research_report.Citation`, from its Evidence snapshot). */
+export interface ReportCitation {
+  evidence_id: string;
+  doc_id: string | null;
+  doc_key: string | null;
+  fiscal_year: string | null;
+  page: number | null;
+  section: string | null;
+  row_label: string | null;
+  column_header: string | null;
+}
+
+/** A Research report's body (`fdi.core.research_report.body_to_dict`): every
+ *  paragraph and table cites verified Claims by their number `n`. */
+export interface ReportBody {
+  title: string;
+  kind: string;
+  sections: {
+    heading: string;
+    paragraphs: { text: string; claims: number[] }[];
+    tables: { title: string; columns: string[]; rows: string[][]; claims: number[] }[];
+  }[];
+  claims: { n: number; finding: string; claim: Claim; citations: ReportCitation[] }[];
+  not_verified: NotVerified[];
+}
+
+export function reportBody(report: Pick<ResearchReport, "body">): ReportBody | null {
+  const body = report.body as Partial<ReportBody> | null;
+  if (!body || !Array.isArray(body.sections)) return null;
+  return {
+    title: typeof body.title === "string" ? body.title : "",
+    kind: typeof body.kind === "string" ? body.kind : "",
+    sections: body.sections,
+    claims: Array.isArray(body.claims) ? body.claims : [],
+    not_verified: Array.isArray(body.not_verified) ? body.not_verified : [],
+  };
+}
+
+const asArray = <T>(value: unknown): T[] => (Array.isArray(value) ? (value as T[]) : []);
+
+/** A message's Claims, citations and not-verified list, typed. */
+export function messageParts(message: Pick<Message, "claims" | "citations" | "not_verified">) {
+  return {
+    claims: asArray<Claim>(message.claims),
+    citations: asArray<Citation>(message.citations),
+    notVerified: asArray<NotVerified>(message.not_verified),
+  };
+}
+
+/** The same parts out of a run's `result` (an `/ask` body or a supervisor
+ *  outcome), which is untyped JSON on AgentRunOut. */
+export function resultParts(result: unknown) {
+  const body = (result ?? {}) as Record<string, unknown>;
+  return {
+    answer: typeof body.answer === "string" ? body.answer : null,
+    kind: typeof body.kind === "string" ? body.kind : null,
+    claims: asArray<Claim>(body.claims),
+    citations: asArray<Citation>(body.citations),
+    notVerified: asArray<NotVerified>(body.not_verified),
+  };
+}

@@ -88,6 +88,8 @@ class AgentRunOut(BaseModel):
     result: object | None
     approvals: list[ApprovalOut]
     last_event_seq: int
+    # 1 for a run delivered once; each resume or re-dispatch adds one.
+    dispatch_version: int = 1
     correlation_id: str
     created_at: datetime
     started_at: datetime | None
@@ -102,6 +104,16 @@ class AgentRunSummaryOut(BaseModel):
     stop_reason: str | None
     created_at: datetime
     finished_at: datetime | None
+    # S9: what the activity list shows without opening each run.
+    intent: str | None = None
+    company_id: str | None = None
+    conversation_id: str | None = None
+    tool_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    # 1 for a run delivered once; each resume or re-dispatch adds one.
+    dispatch_version: int = 1
+    started_at: datetime | None = None
 
 
 class AgentRunListOut(BaseModel):
@@ -186,7 +198,8 @@ async def _run_out(session: SessionDep, run: AgentRunRow) -> AgentRunOut:
         approvals=[ApprovalOut(approval_id=a.id, action=a.action,
                                arguments_summary=a.arguments_summary, status=a.status,
                                decided_at=a.decided_at) for a in approvals],
-        last_event_seq=run.last_event_seq, correlation_id=run.correlation_id,
+        last_event_seq=run.last_event_seq, dispatch_version=run.dispatch_version,
+        correlation_id=run.correlation_id,
         created_at=run.created_at, started_at=run.started_at, finished_at=run.finished_at,
     )
 
@@ -200,14 +213,18 @@ def _event_out(row: AgentEventRow) -> RunEventOut:
 async def list_runs(
     session: SessionDep, user_id: CurrentUserDep,
     status_: Annotated[RunStatus | None, Query(alias="status")] = None,
+    company_id: str | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> AgentRunListOut:
     rows = await AgentRunRepository(session).list_for_user(
-        user_id, status=status_.value if status_ else None, limit=limit)
+        user_id, status=status_.value if status_ else None, company_id=company_id, limit=limit)
     return AgentRunListOut(runs=[
         AgentRunSummaryOut(run_id=r.id, status=r.status, graph=r.graph, request=r.request,
                            stop_reason=r.stop_reason, created_at=r.created_at,
-                           finished_at=r.finished_at)
+                           finished_at=r.finished_at, intent=r.intent, company_id=r.company_id,
+                           conversation_id=r.conversation_id, tool_calls=r.tool_calls,
+                           input_tokens=r.input_tokens, output_tokens=r.output_tokens,
+                           dispatch_version=r.dispatch_version, started_at=r.started_at)
         for r in rows
     ])
 
@@ -236,7 +253,9 @@ def _wants_stream(request: Request, stream: bool | None) -> bool:
     return "text/event-stream" in request.headers.get("accept", "")
 
 
-@router.get("/{run_id}/events", response_model=None)
+@router.get("/{run_id}/events", response_model=None,
+            responses={200: {"model": RunEventPageOut, "description": "A page of events, or "
+                             "with `Accept: text/event-stream` the live SSE stream."}})
 async def get_events(
     run_id: str,
     request: Request,

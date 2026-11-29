@@ -152,8 +152,8 @@ function Stat({
         paddingTop: tone ? "var(--sp-2)" : undefined,
       }}
     >
-      <div style={{ fontVariantNumeric: "tabular-nums", fontSize: "1.4rem" }}>{value}</div>
-      <div style={{ opacity: 0.6, fontSize: "0.8rem" }}>{label}</div>
+      <div style={{ fontVariantNumeric: "tabular-nums", fontSize: "var(--text-lg)" }}>{value}</div>
+      <div style={{ opacity: 0.6, fontSize: "var(--text-sm)" }}>{label}</div>
     </div>
   );
 }

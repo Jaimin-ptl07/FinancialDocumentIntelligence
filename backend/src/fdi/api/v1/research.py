@@ -559,7 +559,10 @@ async def get_report(report_id: str, session: SessionDep, user_id: CurrentUserDe
     return await _report_out(session, await _own_report(session, report_id, user_id))
 
 
-@router.get("/research-reports/{report_id}/export", response_model=None)
+@router.get("/research-reports/{report_id}/export", response_model=None,
+            responses={200: {"model": ExportOut,
+                             "description": "A presigned URL, or with `download=true` "
+                             "the file itself."}})
 async def export_report(
     report_id: str, session: SessionDep, user_id: CurrentUserDep, store: StoreDep,
     format: Literal["markdown", "html"] = "markdown", download: bool = False,
