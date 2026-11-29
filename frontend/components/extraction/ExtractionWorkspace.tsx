@@ -21,10 +21,9 @@ import {
   startExtraction,
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { statusOf, valueTarget } from "@/lib/extraction";
+import { defaultSchema, statusOf, valueTarget } from "@/lib/extraction";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { Panels } from "@/components/shell/Panels";
-import { defaultSchema } from "@/components/companies/CompanyReports";
 import { ValueCell } from "./ValueCell";
 import { Button } from "@/components/ui/Button";
 

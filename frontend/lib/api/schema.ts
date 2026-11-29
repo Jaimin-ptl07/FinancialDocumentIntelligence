@@ -13,6 +13,8 @@ import type { components } from "./v1";
 type Schemas = components["schemas"];
 
 export type Company = Schemas["CompanyOut"];
+export type CompanySummary = Schemas["CompanySummaryOut"];
+export type CompanyUpload = Schemas["CompanyUploadOut"];
 export type CompanyReport = Schemas["fdi__api__v1__companies__ReportOut"];
 export type Identifier = Schemas["IdentifierOut"];
 export type WorkspaceSummary = Schemas["WorkspaceSummaryOut"];

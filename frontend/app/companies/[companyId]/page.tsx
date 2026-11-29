@@ -2,9 +2,10 @@
 
 import { use } from "react";
 
-import { CompanyOverview } from "@/components/companies/CompanyOverview";
+import { CompanyFilings } from "@/components/companies/CompanyFilings";
 
+/** A Company opens on its Filings (UX2, #83). */
 export default function Page({ params }: { params: Promise<{ companyId: string }> }) {
   const { companyId } = use(params);
-  return <CompanyOverview companyId={companyId} />;
+  return <CompanyFilings companyId={companyId} />;
 }

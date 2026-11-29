@@ -20,12 +20,12 @@ describe("navigation", () => {
     expect(breadcrumbsFor("/companies/c1/financials")).toEqual([
       { label: "Companies", href: "/companies" },
       { label: "Company", href: "/companies/c1", companyId: "c1" },
-      { label: "Financial data" },
+      { label: "Financials" },
     ]);
     expect(breadcrumbsFor("/companies/c1/reports/d9").map((c) => c.label)).toEqual([
       "Companies",
       "Company",
-      "Reports",
+      "Filings",
       "Report",
     ]);
   });

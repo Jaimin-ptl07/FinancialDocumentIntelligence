@@ -1,6 +1,6 @@
 /** Extracted values, read for the screen (S9, #38). */
 
-import type { ExtractedValue, Region, ResultTable } from "./api/schema";
+import type { ExtractedValue, ExtractionSchemaSummary, Region, ResultTable } from "./api/schema";
 import type { EvidenceTarget } from "./evidence";
 
 /** A value's status (`fdi.core.extracted_values.value_status`). */
@@ -72,4 +72,13 @@ export function formatValue(value: unknown): string {
   }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
+}
+
+/** The schema an overview counts completeness against: the Invitee's own
+ *  newest, else FDI's standard one. */
+export function defaultSchema(schemas: readonly ExtractionSchemaSummary[]) {
+  const published = schemas.filter((s) => s.latest_version !== null);
+  return (
+    published.find((s) => s.owned_by_me) ?? published.find((s) => s.is_standard) ?? published[0] ?? null
+  );
 }

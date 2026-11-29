@@ -38,10 +38,13 @@ export interface Crumb {
   companyId?: string;
 }
 
-/** The labels of a Company's own pages (components/companies/CompanyShell). */
+/** The labels of a Company's own pages (components/companies/CompanyShell).
+ *  Its Filings are the Company page itself; `reports/[docId]` opens one. The
+ *  Extraction and Research-reports pages are no longer tabs (#83) but still
+ *  answer at their addresses until #86/#87 and #84 move them. */
 const COMPANY_PAGES: Record<string, string> = {
-  reports: "Reports",
-  financials: "Financial data",
+  reports: "Filings",
+  financials: "Financials",
   extraction: "Extraction",
   research: "Research",
   "research-reports": "Research reports",
@@ -57,7 +60,7 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
     const base = `/companies/${parts[1]}`;
     crumbs.push({ label: "Company", href: base, companyId: parts[1] });
     if (parts[2] && COMPANY_PAGES[parts[2]]) {
-      crumbs.push({ label: COMPANY_PAGES[parts[2]], href: `${base}/${parts[2]}` });
+      crumbs.push({ label: COMPANY_PAGES[parts[2]], href: parts[2] === "reports" ? base : `${base}/${parts[2]}` });
       if (parts[2] === "reports" && parts[3]) crumbs.push({ label: "Report" });
     }
   } else if (parts[0] === "documents" && parts[1]) {
