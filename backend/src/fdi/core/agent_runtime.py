@@ -232,10 +232,17 @@ class EventType(StrEnum):
     EXTRACTION_PLANNED = "extraction.planned"
     FINDINGS_SAVED = "findings.saved"
     REPORT_SAVED = "report.saved"
+    # UX3 (#84, ADR-0019): a Conversation's answer, streamed AFTER the answer
+    # policy passed it (verified text only), then the stored message.
+    ANSWER_DELTA = "answer.delta"
+    ANSWER_COMPLETED = "answer.completed"
 
 
 # Every payload value is a scalar or a flat list of scalars: what an SSE
 # client renders, and nothing that could smuggle a model's prose through.
+# The one deliberate exception is `answer.delta`'s `text`: a piece of the
+# answer AFTER the answer policy passed it (ADR-0012, ADR-0019) -- the same
+# text the Conversation stores as the answer message.
 _Scalar = str | int | float | bool | None
 
 

@@ -1586,6 +1586,7 @@
         "type": "object"
       },
       "ConversationIn": {
+        "description": "Without a title the Conversation takes its first question as one.\n`company_ids` is its scope (one or more Companies); `company_id` is the\nsingle-Company form it replaces, still accepted.",
         "properties": {
           "company_id": {
             "anyOf": [
@@ -1598,6 +1599,22 @@
               }
             ],
             "title": "Company Id"
+          },
+          "company_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Ids"
           },
           "title": {
             "anyOf": [
@@ -1623,6 +1640,17 @@
             },
             "title": "Conversations",
             "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "required": [
@@ -1643,6 +1671,13 @@
               }
             ],
             "title": "Company Id"
+          },
+          "company_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Company Ids",
+            "type": "array"
           },
           "conversation_id": {
             "title": "Conversation Id",
@@ -1676,6 +1711,42 @@
           "updated_at"
         ],
         "title": "ConversationOut",
+        "type": "object"
+      },
+      "ConversationPatchIn": {
+        "description": "Rename, or change the Companies the next questions are about (an empty\nlist widens it to every Report FDI holds). At least one of the two.",
+        "properties": {
+          "company_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "type": "string"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Ids"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "ConversationPatchIn",
         "type": "object"
       },
       "CopyFrom": {
@@ -4272,6 +4343,17 @@
             "default": "queued",
             "title": "Status",
             "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "required": [
@@ -4301,21 +4383,6 @@
           "revision"
         ],
         "title": "PublishIn",
-        "type": "object"
-      },
-      "RenameIn": {
-        "properties": {
-          "title": {
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title"
-        ],
-        "title": "RenameIn",
         "type": "object"
       },
       "ReportAccepted": {
@@ -8556,6 +8623,61 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "contained in the title or a message",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "contained in the title or a message",
+              "title": "Q"
+            }
+          },
+          {
+            "description": "its scope includes this Company",
+            "in": "query",
+            "name": "company_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9_-]{1,64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "its scope includes this Company",
+              "title": "Company Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -8700,7 +8822,8 @@
         ]
       },
       "patch": {
-        "operationId": "rename_conversation_api_v1_conversations__conversation_id__patch",
+        "description": "Rename and/or re-scope. One Audit event: `conversation.scope_changed`\nwhen the scope was given (its details carry the title too), else\n`conversation.renamed`.",
+        "operationId": "update_conversation_api_v1_conversations__conversation_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -8716,7 +8839,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RenameIn"
+                "$ref": "#/components/schemas/ConversationPatchIn"
               }
             }
           },
@@ -8744,7 +8867,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Rename Conversation",
+        "summary": "Update Conversation",
         "tags": [
           "conversations"
         ]

@@ -94,6 +94,7 @@ from fdi.core.claims import (
 )
 from fdi.core.issuer import fiscal_year_period
 from fdi.core.research import TaskOutput, assemble_findings
+from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
 from fdi.pipeline import agent_prompts as prompts
 from fdi.pipeline.agent_prompts import Prompt, as_data, versions
@@ -123,7 +124,7 @@ from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.pipeline.verification import ask_citation, citations_for, evidence_views, verify_figures
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
-from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
+from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow, Document
 from fdi.platform.db.research_repository import ResearchRepository
 from fdi.platform.obs import tracing
 
@@ -301,6 +302,9 @@ class SupervisorGraph:
             "stop_reason": None, "report": {}, "recorded": {}, "report_written": {},
             "research_session_id": run.research_session_id,
             "hint": {"company_id": run.company_id,
+                     # UX3: the Conversation's scope, when it pinned one.
+                     "company_ids": [c for c in _list(params.get("company_ids"))
+                                     if isinstance(c, str)][:10],
                      "conversation_id": run.conversation_id,
                      "fiscal_years": _fiscal_years(_list(params.get("fiscal_years"))),
                      "basis": params.get("basis") if params.get("basis") in (
@@ -348,7 +352,8 @@ class SupervisorGraph:
             user = json.dumps({"question": state["question"],
                                "conversation": state.get("memory", {}).get("messages", []),
                                "known_scope": {k: v for k, v in (state.get("hint") or {}).items()
-                                               if k in ("company_id", "fiscal_years", "basis")}},
+                                               if k in ("company_id", "company_ids",
+                                                        "fiscal_years", "basis") and v}},
                               ensure_ascii=False)
             body = await self._ask_json(ctx, prompts.UNDERSTAND, user, step=0,
                                         source=SOURCE_SUPERVISOR, agent=SUPERVISOR)
@@ -439,48 +444,70 @@ class SupervisorGraph:
         if intent == Intent.NEEDS_CLARIFICATION.value and u.get("clarification"):
             return {"outcome": {"kind": "clarification", "text": str(u["clarification"])}}
 
-        company: dict[str, object] | None = None
+        pinned = [c for c in _list(hint.get("company_ids")) if isinstance(c, str)]
+        companies: list[dict[str, object]] = []
         async with ctx.session() as s:
             registry = CompanyRegistry(s, ctx.deps.store)
+
+            async def entry(company_id: str, name: str) -> dict[str, object]:
+                return {"company_id": company_id, "name": name, "reports": [
+                    {"doc_id": r.doc_id, "fiscal_year": r.fiscal_year,
+                     "bases": list(r.bases_present), "company_id": company_id}
+                    for r in await registry.company_reports(company_id)]}
+
+            pinned_views = [v for v in [await registry.get_company(c) for c in pinned]
+                            if v is not None]
+            in_scope = {v.id for v in pinned_views}
+            scope_names = ", ".join(v.name for v in pinned_views)
             names = [n for n in _list(u.get("company_names")) if isinstance(n, str)]
-            for name in names[:1]:
+            for name in names[:3]:
                 res = await registry.resolve_company(name)
-                if res.company is not None:
-                    company = {"company_id": res.company.id, "name": res.company.name,
-                               "reports": [{"doc_id": r.doc_id, "fiscal_year": r.fiscal_year,
-                                            "bases": list(r.bases_present)}
-                                           for r in res.reports]}
-                elif len(res.candidates) > 1:
-                    options = ", ".join(c.name for c in res.candidates[:5])
+                options = ([(res.company.id, res.company.name)] if res.company is not None
+                           else [(c.id, c.name) for c in res.candidates])
+                if pinned_views:
+                    # A pinned scope is a restriction: resolve within it.
+                    inside = [o for o in options if o[0] in in_scope]
+                    if options and not inside:
+                        return {"outcome": {"kind": "clarification", "text": (
+                            f"\"{name}\" is outside this conversation's scope "
+                            f"({scope_names}). Add it to the scope to ask about it.")}}
+                    options = inside
+                if len(options) > 1:
+                    listed = ", ".join(o[1] for o in options[:5])
                     return {"outcome": {"kind": "clarification", "text": (
-                        f"Which company do you mean by \"{name}\": {options}?")}}
-                elif len(res.candidates) == 1:
-                    c = res.candidates[0]
-                    company = {"company_id": c.id, "name": c.name, "reports": [
-                        {"doc_id": r.doc_id, "fiscal_year": r.fiscal_year,
-                         "bases": list(r.bases_present)}
-                        for r in await registry.company_reports(c.id)]}
-                else:
+                        f"Which company do you mean by \"{name}\": {listed}?")}}
+                if not options:
                     return {"outcome": {"kind": "refusal", "text": (
                         f"FDI holds no Reports for a company called \"{name}\".")}}
-            if company is None and isinstance(hint.get("company_id"), str):
+                company_id, company_name = options[0]
+                if all(x["company_id"] != company_id for x in companies):
+                    companies.append(await entry(company_id, company_name))
+            if not companies:
+                for v in pinned_views:
+                    companies.append(await entry(v.id, v.name))
+            if not companies and not pinned and isinstance(hint.get("company_id"), str):
                 view = await registry.get_company(str(hint["company_id"]))
                 if view is not None:
-                    company = {"company_id": view.id, "name": view.name, "reports": [
-                        {"doc_id": r.doc_id, "fiscal_year": r.fiscal_year,
-                         "bases": list(r.bases_present)}
-                        for r in await registry.company_reports(view.id)]}
+                    companies.append(await entry(view.id, view.name))
         years = _fiscal_years([*_list(u.get("fiscal_years")),
                                *_list(hint.get("fiscal_years"))])
         basis = u.get("basis") or hint.get("basis")
+        first = companies[0] if companies else None
         resolved = {
-            "company_id": company["company_id"] if company else None,
-            "company_name": company["name"] if company else None,
-            "reports": company["reports"] if company else [],
+            "company_id": first["company_id"] if first else None,
+            "company_name": first["name"] if first else None,
+            "company_ids": [c["company_id"] for c in companies],
+            "companies": [{"company_id": c["company_id"], "name": c["name"]}
+                          for c in companies],
+            # Pinned by the Conversation: tools may not reach outside it.
+            "restricted": bool(pinned_views),
+            "pinned_ids": [v.id for v in pinned_views],
+            "reports": [r for c in companies for r in _list(c["reports"])],
             "fiscal_years": years, "basis": basis,
         }
         await ctx.emit(event(EventType.SCOPE_RESOLVED,
-                             company_id=company["company_id"] if company else None,
+                             company_id=first["company_id"] if first else None,
+                             company_ids=[str(c["company_id"]) for c in companies],
                              fiscal_years=list(years),
                              basis=basis if isinstance(basis, str) else None,
                              reports=len(_list(resolved["reports"]))))
@@ -592,11 +619,13 @@ class SupervisorGraph:
                   ) -> list[dict[str, object]]:
         memory = state.get("memory") or {}
         specialist = str(t.get("specialist") or RESEARCH)
+        scope = state.get("scope") or {}
         intro = {
             "task": t["description"], "question": state["question"],
             "scope": _scope_line(state),
-            "company_id": (state.get("scope") or {}).get("company_id"),
-            "reports": (state.get("scope") or {}).get("reports", []),
+            "company_id": _single_company(state),
+            "companies": _list(scope.get("companies")),
+            "reports": scope.get("reports", []),
             "already_verified": memory.get("verified_claims", []),
         }
         prompt = AGENT_PROMPTS.get(specialist, prompts.RESEARCH)
@@ -718,12 +747,17 @@ class SupervisorGraph:
 
     def _env(self, ctx: RunContext, state: SupervisorState, s: Any, step: int,
              call_id: str) -> ToolEnv:
-        company_id = (state.get("scope") or {}).get("company_id")
+        scope = state.get("scope") or {}
         session_id = state.get("research_session_id")
+        # Several Companies and none named: a search defaults to their Reports.
+        doc_ids: tuple[str, ...] = ()
+        if len(_list(scope.get("company_ids"))) > 1:
+            doc_ids = tuple(str(r["doc_id"]) for r in _list(scope.get("reports"))
+                            if isinstance(r, Mapping) and r.get("doc_id"))
         return ToolEnv(
             session=s, store=ctx.deps.store, embedder=ctx.deps.embedder,
             vector_store=ctx.deps.vector_store,
-            company_id=company_id if isinstance(company_id, str) else None,
+            company_id=_single_company(state), scope_doc_ids=doc_ids,
             user_id=ctx.user_id, run_id=ctx.run_id, write_key=f"{step}:{call_id}",
             research_session_id=session_id if isinstance(session_id, str) else None,
             session_factory=ctx.deps.session_factory, extractor=ctx.deps.extractor,
@@ -739,9 +773,21 @@ class SupervisorGraph:
         arguments = call["arguments"] if isinstance(call["arguments"], Mapping) else {}
         key = f"{step}:{call['id']}"
         async with ctx.session() as s:
-            gate = await self._registry.gate(specialist, name, arguments,
-                                             self._env(ctx, state, s, step, str(call["id"])))
+            outside = await _outside_scope(s, state, arguments)
+            gate = None if outside else await self._registry.gate(
+                specialist, name, arguments, self._env(ctx, state, s, step, str(call["id"])))
             await s.rollback()
+        if outside is not None:
+            # The Conversation pinned its Companies: nothing outside is read.
+            await ctx.record_tool_call(AgentToolInvocationRow(
+                id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
+                step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
+                write_class=WriteClass.READ_ONLY.value, arguments=dict(arguments),
+                status="failed", result={"error": outside}, error="outside_scope",
+                evidence_count=0, duration_ms=0,
+            ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
+                     agent=specialist))
+            return None
         approved = False
         if gate is not None:
             approval = await ctx.approval(tool_call_key=key, action=gate.action,
@@ -889,6 +935,8 @@ class SupervisorGraph:
     async def _synthesize(self, ctx: RunContext, state: SupervisorState) -> dict[str, object]:
         preset = state.get("outcome") or {}
         if preset.get("kind") in ("clarification", "refusal"):
+            await self._stream_answer(ctx, state, str(preset["kind"]),
+                                      str(preset.get("text") or ""))
             return {"outcome": {**preset, "claims": [], "not_verified": [], "citations": [],
                                 "policy_replaced": False}}
         claims = [c for c in (claim_from_body(b) for b in state.get("claims") or [])
@@ -929,11 +977,31 @@ class SupervisorGraph:
             retrieval = RetrievalService(session=s, store=ctx.deps.store)
             citations = await citations_for(retrieval, verified)
             await s.rollback()
+        # Only now -- the policy has passed the text -- may any of it reach
+        # the Invitee (ADR-0012, ADR-0019).
+        await self._stream_answer(ctx, state, "answer", policy_text)
         return {"outcome": {
             "kind": "answer", "text": policy_text, "policy_replaced": replaced,
             "claims": [claim_body(c) for c in claims],
             "not_verified": not_verified_section(claims), "citations": citations,
         }, "stop_reason": stop_reason}
+
+    async def _stream_answer(self, ctx: RunContext, state: SupervisorState, kind: str,
+                             text: str) -> None:
+        """The answer, as it will be stored, in bounded `answer.delta` events
+        for a run in a Conversation (UX3, ADR-0019). One `answer_id` per
+        attempt: a retried or resumed step streams again under a new id, and
+        the client keeps only the latest; `answer.completed` (written with the
+        message) replaces them all."""
+        if not isinstance((state.get("hint") or {}).get("conversation_id"), str):
+            return
+        pieces = answer_chunks(text)
+        if not pieces:
+            return
+        answer_id = str(uuid.uuid4())
+        await ctx.emit(*(event(EventType.ANSWER_DELTA, answer_id=answer_id, index=i,
+                               count=len(pieces), kind=kind, text=piece)
+                         for i, piece in enumerate(pieces)))
 
     # ------------------------------------------------------------ record
 
@@ -1107,15 +1175,85 @@ def _task_state(t: PlannedTask, ordinal: int) -> TaskState:
             "pending": None, "claims": [], "summary": ""}
 
 
+def _single_company(state: SupervisorState) -> str | None:
+    """The run's Company when its scope holds exactly one (a tool's default)."""
+    scope = state.get("scope") or {}
+    ids = [c for c in _list(scope.get("company_ids")) if isinstance(c, str)]
+    company = scope.get("company_id")
+    if len(ids) > 1:
+        return None
+    return company if isinstance(company, str) else None
+
+
+def _report_companies(state: SupervisorState) -> dict[str, str]:
+    """doc_id -> company_id over the scope's Reports."""
+    return {str(r["doc_id"]): str(r["company_id"])
+            for r in _list((state.get("scope") or {}).get("reports"))
+            if isinstance(r, Mapping) and r.get("doc_id") and r.get("company_id")}
+
+
+def _evidence_company(claim: Claim, state: SupervisorState) -> str | None:
+    """The one scope Company every cited Evidence's Report belongs to."""
+    by_doc = _report_companies(state)
+    found = {by_doc.get(e.split(":", 1)[0]) for e in claim.evidence_ids}
+    return found.pop() if len(found) == 1 else None
+
+
+# The tool arguments that name a Company, a Report or an Evidence (which
+# names its Report), anywhere in a call's arguments.
+_COMPANY_KEYS: Final = frozenset({"company_id", "company_ids"})
+_DOC_KEYS: Final = frozenset({"doc_id", "doc_ids", "report_ids"})
+_EVIDENCE_KEYS: Final = frozenset({"evidence_id", "evidence_ids"})
+
+
+def _named(arguments: object, keys: frozenset[str]) -> list[str]:
+    out: list[str] = []
+    if isinstance(arguments, Mapping):
+        for k, v in arguments.items():
+            if k in keys:
+                out += [x for x in (v if isinstance(v, list | tuple) else [v])
+                        if isinstance(x, str)]
+            else:
+                out += _named(v, keys)
+    elif isinstance(arguments, list | tuple):
+        for v in arguments:
+            out += _named(v, keys)
+    return out
+
+
+async def _outside_scope(s: Any, state: SupervisorState,
+                         arguments: Mapping[str, object]) -> str | None:
+    """Why a call reaches outside the Conversation's pinned Companies (UX3,
+    ADR-0019), or None when it does not (or nothing is pinned)."""
+    scope = state.get("scope") or {}
+    if not scope.get("restricted"):
+        return None
+    allowed = {c for c in _list(scope.get("pinned_ids")) if isinstance(c, str)}
+    names = ", ".join(str(_map(c).get("name")) for c in _list(scope.get("companies")))
+    refusal = (f"outside this conversation's scope ({names}); use only its Companies' "
+               "Reports")
+    if any(c not in allowed for c in _named(arguments, _COMPANY_KEYS)):
+        return refusal
+    by_doc = _report_companies(state)
+    docs = set(_named(arguments, _DOC_KEYS))
+    docs |= {e.split(":", 1)[0] for e in _named(arguments, _EVIDENCE_KEYS) if ":" in e}
+    for doc_id in docs - set(by_doc):
+        document = await s.get(Document, doc_id)
+        if document is None or document.company_id not in allowed:
+            return refusal
+    return None
+
+
 def _scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) -> Claim:
-    """A proposed Claim completed from the run's scope: its Company, and the
+    """A proposed Claim completed from the run's scope: its Company (the
+    scope's one Company, or the one its Evidence's Reports belong to), and the
     basis when the scope fixed one and the Claim named none."""
     scope = state.get("scope") or {}
-    company = scope.get("company_id")
     basis = scope.get("basis")
     return replace(
         claim, claim_id=claim_id, task_id=task_key, status=ClaimStatus.PENDING, checks=(),
-        company_id=claim.company_id or (company if isinstance(company, str) else None),
+        company_id=claim.company_id or _single_company(state)
+        or _evidence_company(claim, state),
         basis=claim.basis or (basis if isinstance(basis, str) else None),
     )
 
@@ -1123,15 +1261,17 @@ def _scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) 
 def _scope_line(state: SupervisorState) -> str:
     scope = state.get("scope") or {}
     name = scope.get("company_name")
+    names = [str(_map(c).get("name")) for c in _list(scope.get("companies"))
+             if _map(c).get("name")]
     years = scope.get("fiscal_years") or []
     reports = scope.get("reports") or []
     basis = scope.get("basis")
-    if not name:
+    if not name and not names:
         return "Scope: all Reports FDI holds."
     covered = _list(years) or sorted({str(r.get("fiscal_year")) for r in _list(reports)
                                       if isinstance(r, Mapping) and r.get("fiscal_year")},
                                      reverse=True)
-    parts = [f"Company: {name}"]
+    parts = [f"Companies: {', '.join(names)}" if len(names) > 1 else f"Company: {name}"]
     if covered:
         parts.append(f"Fiscal years: {', '.join(str(y) for y in covered)}")
     parts.append(f"Basis: {basis}" if basis else "Basis: as each figure states")

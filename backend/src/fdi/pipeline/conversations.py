@@ -2,8 +2,10 @@
 questions, each answered by an Agent run of the supervisor graph.
 
 Posting a message writes the question, creates its Agent run (S6) with the
-Conversation's Company scope and any explicit context, and owes the run's
-outbox row -- all in the caller's transaction. When the run finishes, the
+Conversation's Company scope (UX3: one or more Companies, `company_ids` in the
+run's params) and any explicit context, and owes the run's outbox row -- all
+in the caller's transaction. A Conversation still titled by default takes its
+first question as its title (UX3, `fdi.core.research_chat.auto_title`). When the run finishes, the
 runtime writes the answer back as an assistant message (with its verified and
 not-verified Claims and citations); a follow-up run in the same Conversation
 starts from the last messages and every Claim earlier runs VERIFIED.
@@ -18,9 +20,16 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget
+from fdi.core.research_chat import (
+    DEFAULT_TITLE,
+    ChatInputError,
+    PageCursor,
+    auto_title,
+    normalise_company_ids,
+)
 from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
 from fdi.pipeline.spend import SpendCap
-from fdi.platform.db.conversation_repository import ConversationRepository
+from fdi.platform.db.conversation_repository import ConversationPage, ConversationRepository
 from fdi.platform.db.models import Company, ConversationMessageRow, ConversationRow
 from fdi.platform.db.research_repository import ResearchRepository
 
@@ -38,6 +47,8 @@ class Posted:
     message_id: str
     run_id: str
     outbox_id: str
+    # The title the first question gave a default-titled Conversation.
+    retitled: str | None = None
 
 
 def _title(text: str) -> str:
@@ -54,12 +65,25 @@ class ConversationService:
         self._s = session
         self._repo = ConversationRepository(session)
 
+    async def _scope(self, company_ids: Sequence[str | None]) -> list[str]:
+        try:
+            ids = normalise_company_ids(company_ids)
+        except ChatInputError as exc:
+            raise RunRejected(str(exc)) from exc
+        for company_id in ids:
+            if await self._s.get(Company, company_id) is None:
+                raise RunRejected(f"no Company {company_id}")
+        return ids
+
     async def create(self, user_id: str, *, title: str | None = None,
-                     company_id: str | None = None) -> ConversationRow:
-        if company_id is not None and await self._s.get(Company, company_id) is None:
-            raise RunRejected(f"no Company {company_id}")
-        return await self._repo.create(user_id=user_id, title=_title(title or "New conversation"),
-                                       company_id=company_id)
+                     company_id: str | None = None,
+                     company_ids: Sequence[str] | None = None) -> ConversationRow:
+        ids = await self._scope(list(company_ids) if company_ids else [company_id])
+        named = bool(title and title.strip())
+        return await self._repo.create(user_id=user_id,
+                                       title=_title(title if named and title else DEFAULT_TITLE),
+                                       company_ids=ids,
+                                       title_source="user" if named else "default")
 
     async def get(self, conversation_id: str, user_id: str) -> ConversationRow:
         row = await self._repo.get_for_user(conversation_id, user_id)
@@ -69,6 +93,22 @@ class ConversationService:
 
     async def list_for(self, user_id: str, *, limit: int = 50) -> list[ConversationRow]:
         return await self._repo.list_for_user(user_id, limit=limit)
+
+    async def search(self, user_id: str, *, limit: int = 50, query: str | None = None,
+                     company_id: str | None = None,
+                     after: PageCursor | None = None) -> ConversationPage:
+        q = " ".join((query or "").split())
+        return await self._repo.search_for_user(user_id, limit=limit, query=q or None,
+                                                company_id=company_id, after=after)
+
+    async def set_scope(self, conversation_id: str, user_id: str,
+                        company_ids: Sequence[str]) -> ConversationRow:
+        """Change which Companies the Conversation is about. Questions
+        already asked keep the scope they ran with; the next one uses this."""
+        await self.get(conversation_id, user_id)
+        ids = await self._scope(company_ids)
+        await self._repo.set_scope(conversation_id, user_id, ids)
+        return await self.get(conversation_id, user_id)
 
     async def rename(self, conversation_id: str, user_id: str, title: str) -> ConversationRow:
         if not await self._repo.rename(conversation_id, user_id, _title(title)):
@@ -99,6 +139,11 @@ class ConversationService:
             raise RunRejected(f"a message is at most {MAX_MESSAGE} characters")
         params: dict[str, object] = {k: v for k, v in (context or {}).items()
                                      if k in ("fiscal_years", "basis") and v}
+        scope_ids = list(conversation.company_ids or [])
+        if not scope_ids and conversation.company_id:
+            scope_ids = [conversation.company_id]
+        if scope_ids:
+            params["company_ids"] = scope_ids
         # S8: a Conversation saved as a Research session extends it -- the
         # run starts from the session's Findings and saves its own into it.
         research = await ResearchRepository(self._s).for_conversation(conversation.id)
@@ -111,7 +156,13 @@ class ConversationService:
         message = await self._repo.add_message(
             conversation.id, role="user", kind="question", text=question,
             run_id=submitted.run_id, scope=params or None)
-        return Posted(conversation.id, message.id, submitted.run_id, submitted.outbox_id)
+        retitled: str | None = None
+        if conversation.title_source == "default":
+            title = auto_title(question)
+            if await self._repo.title_from_question(conversation.id, title):
+                retitled = title
+        return Posted(conversation.id, message.id, submitted.run_id, submitted.outbox_id,
+                      retitled=retitled)
 
     async def messages(self, conversation_id: str, user_id: str, *, after_seq: int = 0,
                        limit: int = 200) -> list[ConversationMessageRow]:

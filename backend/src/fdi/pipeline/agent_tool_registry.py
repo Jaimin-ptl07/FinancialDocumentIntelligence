@@ -94,6 +94,9 @@ class ToolEnv:
     embedder: EmbeddingClient | None = None
     vector_store: VectorStore | None = None
     company_id: str | None = None
+    # UX3: a scope of several Companies -- a search naming no Company or
+    # Report reads these Reports (theirs) rather than every Report FDI holds.
+    scope_doc_ids: tuple[str, ...] = ()
     user_id: str | None = None
     run_id: str | None = None
     write_key: str | None = None
@@ -388,9 +391,15 @@ def _bases(basis: str | None) -> tuple[str, ...]:
     return (basis, "unknown") if basis else ()
 
 
+def _default_docs(company_id: str | None, env: ToolEnv) -> tuple[str, ...]:
+    return env.scope_doc_ids if company_id is None else ()
+
+
 async def _search_company_documents(args: BaseModel, env: ToolEnv) -> ToolResult:
     a = SearchCompanyDocumentsArgs.model_validate(args)
-    scope = Scope.model_validate({"company_id": a.company_id or env.company_id,
+    company = a.company_id or env.company_id
+    scope = Scope.model_validate({"company_id": company,
+                                  "doc_ids": _default_docs(company, env),
                                   "fiscal_years": a.fiscal_years, "bases": _bases(a.basis)})
     pkg = await env.retrieval().retrieve(RetrievalRequest(query=a.query, scope=scope, k=a.k))
     return _evidence_result(pkg.evidence[: a.k], paths=[
@@ -422,9 +431,11 @@ class SearchFinancialTablesArgs(_Args):
 
 async def _search_financial_tables(args: BaseModel, env: ToolEnv) -> ToolResult:
     a = SearchFinancialTablesArgs.model_validate(args)
+    company = None if a.doc_id else (a.company_id or env.company_id)
     scope = Scope.model_validate({
-        "company_id": None if a.doc_id else (a.company_id or env.company_id),
-        "doc_ids": (a.doc_id,) if a.doc_id else (), "fiscal_years": a.fiscal_years,
+        "company_id": company,
+        "doc_ids": (a.doc_id,) if a.doc_id else _default_docs(company, env),
+        "fiscal_years": a.fiscal_years,
         "bases": _bases(a.basis),
         "kinds": (EvidenceKind.TABLE, EvidenceKind.TABLE_CELL)})
     pkg = await env.retrieval().retrieve(RetrievalRequest(query=a.query, scope=scope, k=a.k))

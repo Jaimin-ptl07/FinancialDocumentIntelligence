@@ -25,7 +25,7 @@ from sqlalchemy import (
     true,
 )
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -1044,13 +1044,18 @@ class OutboxEventRow(Base):
 
 
 class ConversationRow(Base):
-    """An Invitee's thread of questions and answers, optionally about one
-    Company. Owned by the Invitee; nobody else may read it."""
+    """An Invitee's thread of questions and answers, about zero or more
+    Companies (`company_ids`; `company_id` is its first, for readers that know
+    one). Owned by the Invitee; nobody else may read it."""
 
     __tablename__ = "conversation"
     __table_args__ = (
         CheckConstraint("length(title) BETWEEN 1 AND 200", name="ck_conversation_title"),
+        CheckConstraint("title_source IN ('default','auto','user')",
+                        name="ck_conversation_title_source"),
+        CheckConstraint("cardinality(company_ids) <= 10", name="ck_conversation_company_ids"),
         Index("ix_conversation_user_updated", "user_id", "updated_at"),
+        Index("ix_conversation_company_ids", "company_ids", postgresql_using="gin"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -1058,7 +1063,13 @@ class ConversationRow(Base):
     company_id: Mapped[str | None] = mapped_column(
         ForeignKey("company.id", ondelete="SET NULL"), nullable=True
     )
+    company_ids: Mapped[list[str]] = mapped_column(
+        ARRAY(String(36)), nullable=False, default=list,
+        server_default=sql_text("'{}'::varchar[]"))
     title: Mapped[str] = mapped_column(Text, nullable=False)
+    # default | auto (from the first question) | user (named by the Invitee)
+    title_source: Mapped[str] = mapped_column(String(8), nullable=False, default="user",
+                                              server_default="user")
     last_seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

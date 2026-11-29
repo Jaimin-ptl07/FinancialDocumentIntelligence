@@ -684,10 +684,17 @@ class AgentRunService:
                                   else None)
                 if run.conversation_id and outcome.reply is not None:
                     r = outcome.reply
-                    await ConversationRepository(s).add_message(
+                    message = await ConversationRepository(s).add_message(
                         run.conversation_id, role="assistant", kind=r.kind, text=r.text,
                         run_id=run.id, claims=r.claims, not_verified=r.not_verified,
                         citations=r.citations, scope=r.scope)
+                    # UX3 (ADR-0019): the stored answer replaces whatever was
+                    # streamed; the Conversation's event stream attaches the
+                    # message itself, so the event stays flat.
+                    await repo.append_event(run.id, event(
+                        EventType.ANSWER_COMPLETED, message_id=message.id, kind=r.kind,
+                        verified=sum(1 for c in r.claims if c.get("status") == "verified"),
+                        not_verified=len(r.not_verified), citations=len(r.citations)))
                 if task_id is not None:
                     await repo.set_task_status(task_id, TaskStatus.COMPLETED,
                                                result_ref=f"agent_run:{run.id}")

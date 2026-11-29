@@ -236,8 +236,20 @@ export const decideApproval = (runId: string, approvalId: string, decision: "app
 
 // ------------------------------------------------------------ Conversations
 
-export const listConversations = () =>
-  request<{ conversations: S.Conversation[] }>(`${V1}/conversations`);
+/** Mine, most recently active first: `q` searches titles and messages,
+ *  `companyId` keeps those whose scope includes that Company, and
+ *  `cursor` (a page's `next_cursor`) continues to older ones. */
+export const listConversations = (
+  filter: { q?: string; companyId?: string | null; cursor?: string | null; limit?: number } = {},
+) =>
+  request<S.ConversationList>(
+    `${V1}/conversations${qs({
+      q: filter.q?.trim() || null,
+      company_id: filter.companyId ?? null,
+      cursor: filter.cursor ?? null,
+      limit: filter.limit,
+    })}`,
+  );
 
 export const getConversation = (conversationId: string) =>
   request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`);
@@ -245,11 +257,15 @@ export const getConversation = (conversationId: string) =>
 export const createConversation = (body: In["ConversationIn"]) =>
   request<S.Conversation>(`${V1}/conversations`, json("POST", body));
 
+export const updateConversation = (conversationId: string, body: In["ConversationPatchIn"]) =>
+  request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`, json("PATCH", body));
+
 export const renameConversation = (conversationId: string, title: string) =>
-  request<S.Conversation>(
-    `${V1}/conversations/${enc(conversationId)}`,
-    json("PATCH", { title } satisfies In["RenameIn"]),
-  );
+  updateConversation(conversationId, { title });
+
+/** The Companies the Conversation's next questions are about (empty: all). */
+export const setConversationScope = (conversationId: string, companyIds: string[]) =>
+  updateConversation(conversationId, { company_ids: companyIds });
 
 export const deleteConversation = (conversationId: string) =>
   remove(`${V1}/conversations/${enc(conversationId)}`);

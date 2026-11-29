@@ -87,3 +87,18 @@ export function segmentAnswer(text: string, known: ReadonlySet<number>): AnswerS
   if (last < text.length) out.push({ text: text.slice(last) });
   return out;
 }
+
+/** A figure Claim's value as the ledger prints it: the value with its unit,
+ *  then its Fiscal year and basis -- "2,67,021 crore · FY2025-26 ·
+ *  consolidated". Null for a qualitative Claim. */
+export function claimFigure(claim: {
+  kind?: string | null;
+  value?: string | null;
+  unit?: string | null;
+  fiscal_year?: string | null;
+  basis?: string | null;
+}): string | null {
+  if (claim.kind !== "figure" || !claim.value) return null;
+  const amount = [claim.value, claim.unit].filter(Boolean).join(" ");
+  return [amount, claim.fiscal_year, claim.basis].filter(Boolean).join(" · ");
+}

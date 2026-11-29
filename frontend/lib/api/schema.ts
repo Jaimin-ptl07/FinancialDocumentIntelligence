@@ -58,6 +58,7 @@ export type RunEvent = Schemas["RunEventOut"];
 export type RunEventPage = Schemas["RunEventPageOut"];
 
 export type Conversation = Schemas["ConversationOut"];
+export type ConversationList = Schemas["ConversationListOut"];
 export type ConversationEvent = Schemas["ConversationEventOut"];
 export type ConversationEventPage = Schemas["ConversationEventPageOut"];
 export type Message = Schemas["MessageOut"];
