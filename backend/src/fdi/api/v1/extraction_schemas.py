@@ -1,10 +1,12 @@
 """`/api/v1/extraction-schemas`: Extraction schemas, versions and drafts (S3).
 
-Every Invitee may list, read and copy any schema; only its owner edits it,
-and nobody edits the FDI standard schema (403 -- a schema's existence is not
-a secret, unlike a Workspace's). Edits go to the schema's single draft and
-name the draft revision they were based on (409 when someone wrote first);
-publishing freezes the draft as the next immutable version (ADR-0004).
+Every Invitee may list, read, validate and fork any schema; only its owner
+edits it, and nobody edits a system schema -- the FDI standard one, owner
+NULL (403 -- a schema's existence is not a secret, unlike a Workspace's).
+Edits go to the schema's single draft and name the draft revision they were
+based on (409 when someone wrote first); publishing freezes the draft as the
+next immutable version, with a required change note (ADR-0004, ADR-0022).
+Restoring a version and discarding the draft are draft writes like any other.
 
 Everything goes through `fdi.pipeline.extraction_schemas.SchemaService`.
 """
@@ -13,6 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -31,6 +34,7 @@ from fdi.core.extraction_schema import (
 )
 from fdi.pipeline.audit import schema_name
 from fdi.pipeline.extraction_schemas import (
+    DraftStatus,
     DraftView,
     FieldNotFound,
     NothingToPublish,
@@ -39,6 +43,7 @@ from fdi.pipeline.extraction_schemas import (
     SchemaService,
     SchemaSummary,
     StaleRevision,
+    ValidationReport,
     VersionNotFound,
     VersionSummary,
     VersionView,
@@ -138,10 +143,60 @@ class FieldUpdate(BaseModel):
 
 class PublishIn(BaseModel):
     revision: int = Field(ge=0)
-    notes: str = Field(default="", max_length=4000)
+    notes: str = Field(
+        min_length=1, max_length=4000,
+        description="The change note, stored on the version. Required and not blank.",
+    )
+
+
+class ForkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int | None = Field(
+        default=None, ge=1, description="The published version to fork; default the latest."
+    )
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=4000)
+
+
+class RevisionIn(BaseModel):
+    """A draft write that carries no content of its own (restore, discard):
+    it still names the revision it was based on."""
+
+    revision: int = Field(ge=0)
+
+
+class DraftValidateIn(BaseModel):
+    """Leave both out to validate the stored draft; send the Fields (and
+    groups) about to be saved to validate those instead. Entries are taken
+    as raw objects, so every problem comes back as an issue, not a 422."""
+
+    fields: list[dict[str, object]] | None = None
+    groups: list[dict[str, object]] | None = None
 
 
 # -- responses --------------------------------------------------------------
+
+
+class LineageOut(BaseModel):
+    """Where a fork came from. `schema_id` is null once the source is gone."""
+
+    schema_id: str | None
+    name: str | None
+    version: int | None
+
+
+class DraftStatusOut(BaseModel):
+    """The draft against the latest version: `change_count` Fields added,
+    removed or changed since `base_version`."""
+
+    revision: int
+    base_version: int | None
+    field_count: int
+    unpublished: bool
+    change_count: int
+    added: int
+    removed: int
+    changed: int
 
 
 class SchemaOut(BaseModel):
@@ -151,8 +206,17 @@ class SchemaOut(BaseModel):
     is_standard: bool
     owned_by_me: bool
     owner_user_id: str | None
+    owner_kind: Literal["fdi", "me", "other"] = Field(
+        description="`fdi`: a read-only system schema (owner null). `me`: the caller's."
+    )
+    owner_email: str | None
     latest_version: int | None
-    field_count: int
+    field_count: int = Field(description="Fields in the latest published version.")
+    draft: DraftStatusOut
+    forked_from: LineageOut | None
+    last_run_at: datetime | None = Field(
+        description="When the caller last started an Extraction run of this schema."
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -198,6 +262,7 @@ class VersionSummaryOut(BaseModel):
     field_count: int
     notes: str
     published_by: str | None
+    published_by_email: str | None = None
     published_at: datetime
     source_version: str | None
 
@@ -241,16 +306,58 @@ class DraftOut(BaseModel):
     changes: DiffOut
 
 
+class IssueOut(BaseModel):
+    message: str
+    field_id: str | None
+    group: str | None
+
+
+class ValidationOut(BaseModel):
+    """`valid` is false exactly when there is an error: what saving or
+    publishing would refuse. Warnings never block."""
+
+    valid: bool
+    errors: list[IssueOut]
+    warnings: list[IssueOut]
+    field_count: int
+    group_count: int
+
+
 # -- mapping ----------------------------------------------------------------
 
 
+def _draft_status_out(d: DraftStatus | None) -> DraftStatusOut:
+    if d is None:
+        return DraftStatusOut(revision=0, base_version=None, field_count=0, unpublished=False,
+                              change_count=0, added=0, removed=0, changed=0)
+    return DraftStatusOut(
+        revision=d.revision, base_version=d.base_version, field_count=d.field_count,
+        unpublished=d.unpublished, change_count=d.change_count, added=d.added,
+        removed=d.removed, changed=d.changed,
+    )
+
+
 def _schema_out(s: SchemaSummary) -> SchemaOut:
+    lineage = s.forked_from
     return SchemaOut(
         id=s.id, name=s.name, description=s.description, is_standard=s.is_standard,
         owned_by_me=s.owned_by_me, owner_user_id=s.owner_user_id,
-        latest_version=s.latest_version, field_count=s.field_count,
-        created_at=s.created_at, updated_at=s.updated_at,
+        owner_kind=s.owner_kind,
+        owner_email=s.owner_email, latest_version=s.latest_version,
+        field_count=s.field_count, draft=_draft_status_out(s.draft),
+        forked_from=None if lineage is None else LineageOut(
+            schema_id=lineage.schema_id, name=lineage.name, version=lineage.version),
+        last_run_at=s.last_run_at, created_at=s.created_at, updated_at=s.updated_at,
     )
+
+
+def _validation_out(r: ValidationReport) -> ValidationOut:
+    def out(severity: str) -> list[IssueOut]:
+        return [IssueOut(message=i.message, field_id=i.field_id, group=i.group)
+                for i in r.issues if i.severity == severity]
+
+    return ValidationOut(valid=r.valid, errors=out("error"), warnings=out("warning"),
+                         field_count=r.field_count, group_count=r.group_count)
 
 
 def _field_out(f: FieldDefinition, hash_: str | None = None) -> FieldOut:
@@ -264,8 +371,8 @@ def _group_out(g: GroupDefinition) -> GroupOut:
 def _summary_out(v: VersionSummary) -> VersionSummaryOut:
     return VersionSummaryOut(
         version=v.version, definition_hash=v.definition_hash, field_count=v.field_count,
-        notes=v.notes, published_by=v.published_by, published_at=v.published_at,
-        source_version=v.source_version,
+        notes=v.notes, published_by=v.published_by, published_by_email=v.published_by_email,
+        published_at=v.published_at, source_version=v.source_version,
     )
 
 
@@ -348,7 +455,8 @@ async def _draft_edited(
 
 @router.get("", response_model=SchemaListOut)
 async def list_schemas(session: SessionDep, user_id: CurrentUserDep) -> SchemaListOut:
-    """Every schema: FDI's standard one first, then everyone's by name."""
+    """Every schema: FDI's system schemas first, then everyone's by name, each
+    with its owner, latest version, draft status, lineage and last run."""
     schemas = await SchemaService(session, user_id).list_all()
     return SchemaListOut(schemas=[_schema_out(s) for s in schemas])
 
@@ -371,12 +479,38 @@ async def create_schema(
         await _audit(session, user_id, "schema.forked", created.id,
                      "copied a schema as {name}",
                      {"name": created.name, "copied_from": payload.copy_from.schema_id,
-                      "copied_version": payload.copy_from.version})
+                      "copied_version": (created.forked_from.version if created.forked_from
+                                         else payload.copy_from.version)})
     else:
         await _audit(session, user_id, "schema.created", created.id,
                      "created the schema {name}", {"name": created.name})
     await session.commit()
     return _schema_out(created)
+
+
+@router.post("/{schema_id}/fork", response_model=SchemaOut,
+             status_code=status.HTTP_201_CREATED)
+@audited("schema.forked")
+async def fork_schema(
+    schema_id: str, payload: ForkIn, session: SessionDep, user_id: CurrentUserDep
+) -> SchemaOut:
+    """A copy of this schema's published version (default its latest), owned
+    by the caller, recording where it came from. Its draft is the copy; its
+    v1 is the caller's first publish. Every Field keeps its identity, so the
+    fork reuses every read its source paid for."""
+    service = SchemaService(session, user_id)
+    forked = await _call(lambda: service.fork(
+        schema_id, version=payload.version, name=payload.name,
+        description=payload.description,
+    ))
+    lineage = forked.forked_from
+    await _audit(session, user_id, "schema.forked", forked.id,
+                 f"forked {lineage.name if lineage else 'a schema'} "
+                 f"v{lineage.version if lineage else '?'} as {{name}}",
+                 {"name": forked.name, "copied_from": schema_id,
+                  "copied_version": lineage.version if lineage else None})
+    await session.commit()
+    return _schema_out(forked)
 
 
 @router.get("/{schema_id}", response_model=SchemaOut)
@@ -440,6 +574,24 @@ async def diff_versions(
                           to_version=version)
 
 
+@router.post("/{schema_id}/versions/{version}/restore", response_model=DraftOut)
+@audited("schema.draft_restored")
+async def restore_version(
+    schema_id: str, version: int, payload: RevisionIn, session: SessionDep,
+    user_id: CurrentUserDep,
+) -> DraftOut:
+    """Copy version `version` into the draft. The version is untouched; the
+    draft's revision grows like any edit (409 when it is stale)."""
+    service = SchemaService(session, user_id)
+    draft = await _call(lambda: service.restore_version(schema_id, version,
+                                                         revision=payload.revision))
+    await _audit(session, user_id, "schema.draft_restored", schema_id,
+                 f"restored version {version} of {{name}} into its draft",
+                 {"version": version, "revision": draft.revision})
+    await session.commit()
+    return _draft_out(draft)
+
+
 @router.get("/{schema_id}/draft", response_model=DraftOut)
 async def get_draft(schema_id: str, session: SessionDep, user_id: CurrentUserDep) -> DraftOut:
     """The draft and how it differs from the latest version. With no draft
@@ -462,6 +614,35 @@ async def replace_draft(
     ))
     await _draft_edited(session, user_id, draft, "replaced every Field",
                         {"fields": len(payload.fields), "groups": len(payload.groups)})
+    await session.commit()
+    return _draft_out(draft)
+
+
+@router.post("/{schema_id}/draft/validate", response_model=ValidationOut)
+async def validate_draft(
+    schema_id: str, payload: DraftValidateIn, session: SessionDep, user_id: CurrentUserDep
+) -> ValidationOut:
+    """Judge the draft and write nothing: errors (what a save or publish
+    would refuse) and warnings, each naming its Field or group. The legacy
+    `/schema/validate` rules, carried over to Fields-as-data."""
+    service = SchemaService(session, user_id)
+    report = await _call(lambda: service.validate_draft(
+        schema_id, fields=payload.fields, groups=payload.groups
+    ))
+    return _validation_out(report)
+
+
+@router.post("/{schema_id}/draft/discard", response_model=DraftOut)
+@audited("schema.draft_discarded")
+async def discard_draft(
+    schema_id: str, payload: RevisionIn, session: SessionDep, user_id: CurrentUserDep
+) -> DraftOut:
+    """Throw away the draft's unpublished changes: it becomes the latest
+    version again (empty before the first publish)."""
+    service = SchemaService(session, user_id)
+    draft = await _call(lambda: service.discard_draft(schema_id, revision=payload.revision))
+    await _audit(session, user_id, "schema.draft_discarded", schema_id,
+                 "discarded the draft of {name}", {"revision": draft.revision})
     await session.commit()
     return _draft_out(draft)
 
@@ -521,8 +702,9 @@ async def delete_field(
 async def publish_draft(
     schema_id: str, payload: PublishIn, session: SessionDep, user_id: CurrentUserDep
 ) -> VersionOut:
-    """Freeze the draft as the next version. 409 when the draft is stale or
-    identical to the latest version; 422 when it is invalid."""
+    """Freeze the draft as the next version, with its change note. 403 on a
+    system schema; 409 when the draft is stale or identical to the latest
+    version; 422 when it is invalid or the note is blank."""
     service = SchemaService(session, user_id)
     version = await _call(lambda: service.publish(schema_id, revision=payload.revision,
                                                   notes=payload.notes))
@@ -530,6 +712,7 @@ async def publish_draft(
                  f"published version {version.summary.version} of {{name}}",
                  {"version": version.summary.version,
                   "definition_hash": version.summary.definition_hash,
-                  "field_count": version.summary.field_count, "notes": payload.notes})
+                  "field_count": version.summary.field_count,
+                  "notes": version.summary.notes})
     await session.commit()
     return _version_out(version)

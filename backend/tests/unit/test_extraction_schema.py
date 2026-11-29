@@ -209,3 +209,61 @@ def test_standard_field_ids_are_stable_across_imports() -> None:
 def test_an_empty_standard_document_is_refused() -> None:
     with pytest.raises(SchemaInputError):
         compile_standard_schema({"modules": []})
+
+
+# -- review_fields: the legacy /schema/validate rules as issues (#86) ----------
+
+
+def test_review_reports_the_publish_errors_with_the_field_they_are_about() -> None:
+    from fdi.core.extraction_schema import review_fields
+
+    fields = [_field("1", tag="A"), _field("2", tag="A"), _field("3", group="nowhere")]
+    issues = review_fields(fields, [])
+    errors = [i for i in issues if i.severity == "error"]
+    assert [i.message for i in errors] == validate_fields(fields, [])
+    assert {i.field_id for i in errors} == {"2", "3"}
+    assert next(i for i in errors if i.field_id == "3").group == "nowhere"
+
+
+def test_review_warns_where_the_legacy_gate_refused_but_publishing_never_did() -> None:
+    from fdi.core.extraction_schema import review_fields
+
+    assert [i.message for i in review_fields([], [])] == [
+        "the schema has no Fields; a run would read nothing"]
+    untagged = review_fields([_field("1")], [GroupDefinition("idle", "Idle", "q")])
+    messages = " | ".join(i.message for i in untagged)
+    assert all(i.severity == "warning" for i in untagged)
+    assert "no Field carries a tag" in messages
+    assert "group 'idle' has no Fields" in messages
+
+
+def test_review_warns_about_formulas_and_rules_that_can_never_apply() -> None:
+    from fdi.core.extraction_schema import review_fields
+
+    fields = [
+        _field("1", tag="A"),
+        field_from_mapping({"name": "Empty", "tag": "E", "origin": "derived"}, field_id="2"),
+        field_from_mapping({"name": "Net", "tag": "N", "origin": "derived",
+                            "derivation": {"method": "diff", "inputs": ["A"]}},
+                           field_id="3"),
+        _field("4", name="Auditor", tag="AUD", data_type="string",
+               validation={"min": 0, "pattern": "^[A-Z]"}),
+        _field("5", name="Others", statement="assets"),
+        _field("6", name="others", statement="assets"),
+    ]
+    issues = review_fields(fields, [])
+    assert not [i for i in issues if i.severity == "error"]
+    by_field = {i.field_id: i.message for i in issues}
+    assert "has no inputs" in by_field["2"]
+    assert "fewer than two inputs" in by_field["3"]
+    assert "['min'] never apply" in by_field["4"]
+    assert "cannot tell them apart" in by_field["6"]
+    assert "5" not in by_field
+
+
+def test_the_standard_schema_reviews_without_errors() -> None:
+    from fdi.core.extraction_schema import review_fields
+
+    compiled = compile_standard_schema(json.loads(STANDARD.read_text(encoding="utf-8")))
+    issues = review_fields(compiled.fields, compiled.groups)
+    assert [i for i in issues if i.severity == "error"] == []

@@ -51,7 +51,8 @@ async def test_draft_publish_and_immutable_versions(make_client, invitee) -> Non
         draft = added.json()
         v1 = await client.post(f"{BASE}/{sid}/draft/publish",
                                json={"revision": draft["revision"], "notes": "first"})
-        again = await client.post(f"{BASE}/{sid}/draft/publish", json={"revision": 0})
+        again = await client.post(f"{BASE}/{sid}/draft/publish",
+                                  json={"revision": 0, "notes": "a change"})
         after = (await client.get(f"{BASE}/{sid}/draft")).json()
         field_id = draft["fields"][0]["field_id"]
         edited = await client.patch(
@@ -60,7 +61,7 @@ async def test_draft_publish_and_immutable_versions(make_client, invitee) -> Non
                   "changes": {"description": "Capex incl. intangibles"}},
         )
         v2 = await client.post(f"{BASE}/{sid}/draft/publish",
-                               json={"revision": edited.json()["revision"]})
+                               json={"revision": edited.json()["revision"], "notes": "a change"})
         v1_again = (await client.get(f"{BASE}/{sid}/versions/1")).json()
         versions = (await client.get(f"{BASE}/{sid}/versions")).json()["versions"]
         diff = (await client.get(f"{BASE}/{sid}/versions/2/diff?against=1")).json()
@@ -106,7 +107,7 @@ async def test_a_tab_stale_from_before_a_publish_stays_stale(make_client, invite
                                 json={"revision": 0, "field": CAPEX})).json()
         tab_a_revision = d1["revision"]
         published = await client.post(f"{BASE}/{sid}/draft/publish",
-                                      json={"revision": tab_a_revision})
+                                      json={"revision": tab_a_revision, "notes": "a change"})
         after = (await client.get(f"{BASE}/{sid}/draft")).json()
         await client.post(f"{BASE}/{sid}/draft/fields",
                           json={"revision": after["revision"],
@@ -115,7 +116,7 @@ async def test_a_tab_stale_from_before_a_publish_stays_stale(make_client, invite
                                        json={"revision": tab_a_revision,
                                              "field": {"name": "From tab A"}})
         stale_publish = await client.post(f"{BASE}/{sid}/draft/publish",
-                                          json={"revision": tab_a_revision})
+                                          json={"revision": tab_a_revision, "notes": "a change"})
     assert published.status_code == 201
     assert stale_edit.status_code == 409
     assert stale_publish.status_code == 409
@@ -143,12 +144,13 @@ async def test_removing_a_field_keeps_it_in_published_versions(make_client, invi
         sid = (await _schema(client))["id"]
         draft = (await client.post(f"{BASE}/{sid}/draft/fields",
                                    json={"revision": 0, "field": CAPEX})).json()
-        await client.post(f"{BASE}/{sid}/draft/publish", json={"revision": draft["revision"]})
+        await client.post(f"{BASE}/{sid}/draft/publish",
+                          json={"revision": draft["revision"], "notes": "a change"})
         fid = draft["fields"][0]["field_id"]
         current = (await client.get(f"{BASE}/{sid}/draft")).json()["revision"]
         removed = await client.delete(f"{BASE}/{sid}/draft/fields/{fid}?revision={current}")
         v2 = await client.post(f"{BASE}/{sid}/draft/publish",
-                               json={"revision": removed.json()["revision"]})
+                               json={"revision": removed.json()["revision"], "notes": "a change"})
         v1 = (await client.get(f"{BASE}/{sid}/versions/1")).json()
     assert removed.json()["changes"]["removed"][0]["field_id"] == fid
     assert v2.json()["field_count"] == 0
@@ -162,7 +164,8 @@ async def test_others_read_and_copy_but_never_edit(
         sid = (await _schema(owner, "Owner's"))["id"]
         draft = (await owner.post(f"{BASE}/{sid}/draft/fields",
                                   json={"revision": 0, "field": CAPEX})).json()
-        await owner.post(f"{BASE}/{sid}/draft/publish", json={"revision": draft["revision"]})
+        await owner.post(f"{BASE}/{sid}/draft/publish",
+                         json={"revision": draft["revision"], "notes": "a change"})
     async with make_client(another_invitee) as other:
         listed = (await other.get(BASE)).json()["schemas"]
         read = await other.get(f"{BASE}/{sid}/versions/1")

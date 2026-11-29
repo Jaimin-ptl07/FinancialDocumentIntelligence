@@ -459,6 +459,9 @@ class ExtractionSchema(Base):
     every Invitee reads, copies and runs (#16)."""
 
     __tablename__ = "extraction_schema"
+    __table_args__ = (
+        Index("ix_extraction_schema_forked_from", "forked_from_schema_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_user_id: Mapped[str | None] = mapped_column(
@@ -467,6 +470,14 @@ class ExtractionSchema(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     standard_key: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True)
+    # Lineage (#86, migration 0031): the schema and published version this
+    # one was forked from. NULL for a schema created empty.
+    forked_from_schema_id: Mapped[str | None] = mapped_column(
+        ForeignKey("extraction_schema.id", name="fk_extraction_schema_forked_from",
+                   ondelete="SET NULL"),
+        nullable=True,
+    )
+    forked_from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -2309,6 +2309,99 @@
         "title": "DraftReplace",
         "type": "object"
       },
+      "DraftStatusOut": {
+        "description": "The draft against the latest version: `change_count` Fields added,\nremoved or changed since `base_version`.",
+        "properties": {
+          "added": {
+            "title": "Added",
+            "type": "integer"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Version"
+          },
+          "change_count": {
+            "title": "Change Count",
+            "type": "integer"
+          },
+          "changed": {
+            "title": "Changed",
+            "type": "integer"
+          },
+          "field_count": {
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "unpublished": {
+            "title": "Unpublished",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "base_version",
+          "field_count",
+          "unpublished",
+          "change_count",
+          "added",
+          "removed",
+          "changed"
+        ],
+        "title": "DraftStatusOut",
+        "type": "object"
+      },
+      "DraftValidateIn": {
+        "description": "Leave both out to validate the stored draft; send the Fields (and\ngroups) about to be saved to validate those instead. Entries are taken\nas raw objects, so every problem comes back as an issue, not a 422.",
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fields"
+          },
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          }
+        },
+        "title": "DraftValidateIn",
+        "type": "object"
+      },
       "EvidenceKind": {
         "enum": [
           "passage",
@@ -3674,6 +3767,51 @@
         "title": "FiscalYearIn",
         "type": "object"
       },
+      "ForkIn": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The published version to fork; default the latest.",
+            "title": "Version"
+          }
+        },
+        "title": "ForkIn",
+        "type": "object"
+      },
       "GapOut": {
         "properties": {
           "basis": {
@@ -3991,6 +4129,88 @@
           "context"
         ],
         "title": "InspectedEvidenceOut",
+        "type": "object"
+      },
+      "IssueOut": {
+        "properties": {
+          "field_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Id"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message",
+          "field_id",
+          "group"
+        ],
+        "title": "IssueOut",
+        "type": "object"
+      },
+      "LineageOut": {
+        "description": "Where a fork came from. `schema_id` is null once the source is gone.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "schema_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schema Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "schema_id",
+          "name",
+          "version"
+        ],
+        "title": "LineageOut",
         "type": "object"
       },
       "MessageContext": {
@@ -4763,8 +4983,9 @@
       "PublishIn": {
         "properties": {
           "notes": {
-            "default": "",
+            "description": "The change note, stored on the version. Required and not blank.",
             "maxLength": 4000,
+            "minLength": 1,
             "title": "Notes",
             "type": "string"
           },
@@ -4775,7 +4996,8 @@
           }
         },
         "required": [
-          "revision"
+          "revision",
+          "notes"
         ],
         "title": "PublishIn",
         "type": "object"
@@ -5221,6 +5443,21 @@
         "title": "ReviewOut",
         "type": "object"
       },
+      "RevisionIn": {
+        "description": "A draft write that carries no content of its own (restore, discard):\nit still names the revision it was based on.",
+        "properties": {
+          "revision": {
+            "minimum": 0.0,
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision"
+        ],
+        "title": "RevisionIn",
+        "type": "object"
+      },
       "RunAccepted": {
         "properties": {
           "correlation_id": {
@@ -5571,9 +5808,23 @@
             "title": "Description",
             "type": "string"
           },
+          "draft": {
+            "$ref": "#/components/schemas/DraftStatusOut"
+          },
           "field_count": {
+            "description": "Fields in the latest published version.",
             "title": "Field Count",
             "type": "integer"
+          },
+          "forked_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineageOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",
@@ -5582,6 +5833,19 @@
           "is_standard": {
             "title": "Is Standard",
             "type": "boolean"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the caller last started an Extraction run of this schema.",
+            "title": "Last Run At"
           },
           "latest_version": {
             "anyOf": [
@@ -5601,6 +5865,27 @@
           "owned_by_me": {
             "title": "Owned By Me",
             "type": "boolean"
+          },
+          "owner_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Email"
+          },
+          "owner_kind": {
+            "description": "`fdi`: a read-only system schema (owner null). `me`: the caller's.",
+            "enum": [
+              "fdi",
+              "me",
+              "other"
+            ],
+            "title": "Owner Kind",
+            "type": "string"
           },
           "owner_user_id": {
             "anyOf": [
@@ -5626,8 +5911,13 @@
           "is_standard",
           "owned_by_me",
           "owner_user_id",
+          "owner_kind",
+          "owner_email",
           "latest_version",
           "field_count",
+          "draft",
+          "forked_from",
+          "last_run_at",
           "created_at",
           "updated_at"
         ],
@@ -6641,6 +6931,46 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValidationOut": {
+        "description": "`valid` is false exactly when there is an error: what saving or\npublishing would refuse. Warnings never block.",
+        "properties": {
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "field_count": {
+            "title": "Field Count",
+            "type": "integer"
+          },
+          "group_count": {
+            "title": "Group Count",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/IssueOut"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "valid",
+          "errors",
+          "warnings",
+          "field_count",
+          "group_count"
+        ],
+        "title": "ValidationOut",
+        "type": "object"
+      },
       "ValueOut": {
         "properties": {
           "basis": {
@@ -6905,6 +7235,17 @@
             ],
             "title": "Published By"
           },
+          "published_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By Email"
+          },
           "review_threshold": {
             "title": "Review Threshold",
             "type": "number"
@@ -6974,6 +7315,17 @@
               }
             ],
             "title": "Published By"
+          },
+          "published_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published By Email"
           },
           "source_version": {
             "anyOf": [
@@ -10083,7 +10435,7 @@
     },
     "/api/v1/extraction-schemas": {
       "get": {
-        "description": "Every schema: FDI's standard one first, then everyone's by name.",
+        "description": "Every schema: FDI's system schemas first, then everyone's by name, each\nwith its owner, latest version, draft status, lineage and last run.",
         "operationId": "list_schemas_api_v1_extraction_schemas_get",
         "responses": {
           "200": {
@@ -10328,6 +10680,59 @@
         ]
       }
     },
+    "/api/v1/extraction-schemas/{schema_id}/draft/discard": {
+      "post": {
+        "description": "Throw away the draft's unpublished changes: it becomes the latest\nversion again (empty before the first publish).",
+        "operationId": "discard_draft_api_v1_extraction_schemas__schema_id__draft_discard_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schema_id",
+            "required": true,
+            "schema": {
+              "title": "Schema Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Draft",
+        "tags": [
+          "extraction-schemas"
+        ]
+      }
+    },
     "/api/v1/extraction-schemas/{schema_id}/draft/fields": {
       "post": {
         "operationId": "add_field_api_v1_extraction_schemas__schema_id__draft_fields_post",
@@ -10503,7 +10908,7 @@
     },
     "/api/v1/extraction-schemas/{schema_id}/draft/publish": {
       "post": {
-        "description": "Freeze the draft as the next version. 409 when the draft is stale or\nidentical to the latest version; 422 when it is invalid.",
+        "description": "Freeze the draft as the next version, with its change note. 403 on a\nsystem schema; 409 when the draft is stale or identical to the latest\nversion; 422 when it is invalid or the note is blank.",
         "operationId": "publish_draft_api_v1_extraction_schemas__schema_id__draft_publish_post",
         "parameters": [
           {
@@ -10549,6 +10954,112 @@
           }
         },
         "summary": "Publish Draft",
+        "tags": [
+          "extraction-schemas"
+        ]
+      }
+    },
+    "/api/v1/extraction-schemas/{schema_id}/draft/validate": {
+      "post": {
+        "description": "Judge the draft and write nothing: errors (what a save or publish\nwould refuse) and warnings, each naming its Field or group. The legacy\n`/schema/validate` rules, carried over to Fields-as-data.",
+        "operationId": "validate_draft_api_v1_extraction_schemas__schema_id__draft_validate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schema_id",
+            "required": true,
+            "schema": {
+              "title": "Schema Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftValidateIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Validate Draft",
+        "tags": [
+          "extraction-schemas"
+        ]
+      }
+    },
+    "/api/v1/extraction-schemas/{schema_id}/fork": {
+      "post": {
+        "description": "A copy of this schema's published version (default its latest), owned\nby the caller, recording where it came from. Its draft is the copy; its\nv1 is the caller's first publish. Every Field keeps its identity, so the\nfork reuses every read its source paid for.",
+        "operationId": "fork_schema_api_v1_extraction_schemas__schema_id__fork_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schema_id",
+            "required": true,
+            "schema": {
+              "title": "Schema Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fork Schema",
         "tags": [
           "extraction-schemas"
         ]
@@ -10748,6 +11259,68 @@
           }
         },
         "summary": "Diff Versions",
+        "tags": [
+          "extraction-schemas"
+        ]
+      }
+    },
+    "/api/v1/extraction-schemas/{schema_id}/versions/{version}/restore": {
+      "post": {
+        "description": "Copy version `version` into the draft. The version is untouched; the\ndraft's revision grows like any edit (409 when it is stale).",
+        "operationId": "restore_version_api_v1_extraction_schemas__schema_id__versions__version__restore_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schema_id",
+            "required": true,
+            "schema": {
+              "title": "Schema Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Version",
         "tags": [
           "extraction-schemas"
         ]
