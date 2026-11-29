@@ -97,9 +97,13 @@ async function bytesOf(blob: Blob): Promise<ArrayBuffer> {
 
 async function bridgeFormDataToNode(): Promise<void> {
   // Node's own FormData class, reached through a native Response (jsdom
-  // has replaced the global one).
+  // has replaced the global one). The body is a plain string with an
+  // explicit type: a URLSearchParams here would be jsdom's too, which
+  // Node 24 sends as text -- and then `formData()` throws.
   const nativeProto = Object.getPrototypeOf(
-    await new Response(new URLSearchParams("realm=node")).formData(),
+    await new Response("realm=node", {
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+    }).formData(),
   ) as { constructor: new () => FormData };
   const NativeFormData = nativeProto.constructor;
   const intercepted = globalThis.fetch;
