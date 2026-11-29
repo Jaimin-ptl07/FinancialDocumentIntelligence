@@ -49,6 +49,26 @@ from tests.integration.conftest import INVITEE_PASSWORD, authenticate
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(autouse=True)
+async def _leave_nothing_behind(session_factory):
+    """These tests share the database with the ops and outbox tests that sort
+    after them, which read fleet-wide state (the last hour's finished runs,
+    unpublished outbox rows). Runs made here end cancelled or out of that
+    window, and their outbox rows count as sent."""
+    async with session_factory() as s:
+        started = (await s.execute(sa_text("SELECT clock_timestamp()"))).scalar_one()
+    yield
+    async with session_factory() as s:
+        await s.execute(sa_text(
+            "UPDATE agent_run SET status = CASE WHEN status IN "
+            "('queued', 'running', 'awaiting_approval') THEN 'cancelled' ELSE status END, "
+            "finished_at = now() - interval '1 day' WHERE created_at >= :t"), {"t": started})
+        await s.execute(sa_text(
+            "UPDATE outbox_event SET published_at = now() "
+            "WHERE published_at IS NULL AND created_at >= :t"), {"t": started})
+        await s.commit()
+
+
 @pytest.fixture
 async def acme(session_factory, store) -> Acme:
     return await seed_acme(session_factory, store)
