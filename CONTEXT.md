@@ -143,6 +143,10 @@ _Avoid_: "claim" (a Claim is one checkable statement; a Finding groups them into
 A document FDI writes from a Research session's verified Findings — analysis, multi-year comparison, risk summary — with every figure cited. Never confused with a Report (an issuer's annual report).
 _Avoid_: "report" on its own, "export"
 
+**Evidence snapshot**:
+What one cited piece of Evidence said, and where, when a Finding was saved -- its text, location and the Report version it was read from -- so the Finding stays checkable after the Report is re-ingested.
+_Avoid_: "cache", "copy" (Evidence ids still name the location; the snapshot keeps what was read there)
+
 **Evidence**:
 A located piece of one Report version — a passage, a table, a table cell, a page, or a financial fact — that an answer can point at. Its identity comes from where it is in the Report, never from how it was found or how well it ranked, so the same passage found two ways is the same Evidence.
 _Avoid_: "chunk" (a chunk is how text is indexed, one possible kind of Evidence), "source", "context"

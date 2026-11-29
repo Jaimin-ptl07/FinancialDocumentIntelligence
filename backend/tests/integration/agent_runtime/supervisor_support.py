@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import text as sa_text
@@ -17,7 +17,17 @@ from sqlalchemy import text as sa_text
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.evidence import ref_for_fog_node
 from fdi.core.pricing import LlmCallUsage
-from fdi.pipeline.agent_prompts import PLAN, RESEARCH, SYNTHESIZE, UNDERSTAND, VERIFY
+from fdi.pipeline.agent_prompts import (
+    ANALYTICS,
+    COMPARISON,
+    EXTRACTION,
+    PLAN,
+    REPORT,
+    RESEARCH,
+    SYNTHESIZE,
+    UNDERSTAND,
+    VERIFY,
+)
 from fdi.pipeline.financial_facts import FinancialFactService
 from tests.integration.financial_fixtures import (
     SCHEMA,
@@ -104,16 +114,30 @@ def call(name: str, tokens: int = 100, call_id: str = "c1", **arguments: object
                          usage=usage(tokens))
 
 
+Reply = Callable[[list[dict[str, object]]], AgentResponse]
+
+
+def last_tool_result(messages: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """The last tool result the model was sent, unwrapped from its data block."""
+    content = str(next(m for m in reversed(messages) if m.get("role") == "tool")["content"])
+    body = content.removeprefix("<report_data>").removesuffix("</report_data>").strip()
+    return dict(json.loads(body))
+
+
 class RoleAgent:
-    """Answers each call from the script for its role. Research scripts are
-    keyed by a substring of the task description. An unscripted call fails
-    loudly (AssertionError), as FakeAgentClient does."""
+    """Answers each call from the script for its role. A specialist's
+    script may be keyed by a substring of its task description
+    (`"research:<substr>"`, `"analytics:<substr>"`, ...). An unscripted call
+    fails loudly (AssertionError), as FakeAgentClient does."""
 
     _ROLES = {UNDERSTAND.text[:40]: "understand", PLAN.text[:40]: "plan",
               RESEARCH.text[:40]: "research", VERIFY.text[:40]: "verify",
-              SYNTHESIZE.text[:40]: "synthesize"}
+              SYNTHESIZE.text[:40]: "synthesize", EXTRACTION.text[:40]: "extraction",
+              ANALYTICS.text[:40]: "analytics", COMPARISON.text[:40]: "comparison",
+              REPORT.text[:40]: "reporting"}
+    _TASKED = frozenset({"research", "extraction", "analytics", "comparison"})
 
-    def __init__(self, script: Mapping[str, Sequence[AgentResponse]]) -> None:
+    def __init__(self, script: Mapping[str, Sequence[AgentResponse | Reply]]) -> None:
         self._script = {k: list(v) for k, v in script.items()}
         self._lock = threading.Lock()
         self.calls: list[tuple[str, list[dict[str, object]], list[dict[str, object]]]] = []
@@ -122,13 +146,13 @@ class RoleAgent:
         system = str(messages[0].get("content", ""))
         for prefix, role in self._ROLES.items():
             if system.startswith(prefix[:30]):
-                if role != "research":
+                if role not in self._TASKED:
                     return role
                 task = json.loads(str(messages[1]["content"])).get("task", "")
                 for key in self._script:
-                    if key.startswith("research:") and key[len("research:"):] in task:
+                    if key.startswith(f"{role}:") and key[len(role) + 1:] in task:
                         return key
-                return "research"
+                return role
         return "plan" if "plan an investigation" in system else "unknown"
 
     def complete(self, messages, tools):  # type: ignore[no-untyped-def]
@@ -138,7 +162,10 @@ class RoleAgent:
             queue = self._script.get(role)
             if not queue:
                 raise AssertionError(f"RoleAgent: no scripted reply left for {role!r}")
-            return queue.pop(0)
+            item = queue.pop(0)
+        # A callable reply is built from what the model was sent (a tool's
+        # result the scripted findings must quote exactly).
+        return item(messages) if callable(item) else item
 
     def roles(self) -> list[str]:
         return [r for r, _, _ in self.calls]

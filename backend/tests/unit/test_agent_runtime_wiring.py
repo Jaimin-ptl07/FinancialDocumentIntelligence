@@ -64,8 +64,9 @@ def test_asks_rounds_are_its_step_budget_and_it_has_its_own_tool_cap() -> None:
     assert graph.budget(base, {"max_rounds": 9}).max_steps == 9
     assert graph.budget(base, {"max_rounds": 99}).max_steps == 12
     assert graph.budget(base, {}).max_tool_calls_per_task == 25
-    # S7: the supervisor serves /ask; S6's `ask` stays for runs queued before.
-    assert set(default_graphs()) == {ASK_GRAPH, "supervisor"}
+    # S7: the supervisor serves /ask; S6's `ask` stays for runs queued before;
+    # S8: `research_report` writes a Research report from a session.
+    assert set(default_graphs()) == {ASK_GRAPH, "supervisor", "research_report"}
 
 
 def test_messages_are_rebuilt_in_the_loops_order() -> None:

@@ -214,6 +214,10 @@ class EventType(StrEnum):
     SCOPE_RESOLVED = "scope.resolved"
     PLAN_CREATED = "plan.created"
     CLAIMS_VERIFIED = "claims.verified"
+    # S8: the specialists' milestones.
+    EXTRACTION_PLANNED = "extraction.planned"
+    FINDINGS_SAVED = "findings.saved"
+    REPORT_SAVED = "report.saved"
 
 
 # Every payload value is a scalar or a flat list of scalars: what an SSE

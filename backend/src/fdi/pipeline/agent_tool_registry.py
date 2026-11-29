@@ -1,12 +1,19 @@
-"""The agents' tool registry (S7, design §4.2 / §13.2, ADR-0011).
+"""The agents' tool registry (S7/S8, design §4.2 / §13.2, ADR-0011, ADR-0013).
 
 One registry, one shape per tool: a name, the description the model reads,
 Pydantic-validated arguments, a write class, the specialists allowed to call
-it, and an executor whose result maps to Evidence. Every agent tool call goes
-through `ToolRegistry.call`, which refuses -- with a structured error the
-model can read, never an exception -- a tool the calling specialist may not
-use, any tool that writes (agents may call no write tool in S7 at all), and
-arguments that do not validate.
+it, an optional Approval gate, and an executor whose result maps to Evidence.
+Every agent tool call goes through `ToolRegistry.call`, which refuses -- with
+a structured error the model can read, never an exception -- a tool the
+calling specialist may not use, a write tool when the registry admits none (a
+read-only registry), a write the Invitee has not approved when it needs an
+Approval, and arguments that do not validate.
+
+Write classes (design §13.2): `read_only` tools never write;
+`controlled_write` tools write within the calling Invitee's own data, keyed
+for idempotency (`agent_write`); a call is `consequential` -- and pauses the
+run for an S6 Approval -- when the tool always is, or when its gate says this
+particular call is (an overwrite of a reviewed value, a costly extraction).
 
 The research tools are thin views over FDI's services and contain no
 retrieval logic of their own:
@@ -34,7 +41,7 @@ from typing import Annotated, Final, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent_runtime import WriteClass
 from fdi.core.evidence import Evidence, EvidenceKind, RetrievalPath, evidence_body, fact_ref
@@ -42,6 +49,7 @@ from fdi.core.fact_projection import line_item_evidence_id
 from fdi.core.financial_facts import Column, FinancialFact
 from fdi.pipeline.companies import CompanyRegistry
 from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.financial_facts import FinancialFactsError, FinancialFactService
 from fdi.pipeline.retrieval_service import (
     RetrievalRequest,
@@ -56,6 +64,11 @@ log = structlog.get_logger(__name__)
 
 RESEARCH: Final = "research"
 VERIFICATION: Final = "verification"
+# S8's specialists (design §4.3-§4.5, §4.7).
+EXTRACTION: Final = "extraction"
+ANALYTICS: Final = "analytics"
+COMPARISON: Final = "comparison"
+REPORTING: Final = "reporting"
 
 # What the model sees of one Evidence's content: enough to read a passage or
 # a table, bounded so one search cannot flood the conversation.
@@ -72,13 +85,22 @@ _Basis = Literal["consolidated", "standalone"]
 
 @dataclass(frozen=True)
 class ToolEnv:
-    """What a tool may use: the run's own session and FDI's services."""
+    """What a tool may use: the run's own session and FDI's services; for a
+    write, who it is made for, the run and the call's idempotency key."""
 
     session: AsyncSession
     store: ArtifactStore
     embedder: EmbeddingClient | None = None
     vector_store: VectorStore | None = None
     company_id: str | None = None
+    user_id: str | None = None
+    run_id: str | None = None
+    write_key: str | None = None
+    research_session_id: str | None = None
+    session_factory: "async_sessionmaker[AsyncSession] | None" = None
+    extractor: "ExtractorClient | None" = None
+    # An extraction reading more Field x Report cells than this asks first.
+    extraction_approval_cells: int = 20
 
     def retrieval(self) -> RetrievalService:
         return RetrievalService(session=self.session, store=self.store, embedder=self.embedder,
@@ -102,6 +124,20 @@ Executor = Callable[[BaseModel, ToolEnv], Awaitable[ToolResult]]
 
 
 @dataclass(frozen=True)
+class Gate:
+    """Why this call needs the Invitee's Approval before it runs: the action
+    named on the Approval, the call's effective write class, and a flat
+    summary of what it would do (shown to the Invitee, never model prose)."""
+
+    action: str
+    write_class: WriteClass
+    summary: Mapping[str, object] = field(default_factory=dict)
+
+
+GateCheck = Callable[[BaseModel, ToolEnv], Awaitable[Gate | None]]
+
+
+@dataclass(frozen=True)
 class RegisteredTool:
     name: str
     description: str
@@ -109,6 +145,8 @@ class RegisteredTool:
     write_class: WriteClass
     allowed: frozenset[str]
     run: Executor
+    # For a controlled write: decides per call whether it needs an Approval.
+    gate: GateCheck | None = None
 
     @property
     def schema(self) -> dict[str, object]:
@@ -154,8 +192,8 @@ class ToolRegistry:
     def schemas_for(self, specialist: str) -> list[dict[str, object]]:
         return [t.schema for t in self.for_specialist(specialist)]
 
-    async def call(self, specialist: str, name: str, arguments: Mapping[str, object],
-                   env: ToolEnv) -> ToolOutcome:
+    def _admit(self, specialist: str, name: str, arguments: Mapping[str, object]
+               ) -> tuple[RegisteredTool, BaseModel] | ToolOutcome:
         tool = self.tools.get(name)
         if tool is None:
             return ToolOutcome({"error": f"unknown tool {name!r}"}, None, WriteClass.READ_ONLY)
@@ -172,7 +210,54 @@ class ToolRegistry:
                                for e in exc.errors()[:5])
             return ToolOutcome({"error": f"invalid arguments for {name!r}: {errors}"}, None,
                                tool.write_class)
+        return tool, args
+
+    def write_class_of(self, name: str) -> WriteClass:
+        tool = self.tools.get(name)
+        return tool.write_class if tool is not None else WriteClass.READ_ONLY
+
+    async def gate(self, specialist: str, name: str, arguments: Mapping[str, object],
+                   env: ToolEnv) -> Gate | None:
+        """Does this call need an Approval before it runs? A call the registry
+        would refuse anyway (unknown, not allowed, invalid) needs none -- it is
+        refused. A consequential tool always does; a controlled write when its
+        gate says so."""
+        admitted = self._admit(specialist, name, arguments)
+        if isinstance(admitted, ToolOutcome):
+            return None
+        tool, args = admitted
+        if tool.write_class is WriteClass.CONSEQUENTIAL_WRITE:
+            return Gate(action=name, write_class=WriteClass.CONSEQUENTIAL_WRITE,
+                        summary=args.model_dump(mode="json"))
+        if tool.gate is not None:
+            try:
+                return await tool.gate(args, env)
+            except Exception as exc:  # noqa: BLE001 -- `call` refuses it with the error
+                log.warning("agent_tool.gate_failed", tool=name, error=repr(exc))
+                await env.session.rollback()
+        return None
+
+    async def call(self, specialist: str, name: str, arguments: Mapping[str, object],
+                   env: ToolEnv, *, approved: bool = False) -> ToolOutcome:
+        """Make one call. `approved`: the Invitee approved it (the caller
+        checked `gate` and held the Approval); a call that needs an Approval
+        and has none is refused, never made."""
+        admitted = self._admit(specialist, name, arguments)
+        if isinstance(admitted, ToolOutcome):
+            return admitted
+        tool, args = admitted
         validated = args.model_dump(mode="json")
+        if not approved:
+            try:
+                gated = tool.write_class is WriteClass.CONSEQUENTIAL_WRITE or (
+                    tool.gate is not None and await tool.gate(args, env) is not None)
+            except Exception as exc:  # noqa: BLE001 -- an unknown cost is not approved
+                await env.session.rollback()
+                return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: "
+                                    f"{exc}"}, validated, tool.write_class)
+            if gated:
+                return ToolOutcome({"error": f"tool {name!r} needs the Invitee's Approval"},
+                                   validated, WriteClass.CONSEQUENTIAL_WRITE)
         try:
             result = await tool.run(args, env)
         except Exception as exc:  # noqa: BLE001 -- a failed tool is a result, not a crash
@@ -411,7 +496,8 @@ async def _calculate_metric(args: BaseModel, env: ToolEnv) -> ToolResult:
         return ToolResult({"error": str(exc)})
     evidence = sorted({fact_evidence_id(i.fact) for r in results for i in r.inputs})
     return ToolResult({"results": [{
-        "metric": r.metric, "fiscal_year": r.fiscal_year, "basis": r.basis,
+        "metric": r.metric, "company_id": r.company_id, "fiscal_year": r.fiscal_year,
+        "basis": r.basis,
         "status": r.status.value, "value": _dec(r.value), "unit": r.unit,
         "formula": r.formula, "reasons": list(r.reasons), "warnings": list(r.warnings),
         "inputs": [{"name": i.name, "concept": i.concept, "fiscal_year": i.fiscal_year,
@@ -443,49 +529,60 @@ async def _compare_concept(args: BaseModel, env: ToolEnv) -> ToolResult:
 
 _BOTH: Final = frozenset({RESEARCH, VERIFICATION})
 _RESEARCH_ONLY: Final = frozenset({RESEARCH})
+# S8: who else may use the research tools (design §4.4/§4.5, story 25).
+_INSPECT: Final = frozenset({RESEARCH, VERIFICATION, ANALYTICS, COMPARISON})
+_FACTS: Final = frozenset({RESEARCH, VERIFICATION, ANALYTICS, COMPARISON})
+_HISTORY: Final = frozenset({RESEARCH, ANALYTICS, COMPARISON})
+_RESOLVE: Final = frozenset({RESEARCH, COMPARISON})
+_CROSS_DOCUMENT: Final = frozenset({RESEARCH, COMPARISON})
+# S7's stopgap -- the Research agent computing Metrics -- is gone: Metric
+# arithmetic is the Analytics agent's; Verification recomputes to reconcile.
+_METRICS: Final = frozenset({ANALYTICS, VERIFICATION})
 
 
 def research_registry() -> ToolRegistry:
-    """The S7 registry: every tool read-only (design §13.2)."""
+    """The read-only research tools (design §13.2), with the specialists
+    allowed each. `fdi.pipeline.agent_registry.agent_registry` adds S8's
+    specialist tools, writes included."""
     reg = ToolRegistry()
     specs: Iterable[tuple[str, str, type[BaseModel], Executor, frozenset[str]]] = (
         ("resolve_company",
          "Resolve a Company name, alias, exchange code or CIN to the one Company it names, "
          "with its Reports by Fiscal year (or the candidates to choose between).",
-         ResolveCompanyArgs, _resolve_company, _RESEARCH_ONLY),
+         ResolveCompanyArgs, _resolve_company, _RESOLVE),
         ("search_company_documents",
          "Search a Company's Reports (statements, notes, management discussion) for "
          "passages and tables matching a query. Scope by fiscal_years and basis.",
-         SearchCompanyDocumentsArgs, _search_company_documents, _RESEARCH_ONLY),
+         SearchCompanyDocumentsArgs, _search_company_documents, _CROSS_DOCUMENT),
         ("search_document_sections",
          "Search the text sections of ONE Report (doc_id) for passages matching a query.",
          SearchDocumentSectionsArgs, _search_document_sections, _RESEARCH_ONLY),
         ("search_financial_tables",
          "Search the financial tables of a Company's Reports (or one Report) for tables "
          "and cells matching a query.",
-         SearchFinancialTablesArgs, _search_financial_tables, _RESEARCH_ONLY),
+         SearchFinancialTablesArgs, _search_financial_tables, _CROSS_DOCUMENT),
         ("get_document_page", "The text of one page of one Report.",
          GetDocumentPageArgs, _get_document_page, _BOTH),
         ("get_table_details",
          "A table (or one cell) in full: every row and column header, by Evidence id.",
-         GetTableDetailsArgs, _get_table_details, _BOTH),
+         GetTableDetailsArgs, _get_table_details, _INSPECT),
         ("get_note_references",
          "The notes a statement line refers to (by its line_item Evidence id), or one note "
          "by doc_id and note_ref.",
          GetNoteReferencesArgs, _get_note_references, _RESEARCH_ONLY),
         ("inspect_evidence", "Any Evidence id with its full context.",
-         InspectEvidenceArgs, _inspect_evidence, _BOTH),
+         InspectEvidenceArgs, _inspect_evidence, _INSPECT),
         ("get_financial_fact",
          "FDI's stored value for one Concept (taxonomy tag, e.g. RFOGRS revenue, PATR profit "
          "after tax) in one Fiscal year and basis, with the Evidence it comes from.",
-         GetFinancialFactArgs, _get_financial_fact, _BOTH),
+         GetFinancialFactArgs, _get_financial_fact, _FACTS),
         ("calculate_metric",
          "Compute a Metric (e.g. net_profit_margin, revenue_growth, operating_margin, "
          "current_ratio) exactly, from FDI's Financial facts. Never do arithmetic yourself.",
-         CalculateMetricArgs, _calculate_metric, _BOTH),
+         CalculateMetricArgs, _calculate_metric, _METRICS),
         ("compare_concept_across_reports",
          "One Concept across every Fiscal year the Company's Reports cover, oldest first.",
-         CompareConceptArgs, _compare_concept, _RESEARCH_ONLY),
+         CompareConceptArgs, _compare_concept, _HISTORY),
     )
     for name, description, args, run, allowed in specs:
         reg.register(RegisteredTool(name=name, description=description, args=args,

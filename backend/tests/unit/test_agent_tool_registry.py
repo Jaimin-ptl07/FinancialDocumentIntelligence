@@ -1,5 +1,6 @@
-"""The agents' tool registry (S7): permissions, write classes and argument
-validation are enforced by the registry, as structured errors."""
+"""The agents' tool registry (S7/S8): permissions, write classes, Approval
+gates and argument validation are enforced by the registry, as structured
+errors -- never by a prompt."""
 
 from collections.abc import Mapping
 
@@ -7,9 +8,15 @@ import pytest
 from pydantic import BaseModel
 
 from fdi.core.agent_runtime import WriteClass
+from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.agent_tool_registry import (
+    ANALYTICS,
+    COMPARISON,
+    EXTRACTION,
+    REPORTING,
     RESEARCH,
     VERIFICATION,
+    Gate,
     RegisteredTool,
     ToolEnv,
     ToolResult,
@@ -33,13 +40,17 @@ class _NoArgs(BaseModel):
     pass
 
 
-def _tool(name: str, write_class: WriteClass, run=None) -> RegisteredTool:  # type: ignore[no-untyped-def]
+def _tool(name: str, write_class: WriteClass, run=None, gate=None) -> RegisteredTool:  # type: ignore[no-untyped-def]
     async def ok(args: BaseModel, env: ToolEnv) -> ToolResult:
         return ToolResult({"ok": True}, ("d:s1",))
 
     return RegisteredTool(name=name, description="test", args=_NoArgs,
                           write_class=write_class, allowed=frozenset({RESEARCH}),
-                          run=run or ok)
+                          run=run or ok, gate=gate)
+
+
+def _names(specialist: str) -> set[str]:
+    return {t.name for t in agent_registry().for_specialist(specialist)}
 
 
 async def test_every_research_tool_is_read_only_and_named_as_the_design_names_it() -> None:
@@ -48,16 +59,58 @@ async def test_every_research_tool_is_read_only_and_named_as_the_design_names_it
     assert names == {
         "resolve_company", "search_company_documents", "search_document_sections",
         "search_financial_tables", "get_document_page", "get_table_details",
-        "get_note_references", "inspect_evidence", "get_financial_fact", "calculate_metric",
+        "get_note_references", "inspect_evidence", "get_financial_fact",
         "compare_concept_across_reports"}
     assert {t.write_class for t in reg.tools.values()} == {WriteClass.READ_ONLY}
-    assert {t.name for t in reg.for_specialist(VERIFICATION)} < names
+    assert {t.name for t in reg.for_specialist(VERIFICATION)} < names | {"calculate_metric"}
+
+
+def test_s7s_stopgap_is_gone_metrics_belong_to_analytics() -> None:
+    """Story 28: once the Analytics agent is registered, the Research agent
+    no longer calculates Metrics; Verification still recomputes to reconcile."""
+    assert "calculate_metric" not in _names(RESEARCH)
+    assert "calculate_metric" in _names(ANALYTICS)
+    assert "calculate_metric" in _names(VERIFICATION)
+
+
+def test_each_specialist_has_exactly_its_role_s_tools() -> None:
+    """Story 25 (design §4.3-§4.7): extraction -> schemas and extraction;
+    analytics -> facts and Metrics; comparison -> facts, comparability and
+    cross-document retrieval; reporting -> its session and its report."""
+    assert _names(EXTRACTION) == {
+        "list_extraction_schemas", "get_extraction_schema", "add_extraction_field",
+        "plan_extraction", "run_extraction", "get_extracted_values"}
+    assert _names(ANALYTICS) == {
+        "list_metrics", "calculate_metric", "get_financial_fact",
+        "compare_concept_across_reports", "get_table_details", "inspect_evidence"}
+    assert _names(COMPARISON) == {
+        "compare", "list_metrics", "get_financial_fact", "compare_concept_across_reports",
+        "resolve_company", "search_company_documents", "search_financial_tables",
+        "get_table_details", "inspect_evidence"}
+    assert _names(REPORTING) == {"read_research_session", "save_research_report"}
+    # The Reporting agent cannot reach for unverified material (story 24).
+    assert not any(n.startswith("search") for n in _names(REPORTING))
+
+
+def test_writes_are_classified_and_only_the_s8_registry_admits_them() -> None:
+    reg = agent_registry()
+    writes = {n: t.write_class for n, t in reg.tools.items()
+              if t.write_class is not WriteClass.READ_ONLY}
+    assert writes == {"add_extraction_field": WriteClass.CONTROLLED_WRITE,
+                      "run_extraction": WriteClass.CONTROLLED_WRITE,
+                      "save_research_report": WriteClass.CONTROLLED_WRITE}
+    assert reg.tools["run_extraction"].gate is not None  # cost / overwrite Approval
 
 
 async def test_a_tool_the_specialist_may_not_use_is_refused() -> None:
     out = await research_registry().call(VERIFICATION, "search_company_documents",
                                          {"query": "x"}, _env())
     assert "not available to the verification agent" in str(out.error)
+    out = await agent_registry().call(RESEARCH, "run_extraction", {}, _env())
+    assert "not available to the research agent" in str(out.error)
+    out = await agent_registry().call(REPORTING, "search_company_documents",
+                                      {"query": "revenue"}, _env())
+    assert "not available to the reporting agent" in str(out.error)
 
 
 async def test_invalid_arguments_are_a_structured_error() -> None:
@@ -67,9 +120,13 @@ async def test_invalid_arguments_are_a_structured_error() -> None:
     assert out.arguments is None
     assert "invalid arguments" in str(out.error) and "fiscal_year" in str(out.error)
     assert "extra" in str(out.error)
+    out = await agent_registry().call(COMPARISON, "compare", {
+        "mode": "historical", "concept": "RFOGRS", "metric": "pat_margin",
+        "subjects": [{"fiscal_year": "FY2024-25"}, {"fiscal_year": "FY2025-26"}]}, _env())
+    assert "exactly one of concept or metric" in str(out.error)
 
 
-async def test_no_write_tool_is_callable_or_offered() -> None:
+async def test_a_read_only_registry_offers_and_admits_no_write_tool() -> None:
     reg = research_registry()
     reg.register(_tool("delete_report", WriteClass.CONSEQUENTIAL_WRITE))
     reg.register(_tool("save_note", WriteClass.CONTROLLED_WRITE))
@@ -78,6 +135,35 @@ async def test_no_write_tool_is_callable_or_offered() -> None:
         assert "agents may only read" in str(out.error)
     assert "delete_report" not in {
         s["function"]["name"] for s in reg.schemas_for(RESEARCH)}  # type: ignore[index]
+
+
+async def test_a_write_that_needs_an_approval_is_never_made_without_one() -> None:
+    made: list[str] = []
+
+    async def write(args: BaseModel, env: ToolEnv) -> ToolResult:
+        made.append("x")
+        return ToolResult({"ok": True})
+
+    async def costly(args: BaseModel, env: ToolEnv) -> Gate | None:
+        return Gate(action="spend", write_class=WriteClass.CONTROLLED_WRITE, summary={"n": 99})
+
+    reg = research_registry()
+    reg.allow_writes = True
+    reg.register(_tool("drop", WriteClass.CONSEQUENTIAL_WRITE, write))
+    reg.register(_tool("spend", WriteClass.CONTROLLED_WRITE, write, gate=costly))
+    reg.register(_tool("note", WriteClass.CONTROLLED_WRITE, write))
+    env = _env()
+    assert (await reg.gate(RESEARCH, "drop", {}, env)) is not None
+    assert (await reg.gate(RESEARCH, "spend", {}, env)) == Gate(
+        "spend", WriteClass.CONTROLLED_WRITE, {"n": 99})
+    assert (await reg.gate(RESEARCH, "note", {}, env)) is None
+    for name in ("drop", "spend"):
+        out = await reg.call(RESEARCH, name, {}, env)
+        assert "needs the Invitee's Approval" in str(out.error)
+    assert made == []
+    assert (await reg.call(RESEARCH, "spend", {}, env, approved=True)).error is None
+    assert (await reg.call(RESEARCH, "note", {}, env)).error is None
+    assert made == ["x", "x"]
 
 
 async def test_unknown_tools_and_failing_tools_are_results_not_crashes() -> None:
@@ -94,9 +180,12 @@ async def test_unknown_tools_and_failing_tools_are_results_not_crashes() -> None
     assert env.session.rolled_back  # type: ignore[attr-defined]
 
 
-@pytest.mark.parametrize("schema_name", ["get_financial_fact", "calculate_metric"])
-def test_schemas_are_closed_objects(schema_name: str) -> None:
-    schema = next(s for s in research_registry().schemas_for(RESEARCH)
+@pytest.mark.parametrize(("specialist", "schema_name"), [
+    (RESEARCH, "get_financial_fact"), (ANALYTICS, "calculate_metric"),
+    (EXTRACTION, "run_extraction"), (COMPARISON, "compare"),
+    (REPORTING, "save_research_report")])
+def test_schemas_are_closed_objects(specialist: str, schema_name: str) -> None:
+    schema = next(s for s in agent_registry().schemas_for(specialist)
                   if s["function"]["name"] == schema_name)  # type: ignore[index]
     params = schema["function"]["parameters"]  # type: ignore[index]
     assert isinstance(params, Mapping) and params["additionalProperties"] is False

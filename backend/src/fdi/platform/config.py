@@ -323,6 +323,9 @@ class Settings(BaseSettings):
     # How long a finished run's checkpoints are kept. The run's own record,
     # events and tool audit are kept regardless.
     agent_checkpoint_retention_days: int = Field(default=14, ge=1)
+    # S8: an agent-driven extraction reading more Field x Report cells than
+    # this asks the Invitee first (an Approval carrying the count).
+    agent_extraction_approval_cells: int = Field(default=20, ge=0)
     # The outbox relay's poll interval.
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
 

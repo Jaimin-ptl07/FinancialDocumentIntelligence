@@ -102,13 +102,15 @@ def make_runtime(session_factory, store, _checkpoints):
     database and checkpointer."""
 
     def _make(agent: object | None, *, graphs: Mapping[str, GraphSpec] | None = None,
-              embedder=None, vector_store=None, lease_seconds: int = 120) -> AgentRunService:
+              embedder=None, vector_store=None, lease_seconds: int = 120,
+              extractor=None, extraction_approval_cells: int = 20) -> AgentRunService:
         deps = RuntimeDeps(
             session_factory=session_factory, store=store,
             checkpointer=lambda: open_checkpointer(_checkpoints),
             agent_client=agent,  # type: ignore[arg-type]
             embedder=embedder, vector_store=vector_store, lease_seconds=lease_seconds,
-            graphs=graphs or {"ask": AskGraph()},
+            graphs=graphs or {"ask": AskGraph()}, extractor=extractor,
+            extraction_approval_cells=extraction_approval_cells,
         )
         return AgentRunService(deps)
 

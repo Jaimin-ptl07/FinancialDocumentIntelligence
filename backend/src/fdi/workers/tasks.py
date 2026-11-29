@@ -281,6 +281,8 @@ async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | 
             graph_store=c.graph_store, entity_threshold=rt.settings.entity_sim_threshold,
             lease_seconds=rt.settings.agent_lease_seconds,
             graphs=default_graphs(ask_max_tool_calls=rt.settings.agent_ask_max_tool_calls),
+            extractor=c.extractor,
+            extraction_approval_cells=rt.settings.agent_extraction_approval_cells,
         )
         return await AgentRunService(deps).execute(run_id, dispatch_version)
 

@@ -21,6 +21,7 @@ from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget
 from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import Company, ConversationMessageRow, ConversationRow
+from fdi.platform.db.research_repository import ResearchRepository
 
 MAX_TITLE = 200
 MAX_MESSAGE = 4_000
@@ -96,11 +97,15 @@ class ConversationService:
             raise RunRejected(f"a message is at most {MAX_MESSAGE} characters")
         params: dict[str, object] = {k: v for k, v in (context or {}).items()
                                      if k in ("fiscal_years", "basis") and v}
+        # S8: a Conversation saved as a Research session extends it -- the
+        # run starts from the session's Findings and saves its own into it.
+        research = await ResearchRepository(self._s).for_conversation(conversation.id)
         submitted = await AgentRunService.submit(
             self._s, spec, user_id=user_id, request=question, params=params,
             base_budget=base_budget, correlation_id=correlation_id,
             company_id=conversation.company_id, conversation_id=conversation.id,
-            api_job_id=api_job_id)
+            api_job_id=api_job_id,
+            research_session_id=research.id if research is not None else None)
         message = await self._repo.add_message(
             conversation.id, role="user", kind="question", text=question,
             run_id=submitted.run_id, scope=params or None)

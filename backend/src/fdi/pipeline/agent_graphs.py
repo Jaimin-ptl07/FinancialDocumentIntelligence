@@ -346,10 +346,16 @@ def budget_from_settings(settings: Settings) -> Budget:
 
 
 def default_graphs(*, ask_max_tool_calls: int = 25) -> dict[str, GraphSpec]:
-    """Every graph a run can be. `supervisor` (S7) answers `/ask` and
-    Conversations; `ask` (S6's single agent) stays registered so a run queued
-    before S7 deployed still finishes on the graph it was submitted for."""
+    """Every graph a run can be. `supervisor` (S7/S8) answers `/ask`,
+    Conversations and Research sessions; `research_report` (S8) writes a
+    Research report from a session; `ask` (S6's single agent) stays registered
+    so a run queued before S7 deployed still finishes on the graph it was
+    submitted for."""
+    from fdi.pipeline.agent_registry import agent_registry
+    from fdi.pipeline.research_reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
     from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 
+    registry = agent_registry()
     return {ASK_GRAPH: AskGraph(max_tool_calls=ask_max_tool_calls),
-            SUPERVISOR_GRAPH: SupervisorGraph()}
+            SUPERVISOR_GRAPH: SupervisorGraph(registry),
+            RESEARCH_REPORT_GRAPH: ResearchReportGraph(registry)}

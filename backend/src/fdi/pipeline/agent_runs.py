@@ -56,6 +56,7 @@ from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
@@ -159,6 +160,9 @@ class RuntimeDeps:
     entity_threshold: float = 0.85
     lease_seconds: int = 120
     graphs: Mapping[str, GraphSpec] = field(default_factory=dict)
+    # S8: the Extraction agent runs S3's engine in the run itself.
+    extractor: ExtractorClient | None = None
+    extraction_approval_cells: int = 20
 
 
 # --------------------------------------------------------------------------
@@ -179,6 +183,8 @@ class RunContext:
         self.deps = deps
         self.run_id = run.id
         self.request = run.request
+        self.user_id = run.user_id
+        self.research_session_id = run.research_session_id
         self.params: Mapping[str, object] = dict(run.params)
         self.api_job_id = run.api_job_id
         self.correlation_id = run.correlation_id
@@ -377,6 +383,7 @@ class AgentRunService:
         api_job_id: str | None = None,
         company_id: str | None = None,
         conversation_id: str | None = None,
+        research_session_id: str | None = None,
     ) -> Submitted:
         """Create the run, its Agent tasks, its first event and its outbox
         row in the CALLER's transaction (the caller commits, then publishes
@@ -390,6 +397,7 @@ class AgentRunService:
             run_id=run_id, user_id=user_id, graph=spec.name, request=request, params=params,
             budget=budget.as_dict(), correlation_id=correlation_id, api_job_id=api_job_id,
             company_id=company_id, conversation_id=conversation_id,
+            research_session_id=research_session_id,
         )
         for specialist, description in spec.tasks(request):
             await repo.create_task(run_id=run_id, specialist=specialist,
