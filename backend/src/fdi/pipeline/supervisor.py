@@ -48,7 +48,7 @@ import asyncio
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Final, Literal, TypedDict
 
@@ -58,7 +58,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from fdi.core.agent import tool_message_content
+from fdi.core.agent import fence_report_data, tool_message_content
 from fdi.core.agent_plan import (
     Intent,
     PlanError,
@@ -103,6 +103,7 @@ from fdi.pipeline.agent_runs import (
     RunCancelled,
     RunContext,
     RunOutcome,
+    traced_node,
 )
 from fdi.pipeline.agent_tool_registry import (
     ANALYTICS,
@@ -124,6 +125,7 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.research_repository import ResearchRepository
+from fdi.platform.obs import tracing
 
 log = structlog.get_logger(__name__)
 
@@ -158,7 +160,8 @@ _REPORT_STEP: Final = 900_000
 _TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.RateLimitError,
                      openai.InternalServerError, ConnectionError, TimeoutError)
 # Stops after which no model may be called again in this run.
-_HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value})
+_HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
+                                StopReason.DAILY_SPEND_CAP.value})
 
 
 def _list(value: object) -> list[Any]:
@@ -249,7 +252,7 @@ def _fiscal_years(values: Sequence[object]) -> list[str]:
 
 def _data_tool_message(result: object) -> str:
     """A tool result as the model sees it: bounded, inside a data block."""
-    return f"<report_data>\n{tool_message_content(result)}\n</report_data>"
+    return fence_report_data(tool_message_content(result))
 
 
 def _report_kind(value: object) -> ReportKind:
@@ -383,7 +386,7 @@ class SupervisorGraph:
                          ("plan", plan), ("research", research), ("verify", verify),
                          ("synthesize", synthesize), ("record", record),
                          ("report", report)):
-            g.add_node(name, fn, retry_policy=retry)
+            g.add_node(name, traced_node(name, fn), retry_policy=retry)
         g.add_edge(START, "context")
         g.add_edge("context", "understand")
         g.add_conditional_edges(
@@ -529,7 +532,8 @@ class SupervisorGraph:
         # 1. Make the calls the last model turns asked for (deterministic from
         #    the checkpoint, so a resumed step re-runs the same calls).
         acting = [t for t in tasks if t.get("status") == "running" and t.get("pending")]
-        acted = await asyncio.gather(*(self._act(ctx, state, t) for t in acting))
+        acted = await asyncio.gather(*(_in_task("act", t, self._act(ctx, state, t))
+                                       for t in acting))
         awaiting = [str(a["_awaiting"]) for a in acted if a.get("_awaiting")]
         if awaiting:
             # Pause; the decision re-dispatches the run, this step runs again
@@ -569,7 +573,8 @@ class SupervisorGraph:
         # 3. The next model turn of every running task with no calls owed.
         thinking = [t for t in tasks if t.get("status") == "running" and not t.get("pending")]
         if hard is None:
-            thought = await asyncio.gather(*(self._think(ctx, state, t) for t in thinking))
+            thought = await asyncio.gather(*(_in_task("think", t, self._think(ctx, state, t))
+                                             for t in thinking))
             by_key = {str(r["key"]): r for r in thought}
             tasks = [by_key.get(str(t["key"]), t) for t in tasks]
             hard = next((r.get("_stop") for r in thought if r.get("_stop") in _HARD_STOPS),
@@ -1082,6 +1087,17 @@ def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] 
             continue
         kept.append(replace(t, depends_on=tuple(d for d in t.depends_on if d not in reporting)))
     return kept, report
+
+
+async def _in_task(operation: str, t: Mapping[str, object],
+                   work: Awaitable[dict[str, object]]) -> dict[str, object]:
+    """One specialist's turn in its own `agent.specialist` span, with its
+    Agent task bound for every span and log line under it (S10)."""
+    task_id = t.get("task_id")
+    with tracing.bind(task_id=str(task_id) if task_id else None), tracing.span(
+            "agent.specialist", {"fdi.specialist": str(t.get("specialist") or ""),
+                                 "fdi.operation": operation}):
+        return await work
 
 
 def _task_state(t: PlannedTask, ordinal: int) -> TaskState:

@@ -439,3 +439,23 @@ When every box is ticked, send the invitations.
 | Re-verify storage | `dc exec api fdi-mirror check` |
 | Graph schema / duplicated graphs (#59) | `dc exec api fdi-graph setup` (exit 1 lists duplicated Reports); `dc exec api fdi-graph repair` reloads them |
 | Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
+
+## Agent system (S6–S10)
+
+**Services.** The agent system adds two:
+- `agent-worker` runs Agent runs from queue `fdi.agent`; size it with `FDI_AGENT_WORKER_CONCURRENCY`.
+- `outbox-relay` (`fdi-agent relay`) publishes queued work, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
+
+**Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints`. Both are idempotent.
+
+| Task | Command |
+|---|---|
+| Health of the agent system | `dc exec api fdi-agent health`: prints stuck runs, the outbox backlog, the failure rate and today's spend; exits 1 if any alert holds |
+| Outbox relay alive | `dc logs --since 10m outbox-relay` shows `outbox.published` and no repeated `outbox.relay_tick_failed`; `fdi-agent health` shows no `outbox_backlog` |
+| A run looks stuck | `fdi-agent health` lists stuck run ids. If its worker died, the relay re-dispatches it within one lease (`FDI_AGENT_LEASE_SECONDS`) and it resumes from its checkpoint. If its worker is alive but wedged, run `dc exec api fdi-agent fail-run <run_id> --reason "<why>"`. The Invitee sees the run failed and can resume it. |
+| Resume a failed run (for an Invitee) | `POST /api/v1/agent-runs/{run_id}/resume` as that Invitee. Runs whose checkpoints were purged (after `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`) cannot be resumed. |
+| Spend | `dc exec api fdi-agent costs --days 7`: per day, per Invitee and per completed Agent task |
+| Change the daily spend cap | Set `FDI_DAILY_COST_CAP_INR` in `.env` (0 = off), then `dc up -d api`. New submissions use it; runs already queued keep the allowance they were given. |
+| Find a request's trace | Sentry → Performance → search `fdi.correlation_id:<id>` (the id in a problem+json `instance`, or the `X-Request-ID` header), or `fdi.agent_run_id:<run_id>`. Logs: `journalctl CONTAINER_NAME=fdi-agent-worker-1 \| grep <run_id>`. |
+| Retention | Checkpoints: 14 days after a run ends (`fdi-agent purge-checkpoints`). Run events and tool audit: 180 days, then summarised onto the run (`fdi-agent purge-activity`). Conversations, Research sessions and Research reports: kept until the Invitee deletes them. |
+| Before a deploy touching agents | docs/operations/release-checklist.md |

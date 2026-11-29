@@ -23,6 +23,7 @@ import structlog
 from pymilvus import DataType, Function, FunctionType, MilvusClient
 
 from fdi.platform.config import Settings
+from fdi.platform.obs import tracing
 
 log = structlog.get_logger(__name__)
 
@@ -176,14 +177,18 @@ class MilvusVectorStore:
             # spec sec 2.8: fake and real must agree here explicitly.
             return []
         self._check_schema()
-        return self._hits(self._client.search(
-            collection_name=self._collection,
-            data=[vector],
-            anns_field="vector",
-            limit=k,
-            filter=filter,
-            output_fields=_OUTPUT_FIELDS,
-        ))
+        with tracing.span("milvus.search", {"fdi.store": "milvus", "fdi.operation": "vector",
+                                            "fdi.k": k}) as s:
+            hits = self._hits(self._client.search(
+                collection_name=self._collection,
+                data=[vector],
+                anns_field="vector",
+                limit=k,
+                filter=filter,
+                output_fields=_OUTPUT_FIELDS,
+            ))
+            tracing.set_attributes(s, {"fdi.hits": len(hits)})
+            return hits
 
     def search_text(
         self, query: str, k: int, *, filter: str = ""
@@ -194,14 +199,18 @@ class MilvusVectorStore:
         if not self._client.has_collection(self._collection):
             return []
         self._check_schema()
-        return self._hits(self._client.search(
-            collection_name=self._collection,
-            data=[query],
-            anns_field="sparse",
-            limit=k,
-            filter=filter,
-            output_fields=_OUTPUT_FIELDS,
-        ))
+        with tracing.span("milvus.search", {"fdi.store": "milvus", "fdi.operation": "bm25",
+                                            "fdi.k": k}) as s:
+            hits = self._hits(self._client.search(
+                collection_name=self._collection,
+                data=[query],
+                anns_field="sparse",
+                limit=k,
+                filter=filter,
+                output_fields=_OUTPUT_FIELDS,
+            ))
+            tracing.set_attributes(s, {"fdi.hits": len(hits)})
+            return hits
 
     def count(self) -> int:
         """Whole-collection row count, backing `GET /analytics`'s

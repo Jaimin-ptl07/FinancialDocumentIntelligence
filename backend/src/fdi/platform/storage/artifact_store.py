@@ -18,6 +18,7 @@ from minio import Minio
 
 from fdi.core.serialization import canonical_json
 from fdi.platform.config import Settings
+from fdi.platform.obs import tracing
 
 
 def build_presign_client(settings: Settings) -> Minio:
@@ -70,25 +71,19 @@ class ArtifactStore:
 
     async def put_json(self, key: str, obj: Any) -> str:
         body = canonical_json(obj).encode("utf-8")
-        await asyncio.to_thread(
-            self._client.put_object,
-            self._bucket,
-            key,
-            io.BytesIO(body),
-            len(body),
-            content_type="application/json",
-        )
-        return key
+        return await self.put_bytes(key, body, "application/json")
 
     async def put_bytes(self, key: str, data: bytes, content_type: str) -> str:
-        await asyncio.to_thread(
-            self._client.put_object,
-            self._bucket,
-            key,
-            io.BytesIO(data),
-            len(data),
-            content_type=content_type,
-        )
+        with tracing.span("minio.put", {"fdi.store": "minio", "fdi.operation": "put",
+                                        "fdi.bytes": len(data)}):
+            await asyncio.to_thread(
+                self._client.put_object,
+                self._bucket,
+                key,
+                io.BytesIO(data),
+                len(data),
+                content_type=content_type,
+            )
         return key
 
     async def get_bytes(self, key: str) -> bytes:
@@ -113,7 +108,10 @@ class ArtifactStore:
                 response.close()
                 response.release_conn()
 
-        return await asyncio.to_thread(_get)
+        with tracing.span("minio.get", {"fdi.store": "minio", "fdi.operation": "get"}) as s:
+            data = await asyncio.to_thread(_get)
+            tracing.set_attributes(s, {"fdi.bytes": len(data)})
+            return data
 
     async def get_json(self, key: str) -> Any:
         return json.loads(await self.get_raw(key))

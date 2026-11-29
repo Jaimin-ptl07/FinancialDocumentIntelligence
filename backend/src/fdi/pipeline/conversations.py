@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget
 from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
+from fdi.pipeline.spend import SpendCap
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import Company, ConversationMessageRow, ConversationRow
 from fdi.platform.db.research_repository import ResearchRepository
@@ -88,6 +89,7 @@ class ConversationService:
         self, conversation_id: str, user_id: str, *, text: str, spec: GraphSpec,
         base_budget: Budget, correlation_id: str,
         context: Mapping[str, object] | None = None, api_job_id: str | None = None,
+        spend_cap: SpendCap | None = None,
     ) -> Posted:
         conversation = await self.get(conversation_id, user_id)
         question = text.strip()
@@ -104,7 +106,7 @@ class ConversationService:
             self._s, spec, user_id=user_id, request=question, params=params,
             base_budget=base_budget, correlation_id=correlation_id,
             company_id=conversation.company_id, conversation_id=conversation.id,
-            api_job_id=api_job_id,
+            api_job_id=api_job_id, spend_cap=spend_cap,
             research_session_id=research.id if research is not None else None)
         message = await self._repo.add_message(
             conversation.id, role="user", kind="question", text=question,

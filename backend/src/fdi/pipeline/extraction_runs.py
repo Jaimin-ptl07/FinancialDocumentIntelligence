@@ -685,6 +685,7 @@ async def execute_run(
         selected = list(run.field_ids or [f.field_id for f in view.fields])
         forced = set(run.forced_field_ids)
         reports = [(r.doc_id, r.status) for r in await repo.run_reports(run_id)]
+        run_user = run.user_id
         await repo.set_run_status(run_id, status="running", started=run.started_at is None)
         await s.commit()
 
@@ -701,7 +702,7 @@ async def execute_run(
             status, counts, error = await _execute_report(
                 run_id, doc_id, session_factory=session_factory, deps=deps,
                 fields=engine_fields, derived_ids=derived_ids, forced=forced,
-                api_job_id=api_job_id, correlation_id=correlation_id,
+                api_job_id=api_job_id, correlation_id=correlation_id, user_id=run_user,
             )
         except Exception as exc:  # noqa: BLE001 - one Report must not sink the run
             log.exception("extraction_run.report_crashed", run_id=run_id, doc_id=doc_id)
@@ -745,6 +746,7 @@ async def _execute_report(
     forced: set[str],
     api_job_id: str | None,
     correlation_id: str | None,
+    user_id: str | None = None,
 ) -> tuple[str, dict[str, int], str | None]:
     async with session_factory() as s:
         repo = ExtractionRepository(s)
@@ -763,6 +765,7 @@ async def _execute_report(
             session=s, store=deps.store, embedder=deps.embedder,
             vector_store=deps.vector_store, doc_id=doc_id, doc_key=doc.doc_key,
             version=doc.version, correlation_id=correlation_id, api_job_id=api_job_id,
+            user_id=user_id,
         )
         results = await extract_fields(
             ctx=ctx, fields=fields, client=deps.client, forced=forced - already,

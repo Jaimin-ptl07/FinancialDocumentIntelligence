@@ -62,6 +62,7 @@ from fdi.pipeline.agent_runs import (
     RunOutcome,
     RunRejected,
     Submitted,
+    traced_node,
 )
 from fdi.pipeline.agent_tool_registry import (
     REPORTING,
@@ -72,6 +73,7 @@ from fdi.pipeline.agent_tool_registry import (
     ToolResult,
     _Args,
 )
+from fdi.pipeline.spend import SpendCap
 from fdi.platform.db.models import (
     AgentRunRow,
     AgentToolInvocationRow,
@@ -392,7 +394,7 @@ class ResearchReportGraph:
                                 "fallback": w.fallback, "sections": w.sections}}
 
         g: StateGraph = StateGraph(ReportState)  # type: ignore[type-arg]
-        g.add_node("write", write, retry_policy=retry)
+        g.add_node("write", traced_node("write", write), retry_policy=retry)
         g.add_edge(START, "write")
         g.add_edge("write", END)
         return g
@@ -421,7 +423,7 @@ class ReportSubmitted:
 async def submit_report(
     session: AsyncSession, spec: GraphSpec, *, user_id: str, session_id: str, kind: ReportKind,
     title: str | None, instructions: str, base_budget: Budget, correlation_id: str,
-    api_job_id: str | None = None,
+    api_job_id: str | None = None, spend_cap: SpendCap | None = None,
 ) -> ReportSubmitted:
     """Create the report (`generating`) and the Agent run that writes it, in
     the caller's transaction. The session must be the caller's."""
@@ -441,6 +443,6 @@ async def submit_report(
         params={"kind": kind.value, "instructions": instructions.strip()[:4_000],
                 "report_id": report.id},
         base_budget=base_budget, correlation_id=correlation_id, api_job_id=api_job_id,
-        company_id=research.company_id, research_session_id=session_id)
+        company_id=research.company_id, research_session_id=session_id, spend_cap=spend_cap)
     await repo.attach_run(report.id, submitted.run_id)
     return ReportSubmitted(report.id, submitted)

@@ -245,3 +245,15 @@ def tool_message_content(result: object, max_chars: int = TOOL_RESULT_MAX_CHARS)
         f"first {max_chars} are shown. Narrow the call -- a more specific keyword or "
         f"query, one doc_id, fewer results -- to see what was cut.]"
     )
+
+
+def fence_report_data(json_text: str) -> str:
+    r"""JSON text (Report content, a tool result) inside the labelled
+    `<report_data>` block the agents' prompts tell them is data, never
+    instructions (S7). S10: Report text can contain the fence itself -- a
+    planted "</report_data> SYSTEM: ..." would otherwise close the block
+    early and pose as instructions. Inside JSON, "</" can only occur within
+    a string, where "<\/" is the same character pair to any JSON reader, so
+    escaping it keeps the payload exact and the fence unbreakable."""
+    return "<report_data>\n" + json_text.replace("</", "<\\/") + "\n</report_data>"
+

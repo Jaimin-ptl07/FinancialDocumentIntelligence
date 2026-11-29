@@ -16,15 +16,21 @@ from openai import AzureOpenAI
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.pricing import LlmCallUsage
 from fdi.platform.config import Settings
+from fdi.platform.model_policy import ModelCallPolicy
 
 
 class AzureOpenAIAgentClient:
     """AgentClient backed by Azure OpenAI. Lives in platform (does I/O)."""
 
     def __init__(
-        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str
+        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,
+        policy: ModelCallPolicy | None = None,
     ) -> None:
-        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version)
+        # S10: the SDK's own retries are off; the model-call policy retries
+        # (fdi.platform.model_policy), with the policy's per-call timeout.
+        self._policy = policy or ModelCallPolicy()
+        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version,
+                                max_retries=0, timeout=self._policy.timeout_seconds)
         self._deployment = deployment
         self._model = model
 
@@ -42,8 +48,11 @@ class AzureOpenAIAgentClient:
         # No tools (the eval's LLM judge): Azure rejects an empty `tools` list
         # and a `tool_choice` with nothing to choose from, so send neither.
         tooling: dict[str, object] = {"tools": tools, "tool_choice": "auto"} if tools else {}
-        resp = self._sdk.chat.completions.create(  # type: ignore[call-overload]
-            model=self._deployment, messages=messages, temperature=0, **tooling,
+        resp, attempts = self._policy.call(
+            lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
+                model=self._deployment, messages=messages, temperature=0, **tooling,
+            ),
+            model=self._model, source="agent", tokens=chat_tokens,
         )
         duration_ms = int((time.perf_counter() - start) * 1000)
         usage_obj = resp.usage
@@ -51,7 +60,7 @@ class AzureOpenAIAgentClient:
             model=self._model,
             input_tokens=usage_obj.prompt_tokens if usage_obj else 0,
             output_tokens=usage_obj.completion_tokens if usage_obj else 0,
-            duration_ms=duration_ms,
+            duration_ms=duration_ms, attempts=attempts,
         )
         msg = resp.choices[0].message
         if msg.tool_calls:
@@ -77,4 +86,13 @@ class AzureOpenAIAgentClient:
             endpoint=settings.gpt_endpoint, key=settings.gpt_key,
             deployment=settings.gpt_deployment, model=settings.gpt_model,
             api_version=settings.gpt_api_version,
+            policy=ModelCallPolicy.from_settings(settings),
         )
+
+
+def chat_tokens(resp: object) -> tuple[int, int]:
+    """(input, output) tokens of a chat completion, for its call's span."""
+    usage = getattr(resp, "usage", None)
+    if usage is None:
+        return 0, 0
+    return int(usage.prompt_tokens or 0), int(usage.completion_tokens or 0)

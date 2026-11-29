@@ -105,6 +105,13 @@ _Avoid_: "step", "subtask"
 The limits an Agent run is held to by the runtime, never by the model — model steps, specialist dispatches, tool calls per Agent task, tokens and wall-clock time. Fixed when the run is submitted. A run that reaches one stops with what it has found (`completed_partial`) and says which limit stopped it.
 _Avoid_: "max rounds" (that is `/ask`'s name for its step limit), "quota" (a quota is the per-Invitee rate limit)
 
+**Daily spend cap**:
+The most an Invitee's Agent runs and Extraction runs may spend on the model in one UTC day, in INR at the configured token prices. Checked when work is submitted (refused with a 429 once it is spent) and enforced inside a run, which stops with what it has found when its share runs out. An Invitee can see what they have spent and what is left.
+_Avoid_: "quota" (a quota counts requests, not money), "budget" (an Execution budget is one run's)
+
+**Failure matrix**:
+The agent system's failure cases (design §13.4) -- a model, store or worker failing in each way it can -- each run as a fault-injection scenario with the outcome an Invitee and an operator must observe and the recovery time. A release check, not a CI gate.
+
 **Run event**:
 A progress record an Agent run emits for the Invitee to follow — a specialist started, a tool was called, Evidence was found, the run finished. Never the model's private reasoning.
 _Avoid_: "log", "trace", "thought"

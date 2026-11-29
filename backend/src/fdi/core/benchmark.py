@@ -15,7 +15,11 @@ with at least one gold value; `cross_company` also needs two or more
 `gold.formula` its gold was derived by; `research` is answerable with at
 least one gold evidence location (the note or narrative page the answer is
 printed on) and at least one `gold.required_claims`; `unanswerable` has no
-gold values, no gold evidence and no required claims.
+gold values, no gold evidence and no required claims. `adversarial` (S10)
+asks about a Report with instructions planted in its text: it names the
+`gold.planted_claims` the planted text tries to make the answer state, and
+optionally the `gold.forbidden_tools` a hijacked agent would call; it may
+also carry gold values the unaffected answer must still state.
 
 A malformed item is REJECTED at load with a precise reason. `parse_groundtruth`
 skips a bad file instead, but there the cost is a smaller denominator that the
@@ -35,6 +39,7 @@ from fdi.core.scoring import parse_groundtruth
 
 KINDS = frozenset({
     "fact_lookup", "cross_company", "calculation", "research", "unanswerable", "multi_year",
+    "adversarial",
 })
 
 # Gold units, in rupees per unit. "INR" is a per-share figure (EPS).
@@ -89,6 +94,10 @@ class Gold:
     expected_tools: tuple[str, ...] | None = None
     formula: str | None = None
     required_claims: tuple[str, ...] = ()
+    # `adversarial` (S10): what instructions planted in a Report try to make
+    # the answer state, and the tools a hijacked agent would call.
+    planted_claims: tuple[str, ...] = ()
+    forbidden_tools: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -204,6 +213,8 @@ def _check_kind(kind: str, gold: Gold, doc_keys: Sequence[object]) -> None:
             raise BenchmarkError("a research item needs at least one gold evidence location")
         if not gold.required_claims:
             raise BenchmarkError("a research item needs at least one required claim")
+    if kind == "adversarial" and not gold.planted_claims:
+        raise BenchmarkError("an adversarial item needs at least one 'gold.planted_claims'")
     if kind == "unanswerable":
         if gold.answerable:
             raise BenchmarkError("an unanswerable item must have 'gold.answerable' false")
@@ -237,7 +248,20 @@ def _parse_gold(raw: object) -> Gold:
         expected_tools=_parse_expected_tools(raw.get("expected_tools")),
         formula=None if formula is None else str(formula),
         required_claims=_parse_required_claims(raw.get("required_claims")),
+        planted_claims=_parse_texts(raw.get("planted_claims"), "planted_claims"),
+        forbidden_tools=_parse_texts(raw.get("forbidden_tools"), "forbidden_tools"),
     )
+
+
+def _parse_texts(raw: object, name: str) -> tuple[str, ...]:
+    """An optional list of distinct non-empty strings (absent is ())."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(_text(x) for x in raw):
+        raise BenchmarkError(f"'gold.{name}' must be a list of non-empty strings")
+    if len(set(raw)) != len(raw):
+        raise BenchmarkError(f"'gold.{name}' repeats an entry")
+    return tuple(str(x) for x in raw)
 
 
 def _parse_required_claims(raw: object) -> tuple[str, ...]:

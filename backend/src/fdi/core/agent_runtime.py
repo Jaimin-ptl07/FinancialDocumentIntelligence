@@ -76,6 +76,8 @@ class StopReason(StrEnum):
     MAX_TOKENS = "max_tokens"
     WALL_CLOCK = "wall_clock"
     APPROVAL_REJECTED = "approval_rejected"
+    # S10: the Invitee's daily spend cap ran out mid-run.
+    DAILY_SPEND_CAP = "daily_spend_cap"
 
 
 @dataclass(frozen=True)
@@ -92,10 +94,17 @@ class Budget:
     max_retries_per_task: int = 2
     max_tokens: int | None = 300_000
     wall_clock_seconds: int | None = 900
+    # S10: model-call retries the whole run may spend (the model-call policy
+    # retries a 429/5xx/timeout; each retry spends one).
+    max_model_retries: int = 8
+    # S10: the tokens left in the Invitee's daily spend cap when the run was
+    # submitted (None: no cap). Converted at the dearer token price, so the
+    # run cannot spend past the cap whatever its input/output mix.
+    daily_allowance_tokens: int | None = None
 
     def __post_init__(self) -> None:
         for name in ("max_steps", "max_dispatches", "max_tool_calls_per_task",
-                     "max_tokens", "wall_clock_seconds"):
+                     "max_tokens", "wall_clock_seconds", "daily_allowance_tokens"):
             value = getattr(self, name)
             if value is not None and value < 1:
                 raise ValueError(f"budget {name} must be >= 1 or None, got {value}")
@@ -103,6 +112,8 @@ class Budget:
             raise ValueError("budget max_parallel_tasks must be >= 1")
         if self.max_retries_per_task < 0:
             raise ValueError("budget max_retries_per_task must be >= 0")
+        if self.max_model_retries < 0:
+            raise ValueError("budget max_model_retries must be >= 0")
 
     def as_dict(self) -> dict[str, int | None]:
         return asdict(self)
@@ -167,6 +178,9 @@ def budget_stop(
     if (budget.wall_clock_seconds is not None and started_at is not None
             and (now - started_at).total_seconds() >= budget.wall_clock_seconds):
         return StopReason.WALL_CLOCK
+    if (budget.daily_allowance_tokens is not None
+            and usage.tokens >= budget.daily_allowance_tokens):
+        return StopReason.DAILY_SPEND_CAP
     if budget.max_tokens is not None and usage.tokens >= budget.max_tokens:
         return StopReason.MAX_TOKENS
     if next_step == "step":

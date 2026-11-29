@@ -3,6 +3,10 @@
     fdi-agent setup-checkpoints
     fdi-agent relay [--once]
     fdi-agent purge-checkpoints [--dry-run]
+    fdi-agent purge-activity [--dry-run]
+    fdi-agent health
+    fdi-agent costs [--days N]
+    fdi-agent fail-run RUN_ID [--reason TEXT]
 
 * `setup-checkpoints` creates LangGraph's checkpoint tables in their own
   `langgraph` schema. A DEPLOY STEP, run beside `alembic upgrade head`
@@ -19,6 +23,16 @@
 * `purge-checkpoints` runs the retention purge once. A run's own record,
   events and tool audit are kept: they are the audit; only its graph state
   goes (so a purged failed run can no longer be resumed).
+* `purge-activity` (S10) summarises and deletes the events and tool audit of
+  runs ended more than `FDI_AGENT_ACTIVITY_RETENTION_DAYS` ago (checkpoints
+  already purged); the summary stays on the run. The relay runs it hourly.
+* `health` (S10) checks the alert conditions once -- stuck runs, outbox
+  backlog, error rate, today's spend -- prints them, sends them to Sentry, and
+  exits 1 if any holds (cron, a deploy check). The relay checks every minute.
+* `costs` (S10) prints model spend per day, per Invitee and per completed
+  Agent task over the last N days (design §16.2).
+* `fail-run` (S10, runbook) marks a stuck run failed with a reason, so its
+  Invitee sees it ended and can resume it from its checkpoint.
 
 Nothing here calls a model.
 """
@@ -32,7 +46,15 @@ import time
 
 import structlog
 
+from fdi.pipeline.agent_ops import (
+    AlertSink,
+    AlertThresholds,
+    check_alerts,
+    spend_report,
+    summarise_activity,
+)
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
+from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
@@ -45,6 +67,7 @@ log = structlog.get_logger(__name__)
 # The sweep and the purge are cheap but not free: run them every N ticks.
 SWEEP_EVERY_TICKS = 5
 PURGE_EVERY_SECONDS = 3600.0
+ALERT_EVERY_SECONDS = 60.0
 
 
 async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
@@ -72,6 +95,14 @@ async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
         await engine.dispose()
 
 
+async def _alerts(settings: Settings, factory: object, sink: AlertSink) -> list[str]:
+    async with factory() as s:  # type: ignore[operator]
+        alerts = await check_alerts(s, AlertThresholds.from_settings(settings),
+                                    SpendCap.from_settings(settings))
+    sink.emit(alerts)
+    return [f"{a.kind}: {a.message}" for a in alerts]
+
+
 async def _relay(settings: Settings, *, once: bool) -> None:
     # Say which broker this process publishes to, rather than inheriting the
     # one fdi.workers.app froze at first import (see fdi.api.app's lifespan).
@@ -90,6 +121,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
         factory = make_session_factory(engine)
         tick = 0
         last_purge = 0.0
+        last_alert = 0.0
+        sink = AlertSink(cooldown_seconds=settings.alert_cooldown_seconds)
         log.info("outbox.relay_started", interval_s=settings.outbox_relay_interval_seconds)
         while not stopping.is_set():
             try:
@@ -103,7 +136,12 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                         await publish_pending(factory, publisher)
                 if once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS:
                     await _purge(settings)
+                    await summarise_activity(
+                        factory, retention_days=settings.agent_activity_retention_days)
                     last_purge = time.monotonic()
+                if once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS:
+                    await _alerts(settings, factory, sink)
+                    last_alert = time.monotonic()
             except Exception as exc:  # noqa: BLE001 -- a relay must outlive a DB blip
                 log.error("outbox.relay_tick_failed", error=repr(exc))
             if once:
@@ -126,6 +164,15 @@ async def amain(argv: list[str]) -> int:
     relay.add_argument("--once", action="store_true", help="one tick, then exit")
     purge = sub.add_parser("purge-checkpoints", help="purge checkpoints past retention")
     purge.add_argument("--dry-run", action="store_true", help="list the runs, delete nothing")
+    activity = sub.add_parser("purge-activity",
+                              help="summarise and delete run events/tool audit past retention")
+    activity.add_argument("--dry-run", action="store_true", help="list the runs, change nothing")
+    sub.add_parser("health", help="check the alert conditions once; exit 1 if any holds")
+    costs = sub.add_parser("costs", help="model spend per day, Invitee and completed task")
+    costs.add_argument("--days", type=int, default=7)
+    fail = sub.add_parser("fail-run", help="mark a stuck run failed (it stays resumable)")
+    fail.add_argument("run_id")
+    fail.add_argument("--reason", default="marked failed by an operator")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -141,7 +188,56 @@ async def amain(argv: list[str]) -> int:
         count = await _purge(settings, dry_run=args.dry_run)
         print(f"{'would purge' if args.dry_run else 'purged'} {count} run(s)")
         return 0
+    if args.command in ("purge-activity", "health", "costs", "fail-run"):
+        return await _operate(settings, args)
     parser.error(f"unknown command {args.command!r}")
+    return 2
+
+
+async def _operate(settings: Settings, args: argparse.Namespace) -> int:
+    engine = make_engine(settings.database_url)
+    try:
+        factory = make_session_factory(engine)
+        if args.command == "purge-activity":
+            runs = await summarise_activity(
+                factory, retention_days=settings.agent_activity_retention_days,
+                dry_run=args.dry_run)
+            for run_id in runs if args.dry_run else ():
+                print(run_id)
+            print(f"{'would summarise' if args.dry_run else 'summarised'} {len(runs)} run(s)")
+            return 0
+        if args.command == "health":
+            lines = await _alerts(settings, factory,
+                                  AlertSink(cooldown_seconds=0))
+            for line in lines:
+                print(line)
+            print("healthy" if not lines else f"{len(lines)} alert(s)")
+            return 1 if lines else 0
+        if args.command == "costs":
+            async with factory() as s:
+                report = await spend_report(s, SpendCap.from_settings(settings), days=args.days)
+            print("day         calls   input_tok  output_tok      INR")
+            for r in report.by_day:
+                print(f"{r.day}  {r.calls:6d}  {r.input_tokens:10d}  {r.output_tokens:10d}  "
+                      f"{r.inr:8.2f}")
+            print("\nday         invitee                               calls      INR")
+            for r in report.by_invitee:
+                print(f"{r.day}  {r.user_id or '(pipeline)':36s}  {r.calls:5d}  {r.inr:8.2f}")
+            per_task = report.inr_per_completed_task
+            print(f"\nagent spend INR {report.agent_inr:.2f} over {report.completed_tasks} "
+                  f"completed task(s): INR "
+                  f"{'n/a' if per_task is None else f'{per_task:.2f}'} per completed task")
+            return 0
+        if args.command == "fail-run":
+            from fdi.pipeline.agent_runs import fail_stuck_run
+
+            async with factory() as s:
+                ok = await fail_stuck_run(s, args.run_id, reason=args.reason)
+                await s.commit()
+            print("marked failed" if ok else "not running (nothing changed)")
+            return 0 if ok else 1
+    finally:
+        await engine.dispose()
     return 2
 
 

@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
+from fdi.pipeline.spend import DailySpendExceeded
 from fdi.platform.obs.logging import get_correlation_id
 
 log = structlog.get_logger(__name__)
@@ -168,6 +169,18 @@ async def _unhandled(_: Request, exc: Exception) -> Response:
     return problem(500, "An internal error occurred.")
 
 
+async def _daily_spend(_: Request, exc: Exception) -> Response:
+    """S10: the Invitee's daily spend cap is spent -- a 429 like the other
+    per-Invitee limits, with what was spent and when it resets."""
+    assert isinstance(exc, DailySpendExceeded)
+    today = exc.today
+    return problem(
+        429, str(exc), headers={"Retry-After": str(today.reset_seconds)},
+        reason="daily_cost_cap", limit_inr=round(today.cap_inr, 2),
+        spent_inr=round(today.spent_inr, 2), reset_seconds=today.reset_seconds,
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Route every error class this app can emit through problem+json.
 
@@ -177,4 +190,5 @@ def install_error_handlers(app: FastAPI) -> None:
     """
     app.add_exception_handler(StarletteHTTPException, _http_exc)
     app.add_exception_handler(RequestValidationError, _validation_exc)
+    app.add_exception_handler(DailySpendExceeded, _daily_spend)
     app.add_exception_handler(Exception, _unhandled)

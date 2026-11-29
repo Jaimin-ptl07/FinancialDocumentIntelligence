@@ -16,7 +16,9 @@ from openai import AzureOpenAI
 
 from fdi.core.extractor import ExtractResult
 from fdi.core.pricing import LlmCallUsage
+from fdi.platform.agent import chat_tokens
 from fdi.platform.config import Settings
+from fdi.platform.model_policy import ModelCallPolicy
 
 
 class AzureOpenAIExtractorClient:
@@ -24,9 +26,14 @@ class AzureOpenAIExtractorClient:
     (does I/O)."""
 
     def __init__(
-        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str
+        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,
+        policy: ModelCallPolicy | None = None,
     ) -> None:
-        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version)
+        # S10: the SDK's own retries are off; the model-call policy retries
+        # (fdi.platform.model_policy), with the policy's per-call timeout.
+        self._policy = policy or ModelCallPolicy()
+        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version,
+                                max_retries=0, timeout=self._policy.timeout_seconds)
         self._deployment = deployment
         self._model = model
 
@@ -38,14 +45,17 @@ class AzureOpenAIExtractorClient:
 
     def extract(self, *, system: str, user: str) -> ExtractResult:
         start = time.perf_counter()
-        resp = self._sdk.chat.completions.create(
-            model=self._deployment,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            response_format={"type": "json_object"},
-            temperature=0,
+        resp, attempts = self._policy.call(
+            lambda: self._sdk.chat.completions.create(
+                model=self._deployment,
+                messages=[
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0,
+            ),
+            model=self._model, source="extractor", tokens=chat_tokens,
         )
         duration_ms = int((time.perf_counter() - start) * 1000)
         usage_obj = resp.usage
@@ -53,7 +63,7 @@ class AzureOpenAIExtractorClient:
             model=self._model,
             input_tokens=usage_obj.prompt_tokens if usage_obj else 0,
             output_tokens=usage_obj.completion_tokens if usage_obj else 0,
-            duration_ms=duration_ms,
+            duration_ms=duration_ms, attempts=attempts,
         )
         content = resp.choices[0].message.content
         if not content:
@@ -74,4 +84,5 @@ class AzureOpenAIExtractorClient:
             endpoint=settings.gpt_endpoint, key=settings.gpt_key,
             deployment=settings.gpt_deployment, model=settings.gpt_model,
             api_version=settings.gpt_api_version,
+            policy=ModelCallPolicy.from_settings(settings),
         )

@@ -449,7 +449,8 @@ async def extend_session(
         result = await ConversationService(session).post(
             conversation_id, user_id, text=body.message, spec=graphs[SUPERVISOR_GRAPH],
             base_budget=budget, correlation_id=correlation_id,
-            context=body.context.model_dump(exclude_none=True), api_job_id=job_id)
+            context=body.context.model_dump(exclude_none=True), api_job_id=job_id,
+            spend_cap=limits.spend)
         posted.append(result)
         return result.outbox_id
 
@@ -521,7 +522,7 @@ async def generate_report(
             session, graphs[RESEARCH_REPORT_GRAPH], user_id=user_id,
             session_id=body.research_session_id, kind=body.kind, title=body.title,
             instructions=body.instructions, base_budget=budget,
-            correlation_id=correlation_id, api_job_id=job_id)
+            correlation_id=correlation_id, api_job_id=job_id, spend_cap=limits.spend)
         made.append(submitted)
         return submitted.run.outbox_id
 

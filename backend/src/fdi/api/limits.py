@@ -31,6 +31,7 @@ import structlog
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.pipeline.spend import SpendCap
 from fdi.platform.db.repository import JobRepository
 from fdi.platform.ratelimit import DailyQuota, QuotaState
 
@@ -50,6 +51,9 @@ class RateLimits:
     uploads_per_day: int
     max_concurrent_jobs: int
     stale_job_seconds: int
+    # S10: the per-Invitee daily spend cap on Agent runs and Extraction runs
+    # (fdi.pipeline.spend). None: no cap.
+    spend: SpendCap | None = None
 
 
 def _quota_headers(state: QuotaState) -> dict[str, str]:

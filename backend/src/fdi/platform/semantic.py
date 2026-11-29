@@ -16,7 +16,9 @@ from openai import AzureOpenAI
 
 from fdi.core.pricing import LlmCallUsage
 from fdi.core.semantic import ClassifyResult
+from fdi.platform.agent import chat_tokens
 from fdi.platform.config import Settings
+from fdi.platform.model_policy import ModelCallPolicy
 
 _SYSTEM_PROMPT = (
     "You classify a section of a financial statement by its heading and text. "
@@ -30,21 +32,29 @@ class AzureOpenAIClient:
     """SemanticClient backed by Azure OpenAI. Lives in platform (does I/O)."""
 
     def __init__(
-        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str
+        self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,
+        policy: ModelCallPolicy | None = None,
     ) -> None:
-        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version)
+        # S10: the SDK's own retries are off; the model-call policy retries
+        # (fdi.platform.model_policy), with the policy's per-call timeout.
+        self._policy = policy or ModelCallPolicy()
+        self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version,
+                                max_retries=0, timeout=self._policy.timeout_seconds)
         self._deployment = deployment
         self._model = model
 
     def classify(self, heading: str, text: str) -> ClassifyResult:
         start = time.perf_counter()
-        resp = self._sdk.chat.completions.create(
-            model=self._deployment,
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
-            ],
-            temperature=0,
+        resp, attempts = self._policy.call(
+            lambda: self._sdk.chat.completions.create(
+                model=self._deployment,
+                messages=[
+                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
+                ],
+                temperature=0,
+            ),
+            model=self._model, source="semantic_classify", tokens=chat_tokens,
         )
         duration_ms = int((time.perf_counter() - start) * 1000)
         content = resp.choices[0].message.content
@@ -56,7 +66,7 @@ class AzureOpenAIClient:
                 model=self._model,
                 input_tokens=usage.prompt_tokens if usage else 0,
                 output_tokens=usage.completion_tokens if usage else 0,
-                duration_ms=duration_ms,
+                duration_ms=duration_ms, attempts=attempts,
             ),
         )
 
@@ -70,4 +80,5 @@ class AzureOpenAIClient:
             deployment=settings.gpt_deployment,
             model=settings.gpt_model,
             api_version=settings.gpt_api_version,
+            policy=ModelCallPolicy.from_settings(settings),
         )
