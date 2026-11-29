@@ -75,7 +75,7 @@ def init_sentry(
     if sentry_sdk.get_client().dsn is not None:
         return True
     try:
-        # S10 (ADR-0014): with `tracing`, spans come from OpenTelemetry
+        # S10 (ADR-0015): with `tracing`, spans come from OpenTelemetry
         # (fdi.platform.obs.tracing) and Sentry exports them; Sentry's own
         # instrumentation steps aside (`instrumenter="otel"`). Sampling is
         # OpenTelemetry's, so Sentry keeps every span it is handed.

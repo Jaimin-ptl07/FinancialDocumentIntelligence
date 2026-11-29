@@ -871,7 +871,7 @@ class AgentRunRow(Base):
     # The prompt versions and model(s) the run used (migration 0022, S7).
     versions: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
     # S10 (migration 0026): the submitting request's W3C traceparent, so the
-    # worker's spans join its trace (ADR-0014); and what the run's events and
+    # worker's spans join its trace (ADR-0015); and what the run's events and
     # tool audit said, kept after retention deletes them.
     trace_parent: Mapped[str | None] = mapped_column(String(64), nullable=True)
     activity_summary: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)

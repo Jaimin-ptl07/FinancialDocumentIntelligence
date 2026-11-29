@@ -14,7 +14,7 @@ after report #15 asks for (completion rate, recovery times).
     uv run --directory backend python ../scripts/failure_matrix.py report \\
         ../eval-runs/failure-matrix/<run>.json [--baseline <earlier>.json]
 
-A release check, not a CI gate (ADR-0014): it takes minutes and real
+A release check, not a CI gate (ADR-0015): it takes minutes and real
 containers. `run` exits non-zero if any scenario failed.
 """
 

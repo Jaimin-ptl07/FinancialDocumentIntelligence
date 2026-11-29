@@ -9,7 +9,7 @@ and its summarised activity (S10)
   for the call (1 unless a transient failure was retried).
 * `agent_run.trace_parent` -- the W3C traceparent of the request that
   submitted the run, so the worker's spans join that request's trace whoever
-  publishes the message (ADR-0014).
+  publishes the message (ADR-0015).
 * `agent_run.activity_summary` / `activity_summarised_at` -- what a run's
   events and tool audit said, kept after retention deletes them.
 

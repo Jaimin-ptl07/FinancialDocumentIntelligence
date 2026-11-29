@@ -1,5 +1,5 @@
 """S10's operator scripts, offline: the failure-matrix report renders and
-compares runs, and the load test applies ADR-0015's queue-decision rule."""
+compares runs, and the load test applies ADR-0016's queue-decision rule."""
 
 import json
 import sys

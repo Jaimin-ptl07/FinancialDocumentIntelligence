@@ -182,7 +182,7 @@ NodeFn = Callable[..., "Awaitable[dict[str, object]]"]
 
 
 def traced_node(name: str, fn: NodeFn) -> NodeFn:
-    """A graph node wrapped in an `agent.node` span (S10, ADR-0014)."""
+    """A graph node wrapped in an `agent.node` span (S10, ADR-0015)."""
 
     async def node(state: object) -> dict[str, object]:
         with tracing.span("agent.node", {"fdi.node": name}):

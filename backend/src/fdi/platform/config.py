@@ -350,7 +350,7 @@ class Settings(BaseSettings):
     # questions a day.
     daily_cost_cap_inr: float = Field(default=500.0, ge=0)
 
-    # S10: OpenTelemetry tracing, exported to Sentry (ADR-0014). Agent runs
+    # S10: OpenTelemetry tracing, exported to Sentry (ADR-0015). Agent runs
     # are always traced; this fraction of plain API requests is.
     trace_sample_ratio: float = Field(default=0.1, ge=0, le=1)
     # Debug only: put prompts, answers and tool arguments on spans. Never on

@@ -41,7 +41,7 @@ def create_celery_app() -> Celery:
     # why the kwarg, not the contextvar). Both inert when the DSN is unset.
     if init_sentry(settings.sentry_dsn, CeleryIntegration(), tracing=True):
         tag_celery_correlation_ids()
-        # S10 (ADR-0014): OpenTelemetry spans for tasks, Postgres, httpx and
+        # S10 (ADR-0015): OpenTelemetry spans for tasks, Postgres, httpx and
         # the agent runtime, exported by Sentry. Instrumented again in each
         # prefork child: instrumentation patches modules per process.
         if setup_process_tracing("fdi-worker", sentry_active=True, celery=True):

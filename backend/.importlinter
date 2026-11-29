@@ -81,7 +81,7 @@ forbidden_modules =
     langgraph
     langchain_core
 
-# S10 (ADR-0014): tracing and monitoring are I/O; `core` stays pure. Spans and
+# S10 (ADR-0015): tracing and monitoring are I/O; `core` stays pure. Spans and
 # correlation attributes are opened in `pipeline` / `platform`
 # (`fdi.platform.obs.tracing`), never in a domain rule.
 [importlinter:contract:core-no-observability]

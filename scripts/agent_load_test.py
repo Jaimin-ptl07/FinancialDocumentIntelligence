@@ -1,5 +1,5 @@
 """The agent load test (S10 #39, story 11; design §15): the numbers the extra
-worker-queue decision (ADR-0015) rests on.
+worker-queue decision (ADR-0016) rests on.
 
 Against a running compose stack it submits N Agent runs at once (`/ask`,
 each question a real supervisor run), optionally while a Report ingests,
@@ -9,7 +9,7 @@ and reports:
 * ingestion delay (upload -> every stage done) beside the runs;
 * worker saturation: the depth of the `fdi.agent` and default queues, and
   how many runs waited `queued` (sampled each poll);
-* the decision ADR-0015's rule gives against the targets you pass.
+* the decision ADR-0016's rule gives against the targets you pass.
 
     FDI_EVAL_EMAIL=... FDI_EVAL_PASSWORD=... \\
     uv run --directory backend python ../scripts/agent_load_test.py \\
@@ -146,7 +146,7 @@ async def load(args: argparse.Namespace) -> LoadReport:
 
 
 def decide(report: LoadReport, *, p95_target: float, ingest_target: float | None) -> str:
-    """ADR-0015's rule: separate queues only when the shared pool misses a
+    """ADR-0016's rule: separate queues only when the shared pool misses a
     target set from the S1 baseline."""
     p95 = report.percentile(95)
     over_runs = p95 is not None and p95 > p95_target

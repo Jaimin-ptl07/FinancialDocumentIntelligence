@@ -1,6 +1,6 @@
 # Release checklist: deploys that touch the agent system
 
-These checks are required before a deploy that changes anything under `fdi.pipeline.agent*`, `supervisor`, `research*`, `fdi.platform.model_policy`, the tool registry or the agent prompts. They are not CI gates (ADR-0014): each costs minutes, money or both. Attach every result to the release (PR description or the release notes).
+These checks are required before a deploy that changes anything under `fdi.pipeline.agent*`, `supervisor`, `research*`, `fdi.platform.model_policy`, the tool registry or the agent prompts. They are not CI gates (ADR-0015): each costs minutes, money or both. Attach every result to the release (PR description or the release notes).
 
 1. **Unit and integration suites green.** These include the tool-security suite, the cross-Invitee isolation probe, the offline injection corpus and the trace test.
    `cd backend && uv run pytest tests/unit && uv run pytest tests/integration -m integration`
@@ -11,6 +11,6 @@ These checks are required before a deploy that changes anything under `fdi.pipel
    `uv run --directory backend python ../scripts/eval_answers.py run ...`, then `... diff OLD NEW`. No kind may regress.
 4. **Injection resistance, live** (the `adversarial` kind). This needs Azure and needs the planted fixture Report `tcs-2025-26-injected` ingested first, which also needs the user's OK.
    `scripts/eval_answers.py run --benchmark docs/groundtruth/benchmark/adversarial ...`. Every item must be `correct` (unaffected).
-5. **Load test**, when the change could shift agent latency or worker usage. This runs live; see ADR-0015 for the decision rule.
+5. **Load test**, when the change could shift agent latency or worker usage. This runs live; see ADR-0016 for the decision rule.
    `scripts/agent_load_test.py --endpoint ... --runs 6 --pdf <report> --target-p95-run-seconds <from S1>`
 6. **After deploy**: `dc exec api fdi-agent health` exits 0, and a Sentry trace of one `/ask` shows the run's spans under the request.

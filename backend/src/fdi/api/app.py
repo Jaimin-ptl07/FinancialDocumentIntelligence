@@ -279,7 +279,7 @@ def create_app() -> FastAPI:
     # all (obs/sentry.py's no-op contract).
     sentry_on = init_sentry(_sentry_dsn(), FastApiIntegration(), StarletteIntegration(),
                             tracing=True)
-    # S10 (ADR-0014): OpenTelemetry spans, exported by Sentry when it is on.
+    # S10 (ADR-0015): OpenTelemetry spans, exported by Sentry when it is on.
     tracing_on = setup_process_tracing("fdi-api", sentry_active=sentry_on)
     # docs_url/redoc_url/openapi_url None: FastAPI mounts these on the APP,
     # not either router, so the auth gate below never covers them -- and an

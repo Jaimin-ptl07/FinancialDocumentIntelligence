@@ -1,5 +1,5 @@
 """OpenTelemetry tracing, exported to the Sentry already in the deployment
-(S10 #39, ADR-0014).
+(S10 #39, ADR-0015).
 
 One trace follows a request across every hop -- API, Agent run, graph node,
 specialist, tool, service, Postgres / Milvus / MinIO, model call -- so a slow
