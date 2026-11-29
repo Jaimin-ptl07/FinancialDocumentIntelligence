@@ -68,7 +68,7 @@ log = structlog.get_logger(__name__)
 # The one spelling of the kind vocabulary on the Python side (the api_job
 # CHECK constraint is the database's). `_HANDLERS` is keyed by it and the
 # jobs listing validates `?kind=` against it.
-JobKind = Literal["ask", "extract", "factsheet", "eval", "extraction"]
+JobKind = Literal["ask", "extract", "factsheet", "eval", "extraction", "research_report"]
 JOB_KINDS: tuple[str, ...] = get_args(JobKind)
 TERMINAL_STATUSES = frozenset({"succeeded", "failed"})
 
@@ -350,9 +350,17 @@ async def _extraction(params: dict[str, object], services: JobServices, ref: Job
         raise
 
 
+async def _research_report(params: dict[str, object], services: JobServices,
+                           ref: JobRef) -> object:
+    """A Research report's job is finished by its Agent run (S8): its outbox
+    row names the run, never this handler. A message that reaches here was
+    published under the wrong topic -- refuse it rather than guess."""
+    raise JobRejected("a research_report job is executed by its Agent run")
+
+
 _HANDLERS: dict[
     JobKind, Callable[[dict[str, object], JobServices, JobRef], Awaitable[object]]
 ] = {
     "ask": _ask, "extract": _extract, "factsheet": _factsheet, "eval": _eval,
-    "extraction": _extraction,
+    "extraction": _extraction, "research_report": _research_report,
 }

@@ -110,17 +110,25 @@ class AgentRunRepository:
         conversation_id: str | None = None,
         api_job_id: str | None = None,
         intent: str | None = None,
+        research_session_id: str | None = None,
     ) -> AgentRunRow:
         row = AgentRunRow(
             id=run_id, user_id=user_id, graph=graph, request=request, params=dict(params),
             budget=dict(budget), status=RunStatus.QUEUED.value, correlation_id=correlation_id,
             company_id=company_id, conversation_id=conversation_id, api_job_id=api_job_id,
-            intent=intent, dispatch_version=1, last_event_seq=0, steps=0, dispatches=0,
-            tool_calls=0, input_tokens=0, output_tokens=0,
+            research_session_id=research_session_id, intent=intent, dispatch_version=1,
+            last_event_seq=0, steps=0, dispatches=0, tool_calls=0, input_tokens=0,
+            output_tokens=0,
         )
         self._s.add(row)
         await self._s.flush()
         return row
+
+    async def runs_for_research_session(self, session_id: str) -> list[AgentRunRow]:
+        rows = await self._s.scalars(
+            select(AgentRunRow).where(AgentRunRow.research_session_id == session_id)
+            .order_by(AgentRunRow.created_at, AgentRunRow.id))
+        return list(rows)
 
     async def create_task(
         self, *, run_id: str, specialist: str, description: str,

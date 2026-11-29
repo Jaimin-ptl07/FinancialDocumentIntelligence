@@ -8,6 +8,8 @@ module decides whether it may run (`validate_plan`) and in what order
 `max_parallel` at a time, and the whole plan within the run's dispatch budget.
 """
 
+import json
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -178,3 +180,27 @@ def assemble_memory(
         if len(claims) >= max_claims:
             break
     return Memory(messages=kept, verified_claims=tuple(reversed(claims)))
+
+
+# --------------------------------------------------------------------------
+# Structured replies
+# --------------------------------------------------------------------------
+
+
+_FENCE: Final = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+def json_object(content: str | None) -> dict[str, object] | None:
+    """The JSON object a model replied with, tolerating code fences and
+    prose around it. None when there is none."""
+    if not content:
+        return None
+    text = _FENCE.sub("", content.strip())
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        body = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    return body if isinstance(body, dict) else None
