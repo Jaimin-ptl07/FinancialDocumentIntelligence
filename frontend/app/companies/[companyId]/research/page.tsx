@@ -1,12 +1,19 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
-import { use } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { use, useEffect } from "react";
 
-import { ResearchWorkspace } from "@/components/research/ResearchWorkspace";
+import { CompanyConversations } from "@/components/research/chat/CompanyConversations";
 
+/** A Company's Research tab: only the Conversations whose scope includes it,
+ *  each opening in Research (UX3, #84). An old `?conversation=` link
+ *  forwards to the Conversation's own address. */
 export default function Page({ params }: { params: Promise<{ companyId: string }> }) {
   const { companyId } = use(params);
-  const conversationId = useSearchParams().get("conversation");
-  return <ResearchWorkspace companyId={companyId} conversationId={conversationId} />;
+  const router = useRouter();
+  const legacy = useSearchParams().get("conversation");
+  useEffect(() => {
+    if (legacy) router.replace(`/research/${encodeURIComponent(legacy)}`);
+  }, [legacy, router]);
+  return <CompanyConversations companyId={companyId} />;
 }

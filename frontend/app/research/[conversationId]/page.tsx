@@ -2,9 +2,9 @@
 
 import { use } from "react";
 
-import { ResearchWorkspace } from "@/components/research/ResearchWorkspace";
+import { ResearchChat } from "@/components/research/chat/ResearchChat";
 
 export default function Page({ params }: { params: Promise<{ conversationId: string }> }) {
   const { conversationId } = use(params);
-  return <ResearchWorkspace conversationId={conversationId} />;
+  return <ResearchChat conversationId={conversationId} />;
 }
