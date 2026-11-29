@@ -88,3 +88,13 @@ export function formatPercent(fraction: number): string {
 function clamp(value: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0));
 }
+
+/** How long something ran: "42 s", "3 min 5 s"; "—" before it started.
+ *  A run still going is measured up to now. */
+export function duration(start: string | null | undefined, end: string | null | undefined): string {
+  if (!start) return "—";
+  const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start);
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+}

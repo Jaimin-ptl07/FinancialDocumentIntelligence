@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 import { server } from "@/test/setup";
-import Ingest from "./page";
+import { AddFiling, AddFilingButton } from "./AddFiling";
 
 function renderWithQuery(ui: React.ReactElement) {
   const client = new QueryClient({
@@ -28,7 +28,7 @@ const uploaded = {
   content_type: "application/pdf",
 };
 
-describe("Ingest", () => {
+describe("AddFiling", () => {
   it("starts the pipeline once the filing is uploaded", async () => {
     server.use(
       http.post("http://localhost:8000/documents", () =>
@@ -39,7 +39,7 @@ describe("Ingest", () => {
       ),
     );
 
-    renderWithQuery(<Ingest />);
+    renderWithQuery(<AddFiling />);
     await userEvent.upload(screen.getByLabelText("Annual report PDF"), pdf());
     await userEvent.click(screen.getByRole("button", { name: "Start reading" }));
 
@@ -65,7 +65,7 @@ describe("Ingest", () => {
       ),
     );
 
-    renderWithQuery(<Ingest />);
+    renderWithQuery(<AddFiling />);
     await userEvent.upload(screen.getByLabelText("Annual report PDF"), pdf());
     await userEvent.click(screen.getByRole("button", { name: "Start reading" }));
 
@@ -79,7 +79,7 @@ describe("Ingest", () => {
       ),
     );
 
-    renderWithQuery(<Ingest />);
+    renderWithQuery(<AddFiling />);
     await userEvent.upload(screen.getByLabelText("Annual report PDF"), pdf());
     await userEvent.click(screen.getByRole("button", { name: "Start reading" }));
 
@@ -87,7 +87,14 @@ describe("Ingest", () => {
   });
 
   it("cannot start reading before a file is chosen", () => {
-    renderWithQuery(<Ingest />);
+    renderWithQuery(<AddFiling />);
     expect(screen.getByRole("button", { name: "Start reading" })).toBeDisabled();
+  });
+
+  it("opens from the Companies header as a dialog", async () => {
+    renderWithQuery(<AddFilingButton />);
+    await userEvent.click(screen.getByRole("button", { name: "Add a filing" }));
+    const dialog = screen.getByRole("dialog", { name: "Add a filing" });
+    expect(dialog).toContainElement(screen.getByLabelText("Annual report PDF"));
   });
 });

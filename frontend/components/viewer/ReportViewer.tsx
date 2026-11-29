@@ -12,6 +12,7 @@ import { fieldId as toFieldId } from "@/lib/format";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { PdfCanvas } from "@/components/viewer/PdfCanvas";
 import { FieldList } from "@/components/viewer/FieldList";
+import { Button } from "@/components/ui/Button";
 
 export function ReportViewer({ docId }: { docId: string }) {
   const [selected, setSelected] = useState<string | null>(null);
@@ -91,9 +92,6 @@ export function ReportViewer({ docId }: { docId: string }) {
             Re-extract
           </button>
         ) : null}
-        <Link href={`/documents/${docId}/costing`} className="btn">
-          Costing
-        </Link>
       </PageHeader>
 
       <div
@@ -113,28 +111,19 @@ export function ReportViewer({ docId }: { docId: string }) {
               borderBottom: "1px solid var(--rule-soft)",
             }}
           >
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "var(--sp-1) var(--sp-2)" }}
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
+            <Button style={{ padding: "var(--sp-1) var(--sp-2)" }} disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}
             >
               Previous
-            </button>
+            </Button>
             <span className="data" style={{ fontSize: "var(--text-xs)" }}>
               Page {page}
               {pageCount ? ` of ${pageCount}` : ""}
             </span>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "var(--sp-1) var(--sp-2)" }}
-              disabled={pageCount !== null && page >= pageCount}
+            <Button style={{ padding: "var(--sp-1) var(--sp-2)" }} disabled={pageCount !== null && page>= pageCount}
               onClick={() => setPage((p) => p + 1)}
             >
               Next
-            </button>
+            </Button>
           </div>
 
           <div className="flex-1 overflow-auto" style={{ padding: "var(--sp-6)" }}>
@@ -155,7 +144,7 @@ export function ReportViewer({ docId }: { docId: string }) {
                   report to see its pages here.
                 </p>
                 <Link
-                  href="/ingest"
+                  href="/companies"
                   className="btn"
                   style={{ marginTop: "var(--sp-5)" }}
                 >
