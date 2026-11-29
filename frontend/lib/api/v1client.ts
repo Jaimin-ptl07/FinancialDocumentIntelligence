@@ -260,10 +260,16 @@ export const cancelAgentRun = (runId: string) =>
 export const resumeAgentRun = (runId: string) =>
   request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, { method: "POST" });
 
-export const decideApproval = (runId: string, approvalId: string, decision: "approve" | "reject") =>
+/** Approve or reject a run's pending Approval, with an optional note (#85). */
+export const decideApproval = (
+  runId: string,
+  approvalId: string,
+  decision: "approve" | "reject",
+  note?: string | null,
+) =>
   request<S.AgentRun>(
     `${V1}/agent-runs/${enc(runId)}/approvals/${enc(approvalId)}`,
-    json("POST", { decision } satisfies In["ApprovalDecisionIn"]),
+    json("POST", (note?.trim() ? { decision, note: note.trim() } : { decision }) satisfies In["ApprovalDecisionIn"]),
   );
 
 // ------------------------------------------------------------ Conversations

@@ -10,9 +10,8 @@
  *  - Claims FDI could not verify sit in their own labelled block, never
  *    inline.
  *  - `activity` is the slot above the reply where the run's activity is
- *    drawn. Today it holds a one-line status (`RunStatusLine`); #85 puts the
- *    full activity block (plan, specialists, tool calls, inline approvals)
- *    here. */
+ *    drawn: the activity block (#85) -- plan, specialists, tool calls and
+ *    inline Approvals. */
 
 import { type ReactNode, useMemo, useState } from "react";
 
@@ -54,7 +53,7 @@ export function AssistantMessage({
   answer: Message | null;
   /** The reply as it streams (lib/answerStream). */
   stream?: RunAnswer;
-  /** The run's activity, drawn above the reply (#85 fills this slot). */
+  /** The run's activity block, drawn above the reply (#85). */
   activity?: ReactNode;
   activeEvidence: string | null;
   onOpenEvidence: (target: EvidenceTarget) => void;

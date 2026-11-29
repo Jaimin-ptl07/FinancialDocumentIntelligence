@@ -1380,16 +1380,218 @@ body {
   color: var(--ink-soft);
 }
 
-.chat-activity {
+/* --- the activity block (UX4, #85): plan, steps, tool rows, Approvals --- */
+
+.activity {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-size: var(--text-sm);
+  border-left: 1px solid var(--rule);
+  padding-left: var(--sp-3);
+}
+
+.activity-toggle {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sp-2);
-  font-size: var(--text-sm);
+  padding: var(--sp-1) 0;
+  background: none;
+  border: 0;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.chat-activity-now {
+.activity-caret {
+  width: 1ch;
   color: var(--ink-soft);
+}
+
+.activity-summary,
+.activity-now {
+  color: var(--ink-soft);
+}
+
+.activity-live {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.activity-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.activity-plan ol,
+.activity-entries,
+.activity-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.activity-plan ol {
+  margin-top: var(--sp-1);
+}
+
+.activity-plan li,
+.activity-step-head,
+.activity-milestone {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.activity-plan li[data-state="done"] {
+  color: var(--ink-soft);
+}
+
+.activity-glyph {
+  flex: none;
+  width: 1.5ch;
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.activity-step[data-state="failed"] .activity-step-head,
+.activity-step[data-superseded] .activity-step-head {
+  color: var(--ink-soft);
+}
+
+.activity-step-error {
+  margin-left: calc(1.5ch + var(--sp-2));
+  color: var(--state-failed-fg);
+}
+
+.activity-tools {
+  margin: var(--sp-1) 0 0 calc(1.5ch + var(--sp-2));
+}
+
+.activity-tool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+  width: 100%;
+  padding: 2px var(--sp-1);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-xs);
+  text-align: left;
+}
+
+button.activity-tool-row {
+  cursor: pointer;
+}
+
+button.activity-tool-row:hover {
+  background: var(--leaf-2);
+}
+
+.activity-tool-args {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.activity-tool-meta {
+  margin-left: auto;
+  color: var(--ink-soft);
+}
+
+.activity-tool[data-state="failed"] .activity-tool-name,
+.activity-tool[data-state="rejected"] .activity-tool-name {
+  text-decoration: line-through;
+}
+
+.activity-tool-preview {
+  margin: 2px 0 var(--sp-1) calc(1.5ch + var(--sp-2) + var(--sp-1));
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 1px solid var(--rule-soft);
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.activity-approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--leaf);
+}
+
+.activity-approval[data-status="pending"] {
+  border-color: var(--state-awaiting-line);
+  background: var(--state-awaiting-bg);
+}
+
+.activity-approval-who {
+  font-weight: var(--weight-semibold);
+}
+
+.activity-approval-why {
+  color: var(--ink-soft);
+}
+
+.activity-approval-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: var(--text-xs);
+}
+
+.activity-approval-facts dt {
+  color: var(--ink-soft);
+}
+
+.activity-approval-facts dd {
+  overflow-wrap: anywhere;
+}
+
+.activity-approval-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.activity-approval-note {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.activity-approval-buttons {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.activity-note {
+  color: var(--ink-soft);
+}
+
+.activity-ended {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--state-failed-line);
+  border-radius: var(--radius-lg);
+}
+
+.activity[data-phase="cancelled"] .activity-ended {
+  border-color: var(--rule);
 }
 
 .chat-actions {

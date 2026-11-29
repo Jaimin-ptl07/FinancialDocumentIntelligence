@@ -205,6 +205,12 @@ function ResearchRun({ event, run }: { event: Detail; run: AuditRunSummary }) {
                     ? `${a.decided_by_email ?? "Someone"} · ${formatStamp(a.decided_at)}`
                     : "Not answered"}
                 </p>
+                {a.note ? (
+                  <p style={{ fontSize: "var(--text-xs)", marginTop: 2 }}>
+                    <span style={{ color: "var(--ink-soft)" }}>Note: </span>
+                    <q>{a.note}</q>
+                  </p>
+                ) : null}
               </li>
             ))}
           </ul>

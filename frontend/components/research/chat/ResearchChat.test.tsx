@@ -152,6 +152,59 @@ describe("ResearchChat", () => {
     await waitFor(() => expect(cancelled).toBe(true));
   });
 
+  it("asks for an Approval inline, in the reply, and sends the decision with its note", async () => {
+    const decided: unknown[] = [];
+    handlers(
+      [message({ message_id: "m1", text: "Extract capex for ACME", run_id: "r1", run_status: "awaiting_approval" })],
+      [
+        event(1, "run.started", {}),
+        event(2, "task.started", { task_id: "t", specialist: "extraction", agent: "extraction", title: "Extract capex", key: "t1" }),
+        event(3, "approval.requested", {
+          approval_id: "ap1", action: "run_extraction", summary: "cells=40, reports=2, threshold=20",
+          reason: "This extraction reads 40 values, more than the 20 FDI reads without asking.",
+          impact: "40 values to read from 2 Reports, about one model call each.",
+          tool: "run_extraction", agent: "extraction", call_id: "c1", task_id: "t",
+        }),
+      ],
+    );
+    server.use(
+      http.post(`${V1}/agent-runs/r1/approvals/ap1`, async ({ request }) => {
+        decided.push(await request.json());
+        return HttpResponse.json({}, { status: 202 });
+      }),
+    );
+    renderWithQuery(<ResearchChat conversationId="cv1" />);
+    const card = await screen.findByRole("region", { name: "Approval: Run an extraction" });
+    // Inline in the reply, not in a side panel; there is no Activity panel.
+    expect(card.closest("article")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Activity" })).toBeNull();
+    await userEvent.type(within(card).getByLabelText(/Note/), "Fine for this filing");
+    await userEvent.click(within(card).getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(decided).toEqual([{ decision: "approve", note: "Fine for this filing" }]));
+  });
+
+  it("rebuilds a finished run's activity collapsed, from its persisted events", async () => {
+    handlers(
+      [
+        message({ message_id: "m1", text: "Revenue?", run_id: "r1", run_status: "completed" }),
+        stored,
+      ],
+      [
+        { ...event(1, "run.started", {}), created_at: "2026-11-29T10:00:00Z" },
+        event(2, "task.started", { task_id: "t", specialist: "research", agent: "research", title: "Find revenue" }),
+        event(3, "tool.started", { tool: "get_financial_fact", step: 1, call_id: "c1", task_id: "t", args: "concept=RFOGRS" }),
+        event(4, "tool.completed", { tool: "get_financial_fact", step: 1, call_id: "c1", task_id: "t", args: "concept=RFOGRS", ok: true, duration_ms: 40, evidence: 1, preview: "value: 267021" }),
+        event(5, "answer.completed", { message_id: "m2", kind: "answer", message: stored }),
+        { ...event(6, "run.completed", { status: "completed" }), created_at: "2026-11-29T10:00:42Z" },
+      ],
+    );
+    renderWithQuery(<ResearchChat conversationId="cv1" />);
+    const toggle = await screen.findByRole("button", { name: /Worked for 42s · 1 task · 1 tool call/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /Looked up a Financial fact/ })).toHaveTextContent("concept=RFOGRS");
+  });
+
   it("answers a clarifying question inline", async () => {
     const posted: unknown[] = [];
     handlers([
@@ -191,6 +244,15 @@ describe("ResearchChat", () => {
 });
 
 describe("thread helpers", () => {
+  it("replaces a failure notice with the answer a resumed run gave", () => {
+    const turns = pairTurns([
+      message({ message_id: "q1", run_id: "r1" }) as never,
+      message({ message_id: "f1", role: "assistant", kind: "failure", run_id: "r1" }) as never,
+      message({ message_id: "a1", role: "assistant", kind: "answer", run_id: "r1" }) as never,
+    ]);
+    expect(turns.map((t) => [t.question?.message_id, t.answer?.message_id ?? null])).toEqual([["q1", "a1"]]);
+  });
+
   it("pairs each question with its reply by run", () => {
     const turns = pairTurns([
       message({ message_id: "q1", run_id: "r1" }) as never,
