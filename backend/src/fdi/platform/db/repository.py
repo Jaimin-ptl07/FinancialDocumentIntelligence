@@ -1478,6 +1478,15 @@ class UserRepository:
         await self._s.flush()
         return user
 
+    async def set_admin(self, user_id: str, *, admin: bool) -> AppUser | None:
+        """Grant or revoke the Audit log's admin view (ADR-0018)."""
+        user = await self._s.get(AppUser, user_id)
+        if user is None:
+            return None
+        user.is_admin = admin
+        await self._s.flush()
+        return user
+
     async def list(self) -> list[AppUser]:
         stmt = select(AppUser).order_by(AppUser.created_at)
         return list((await self._s.execute(stmt)).scalars().all())
