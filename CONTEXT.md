@@ -133,8 +133,12 @@ A Claim whose checks passed: for a figure, every deterministic check against its
 _Avoid_: "confirmed", "validated" (validation is the graph's reconciliation checks on a Report)
 
 **Approval**:
-An Agent run's request for an Invitee's yes or no before an action that changes or deletes data. The run waits until it is answered.
+An Agent run's request for an Invitee's yes or no before an action that changes or deletes data, saying what the action is, why it is asked and what it would cost or change. The run waits until it is answered; the answer may carry the Invitee's note. A rejection ends the run's work, and it answers from what it had verified.
 _Avoid_: "confirmation dialog", "review" (review is for Extracted values)
+
+**Activity block**:
+What an Agent run did for one question, drawn inline above its reply from the run's Run events: the plan as a checklist, each Specialist's task with its tool calls, and any Approval where it was asked (ADR-0021). Collapsed to one line once the run ends.
+_Avoid_: "timeline" (S9's side panel, retired from the chat), "trace" (an OpenTelemetry trace is the operator's)
 
 ## Research
 
