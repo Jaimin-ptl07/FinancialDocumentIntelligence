@@ -1,41 +1,64 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { V1, renderWithQuery } from "@/test/render";
-import { server, setPathname, setSearchParams } from "@/test/setup";
+import { router, server, setPathname, setSearchParams } from "@/test/setup";
 import { Spine } from "./Spine";
 
+afterEach(() => {
+  localStorage.clear();
+});
+
+const sections = () => within(screen.getByRole("navigation", { name: "Sections" }));
+
 describe("Spine", () => {
-  it("puts Companies first, then research, schemas and agent activity", () => {
+  it("shows exactly the four sections, in order", () => {
     renderWithQuery(<Spine />);
-    const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links.slice(0, 4)).toEqual(["/companies", "/research", "/schemas", "/activity"]);
+    const links = sections().getAllByRole("link");
+    expect(links.map((a) => a.textContent)).toEqual([
+      "▦Companies",
+      "◎Research",
+      "▤Schemas & Extraction",
+      "☰Audit log",
+    ]);
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(["/companies", "/research", "/schemas", "/audit"]);
   });
 
-  it("keeps the document-centric screens as operator views", () => {
-    renderWithQuery(<Spine />);
-    expect(screen.getByRole("link", { name: "Filings" })).toHaveAttribute("href", "/documents");
-    expect(screen.getByRole("link", { name: "Add a filing" })).toHaveAttribute("href", "/ingest");
-    expect(screen.getByRole("link", { name: "Extraction schema" })).toHaveAttribute("href", "/schema");
-    expect(screen.getByRole("link", { name: "Quality" })).toHaveAttribute("href", "/analytics");
-    expect(screen.getByRole("link", { name: "Costing" })).toHaveAttribute("href", "/costing");
+  it("has no Quality, Costing or other operator entries anywhere", () => {
+    renderWithQuery(<Spine onSignOut={() => undefined} />);
+    for (const gone of [/Quality/, /Costing/, /Filings/, /Add a filing/, /Extraction schema/, /Agent activity/, /Operator/]) {
+      expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    }
+    // Every link in the rail is one of the four sections.
+    expect(screen.getAllByRole("link")).toHaveLength(4);
   });
 
-  it("exposes the rail as a navigation landmark", () => {
-    renderWithQuery(<Spine />);
-    expect(screen.getByRole("navigation", { name: "Sections" })).toBeInTheDocument();
-  });
-
-  it("marks the destination the analyst is currently on, and only it", () => {
+  it("marks the section the analyst is in, including pages below it", () => {
     setPathname("/schemas/abc");
     renderWithQuery(<Spine />);
-    expect(screen.getByRole("link", { name: "Schema builder" })).toHaveAttribute("aria-current", "page");
-    // /schema is a different screen; a prefix match must not light it.
-    expect(screen.getByRole("link", { name: "Extraction schema" })).not.toHaveAttribute("aria-current");
+    expect(sections().getByRole("link", { name: "Schemas & Extraction" })).toHaveAttribute("aria-current", "page");
+    expect(sections().getByRole("link", { name: "Companies" })).not.toHaveAttribute("aria-current");
   });
 
-  it("offers Workspaces as a filter on the Companies list", async () => {
+  it("collapses to glyphs and remembers it, keeping every link's name", async () => {
+    // jsdom's matchMedia (test/setup) answers "not wide": a tablet, where the
+    // rail starts collapsed until the analyst chooses.
+    renderWithQuery(<Spine />);
+    expect(document.querySelector(".spine")).not.toHaveAttribute("data-collapsed");
+
+    await userEvent.click(screen.getByRole("button", { name: "Expand navigation" }));
+    expect(document.querySelector(".spine")).toHaveAttribute("data-collapsed", "false");
+    expect(localStorage.getItem("fdi-rail")).toBe("expanded");
+
+    await userEvent.click(screen.getByRole("button", { name: "Collapse navigation" }));
+    expect(document.querySelector(".spine")).toHaveAttribute("data-collapsed", "true");
+    expect(localStorage.getItem("fdi-rail")).toBe("collapsed");
+    expect(sections().getByRole("link", { name: "Research" })).toBeInTheDocument();
+  });
+
+  it("switches Workspace by opening Companies filtered to it", async () => {
     server.use(
       http.get(`${V1}/workspaces`, () =>
         HttpResponse.json({ workspaces: [{ id: "w1", name: "Telecom peers" }] }),
@@ -44,8 +67,36 @@ describe("Spine", () => {
     setPathname("/companies");
     setSearchParams("workspace=w1");
     renderWithQuery(<Spine />);
-    const link = await screen.findByRole("link", { name: "Telecom peers" });
-    expect(link).toHaveAttribute("href", "/companies?workspace=w1");
-    expect(link).toHaveAttribute("aria-current", "page");
+
+    const select = await screen.findByRole("combobox", { name: "Workspace" });
+    expect(select).toHaveValue("w1");
+    await userEvent.selectOptions(select, "");
+    expect(router.push).toHaveBeenCalledWith("/companies");
+  });
+
+  it("offers sign-out from the account menu, and Escape closes the menu", async () => {
+    const onSignOut = vi.fn();
+    renderWithQuery(<Spine onSignOut={onSignOut} />);
+    const account = screen.getByRole("button", { name: "Account" });
+
+    await userEvent.click(account);
+    expect(account).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("menuitem", { name: "Sign out" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(account).toHaveFocus();
+
+    await userEvent.click(account);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("toggles the theme", async () => {
+    renderWithQuery(<Spine />);
+    await userEvent.click(screen.getByRole("button", { name: "Switch to dark mode" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    await userEvent.click(screen.getByRole("button", { name: "Switch to light mode" }));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    document.documentElement.removeAttribute("data-theme");
   });
 });

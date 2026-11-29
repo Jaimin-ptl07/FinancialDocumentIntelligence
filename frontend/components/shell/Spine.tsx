@@ -1,241 +1,200 @@
 "use client";
 
+/** The navigation rail (#82, ADR-0017): exactly four sections -- Companies,
+ *  Research, Schemas & Extraction, Audit log -- plus the Workspace switcher,
+ *  the theme toggle and the user menu. Collapsible to glyphs; on a tablet it
+ *  starts collapsed, on a phone it is a scrolling top bar. The operator
+ *  screens (filings ledger, add a filing, extraction schema, Quality,
+ *  Costing) are gone from the navigation; their old addresses redirect. */
+
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
-import { useSyncExternalStore } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useId, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/ui/Select";
 import { listWorkspaces } from "@/lib/api/v1client";
+import { SECTIONS, isActive } from "@/lib/navigation";
+import { useRailPreference, useTheme } from "@/lib/theme";
 
-/** Destinations are named by what the analyst does there, not by the noun the
- *  system stores. "Add a filing", not "Upload". Companies come first (S9,
- *  #38): the research starts from the issuer. The document-centric screens
- *  stay, below, as the operator's views. */
-const DESTINATIONS = [
-  { href: "/companies", label: "Companies" },
-  { href: "/research", label: "Research" },
-  { href: "/schemas", label: "Schema builder" },
-  { href: "/activity", label: "Agent activity" },
-] as const;
-
-const OPERATOR = [
-  { href: "/documents", label: "Filings" },
-  { href: "/ingest", label: "Add a filing" },
-  { href: "/schema", label: "Extraction schema" },
-  { href: "/analytics", label: "Quality" },
-  { href: "/costing", label: "Costing" },
-] as const;
-
-/** `/schema` must not light up for `/schemas`, nor `/documents` for a
- *  path that merely starts with the same letters. */
-const isActive = (pathname: string, href: string) =>
-  pathname === href || pathname.startsWith(`${href}/`);
-
-const THEME_KEY = "fdi-theme";
-const THEME_CHANGE_EVENT = "fdi-theme-change";
-type Theme = "light" | "dark";
-
-function readTheme(): Theme {
-  const attr = document.documentElement.getAttribute("data-theme");
-  if (attr === "light" || attr === "dark") return attr;
-  if (typeof window.matchMedia !== "function") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches
-    ? "dark"
-    : "light";
-}
-
-/** useSyncExternalStore, not useState+useEffect: its getServerSnapshot slot
- *  is the one place React lets a component say "the server legitimately
- *  cannot know this value; render `null` there" without an effect-driven
- *  setState-after-mount — which this codebase's lint config rejects
- *  (react-hooks/set-state-in-effect), and which would in any case cost a
- *  hydration-mismatch warning on every visitor whose real theme differs
- *  from the server's guess (the server always guesses "light": it has no
- *  access to localStorage). `data-theme` only ever changes through this
- *  hook's own setTheme() below — never from another tab, another
- *  component, or an outside script — so the subscribe/dispatch pair exists
- *  purely to give useSyncExternalStore a real signal to re-run getSnapshot
- *  on, which is what actually re-renders the button after a click. */
-function useTheme(): [Theme | null, (next: Theme) => void] {
-  const theme = useSyncExternalStore(
-    (onChange) => {
-      window.addEventListener(THEME_CHANGE_EVENT, onChange);
-      return () => window.removeEventListener(THEME_CHANGE_EVENT, onChange);
-    },
-    readTheme,
-    () => null,
-  );
-
-  const setTheme = (next: Theme) => {
-    document.documentElement.setAttribute("data-theme", next);
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch {
-      // Private-browsing/quota errors leave the choice live for this tab via
-      // the attribute above; it just won't survive a reload. Not worth
-      // surfacing to the analyst over a cosmetic preference.
-    }
-    window.dispatchEvent(new Event(THEME_CHANGE_EVENT));
-  };
-
-  return [theme, setTheme];
-}
-
-/** `onSignOut` is supplied by the AuthGate; without it (tests, or any shell
- *  rendered outside the gate) there is no session to end and no control. */
+/** `onSignOut` is supplied by the AuthGate; without it (tests, or a shell
+ *  rendered outside the gate) there is no session to end and no user menu. */
 export function Spine({ onSignOut }: { onSignOut?: () => void } = {}) {
   const pathname = usePathname();
-  const [theme, setTheme] = useTheme();
+  const [rail, collapsed, toggleRail] = useRailPreference();
+  const navId = useId();
 
   return (
-    <nav aria-label="Sections" className="spine">
-      <div
-        className="spine-brand flex items-start justify-between"
-        style={{ gap: "var(--sp-3)" }}
-      >
-        <div style={{ minWidth: 0 }}>
+    <aside className="spine" data-collapsed={rail === null ? undefined : String(rail === "collapsed")}>
+      <div className="spine-brand">
+        <div className="spine-label" style={{ minWidth: 0 }}>
           <div className="eyebrow">Financial document</div>
-          <div
-            className="display"
-            style={{ fontSize: "var(--text-md)", marginTop: "var(--sp-1)" }}
-          >
+          <div className="display" style={{ fontSize: "var(--text-md)", marginTop: "var(--sp-1)" }}>
             Intelligence
           </div>
         </div>
-
-        <button
-          type="button"
-          onClick={() => theme && setTheme(theme === "dark" ? "light" : "dark")}
-          disabled={theme === null}
-          aria-label={
-            // Neutral label pre-mount: the server cannot know the visitor's
-            // saved preference or OS setting, so it cannot know which
-            // direction this button will switch to yet either. Resolves to
-            // the real label as soon as useSyncExternalStore re-checks its
-            // snapshot against the client's actual DOM, just after hydration.
-            theme === null
-              ? "Toggle theme"
-              : theme === "dark"
-                ? "Switch to light mode"
-                : "Switch to dark mode"
-          }
-          title={
-            theme === null
-              ? undefined
-              : theme === "dark"
-                ? "Switch to light mode"
-                : "Switch to dark mode"
-          }
-          className="btn shrink-0"
-          style={{
-            padding: "var(--sp-1) var(--sp-2)",
-            fontSize: "var(--text-sm)",
-            lineHeight: 1,
-          }}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="spine-collapse"
+          aria-controls={navId}
+          aria-expanded={collapsed === null ? undefined : !collapsed}
+          aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}
+          title={collapsed ? "Expand navigation" : "Collapse navigation"}
+          onClick={toggleRail}
         >
-          {/* Text glyphs, not an icon font — consistent with the rest of the
-              app, which draws every mark (✓, ✕, ◐, ●) from plain characters
-              rather than an icon library. A neutral dot pre-mount, same
-              reasoning as the label above: ☾/☀ would assert a direction the
-              server-rendered pass cannot actually know yet. */}
-          <span aria-hidden="true">
-            {theme === null ? "◐" : theme === "dark" ? "☀" : "☾"}
-          </span>
-        </button>
+          <span aria-hidden="true">{collapsed ? "»" : "«"}</span>
+        </Button>
       </div>
 
-      <ul className="spine-nav">
-        {DESTINATIONS.map((d) => (
-          <NavLink key={d.href} href={d.href} label={d.label} active={isActive(pathname, d.href)} />
-        ))}
-      </ul>
+      <nav aria-label="Sections" id={navId}>
+        <ul className="spine-nav">
+          {SECTIONS.map((s) => {
+            const active = isActive(pathname, s.href);
+            return (
+              <li key={s.href}>
+                <Link href={s.href} aria-current={active ? "page" : undefined} className="spine-link" title={s.label}>
+                  <span className="spine-glyph" aria-hidden="true">
+                    {s.glyph}
+                  </span>
+                  <span className="spine-label">{s.label}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
 
-      <WorkspaceNav pathname={pathname} />
-
-      <div className="eyebrow" style={{ padding: "var(--sp-4) var(--sp-5) var(--sp-1)" }}>
-        Operator views
-      </div>
-      <ul className="spine-nav">
-        {OPERATOR.map((d) => (
-          <NavLink key={d.href} href={d.href} label={d.label} active={isActive(pathname, d.href)} />
-        ))}
-      </ul>
+      <WorkspaceSwitcher pathname={pathname} />
 
       <div className="spine-foot">
-        <p
-          style={{
-            fontSize: "var(--text-xs)",
-            color: "var(--ink-faint)",
-            lineHeight: 1.5,
-          }}
-        >
-          Every figure carries a reference back to the page it was read from.
-        </p>
-        {onSignOut ? (
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="btn"
-            style={{ marginTop: "var(--sp-3)", fontSize: "var(--text-xs)" }}
-          >
-            Sign out
-          </button>
-        ) : null}
+        <ThemeToggle />
+        {onSignOut ? <UserMenu onSignOut={onSignOut} /> : null}
       </div>
-    </nav>
+    </aside>
   );
 }
 
-function NavLink({ href, label, active }: { href: string; label: string; active: boolean }) {
-  return (
-    <li>
-      <Link
-        href={href}
-        aria-current={active ? "page" : undefined}
-        className={
-          active
-            ? "block whitespace-nowrap text-ink"
-            : "block whitespace-nowrap text-ink-soft transition-colors duration-150 hover:bg-leaf-2 hover:text-ink"
-        }
-        style={{
-          padding: "var(--sp-2) var(--sp-3)",
-          marginBottom: "2px",
-          borderRadius: "var(--radius-sm)",
-          background: active ? "var(--leaf-2)" : undefined,
-          boxShadow: active ? "inset 2px 0 0 0 var(--ink)" : undefined,
-          fontSize: "var(--text-sm)",
-          fontWeight: active ? 600 : 400,
-        }}
-      >
-        {label}
-      </Link>
-    </li>
-  );
-}
-
-/** Workspaces as a filter in the navigation, never a gate: each one opens
- *  the Companies list narrowed to its Companies. */
-function WorkspaceNav({ pathname }: { pathname: string }) {
+/** Workspaces narrow the Companies list; they never gate it. Choosing one
+ *  opens Companies filtered to it, from anywhere. */
+function WorkspaceSwitcher({ pathname }: { pathname: string }) {
+  const router = useRouter();
   const search = useSearchParams();
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
   const list = workspaces.data?.workspaces ?? [];
   if (list.length === 0) return null;
-  const current = pathname === "/companies" ? search.get("workspace") : null;
+  const current = pathname === "/companies" ? (search.get("workspace") ?? "") : "";
   return (
-    <div>
-      <div className="eyebrow" style={{ padding: "var(--sp-3) var(--sp-5) var(--sp-1)" }}>
-        Workspaces
-      </div>
-      <ul className="spine-nav" aria-label="Workspaces">
-        {list.map((w) => (
-          <NavLink
-            key={w.id}
-            href={`/companies?workspace=${w.id}`}
-            label={w.name}
-            active={current === w.id}
-          />
-        ))}
-      </ul>
+    <div className="spine-workspace spine-hide-collapsed">
+      <Select
+        label="Workspace"
+        value={current}
+        onChange={(e) => router.push(e.target.value ? `/companies?workspace=${e.target.value}` : "/companies")}
+        options={[{ value: "", label: "Every Company" }, ...list.map((w) => ({ value: w.id, label: w.name }))]}
+      />
+    </div>
+  );
+}
+
+function ThemeToggle() {
+  const [theme, setTheme] = useTheme();
+  // Neutral pre-hydration: the server cannot know the visitor's saved
+  // preference or OS setting, so it cannot know which way this switches.
+  const label =
+    theme === null ? "Toggle theme" : theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => theme && setTheme(theme === "dark" ? "light" : "dark")}
+      disabled={theme === null}
+      aria-label={label}
+      title={theme === null ? undefined : label}
+      style={{ justifyContent: "flex-start" }}
+    >
+      {/* Text glyphs, not an icon font, like every other mark in the app. */}
+      <span className="spine-glyph" aria-hidden="true">
+        {theme === null ? "◐" : theme === "dark" ? "☀" : "☾"}
+      </span>
+      <span className="spine-label" aria-hidden="true">
+        {theme === "dark" ? "Light mode" : "Dark mode"}
+      </span>
+    </Button>
+  );
+}
+
+/** The signed-in Invitee's menu: Escape or a click outside closes it, and
+ *  Escape returns focus to the button. */
+function UserMenu({ onSignOut }: { onSignOut: () => void }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setOpen(false);
+        button.current?.focus();
+      }
+    };
+    const onPointer = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (!menu.current?.contains(target) && !button.current?.contains(target)) setOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onPointer);
+    };
+  }, [open]);
+
+  return (
+    <div style={{ position: "relative" }}>
+      <Button
+        ref={button}
+        variant="ghost"
+        size="sm"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label="Account"
+        title="Account"
+        onClick={() => setOpen((o) => !o)}
+        style={{ justifyContent: "flex-start", width: "100%" }}
+      >
+        <span className="spine-glyph" aria-hidden="true">
+          ◉
+        </span>
+        <span className="spine-label" aria-hidden="true">
+          Account
+        </span>
+      </Button>
+      {open ? (
+        <div
+          ref={menu}
+          id={menuId}
+          role="menu"
+          aria-label="Account"
+          className="ui-menu"
+          style={{ bottom: "100%", left: 0 }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              onSignOut();
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }

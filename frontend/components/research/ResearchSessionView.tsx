@@ -26,6 +26,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { Panels } from "@/components/shell/Panels";
 import { ResearchReports } from "@/components/reports/ResearchReports";
 import { StatusMark } from "./StatusMark";
+import { Button } from "@/components/ui/Button";
 
 export function ResearchSessionView({ sessionId }: { sessionId: string }) {
   const router = useRouter();
@@ -64,10 +65,9 @@ export function ResearchSessionView({ sessionId }: { sessionId: string }) {
         {s?.conversation_id ? <Link className="btn" href={`/research/${s.conversation_id}`}>Open its Conversation</Link> : null}
         {s?.company_id ? <Link className="btn" href={`/companies/${s.company_id}`}>Company</Link> : null}
         {s ? (
-          <button type="button" className="btn" disabled={archive.isPending}
-            onClick={() => archive.mutate(s.status === "archived" ? "active" : "archived")}>
+          <Button disabled={archive.isPending} onClick={() => archive.mutate(s.status === "archived" ? "active" : "archived")}>
             {s.status === "archived" ? "Reopen" : "Archive"}
-          </button>
+          </Button>
         ) : null}
       </PageHeader>
       {session.isError ? <p role="alert" style={{ padding: "var(--sp-6)" }}>{(session.error as Error).message}</p> : null}
@@ -86,7 +86,7 @@ export function ResearchSessionView({ sessionId }: { sessionId: string }) {
                   <label className="sr-only" htmlFor="continue">Continue the research</label>
                   <input id="continue" className="input" value={question} onChange={(e) => setQuestion(e.target.value)}
                     placeholder="Continue: ask a follow-up that builds on these Findings" />
-                  <button type="submit" className="btn btn-primary" disabled={!question.trim() || proceed.isPending}>Continue</button>
+                  <Button variant="primary" type="submit" disabled={!question.trim() || proceed.isPending}>Continue</Button>
                 </form>
                 {proceed.isError ? <p role="alert" style={{ fontSize: "var(--text-xs)" }}>{(proceed.error as Error).message}</p> : null}
 

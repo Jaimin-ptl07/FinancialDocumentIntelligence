@@ -37,6 +37,12 @@ function grantSessions({ refresh }: { refresh: boolean }) {
 
 afterEach(() => clearSession());
 
+/** Sign-out lives in the rail's account menu. */
+async function signOutFromMenu() {
+  await userEvent.click(screen.getByRole("button", { name: "Account" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Sign out" }));
+}
+
 describe("AuthGate", () => {
   it("sends a visitor with no session to login, remembering where they were going", async () => {
     grantSessions({ refresh: false });
@@ -83,7 +89,7 @@ describe("AuthGate", () => {
   it("returns to login when the session dies mid-use and cannot be renewed", async () => {
     grantSessions({ refresh: false });
     await login("ana@example.com", "pw");
-    setPathname("/costing");
+    setPathname("/research");
     renderGate();
     expect(screen.getByText("the app")).toBeInTheDocument();
 
@@ -95,7 +101,7 @@ describe("AuthGate", () => {
     await expect(listDocuments()).rejects.toThrow();
 
     await waitFor(() =>
-      expect(router.replace).toHaveBeenCalledWith("/login?next=%2Fcosting"),
+      expect(router.replace).toHaveBeenCalledWith("/login?next=%2Fresearch"),
     );
   });
 
@@ -111,7 +117,7 @@ describe("AuthGate", () => {
     await login("ana@example.com", "pw");
     renderGate();
 
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
     expect(revoked).toBe(true);
@@ -123,7 +129,7 @@ describe("AuthGate", () => {
     await login("ana@example.com", "pw");
     renderGate();
 
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
     expect(hasSession()).toBe(false);
@@ -145,7 +151,7 @@ describe("AuthGate", () => {
       ),
     );
 
-    await userEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await signOutFromMenu();
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
     expect(router.replace).not.toHaveBeenCalledWith("/login?next=%2Fdocuments%2Fdoc-1");

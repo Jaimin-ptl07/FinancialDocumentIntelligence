@@ -18,6 +18,7 @@ import {
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
 import { RefMark } from "@/components/data/RefMark";
+import { Button } from "@/components/ui/Button";
 
 type Mode = "periods" | "companies";
 
@@ -101,9 +102,9 @@ export function MetricWorkbench({
             </label>
           </>
         )}
-        <button type="submit" className="btn btn-primary" disabled={!metric || run.isPending || (mode === "companies" && peers.length === 0)}>
+        <Button variant="primary" type="submit" disabled={!metric || run.isPending || (mode === "companies" && peers.length === 0)}>
           {run.isPending ? "Calculating" : "Calculate"}
-        </button>
+        </Button>
       </form>
       {definition ? (
         <p className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginTop: "var(--sp-2)" }}>

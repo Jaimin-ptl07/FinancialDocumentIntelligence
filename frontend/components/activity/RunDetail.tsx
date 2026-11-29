@@ -24,7 +24,8 @@ import { AnswerView } from "@/components/research/AnswerView";
 import { Timeline } from "@/components/research/Timeline";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Panels } from "@/components/shell/Panels";
-import { duration } from "./AgentActivity";
+import { duration } from "@/lib/format";
+import { Button } from "@/components/ui/Button";
 
 const ACTIVE = new Set(["queued", "running", "awaiting_approval"]);
 
@@ -65,14 +66,14 @@ export function RunDetail({ runId }: { runId: string }) {
       <PageHeader eyebrow="Agent run" title={r ? (r.request.length > 90 ? `${r.request.slice(0, 90)}…` : r.request) : "…"}>
         {r?.conversation_id ? <Link className="btn" href={`/research/${r.conversation_id}`}>Open the Conversation</Link> : null}
         {r && ACTIVE.has(r.status) ? (
-          <button type="button" className="btn" disabled={cancel.isPending || r.cancel_requested} onClick={() => cancel.mutate()}>
+          <Button disabled={cancel.isPending || r.cancel_requested} onClick={() => cancel.mutate()}>
             {r.cancel_requested ? "Cancelling" : "Cancel"}
-          </button>
+          </Button>
         ) : null}
         {r?.status === "failed" ? (
-          <button type="button" className="btn btn-primary" disabled={resume.isPending} onClick={() => resume.mutate()}>
+          <Button variant="primary" disabled={resume.isPending} onClick={() => resume.mutate()}>
             Resume from its checkpoint
-          </button>
+          </Button>
         ) : null}
       </PageHeader>
       {run.isError ? <p role="alert" style={{ padding: "var(--sp-6)" }}>{(run.error as Error).message}</p> : null}

@@ -18,7 +18,36 @@ import {
   listWorkspaces,
   removeFromWorkspace,
 } from "@/lib/api/v1client";
+import { AddFilingButton } from "@/components/companies/AddFiling";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Table, type Column } from "@/components/ui/Table";
+import type { Company } from "@/lib/api/schema";
+
+const COLUMNS: Column<Company>[] = [
+  {
+    key: "name",
+    header: "Company",
+    sortValue: (c) => c.name,
+    cell: (c) => (
+      <Link href={`/companies/${c.id}`} style={{ fontWeight: "var(--weight-semibold)" }}>
+        {c.name}
+      </Link>
+    ),
+  },
+  {
+    key: "cin",
+    header: "CIN",
+    sortValue: (c) => c.cin,
+    cell: (c) => (
+      <span className="data" style={{ fontSize: "var(--text-xs)" }}>
+        {c.cin}
+      </span>
+    ),
+  },
+  { key: "workspaces", header: "Workspaces", cell: (c) => <WorkspaceToggle companyId={c.id} /> },
+];
 
 export default function CompaniesPage() {
   const search = useSearchParams();
@@ -49,11 +78,8 @@ export default function CompaniesPage() {
         title="Companies"
         lede="Start from the issuer: its Reports by Fiscal year, its financial history, and the research on it."
       >
-        {workspaceId ? (
-          <button type="button" className="btn" onClick={() => router.push("/companies")}>
-            Show every Company
-          </button>
-        ) : null}
+        {workspaceId ? <Button onClick={() => router.push("/companies")}>Show every Company</Button> : null}
+        <AddFilingButton />
       </PageHeader>
 
       <div style={{ padding: "var(--sp-6) var(--sp-8)", maxWidth: "72rem" }}>
@@ -61,7 +87,7 @@ export default function CompaniesPage() {
           <section
             aria-label="Awaiting confirmation"
             className="sheet-flat"
-            style={{ padding: "var(--sp-4)", marginBottom: "var(--sp-6)", background: "var(--flag-wash)" }}
+            style={{ padding: "var(--sp-4)", marginBottom: "var(--sp-6)", background: "var(--state-awaiting-bg)", borderColor: "var(--state-awaiting-line)" }}
           >
             <h2 className="eyebrow">Awaiting your confirmation</h2>
             <p style={{ fontSize: "var(--text-sm)", marginTop: "var(--sp-1)" }}>
@@ -84,18 +110,16 @@ export default function CompaniesPage() {
           </section>
         ) : null}
 
-        <label className="eyebrow" htmlFor="company-search">
-          Find a Company
-        </label>
-        <input
-          id="company-search"
-          className="input"
-          type="search"
-          value={query}
-          placeholder="Name, alias, NSE/BSE code, ISIN or CIN"
-          onChange={(e) => setQuery(e.target.value)}
-          style={{ marginTop: "var(--sp-1)", maxWidth: "36rem", display: "block" }}
-        />
+        <div style={{ maxWidth: "36rem" }}>
+          <Input
+            id="company-search"
+            label="Find a Company"
+            type="search"
+            value={query}
+            placeholder="Name, alias, NSE/BSE code, ISIN or CIN"
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
 
         {companies.isError ? (
           <p role="alert" className="sheet" style={{ padding: "var(--sp-4)", marginTop: "var(--sp-4)" }}>
@@ -103,51 +127,24 @@ export default function CompaniesPage() {
           </p>
         ) : null}
 
-        <table className="ledger-table sheet" style={{ marginTop: "var(--sp-5)" }}>
-          <caption className="sr-only">Companies</caption>
-          <thead>
-            <tr>
-              <th scope="col">Company</th>
-              <th scope="col">CIN</th>
-              <th scope="col">Workspaces</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr key={c.id}>
-                <td>
-                  <Link href={`/companies/${c.id}`} style={{ fontWeight: 600 }}>
-                    {c.name}
-                  </Link>
-                </td>
-                <td className="data" style={{ fontSize: "var(--text-xs)" }}>
-                  {c.cin}
-                </td>
-                <td>
-                  <WorkspaceToggle companyId={c.id} />
-                </td>
-              </tr>
-            ))}
-            {companies.isSuccess && rows.length === 0 ? (
-              <tr>
-                <td colSpan={3} style={{ color: "var(--ink-soft)" }}>
-                  {deferred
-                    ? `No Company matches “${deferred}”.`
-                    : workspaceId
-                      ? "This Workspace has no Companies yet."
-                      : "No Companies are registered yet. Add a filing to start."}
-                </td>
-              </tr>
-            ) : null}
-            {companies.isPending ? (
-              <tr>
-                <td colSpan={3} style={{ color: "var(--ink-soft)" }}>
-                  Loading…
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
+        <div style={{ marginTop: "var(--sp-5)" }}>
+          <Table
+            caption="Companies"
+            columns={COLUMNS}
+            rows={rows}
+            rowKey={(c) => c.id}
+            loading={companies.isPending}
+            empty={
+              companies.isSuccess
+                ? deferred
+                  ? `No Company matches “${deferred}”.`
+                  : workspaceId
+                    ? "This Workspace has no Companies yet."
+                    : "No Companies are registered yet. Add a filing to start."
+                : null
+            }
+          />
+        </div>
       </div>
     </>
   );
@@ -187,10 +184,9 @@ function WorkspaceToggle({ companyId }: { companyId: string }) {
   if (list.length === 0) return <span style={{ color: "var(--ink-faint)", fontSize: "var(--text-xs)" }}>—</span>;
   return (
     <div>
-      <button type="button" className="btn" style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }}
-        aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Button style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-xs)" }} aria-expanded={open} onClick={() => setOpen(!open)}>
         Workspaces
-      </button>
+      </Button>
       {open ? (
         <ul style={{ marginTop: "var(--sp-1)" }}>
           {list.map((w) => (

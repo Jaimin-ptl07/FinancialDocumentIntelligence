@@ -166,11 +166,11 @@ export function CompanyOverview({ companyId }: { companyId: string }) {
         ) : null}
       </Card>
 
-      <Card title="Recent agent activity" action={<Link href={`/activity?company=${companyId}`} style={{ fontSize: "var(--text-xs)", textDecoration: "underline" }}>Agent activity</Link>}>
+      <Card title="Recent agent activity" action={<Link href="/audit" style={{ fontSize: "var(--text-xs)", textDecoration: "underline" }}>Audit log</Link>}>
         <ul>
           {(runs.data?.runs ?? []).map((r) => (
             <li key={r.run_id} style={{ fontSize: "var(--text-sm)", padding: "var(--sp-1) 0" }}>
-              <Link href={`/activity/${r.run_id}`}>{r.request.length > 80 ? `${r.request.slice(0, 80)}…` : r.request}</Link>
+              <Link href={`/audit?run=${r.run_id}`}>{r.request.length > 80 ? `${r.request.slice(0, 80)}…` : r.request}</Link>
               <span style={{ color: "var(--ink-faint)", fontSize: "var(--text-xs)" }}> · {r.status.replace(/_/g, " ")}</span>
             </li>
           ))}

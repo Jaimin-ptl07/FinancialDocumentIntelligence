@@ -1,89 +1,123 @@
 @import "tailwindcss";
 
 /* ===========================================================================
-   MONOCHROME LEDGER
+   MONOCHROME LEDGER v2  (ADR-0017, #82)
    ---------------------------------------------------------------------------
-   Visual language: Extend.ai's infrastructure-grade monochrome (pure black /
-   pure white / warm off-white), applied over this product's own motif — the
+   Visual language: infrastructure-grade monochrome (pure black / pure white /
+   warm off-white), applied over this product's own motif: the
    CROSS-REFERENCE. In a printed annual report every figure on the balance
    sheet carries a superscript pointing to a note elsewhere in the book. That
-   superscript is exactly what this product automates. It is the motif.
+   superscript is what this product automates. It is the motif.
 
-   ONE RULE GOVERNS THE PALETTE: --tether is the single sanctioned accent in
-   an otherwise strictly neutral system. It appears only where the interface
-   is asserting "this figure came from there" — never a button, never a link,
-   never a generic accent. If a button is red, the system has lied.
+   RULE ONE: --tether means PROVENANCE ONLY. It appears only where the
+   interface asserts "this figure came from there" -- never a button, never a
+   link, never a focus ring, never a generic accent. It is ink, carried by
+   underline + weight, not by hue.
 
-   Verified against ui-ux-pro-max evidence (Minimalist Monochrome / Minimalism
-   & Swiss Style: "Enterprise apps, dashboards, SaaS platforms, professional
-   tools" — pure black/white, low-to-zero radius, single accent only, no
-   decorative shadows or gradients).
+   RULE TWO (v2): hue is spent only on STATE, and never alone. The four
+   states an analyst must notice -- running, awaiting approval, failed,
+   verified -- each have a token triple (fg / bg / line) and are always drawn
+   with a glyph and a word as well (components/ui/StatusMark). Running and
+   verified stay ink; only the two states that ask the analyst to act
+   (awaiting approval, failed) carry a hue.
+
+   Token layers, in order below:
+     1. Surfaces & elevation   --paper/--leaf/--leaf-2/--raised, --elev-*, --scrim
+     2. Ink & lines            --ink*, --rule*, --line-strong, --focus
+     3. Marks                  --tether, --tick, --flag (+ washes)
+     4. State                  --state-{running,awaiting,failed,verified}-*
+     5. Type                   --font-*, --text-*, --leading-*, --weight-*
+     6. Space & structure      --sp-*, --radius*, --rail-*, --chrome-h, --z-*
+
+   Every text/background pair is checked for WCAG AA contrast in both themes
+   by frontend/test/contrast.test.ts, which reads this file.
    =========================================================================== */
 
 :root {
   color-scheme: light;
 
-  /* --- Surfaces: paper laid on a desk ----------------------------------- */
-  --paper: #f5f5f4; /* app background — warm off-white, Extend's footer-mist family */
-  --leaf: #ffffff; /* the sheet itself — pure white */
-  --leaf-2: #f0f0ef; /* inset rows, hover, table stripes */
-  --rule: #dcdcda; /* ledger ruling, borders */
-  --rule-soft: #eaeae8; /* interior dividers that must not shout */
+  /* --- 1. Surfaces: paper laid on a desk -------------------------------- */
+  --paper: #f5f5f4; /* app background (surface 0) */
+  --leaf: #ffffff; /* the sheet itself (surface 1) */
+  --leaf-2: #f0f0ef; /* inset rows, hover, table stripes (surface 2) */
+  --raised: #ffffff; /* floating: dialogs, drawers, menus, toasts (surface 3) */
+  --surface-0: var(--paper);
+  --surface-1: var(--leaf);
+  --surface-2: var(--leaf-2);
+  --surface-3: var(--raised);
+  --scrim: rgb(0 0 0 / 0.32);
 
-  /* --- Ink -------------------------------------------------------------- */
-  --ink: #000000; /* pure black — Extend's ink-black */
+  /* Elevation: flat by default. A sheet is separated by a 1px rule first;
+     shadow is reserved for genuinely floating surfaces. */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.05);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.08);
+  --elev-0: none;
+  --elev-1: var(--shadow-sm); /* sheets */
+  --elev-2: var(--shadow-md); /* menus, toasts */
+  --elev-3: var(--shadow-lg); /* dialogs, drawers */
+
+  /* --- 2. Ink & lines ---------------------------------------------------- */
+  --ink: #000000;
   --ink-soft: #52524f; /* labels, captions, secondary */
-  --ink-faint: #8a8a86; /* placeholders, disabled */
+  --ink-faint: #6b6b67; /* placeholders, hints -- still AA on every surface */
+  --rule: #dcdcda; /* ledger ruling, decorative borders */
+  --rule-soft: #eaeae8; /* interior dividers that must not shout */
+  --line-strong: #8a8a86; /* control boundaries: inputs, selects (>= 3:1) */
+  --focus: #000000; /* the focus ring -- ink, NOT the tether */
 
-  /* --- The three semantic marks ------------------------------------------
-     Neutral system, ONE accent. --tether is it. --tick and --flag stay as
-     near-monochrome ink/weight distinctions rather than hue, so the palette
-     stays honestly single-accent rather than "three accents that aren't
-     called accents." */
-  --tether: #000000; /* PROVENANCE ONLY. Pure ink on this monochrome system —
-                         the reference mark is carried by underline + weight,
-                         not by color, so black can do this job. See Tether
-                         component: it also gets a 1px ink ring for emphasis. */
-  --tick: #000000; /* verified / stage complete — carried by weight + glyph, not hue */
-  --flag: #000000; /* needs review / low confidence — carried by underline, not hue */
-
-  /* Tinted washes, derived so they track ink at low opacity instead of a
-     second hue — a monochrome system washes with itself. */
+  /* --- 3. The ledger's marks --------------------------------------------- */
+  --tether: #000000; /* PROVENANCE ONLY */
+  --tick: #000000; /* verified -- weight + glyph, not hue */
+  --flag: #000000; /* needs review -- dotted underline, not hue */
   --tether-wash: color-mix(in srgb, var(--tether) 6%, transparent);
   --tick-wash: color-mix(in srgb, var(--tick) 5%, transparent);
   --flag-wash: color-mix(in srgb, var(--flag) 8%, transparent);
 
-  /* The PdfCanvas highlight box marks a region on the RENDERED PAGE, not on
-     app chrome — the page is always a light scan/render (white background,
-     black text) no matter which theme the surrounding app is in. Unlike
-     --tether/--ink, this must NOT flip in dark mode, or the ring goes white
-     on white and disappears against the page it is meant to point at. */
+  /* The PdfCanvas ring marks a region on the RENDERED PAGE, which is always
+     a light scan, so it must NOT flip in dark mode. */
   --pdf-mark: #000000;
   --pdf-mark-wash: color-mix(in srgb, var(--pdf-mark) 6%, transparent);
 
-  /* --- Elevation: flat by default, per the monochrome evidence boundary --
-     ("Keep depth flat unless validated shadow evidence appears.") A sheet is
-     separated by a 1px rule first; shadow is reserved for genuinely floating
-     surfaces (the PDF canvas, modals) rather than every card. */
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.05);
-  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.08);
+  /* --- 4. State: fg (text, glyph) / bg (wash) / line (rule, ring) ------- */
+  --state-running-fg: #3d3d3a;
+  --state-running-bg: #eeeeec;
+  --state-running-line: #8a8a86;
+  --state-awaiting-fg: #7a4a00;
+  --state-awaiting-bg: #fdf3e1;
+  --state-awaiting-line: #b7791f;
+  --state-failed-fg: #a1121a;
+  --state-failed-bg: #fdecec;
+  --state-failed-line: #c53030;
+  --state-verified-fg: #000000;
+  --state-verified-bg: #eeeeec;
+  --state-verified-line: #000000;
 
-  /* --- Type: three roles, three families -------------------------------- */
+  /* --- 5. Type: three roles, three families ------------------------------ */
   --font-display: var(--font-archivo), system-ui, sans-serif;
   --font-body: var(--font-public-sans), system-ui, sans-serif;
   --font-data: var(--font-plex-mono), ui-monospace, monospace;
 
-  --text-2xs: 0.6875rem; /* 11 — reference marks */
-  --text-xs: 0.75rem; /* 12 — captions, chunk ids */
-  --text-sm: 0.8125rem; /* 13 — table data, labels */
-  --text-base: 0.9375rem; /* 15 — body */
-  --text-md: 1.125rem; /* 18 — section headings */
-  --text-lg: 1.5rem; /* 24 — card titles */
-  --text-xl: 2.125rem; /* 34 — display */
-  --text-2xl: 3.25rem; /* 52 — display */
+  --text-2xs: 0.6875rem; /* 11 -- reference marks, eyebrows */
+  --text-xs: 0.75rem; /* 12 -- captions, ids */
+  --text-sm: 0.8125rem; /* 13 -- table data, labels, controls */
+  --text-base: 0.9375rem; /* 15 -- body */
+  --text-md: 1.125rem; /* 18 -- section headings */
+  --text-lg: 1.5rem; /* 24 -- card titles */
+  --text-xl: 2.125rem; /* 34 -- page titles */
+  --text-2xl: 3.25rem; /* 52 -- display */
 
-  /* --- Space: 4px base -------------------------------------------------- */
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.55;
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  /* --- 6. Space: 4px base ------------------------------------------------ */
+  --sp-0: 0;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
   --sp-3: 0.75rem;
@@ -95,78 +129,100 @@
   --sp-12: 3rem;
   --sp-16: 4rem;
 
-  /* --- Structure -------------------------------------------------------- */
-  --spine-w: 232px;
-  --radius: 3px; /* near-zero — monochrome evidence favors 0–4px, not 6–10px */
+  /* --- Structure ---------------------------------------------------------- */
+  --rail-w: 232px; /* expanded navigation rail */
+  --rail-w-collapsed: 56px; /* glyphs only */
+  --spine-w: var(--rail-w); /* v1 name */
+  --chrome-h: 2.75rem; /* the shell's breadcrumb bar */
+  --drawer-w: 440px;
+  /* A page body below a PageHeader: the viewport less the shell's bar and
+     the header (~129px). Multi-panel screens size themselves with it. */
+  --page-body-h: calc(100vh - var(--chrome-h) - 129px);
+
+  --radius: 3px; /* near-zero: 0-4px, not 6-10px */
   --radius-sm: 2px;
   --radius-lg: 6px;
   --hairline: 1px solid var(--rule);
+
+  --z-rail: 20;
+  --z-drawer: 40;
+  --z-dialog: 50;
+  --z-menu: 60;
+  --z-toast: 70;
 }
 
-/* The same desk at night: a true dark inversion, not a tint. Extend's own
-   system inverts pure black <-> pure white cleanly between themes, so the
-   dark variant here does the same rather than reaching for a blue-black. */
+/* The same desk at night: a true inversion, not a blue-black tint. The OS
+   preference applies unless the theme toggle chose light; the toggle's dark
+   choice repeats the identical set below (contrast.test.ts asserts the two
+   blocks stay identical). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     color-scheme: dark;
     --paper: #000000;
     --leaf: #111110;
     --leaf-2: #1a1a19;
-    --rule: #2e2e2c;
-    --rule-soft: #232322;
-    --ink: #ffffff;
-    --ink-soft: #a3a39e;
-    --ink-faint: #6b6b67;
-    --tether: #ffffff;
-    --tick: #ffffff;
-    --flag: #ffffff;
+    --raised: #1a1a19;
+    --scrim: rgb(0 0 0 / 0.6);
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
     --shadow-md: 0 1px 3px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.4);
     --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.55), 0 12px 32px rgb(0 0 0 / 0.5);
+    --ink: #ffffff;
+    --ink-soft: #a3a39e;
+    --ink-faint: #8a8a86;
+    --rule: #2e2e2c;
+    --rule-soft: #232322;
+    --line-strong: #6b6b67;
+    --focus: #ffffff;
+    --tether: #ffffff;
+    --tick: #ffffff;
+    --flag: #ffffff;
+    --state-running-fg: #c9c9c4;
+    --state-running-bg: #1f1f1d;
+    --state-running-line: #6b6b67;
+    --state-awaiting-fg: #f5c26b;
+    --state-awaiting-bg: #2a2010;
+    --state-awaiting-line: #b7791f;
+    --state-failed-fg: #ff8a8a;
+    --state-failed-bg: #2c1213;
+    --state-failed-line: #e05252;
+    --state-verified-fg: #ffffff;
+    --state-verified-bg: #1f1f1d;
+    --state-verified-line: #ffffff;
   }
 }
 
-/* Manual override, set by the theme toggle in Spine.tsx via a `data-theme`
-   attribute on <html>. This must win over the media query in BOTH
-   directions — a light-mode OS user who explicitly chose dark still expects
-   dark, and vice versa — so both blocks below repeat the full token set
-   rather than only the delta, and both are plain attribute selectors with no
-   @media wrapper, which already outranks a media-queried :root in the
-   cascade regardless of source order. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --paper: #000000;
   --leaf: #111110;
   --leaf-2: #1a1a19;
-  --rule: #2e2e2c;
-  --rule-soft: #232322;
-  --ink: #ffffff;
-  --ink-soft: #a3a39e;
-  --ink-faint: #6b6b67;
-  --tether: #ffffff;
-  --tick: #ffffff;
-  --flag: #ffffff;
+  --raised: #1a1a19;
+  --scrim: rgb(0 0 0 / 0.6);
   --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
   --shadow-md: 0 1px 3px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.4);
   --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.55), 0 12px 32px rgb(0 0 0 / 0.5);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --paper: #f5f5f4;
-  --leaf: #ffffff;
-  --leaf-2: #f0f0ef;
-  --rule: #dcdcda;
-  --rule-soft: #eaeae8;
-  --ink: #000000;
-  --ink-soft: #52524f;
+  --ink: #ffffff;
+  --ink-soft: #a3a39e;
   --ink-faint: #8a8a86;
-  --tether: #000000;
-  --tick: #000000;
-  --flag: #000000;
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.05);
-  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.08);
+  --rule: #2e2e2c;
+  --rule-soft: #232322;
+  --line-strong: #6b6b67;
+  --focus: #ffffff;
+  --tether: #ffffff;
+  --tick: #ffffff;
+  --flag: #ffffff;
+  --state-running-fg: #c9c9c4;
+  --state-running-bg: #1f1f1d;
+  --state-running-line: #6b6b67;
+  --state-awaiting-fg: #f5c26b;
+  --state-awaiting-bg: #2a2010;
+  --state-awaiting-line: #b7791f;
+  --state-failed-fg: #ff8a8a;
+  --state-failed-bg: #2c1213;
+  --state-failed-line: #e05252;
+  --state-verified-fg: #ffffff;
+  --state-verified-bg: #1f1f1d;
+  --state-verified-line: #ffffff;
 }
 
 @theme inline {
@@ -176,6 +232,7 @@
   --color-paper: var(--paper);
   --color-leaf: var(--leaf);
   --color-leaf-2: var(--leaf-2);
+  --color-raised: var(--raised);
   --color-rule: var(--rule);
   --color-rule-soft: var(--rule-soft);
   --color-tether: var(--tether);
@@ -192,7 +249,7 @@ body {
   color: var(--ink);
   font-family: var(--font-body);
   font-size: var(--text-base);
-  line-height: 1.55;
+  line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
 }
 
@@ -200,18 +257,18 @@ body {
    Type roles
    ------------------------------------------------------------------------ */
 
-/* Archivo pushed wide on its width axis — statutory signage. Restraint is the
-   rule: page titles and statement headers only, never body copy. */
+/* Archivo pushed wide on its width axis -- statutory signage. Page titles and
+   statement headers only, never body copy. */
 .display {
   font-family: var(--font-display);
   font-variation-settings: "wdth" 112;
-  font-weight: 700;
+  font-weight: var(--weight-bold);
   letter-spacing: -0.018em;
   line-height: 1.06;
 }
 
-/* Every numeral in the application. Tabular figures are what make a column of
-   money comparable at a glance — in a financial tool this is not a flourish. */
+/* Every numeral in the application: tabular figures make a column of money
+   comparable at a glance. */
 .data {
   font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
@@ -219,16 +276,14 @@ body {
   letter-spacing: -0.01em;
 }
 
-/* Extend's tracked mono label: dmMono at ~0.78px letter-spacing, ported to
-   the app's own IBM Plex Mono stack since the source family isn't licensed
-   here. Same tightly-tracked-caps effect. */
+/* Tracked mono label. */
 .eyebrow {
   font-family: var(--font-data);
   font-size: var(--text-2xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-soft);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 
 /* ---------------------------------------------------------------------------
@@ -239,7 +294,7 @@ body {
   background: var(--leaf);
   border: var(--hairline);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--elev-1);
 }
 
 .sheet-flat {
@@ -249,15 +304,15 @@ body {
 }
 
 /* ---------------------------------------------------------------------------
-   Controls. Note what is absent: none of these is a second hue. The primary
-   action is ink-filled — the only "loud" mark in this product is spent
-   entirely on provenance (--tether), and even that is now ink, carried by
-   weight and a ring rather than color.
+   Controls (components/ui/Button, Input, Select). `.btn`/`.input` are the
+   v1 names, kept so screens not yet moved onto the primitives match them.
+   No control is ever the tether.
    ------------------------------------------------------------------------ */
 
 .btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: var(--sp-2);
   padding: var(--sp-2) var(--sp-4);
   border: 1px solid var(--rule);
@@ -265,8 +320,9 @@ body {
   background: var(--leaf);
   color: var(--ink);
   font-size: var(--text-sm);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   line-height: 1.4;
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color 120ms ease,
@@ -275,10 +331,11 @@ body {
 
 .btn:hover:not(:disabled) {
   background: var(--leaf-2);
-  border-color: var(--ink-faint);
+  border-color: var(--line-strong);
 }
 
-.btn:disabled {
+.btn:disabled,
+.btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -294,10 +351,30 @@ body {
   border-color: color-mix(in srgb, var(--ink) 86%, var(--paper));
 }
 
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.btn-danger {
+  color: var(--state-failed-fg);
+  border-color: var(--state-failed-line);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--state-failed-bg);
+  border-color: var(--state-failed-line);
+}
+
+.btn-sm {
+  padding: var(--sp-1) var(--sp-2);
+  font-size: var(--text-xs);
+}
+
 .input {
   width: 100%;
   padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--rule);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--leaf);
   color: var(--ink);
@@ -310,12 +387,38 @@ body {
 }
 
 .input:focus {
-  border-color: var(--ink-faint);
+  border-color: var(--ink);
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--state-failed-line);
+}
+
+.field-label {
+  display: block;
+  margin-bottom: var(--sp-1);
+}
+
+.field-hint {
+  display: block;
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.field-error {
+  display: block;
+  margin-top: var(--sp-1);
+  font-size: var(--text-xs);
+  color: var(--state-failed-fg);
 }
 
 /* ---------------------------------------------------------------------------
-   Shell. The spine is a left rail on a desk and a scrolling top bar on a
-   phone — 232px of fixed chrome would leave 158px of content at 390px wide.
+   The app shell (components/shell/AuthGate -> Spine + Breadcrumbs). A
+   collapsible left rail of exactly four sections; a breadcrumb bar; a
+   content column that may host a right-hand Drawer. Expanded at >= 1024px,
+   glyphs-only on a tablet (768-1023px) unless the analyst expands it, a
+   scrolling top bar on a phone.
    ------------------------------------------------------------------------ */
 
 .app-shell {
@@ -324,14 +427,63 @@ body {
   min-height: 100vh;
 }
 
+.app-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-chrome {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: var(--chrome-h);
+  padding: 0 var(--sp-8);
+  background: var(--leaf);
+  border-bottom: 1px solid var(--rule-soft);
+}
+
+.breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--text-xs);
+  color: var(--ink-soft);
+}
+
+.breadcrumbs li + li::before {
+  content: "/";
+  margin-right: var(--sp-2);
+  color: var(--ink-faint);
+}
+
+.breadcrumbs a:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.breadcrumbs [aria-current="page"] {
+  color: var(--ink);
+  font-weight: var(--weight-medium);
+}
+
 .spine {
+  position: relative;
   display: flex;
   flex-direction: column;
   background: var(--leaf);
   border-bottom: var(--hairline);
+  z-index: var(--z-rail);
 }
 
 .spine-brand {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
   padding: var(--sp-4) var(--sp-5);
 }
 
@@ -346,7 +498,50 @@ body {
   flex: none;
 }
 
+.spine-link {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  white-space: nowrap;
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: 2px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.spine-link:hover {
+  background: var(--leaf-2);
+  color: var(--ink);
+}
+
+.spine-link[aria-current="page"] {
+  background: var(--leaf-2);
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 2px 0 0 0 var(--ink);
+}
+
+.spine-glyph {
+  display: inline-flex;
+  justify-content: center;
+  width: 1.25rem;
+  flex: none;
+  font-family: var(--font-data);
+}
+
+.spine-workspace {
+  padding: var(--sp-2) var(--sp-5) var(--sp-3);
+}
+
 .spine-foot {
+  display: none;
+}
+
+.spine-collapse {
   display: none;
 }
 
@@ -356,10 +551,14 @@ body {
   }
 
   .spine {
-    width: var(--spine-w);
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    width: var(--rail-w);
     flex-shrink: 0;
     border-bottom: none;
     border-right: var(--hairline);
+    transition: width 150ms ease;
   }
 
   .spine-brand {
@@ -373,10 +572,86 @@ body {
   }
 
   .spine-foot {
-    display: block;
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
     margin-top: auto;
-    padding: var(--sp-4) var(--sp-5);
+    padding: var(--sp-4) var(--sp-3);
     border-top: 1px solid var(--rule-soft);
+  }
+
+  .spine-collapse {
+    display: inline-flex;
+  }
+
+  /* Collapsed: glyphs only. Labels stay in the DOM as visually hidden text,
+     so every link keeps its accessible name. */
+  .spine[data-collapsed="true"] {
+    width: var(--rail-w-collapsed);
+  }
+
+  .spine[data-collapsed="true"] .spine-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .spine[data-collapsed="true"] .spine-hide-collapsed {
+    display: none;
+  }
+
+  .spine[data-collapsed="true"] .spine-brand {
+    justify-content: center;
+    padding: var(--sp-4) var(--sp-2);
+  }
+
+  .spine[data-collapsed="true"] .spine-nav,
+  .spine[data-collapsed="true"] .spine-foot {
+    padding-left: var(--sp-2);
+    padding-right: var(--sp-2);
+  }
+
+  .spine[data-collapsed="true"] .spine-link,
+  .spine[data-collapsed="true"] .spine-foot .btn {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
+/* A tablet starts collapsed until the analyst chooses (data-collapsed is
+   absent while no choice is saved). */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .spine:not([data-collapsed]) {
+    width: var(--rail-w-collapsed);
+  }
+
+  .spine:not([data-collapsed]) .spine-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+
+  .spine:not([data-collapsed]) .spine-hide-collapsed {
+    display: none;
+  }
+
+  .spine:not([data-collapsed]) .spine-brand {
+    justify-content: center;
+    padding: var(--sp-4) var(--sp-2);
+  }
+
+  .spine:not([data-collapsed]) .spine-link,
+  .spine:not([data-collapsed]) .spine-foot .btn {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
   }
 }
 
@@ -399,10 +674,286 @@ body {
   }
 
   .viewer-aside {
-    width: 440px;
+    width: var(--drawer-w);
     flex-shrink: 0;
     border-top: none;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   Overlays: Dialog, Drawer, menus, toasts (components/ui)
+   ------------------------------------------------------------------------ */
+
+.ui-scrim {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: var(--z-dialog);
+}
+
+.ui-scrim[data-kind="drawer"] {
+  z-index: var(--z-drawer);
+}
+
+.ui-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(36rem, calc(100vw - 2 * var(--sp-4)));
+  max-height: calc(100vh - 2 * var(--sp-8));
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--elev-3);
+  z-index: var(--z-dialog);
+}
+
+.ui-dialog[data-size="lg"] {
+  width: min(52rem, calc(100vw - 2 * var(--sp-4)));
+}
+
+.ui-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(var(--drawer-w), 100vw);
+  display: flex;
+  flex-direction: column;
+  background: var(--raised);
+  border-left: var(--hairline);
+  box-shadow: var(--elev-3);
+  z-index: var(--z-drawer);
+}
+
+.ui-overlay-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  padding: var(--sp-5) var(--sp-6) var(--sp-3);
+}
+
+.ui-overlay-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 var(--sp-6) var(--sp-6);
+  overflow: auto;
+}
+
+.ui-menu {
+  position: absolute;
+  min-width: 12rem;
+  padding: var(--sp-1);
+  background: var(--raised);
+  border: var(--hairline);
+  border-radius: var(--radius);
+  box-shadow: var(--elev-2);
+  z-index: var(--z-menu);
+}
+
+.ui-menu [role="menuitem"] {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.ui-menu [role="menuitem"]:hover,
+.ui-menu [role="menuitem"]:focus-visible {
+  background: var(--leaf-2);
+}
+
+.ui-toasts {
+  position: fixed;
+  right: var(--sp-4);
+  bottom: var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(24rem, calc(100vw - 2 * var(--sp-4)));
+  z-index: var(--z-toast);
+}
+
+.ui-toast {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--raised);
+  border: var(--hairline);
+  border-left-width: 3px;
+  border-radius: var(--radius);
+  box-shadow: var(--elev-2);
+  font-size: var(--text-sm);
+}
+
+.ui-toast[data-state="running"] {
+  border-left-color: var(--state-running-line);
+}
+
+.ui-toast[data-state="awaiting"] {
+  border-left-color: var(--state-awaiting-line);
+}
+
+.ui-toast[data-state="failed"] {
+  border-left-color: var(--state-failed-line);
+}
+
+.ui-toast[data-state="verified"] {
+  border-left-color: var(--state-verified-line);
+}
+
+.ui-toast[data-state="neutral"] {
+  border-left-color: var(--line-strong);
+}
+
+/* ---------------------------------------------------------------------------
+   Status marks, badges, skeletons, empty states, file drop
+   ------------------------------------------------------------------------ */
+
+.ui-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2);
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-data);
+  font-size: var(--text-2xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0.04em;
+  line-height: 1.6;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.ui-status[data-state="running"] {
+  color: var(--state-running-fg);
+  background: var(--state-running-bg);
+  border-color: var(--state-running-line);
+  border-style: dashed;
+}
+
+.ui-status[data-state="awaiting"] {
+  color: var(--state-awaiting-fg);
+  background: var(--state-awaiting-bg);
+  border-color: var(--state-awaiting-line);
+}
+
+.ui-status[data-state="failed"] {
+  color: var(--state-failed-fg);
+  background: var(--state-failed-bg);
+  border-color: var(--state-failed-line);
+}
+
+.ui-status[data-state="verified"] {
+  color: var(--state-verified-fg);
+  background: var(--state-verified-bg);
+  border-color: var(--state-verified-line);
+  font-weight: var(--weight-semibold);
+}
+
+.ui-status[data-state="neutral"] {
+  color: var(--ink-soft);
+  background: var(--leaf-2);
+  border-color: var(--rule);
+}
+
+.ui-skeleton {
+  display: block;
+  background: var(--leaf-2);
+  border-radius: var(--radius-sm);
+  animation: ui-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes ui-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.ui-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-10) var(--sp-8);
+  border: 1px dashed var(--rule);
+  border-radius: var(--radius);
+  background: var(--leaf);
+}
+
+.ui-filedrop {
+  display: block;
+  position: relative;
+  padding: var(--sp-6);
+  text-align: center;
+  cursor: pointer;
+  background: var(--leaf);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.ui-filedrop[data-active="true"] {
+  background: var(--leaf-2);
+  border-color: var(--ink);
+}
+
+.ui-filedrop:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------------------------------------------------------------------------
+   Tabs (components/ui/Tabs)
+   ------------------------------------------------------------------------ */
+
+.ui-tablist {
+  display: flex;
+  gap: var(--sp-1);
+  overflow-x: auto;
+  border-bottom: var(--hairline);
+}
+
+.ui-tab {
+  flex: none;
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.ui-tab[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: var(--weight-semibold);
+  box-shadow: inset 0 -2px 0 0 var(--ink);
+}
+
+.ui-tab:hover {
+  color: var(--ink);
 }
 
 /* ---------------------------------------------------------------------------
@@ -410,7 +961,7 @@ body {
    ------------------------------------------------------------------------ */
 
 :focus-visible {
-  outline: 2px solid var(--tether);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
@@ -425,8 +976,6 @@ body {
   }
 }
 
-/* Scrollbars, so a dense three-pane screen does not sprout chrome-colored
-   bars that belong to no theme. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--rule) transparent;
@@ -434,16 +983,14 @@ body {
 
 /* ---------------------------------------------------------------------------
    Workspaces (S9): three panels side by side at >= 1280px; below that the
-   panels collapse into tabs instead of overflowing. `.workspace-panel`
-   carries `data-active` from the Panels component; the tab strip exists only
-   under the breakpoint.
+   panels collapse into tabs instead of overflowing.
    ------------------------------------------------------------------------ */
 
 .workspace {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  height: calc(100vh - 129px);
+  height: var(--page-body-h);
 }
 
 .workspace-tabs {
@@ -492,28 +1039,57 @@ body {
   }
 
   .workspace-panel[data-width="wide"] {
-    flex: 0 0 440px;
+    flex: 0 0 var(--drawer-w);
   }
 }
 
-/* A data table in the ledger's ruling. */
+/* ---------------------------------------------------------------------------
+   Tables (components/ui/Table): the ledger's ruling, a sticky header.
+   ------------------------------------------------------------------------ */
+
+.table-scroll {
+  overflow: auto;
+  max-width: 100%;
+}
+
 .ledger-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: var(--text-sm);
 }
 
 .ledger-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--leaf);
   text-align: left;
   font-family: var(--font-data);
   font-size: var(--text-2xs);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-soft);
   padding: var(--sp-2) var(--sp-3);
   border-bottom: var(--hairline);
   white-space: nowrap;
+}
+
+.ledger-table th[aria-sort] button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ledger-table th[aria-sort="ascending"],
+.ledger-table th[aria-sort="descending"] {
+  color: var(--ink);
 }
 
 .ledger-table td {

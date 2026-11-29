@@ -51,38 +51,6 @@ export const handlers = [
     }),
   ),
 
-  http.get(`${API}/analytics`, () =>
-    HttpResponse.json({
-      corpus: {
-        document_count: 3,
-        doc_key_count: 2,
-        total_bytes: 12_600_000,
-        latest_ingested_at: "2026-07-18T09:12:00Z",
-      },
-      stages: [
-        {
-          name: "ocr",
-          done: 3,
-          running: 0,
-          queued: 0,
-          failed: 0,
-          median_seconds: 42.5,
-        },
-        {
-          name: "index",
-          done: 2,
-          running: 0,
-          queued: 0,
-          failed: 1,
-          median_seconds: 3.1,
-        },
-      ],
-      documents_complete: 2,
-      documents_failed: 1,
-      chunk_count: 1840,
-    }),
-  ),
-
   http.get(`${API}/schema`, () =>
     HttpResponse.json({
       version: "3.1.0",
