@@ -552,8 +552,13 @@ export interface paths {
         delete: operations["delete_conversation_api_v1_conversations__conversation_id__delete"];
         options?: never;
         head?: never;
-        /** Rename Conversation */
-        patch: operations["rename_conversation_api_v1_conversations__conversation_id__patch"];
+        /**
+         * Update Conversation
+         * @description Rename and/or re-scope. One Audit event: `conversation.scope_changed`
+         *     when the scope was given (its details carry the title too), else
+         *     `conversation.renamed`.
+         */
+        patch: operations["update_conversation_api_v1_conversations__conversation_id__patch"];
         trace?: never;
     };
     "/api/v1/conversations/{conversation_id}/events": {
@@ -1923,10 +1928,17 @@ export interface components {
             /** Finished */
             finished: boolean;
         };
-        /** ConversationIn */
+        /**
+         * ConversationIn
+         * @description Without a title the Conversation takes its first question as one.
+         *     `company_ids` is its scope (one or more Companies); `company_id` is the
+         *     single-Company form it replaces, still accepted.
+         */
         ConversationIn: {
             /** Company Id */
             company_id?: string | null;
+            /** Company Ids */
+            company_ids?: string[] | null;
             /** Title */
             title?: string | null;
         };
@@ -1934,11 +1946,15 @@ export interface components {
         ConversationListOut: {
             /** Conversations */
             conversations: components["schemas"]["ConversationOut"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** ConversationOut */
         ConversationOut: {
             /** Company Id */
             company_id: string | null;
+            /** Company Ids */
+            company_ids?: string[];
             /** Conversation Id */
             conversation_id: string;
             /**
@@ -1955,6 +1971,17 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /**
+         * ConversationPatchIn
+         * @description Rename, or change the Companies the next questions are about (an empty
+         *     list widens it to every Report FDI holds). At least one of the two.
+         */
+        ConversationPatchIn: {
+            /** Company Ids */
+            company_ids?: string[] | null;
+            /** Title */
+            title?: string | null;
         };
         /** CopyFrom */
         CopyFrom: {
@@ -2710,6 +2737,8 @@ export interface components {
              * @default queued
              */
             status: string;
+            /** Title */
+            title?: string | null;
         };
         /** PublishIn */
         PublishIn: {
@@ -2720,11 +2749,6 @@ export interface components {
             notes: string;
             /** Revision */
             revision: number;
-        };
-        /** RenameIn */
-        RenameIn: {
-            /** Title */
-            title: string;
         };
         /** ReportAccepted */
         ReportAccepted: {
@@ -4495,6 +4519,11 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description contained in the title or a message */
+                q?: string | null;
+                /** @description its scope includes this Company */
+                company_id?: string | null;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -4615,7 +4644,7 @@ export interface operations {
             };
         };
     };
-    rename_conversation_api_v1_conversations__conversation_id__patch: {
+    update_conversation_api_v1_conversations__conversation_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -4626,7 +4655,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RenameIn"];
+                "application/json": components["schemas"]["ConversationPatchIn"];
             };
         };
         responses: {

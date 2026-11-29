@@ -117,7 +117,7 @@ A progress record an Agent run emits for the Invitee to follow — a specialist 
 _Avoid_: "log", "trace", "thought"
 
 **Conversation**:
-An Invitee's ongoing thread of questions and answers, usually about one Company. Each question starts an Agent run; later questions can build on what earlier runs verified.
+An Invitee's ongoing thread of questions and answers, about one or more Companies it is scoped to (or every Report FDI holds). Each question starts an Agent run, which stays inside that scope; later questions can build on what earlier runs verified. Its answer streams in only after the answer policy has passed it (ADR-0019).
 _Avoid_: "chat session", "thread" (a thread is the runtime's checkpoint identity)
 
 **Claim**:

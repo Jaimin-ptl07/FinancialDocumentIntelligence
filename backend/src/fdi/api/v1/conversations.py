@@ -1,14 +1,16 @@
 """`/api/v1/conversations`: an Invitee's Conversations (S7, design §8.4).
 
-    POST   /conversations                       start one (optionally about a Company)
-    GET    /conversations                       mine, most recently active first
+    POST   /conversations                       start one (about zero or more Companies)
+    GET    /conversations                       mine, most recently active first;
+                                                search (q), Company filter, cursor pages
     GET    /conversations/{id}                  one
-    PATCH  /conversations/{id}                  rename
+    PATCH  /conversations/{id}                  rename, or change its Company scope
     DELETE /conversations/{id}                  delete (in-flight runs are cancelled)
     POST   /conversations/{id}/messages         ask -> {conversation_id, message_id,
                                                         run_id, status: queued}
     GET    /conversations/{id}/messages         the thread, in order
-    GET    /conversations/{id}/events           Run events across its runs (page or SSE)
+    GET    /conversations/{id}/events           Run events across its runs (page or SSE),
+                                                with the answer streamed (UX3, ADR-0019)
 
 Each question is an Agent run of the supervisor graph, admitted exactly like
 `/ask` (`submit_job`: the same per-Invitee concurrency limit and daily quota,
@@ -43,6 +45,13 @@ from fdi.api.deps import (
 from fdi.api.job_submit import submit_job
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
 from fdi.core.audit import ActorKind, AuditPath, clip
+from fdi.core.research_chat import (
+    MAX_SCOPE_COMPANIES,
+    ChatInputError,
+    decode_page_cursor,
+    encode_page_cursor,
+    scope_company_ids,
+)
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
@@ -59,15 +68,28 @@ KEEPALIVE_SECONDS = 15.0
 POLL_SECONDS = 1.0
 
 _FY = Annotated[str, Field(pattern=r"^FY\d{4}(-\d{2})?$")]
+_CompanyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+# Answer deltas are only worth replaying while their run is still writing:
+# a finished run's `answer.completed` carries the whole stored message.
+_LIVE_ONLY = ("answer.delta",)
 
 
 class ConversationIn(BaseModel):
+    """Without a title the Conversation takes its first question as one.
+    `company_ids` is its scope (one or more Companies); `company_id` is the
+    single-Company form it replaces, still accepted."""
+
     title: str | None = Field(default=None, max_length=200)
-    company_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    company_id: _CompanyId | None = None
+    company_ids: list[_CompanyId] | None = Field(default=None, max_length=MAX_SCOPE_COMPANIES)
 
 
-class RenameIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
+class ConversationPatchIn(BaseModel):
+    """Rename, or change the Companies the next questions are about (an empty
+    list widens it to every Report FDI holds). At least one of the two."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    company_ids: list[_CompanyId] | None = Field(default=None, max_length=MAX_SCOPE_COMPANIES)
 
 
 class MessageContext(BaseModel):
@@ -83,7 +105,9 @@ class MessageIn(BaseModel):
 class ConversationOut(BaseModel):
     conversation_id: str
     title: str
+    # The scope's first Company (the single-Company form), and the scope.
     company_id: str | None
+    company_ids: list[str] = Field(default_factory=list)
     messages: int
     created_at: datetime
     updated_at: datetime
@@ -91,6 +115,8 @@ class ConversationOut(BaseModel):
 
 class ConversationListOut(BaseModel):
     conversations: list[ConversationOut]
+    # Pass as `cursor` for the next (older) page; None on the last page.
+    next_cursor: str | None = None
 
 
 class MessageOut(BaseModel):
@@ -119,6 +145,8 @@ class PostedOut(BaseModel):
     run_id: str
     job_id: str
     status: str = "queued"
+    # Set when this first question gave the Conversation its title.
+    title: str | None = None
 
 
 class ConversationEventOut(BaseModel):
@@ -143,9 +171,10 @@ def _refused(exc: Exception) -> HTTPException:
 
 
 def _conversation_out(c: ConversationRow) -> ConversationOut:
+    ids = list(c.company_ids or ([c.company_id] if c.company_id else []))
     return ConversationOut(conversation_id=c.id, title=c.title, company_id=c.company_id,
-                           messages=c.last_seq, created_at=c.created_at,
-                           updated_at=c.updated_at)
+                           company_ids=ids, messages=c.last_seq,
+                           created_at=c.created_at, updated_at=c.updated_at)
 
 
 def _message_out(m: ConversationMessageRow, run_status: str | None) -> MessageOut:
@@ -170,13 +199,15 @@ def _audit(session: SessionDep, user_id: str, action: str, row: ConversationRow,
 async def create_conversation(body: ConversationIn, session: SessionDep,
                               user_id: CurrentUserDep) -> ConversationOut:
     try:
-        row = await ConversationService(session).create(user_id, title=body.title,
-                                                       company_id=body.company_id)
-    except RunRejected as exc:
+        row = await ConversationService(session).create(
+            user_id, title=body.title,
+            company_ids=scope_company_ids(body.company_ids, body.company_id))
+    except (RunRejected, ChatInputError) as exc:
         await session.rollback()
         raise _refused(exc) from exc
     _audit(session, user_id, "conversation.created", row,
-           f"started the Conversation {row.title}", {"title": row.title})
+           f"started the Conversation {row.title}",
+           {"title": row.title, "company_ids": list(row.company_ids or [])})
     await session.commit()
     return _conversation_out(row)
 
@@ -185,9 +216,22 @@ async def create_conversation(body: ConversationIn, session: SessionDep,
 async def list_conversations(
     session: SessionDep, user_id: CurrentUserDep,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    q: Annotated[str | None, Query(max_length=200,
+                                   description="contained in the title or a message")] = None,
+    company_id: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_-]{1,64}$",
+                                            description="its scope includes this Company")]
+    = None,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> ConversationListOut:
-    rows = await ConversationService(session).list_for(user_id, limit=limit)
-    return ConversationListOut(conversations=[_conversation_out(r) for r in rows])
+    try:
+        after = decode_page_cursor(cursor) if cursor else None
+    except ChatInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    page = await ConversationService(session).search(user_id, limit=limit, query=q,
+                                                     company_id=company_id, after=after)
+    return ConversationListOut(
+        conversations=[_conversation_out(r) for r in page.conversations],
+        next_cursor=encode_page_cursor(page.next_cursor) if page.next_cursor else None)
 
 
 @router.get("/{conversation_id}", response_model=ConversationOut)
@@ -200,16 +244,33 @@ async def get_conversation(conversation_id: str, session: SessionDep,
 
 
 @router.patch("/{conversation_id}", response_model=ConversationOut)
-@audited("conversation.renamed")
-async def rename_conversation(conversation_id: str, body: RenameIn, session: SessionDep,
-                              user_id: CurrentUserDep) -> ConversationOut:
+@audited("conversation.renamed", "conversation.scope_changed")
+async def update_conversation(conversation_id: str, body: ConversationPatchIn,
+                              session: SessionDep, user_id: CurrentUserDep) -> ConversationOut:
+    """Rename and/or re-scope. One Audit event: `conversation.scope_changed`
+    when the scope was given (its details carry the title too), else
+    `conversation.renamed`."""
+    if body.title is None and body.company_ids is None:
+        raise HTTPException(status_code=422, detail="give a title or company_ids")
+    service = ConversationService(session)
     try:
-        row = await ConversationService(session).rename(conversation_id, user_id, body.title)
+        row = await service.get(conversation_id, user_id)
+        if body.title is not None:
+            row = await service.rename(conversation_id, user_id, body.title)
+        if body.company_ids is not None:
+            row = await service.set_scope(conversation_id, user_id, body.company_ids)
     except RunRejected as exc:
         await session.rollback()
         raise _refused(exc) from exc
-    _audit(session, user_id, "conversation.renamed", row,
-           f"renamed a Conversation to {row.title}", {"title": row.title})
+    if body.company_ids is not None:
+        ids = list(row.company_ids or [])
+        _audit(session, user_id, "conversation.scope_changed", row,
+               f"set the Conversation {row.title} to {len(ids)} Compan"
+               f"{'y' if len(ids) == 1 else 'ies'}",
+               {"title": row.title, "company_ids": ids})
+    else:
+        _audit(session, user_id, "conversation.renamed", row,
+               f"renamed a Conversation to {row.title}", {"title": row.title})
     await session.commit()
     return _conversation_out(row)
 
@@ -267,10 +328,14 @@ async def post_message(
             context=body.context.model_dump(exclude_none=True), api_job_id=job_id,
             spend_cap=limits.spend)
         posted.append(result)
+        details: dict[str, object] = {
+            "agent_run_id": result.run_id, "message_id": result.message_id,
+            "job_id": job_id, "question": body.message,
+            "company_ids": list(conversation.company_ids or [])}
+        if result.retitled is not None:
+            details["auto_title"] = result.retitled
         _audit(session, user_id, "conversation.message_posted", conversation,
-               f"asked: {clip(body.message, 200)}",
-               {"agent_run_id": result.run_id, "message_id": result.message_id,
-                "job_id": job_id, "question": body.message})
+               f"asked: {clip(body.message, 200)}", details)
         return result.outbox_id
 
     try:
@@ -282,7 +347,7 @@ async def post_message(
         raise _refused(exc) from exc
     p = posted[0]
     return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
-                     run_id=p.run_id, job_id=accepted.job_id)
+                     run_id=p.run_id, job_id=accepted.job_id, title=p.retitled)
 
 
 @router.get("/{conversation_id}/messages", response_model=MessageListOut)
@@ -325,7 +390,8 @@ async def _events_after(session_factory: SessionFactoryDep, conversation_id: str
     stream should wait on next."""
     out: list[ConversationEventOut] = []
     async with session_factory() as s:
-        runs = await ConversationRepository(s).runs(conversation_id)
+        conversations = ConversationRepository(s)
+        runs = await conversations.runs(conversation_id)
         repo = AgentRunRepository(s)
         ids = [r.id for r in runs]
         start = 0
@@ -334,11 +400,19 @@ async def _events_after(session_factory: SessionFactoryDep, conversation_id: str
             start, after_seq = ids.index(cursor[0]), cursor[1]
         waiting: str | None = None
         for i, run in enumerate(runs[start:], start):
-            rows = await repo.events(run.id, after_seq=after_seq if i == start else 0,
-                                     limit=limit - len(out))
-            out.extend(ConversationEventOut(
-                id=f"{run.id}:{r.seq}", run_id=run.id, seq=r.seq, type=r.type,
-                payload=dict(r.payload), created_at=r.created_at) for r in rows)
+            rows = await repo.events(
+                run.id, after_seq=after_seq if i == start else 0, limit=limit - len(out),
+                exclude_types=_LIVE_ONLY if run.status in _TERMINAL else ())
+            for r in rows:
+                payload = dict(r.payload)
+                if r.type == "answer.completed":
+                    answer = await conversations.answer_for_run(run.id)
+                    if answer is not None:
+                        payload["message"] = _message_out(answer, run.status).model_dump(
+                            mode="json")
+                out.append(ConversationEventOut(
+                    id=f"{run.id}:{r.seq}", run_id=run.id, seq=r.seq, type=r.type,
+                    payload=payload, created_at=r.created_at))
             if run.status not in _TERMINAL and waiting is None:
                 waiting = run.id
             if len(out) >= limit:

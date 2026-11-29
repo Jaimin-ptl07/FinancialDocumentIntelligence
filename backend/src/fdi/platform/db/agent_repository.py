@@ -168,14 +168,14 @@ class AgentRunRepository:
         return int(seq)
 
     async def events(
-        self, run_id: str, *, after_seq: int = 0, limit: int = 500
+        self, run_id: str, *, after_seq: int = 0, limit: int = 500,
+        exclude_types: Sequence[str] = (),
     ) -> list[AgentEventRow]:
-        rows = await self._s.scalars(
-            select(AgentEventRow)
-            .where(AgentEventRow.run_id == run_id, AgentEventRow.seq > after_seq)
-            .order_by(AgentEventRow.seq)
-            .limit(limit)
-        )
+        stmt = select(AgentEventRow).where(AgentEventRow.run_id == run_id,
+                                           AgentEventRow.seq > after_seq)
+        if exclude_types:
+            stmt = stmt.where(AgentEventRow.type.not_in(list(exclude_types)))
+        rows = await self._s.scalars(stmt.order_by(AgentEventRow.seq).limit(limit))
         return list(rows)
 
     # ---------------------------------------------------------------- reads

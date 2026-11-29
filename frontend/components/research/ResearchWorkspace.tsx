@@ -110,7 +110,7 @@ export function ResearchWorkspace({
 // ------------------------------------------------------------------ threads
 
 function Threads({ activeId, companyId }: { activeId: string | null; companyId: string | null }) {
-  const conversations = useQuery({ queryKey: ["conversations"], queryFn: listConversations });
+  const conversations = useQuery({ queryKey: ["conversations"], queryFn: () => listConversations() });
   const sessions = useQuery({
     queryKey: ["research-sessions", companyId],
     queryFn: () => listResearchSessions(companyId ?? undefined),
