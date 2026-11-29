@@ -332,3 +332,40 @@ export const exportResearchReport = (reportId: string, format: "markdown" | "htm
   request<S.ResearchReportExport>(
     `${V1}/research-reports/${enc(reportId)}/export${qs({ format })}`,
   );
+
+// ----------------------------------------------------------------- Audit log
+
+/** Newest first. `params` are the API's own (see lib/audit `apiParams`);
+ *  `cursor` (a page's `next_cursor`) continues to older events. */
+export const listAuditEvents = (
+  params: Record<string, string>,
+  page: { cursor?: string | null; limit?: number } = {},
+) =>
+  request<S.AuditEventList>(
+    `${V1}/audit-events${qs({ ...params, cursor: page.cursor ?? null, limit: page.limit })}`,
+  );
+
+export const getAuditEvent = (eventId: string) =>
+  request<S.AuditEventDetail>(`${V1}/audit-events/${enc(eventId)}`);
+
+/** The filtered log as CSV, and whether the API cut it short
+ *  (`X-Audit-Truncated`: more than its export limit matched). */
+export async function exportAuditEvents(
+  params: Record<string, string>,
+): Promise<{ blob: Blob; truncated: boolean; filename: string }> {
+  const path = `${V1}/audit-events/export${qs({ ...params, format: "csv" })}`;
+  const response = await authorizedFetch(path);
+  if (!response.ok) {
+    throw new ApiError(`GET ${path} failed (${response.status}): ${await detailOf(response)}`, response.status);
+  }
+  return {
+    blob: await response.blob(),
+    truncated: response.headers.get("x-audit-truncated") === "true",
+    filename: "audit-events.csv",
+  };
+}
+
+export const getSchemaVersionDiff = (schemaId: string, version: number, against: number) =>
+  request<S.VersionDiff>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/versions/${version}/diff${qs({ against })}`,
+  );
