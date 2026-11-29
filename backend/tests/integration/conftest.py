@@ -43,9 +43,15 @@ from tests.conftest import TEST_SIGNING_SECRET
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 PG_IMAGE = "postgres:18.4"
-# NOT RELEASE.2025-10-15T17-29-55Z — that release exists but was never published
-# as a container image (MinIO stopped publishing free images ~2025-10-23).
-MINIO_IMAGE = "minio/minio:RELEASE.2025-09-07T16-13-09Z"
+# The same image the stack runs (docker/compose.yml): the final upstream MinIO
+# release, mirrored into our GHCR and pinned by digest (ADR-0001). Upstream's
+# Docker Hub repository is deleted, so `minio/minio:...` cannot be pulled on a
+# fresh machine -- CI included. The package is private: CI logs in to ghcr.io
+# with its GITHUB_TOKEN, and a developer machine needs `docker login ghcr.io`.
+MINIO_IMAGE = (
+    "ghcr.io/jaimin-ptl07/minio:RELEASE.2025-09-07T16-13-09Z"
+    "@sha256:a1a8bd4ac40ad7881a245bab97323e18f971e4d4cba2c2007ec1bedd21cbaba2"
+)
 RABBITMQ_IMAGE = "rabbitmq:4.3.2-management"
 REDIS_IMAGE = "redis:8.8.0"
 
