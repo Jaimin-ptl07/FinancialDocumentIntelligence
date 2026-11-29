@@ -224,7 +224,38 @@ export const planExtraction = (body: In["ExtractionIn"]) =>
 export const startExtraction = (body: In["ExtractionIn"]) =>
   request<S.ExtractionRunAccepted>(`${V1}/extractions`, json("POST", body));
 
-export const listExtractionRuns = () => request<{ runs: S.ExtractionRun[] }>(`${V1}/extractions`);
+/** The caller's runs, newest first, with summary counts (#87): one schema's,
+ *  one published version's, or only draft (`use_draft: true`) runs. */
+export const listExtractionRuns = (
+  filters: { schema_id?: string; schema_version?: number; use_draft?: boolean; limit?: number } = {},
+) =>
+  request<{ runs: S.ExtractionRun[] }>(
+    `${V1}/extractions${qs({
+      schema_id: filters.schema_id ?? null,
+      schema_version: filters.schema_version ?? null,
+      use_draft: filters.use_draft ?? null,
+      limit: filters.limit ?? null,
+    })}`,
+  );
+
+/** Run A against run B, Field by Field over the Reports both covered. */
+export const compareExtractionRuns = (runA: string, runB: string) =>
+  request<S.RunComparison>(`${V1}/extractions/compare${qs({ run_a: runA, run_b: runB })}`);
+
+/** A run's results as a file (CSV or XLSX), with the name the API gave it. */
+export async function exportExtractionRun(
+  runId: string,
+  format: "csv" | "xlsx",
+): Promise<{ blob: Blob; filename: string }> {
+  const path = `${V1}/extractions/${enc(runId)}/export${qs({ format })}`;
+  const response = await authorizedFetch(path);
+  if (!response.ok) {
+    throw new ApiError(`GET ${path} failed (${response.status}): ${await detailOf(response)}`, response.status);
+  }
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const named = /filename="([^"]+)"/.exec(disposition)?.[1];
+  return { blob: await response.blob(), filename: named ?? `extraction-${runId}.${format}` };
+}
 
 export const getExtractionRun = (runId: string) =>
   request<S.ExtractionRun>(`${V1}/extractions/${enc(runId)}`);

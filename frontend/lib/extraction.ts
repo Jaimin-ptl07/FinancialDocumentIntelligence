@@ -1,6 +1,6 @@
 /** Extracted values, read for the screen (S9, #38). */
 
-import type { ExtractedValue, ExtractionSchemaSummary, Region, ResultTable } from "./api/schema";
+import type { CompanyReport, ExtractedValue, ExtractionRun, ExtractionSchemaSummary, Region, ResultTable } from "./api/schema";
 import type { EvidenceTarget } from "./evidence";
 
 /** A value's status (`fdi.core.extracted_values.value_status`). */
@@ -9,6 +9,7 @@ export const VALUE_STATUS: Record<string, { label: string; review: boolean; read
   derived: { label: "Derived", review: false, read: true },
   accepted: { label: "Accepted", review: false, read: true },
   corrected: { label: "Corrected", review: false, read: true },
+  rejected: { label: "Rejected", review: false, read: false },
   needs_review: { label: "Needs review", review: true, read: true },
   not_found: { label: "Not in the Report", review: false, read: true },
   failed: { label: "Failed", review: true, read: false },
@@ -81,4 +82,68 @@ export function defaultSchema(schemas: readonly ExtractionSchemaSummary[]) {
   return (
     published.find((s) => s.owned_by_me) ?? published.find((s) => s.is_standard) ?? published[0] ?? null
   );
+}
+
+// -- Extraction runs from the schema screen (#87) ---------------------------
+
+export const TERMINAL_RUN = new Set(["succeeded", "partial", "failed"]);
+
+/** What a run ran: `v3`, or the draft (a dry run, never authoritative). */
+export function runVersionLabel(run: Pick<ExtractionRun, "is_draft" | "version" | "draft_revision">): string {
+  if (run.is_draft) return run.draft_revision !== null ? `Draft (rev ${run.draft_revision})` : "Draft";
+  return run.version !== null ? `v${run.version}` : "—";
+}
+
+/** A run named for a picker: its version, when it started, its scope. */
+export function runOptionLabel(run: ExtractionRun): string {
+  const when = new Date(run.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  const n = run.reports.length;
+  return `${runVersionLabel(run)} · ${when} · ${n} filing${n === 1 ? "" : "s"}`;
+}
+
+/** Seconds as a short duration: `42 s`, `3 min 5 s`, `1 h 2 min`. */
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined) return "—";
+  const s = Math.round(seconds);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min${s % 60 ? ` ${s % 60} s` : ""}`;
+  return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}`;
+}
+
+/** Filings of one Company grouped by Fiscal year, newest year first; a
+ *  filing with no year yet is grouped last. Only filings ready to extract
+ *  from (`processing_status: ready`) are offered. */
+export function filingsByYear(reports: readonly CompanyReport[]): { year: string; reports: CompanyReport[] }[] {
+  const ready = reports.filter((r) => r.processing_status === "ready");
+  const groups = new Map<string, CompanyReport[]>();
+  for (const r of ready) {
+    const year = r.fiscal_year ?? "Fiscal year not known";
+    groups.set(year, [...(groups.get(year) ?? []), r]);
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => (a.startsWith("FY") === b.startsWith("FY") ? b.localeCompare(a) : a.startsWith("FY") ? -1 : 1))
+    .map(([year, rs]) => ({ year, reports: rs }));
+}
+
+/** How a compared cell changed (`fdi.core.extraction_compare`). */
+export const CHANGE: Record<string, { label: string; mark: string }> = {
+  changed: { label: "Changed", mark: "≠" },
+  new: { label: "Newly found", mark: "+" },
+  lost: { label: "Lost", mark: "−" },
+  unchanged: { label: "Unchanged", mark: "=" },
+};
+
+/** Why a draft run's values cannot be reviewed: they are a dry run. */
+export const DRAFT_REVIEW_BLOCKED =
+  "This run read the draft, which is a dry run: its values are never used as FDI's values, so they cannot be accepted, corrected or rejected. Publish the draft and run the published version to review them.";
+
+/** Where a Company's extraction results live now (#87): the Extraction tab
+ *  of the schema an overview counts against (the Invitee's own newest, else
+ *  FDI's standard one), narrowed to the Company. `/schemas` when there is
+ *  no published schema yet. */
+export function companyExtractionHref(schemas: readonly ExtractionSchemaSummary[], companyId: string): string {
+  const schema = defaultSchema(schemas);
+  if (!schema) return "/schemas";
+  return `/schemas/${encodeURIComponent(schema.id)}?tab=extraction&company=${encodeURIComponent(companyId)}`;
 }

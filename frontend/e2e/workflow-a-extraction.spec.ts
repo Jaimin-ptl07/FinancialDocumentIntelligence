@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-import { openCompany, requireStack, signIn } from "./support";
+import { COMPANY, requireStack, signIn } from "./support";
 
-/** Workflow A: add a Field, extract it from a Company's Reports, review a value. */
+/** Workflow A: add a Field, extract it from a Company's filings from the
+ *  schema's Extraction tab (#87), review a value. */
 test.describe("Workflow A: extraction", () => {
   requireStack();
 
@@ -27,13 +28,18 @@ test.describe("Workflow A: extraction", () => {
     await page.getByRole("button", { name: "Publish v1" }).click();
     await expect(page.getByText("No changes since v1")).toBeVisible();
 
-    await openCompany(page);
-    await page.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Extraction" }).click();
-    await page.getByRole("button", { name: "Start an extraction" }).click();
-    await page.getByRole("button", { name: "Check what it will cost" }).click();
-    await expect(page.getByText(/will be read \(and cost\)/)).toBeVisible();
-    await page.getByRole("button", { name: "Start", exact: true }).click();
-    await expect(page.getByText(/Run (succeeded|partial)/)).toBeVisible({ timeout: 10 * 60_000 });
+    // Run it from the schema's Extraction tab over one of the Company's filings.
+    await page.getByRole("tab", { name: "Extraction" }).click();
+    await page.getByRole("button", { name: "New run" }).click();
+    const panel = page.getByRole("region", { name: "Run extraction" });
+    await panel.getByLabel("Find a Company").fill(COMPANY);
+    await panel.getByRole("checkbox", { name: new RegExp(COMPANY, "i") }).first().check();
+    await panel.getByRole("group", { name: /^Filings of / }).getByRole("checkbox").first().check();
+    await panel.getByRole("button", { name: "Check what it will read" }).click();
+    await expect(panel.getByText(/will be read \(and cost\)/)).toBeVisible();
+    await panel.getByRole("button", { name: "Start run" }).click();
+    await expect(page.getByRole("table", { name: "Extraction runs of this schema" }).getByText(/Succeeded|Partly failed/))
+      .toBeVisible({ timeout: 10 * 60_000 });
 
     // Open a value where it was read, then review one if any waits.
     await page.getByRole("button", { name: /^Show .* on its page$/ }).first().click();

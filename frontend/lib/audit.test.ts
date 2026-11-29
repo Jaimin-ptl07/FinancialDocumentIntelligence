@@ -118,7 +118,7 @@ describe("how an event reads", () => {
     expect(subjectHref({ ...base, subject_type: "conversation" })).toBe("/research/s1");
     expect(subjectHref({ ...base, subject_type: "research_session" })).toBe("/research/sessions/s1");
     expect(subjectHref({ ...base, subject_type: "extraction_schema" })).toBe("/schemas/s1");
-    expect(subjectHref({ ...base, subject_type: "extraction_run", details: { schema_id: "sc1" } })).toBe("/schemas/sc1");
+    expect(subjectHref({ ...base, subject_type: "extraction_run", details: { schema_id: "sc1" } })).toBe("/schemas/sc1?tab=extraction");
     expect(subjectHref({ ...base, subject_type: "agent_approval" })).toBeNull();
     expect(subjectHref({ ...base, action: "report.deleted", subject_type: "report", company_id: "c1" })).toBeNull();
     expect(subjectHref({ ...base, subject_type: "report" }, { company_id: "c9" })).toBe("/companies/c9/reports/s1");

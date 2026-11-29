@@ -295,11 +295,12 @@ export function subjectHref(
     case "extraction_schema":
       return `/schemas/${id}`;
     case "extraction_run": {
-      // No screen of its own yet: the schema it ran, where runs start (#87).
+      // The schema it ran, on its Extraction tab where runs live (#87).
       const schema = str(attributes.schema_id) ?? str(d.schema_id);
-      return schema ? `/schemas/${encodeURIComponent(schema)}` : null;
+      return schema ? `/schemas/${encodeURIComponent(schema)}?tab=extraction` : null;
     }
     case "extracted_value":
+      // The old Company Extraction page redirects to the schema's tab (#87).
       return companyId ? `/companies/${encodeURIComponent(companyId)}/extraction` : null;
     case "agent_run":
       return `/audit?run=${id}`;

@@ -230,6 +230,7 @@ function ExtractionRun({ event }: { event: Detail }) {
   const a = event.subject.attributes as Dict;
   const schemaId = str(d.schema_id) ?? str(a.schema_id);
   const version = num(a.schema_version) ?? num(d.version);
+  const draft = d.use_draft === true || a.is_draft === true;
   const reports = Array.isArray(d.report_ids) ? (d.report_ids as unknown[]).filter((x): x is string => typeof x === "string") : [];
   const fields = Array.isArray(d.field_ids) ? d.field_ids.length : null;
   const counts = a.counts && typeof a.counts === "object" ? (a.counts as Dict) : null;
@@ -238,8 +239,8 @@ function ExtractionRun({ event }: { event: Detail }) {
       <Section title="Extraction run">
         <Facts
           rows={[
-            ["Schema", schemaId ? <Link key="s" href={`/schemas/${encodeURIComponent(schemaId)}`}>{schemaId.slice(0, 8)}</Link> : "—"],
-            ["Version", version !== null ? `v${version}` : "latest"],
+            ["Schema", schemaId ? <Link key="s" href={`/schemas/${encodeURIComponent(schemaId)}?tab=extraction`}>{schemaId.slice(0, 8)}</Link> : "—"],
+            ["Version", draft ? "the draft (dry run)" : version !== null ? `v${version}` : "latest"],
             ["Fields", fields !== null ? String(fields) : "every Field"],
             ["Status", show(str(a.status)?.replace(/_/g, " "))],
             ...(str(d.retry_of) ? [["Retry of", show(d.retry_of)] as [string, ReactNode]] : []),

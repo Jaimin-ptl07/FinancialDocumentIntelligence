@@ -42,6 +42,9 @@ export type ResultRow = Schemas["ReportRowOut"];
 export type ResultColumn = Schemas["ColumnOut"];
 export type ExtractedValue = Schemas["ValueOut"];
 export type Review = Schemas["ReviewOut"];
+export type RunComparison = Schemas["CompareOut"];
+export type ComparedField = Schemas["CompareFieldOut"];
+export type ComparedCell = Schemas["CompareCellOut"];
 
 export type Evidence = Schemas["EvidenceOut"];
 export type InspectedEvidence = Schemas["InspectedEvidenceOut"];

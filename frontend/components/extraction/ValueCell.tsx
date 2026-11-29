@@ -1,13 +1,15 @@
 "use client";
 
-/** One Extracted value in the results grid (S9, #38). Confidence is ink
- *  density, as everywhere; a value waiting for review carries the flag's
- *  underline; reviewing it -- accept, or correct -- happens in place, and
- *  the value as read stays visible beside a correction, so the review is
+/** One Extracted value in the results grid (S9, #38; #87). Confidence is
+ *  ink density, as everywhere; a value waiting for review carries the flag's
+ *  underline; reviewing it -- accept, correct or reject -- happens in place,
+ *  and the value as read stays visible beside a correction, so the review is
  *  auditable at a glance. Review is optimistic: the grid shows the decision
- *  at once and rolls back if the API refuses it. */
+ *  at once (in the query `cacheKey` names) and rolls back if the API
+ *  refuses it. `reviewBlocked` turns review off -- a draft run's values are
+ *  a dry run and are never reviewed (ADR-0023). */
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type { ExtractedValue, ResultTable } from "@/lib/api/schema";
@@ -24,6 +26,9 @@ export function ValueCell({
   target,
   active,
   onOpen,
+  cacheKey,
+  reviewBlocked = null,
+  reviewAll = false,
 }: {
   value: ExtractedValue;
   docId: string;
@@ -31,18 +36,28 @@ export function ValueCell({
   target: EvidenceTarget | null;
   active: boolean;
   onOpen: (t: EvidenceTarget) => void;
+  /** The cached ResultTable(s) this cell lives in. Default: the Report's
+   *  values (`["report-values", docId]`). */
+  cacheKey?: QueryKey;
+  /** Why this value cannot be reviewed, if it cannot. */
+  reviewBlocked?: string | null;
+  /** Offer review on every read value, not only those waiting for it. */
+  reviewAll?: boolean;
 }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const status = statusOf(value.status);
   const corrected = value.status === "corrected";
+  const reviewed = value.status === "accepted" || corrected || value.status === "rejected";
+  const canReview = Boolean(value.read_id) && !reviewBlocked && !reviewed
+    && (status.review || (reviewAll && value.status !== "derived"));
 
   const review = useMutation({
-    mutationFn: (v: { action: "accepted" | "corrected"; value?: unknown }) =>
+    mutationFn: (v: { action: "accepted" | "corrected" | "rejected"; value?: unknown }) =>
       reviewValue(value.read_id!, { action: v.action, value: v.value, note: "" }),
     onMutate: async (v) => {
-      const key = ["report-values", docId];
+      const key = cacheKey ?? ["report-values", docId];
       await queryClient.cancelQueries({ queryKey: key });
       const snapshots = queryClient.getQueriesData<ResultTable>({ queryKey: key });
       queryClient.setQueriesData<ResultTable>({ queryKey: key }, (old) =>
@@ -53,7 +68,11 @@ export function ValueCell({
                 ...row,
                 values: row.values.map((x) =>
                   x.read_id === value.read_id
-                    ? { ...x, status: v.action, value: v.action === "corrected" ? v.value : x.value }
+                    ? {
+                        ...x,
+                        status: v.action,
+                        value: v.action === "corrected" ? v.value : v.action === "rejected" ? null : x.value,
+                      }
                     : x,
                 ),
               })),
@@ -65,7 +84,7 @@ export function ValueCell({
     onError: (_e, _v, context) => {
       context?.snapshots.forEach(([key, data]) => queryClient.setQueryData(key, data));
     },
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: ["report-values", docId] }),
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: cacheKey ?? ["report-values", docId] }),
   });
 
   const parse = (text: string): unknown => {
@@ -90,7 +109,7 @@ export function ValueCell({
         </span>
         {target ? <RefMark page={target.page ?? null} active={active} label={`Show ${label} on its page`} onClick={() => onOpen(target)} /> : null}
       </span>
-      {corrected ? (
+      {corrected || value.status === "rejected" ? (
         <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)" }}>
           as read: {formatValue(value.value_as_read)}
         </span>
@@ -100,7 +119,7 @@ export function ValueCell({
       ) : (
         <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>{status.label}</span>
       )}
-      {value.read_id && status.review && !editing ? (
+      {canReview && !editing ? (
         <span className="flex" style={{ gap: 2 }}>
           <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}
             disabled={review.isPending} onClick={() => review.mutate({ action: "accepted" })}
@@ -114,6 +133,11 @@ export function ValueCell({
             }}
             aria-label={`Correct ${label}`}>
             Correct
+          </button>
+          <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}
+            disabled={review.isPending} onClick={() => review.mutate({ action: "rejected" })}
+            aria-label={`Reject ${label}`}>
+            Reject
           </button>
         </span>
       ) : null}
