@@ -2,7 +2,25 @@ import "@testing-library/jest-dom/vitest";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
+import { transferableAbortController } from "node:util";
 import { handlers } from "./handlers";
+
+// jsdom installs its own AbortController/AbortSignal, but `fetch` and
+// `Request` here are Node's -- and Node 24's fetch refuses a foreign signal
+// ("RequestInit: Expected signal ... to be an instance of AbortSignal"), so
+// every fetch carrying one (lib/sse.ts's stream) failed in CI while Node 21
+// let it through. A browser has one realm; give the tests one too, using
+// Node's own classes (util hands out a native controller, hence its class).
+// test/abort-signal.test.ts pins this seam.
+{
+  const native = transferableAbortController();
+  const NativeAbortController = native.constructor as typeof AbortController;
+  const NativeAbortSignal = native.signal.constructor as typeof AbortSignal;
+  for (const scope of [globalThis, window] as unknown as Record<string, unknown>[]) {
+    scope.AbortController = NativeAbortController;
+    scope.AbortSignal = NativeAbortSignal;
+  }
+}
 
 export const server = setupServer(...handlers);
 

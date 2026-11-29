@@ -12,6 +12,13 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    # A hung step fails in an hour, not at GitHub's six-hour default.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # Pulls the private, digest-pinned MinIO mirror (ADR-0001) that the
+      # integration tests run; upstream's Docker Hub repository is deleted.
+      packages: read
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +43,14 @@ jobs:
       - name: Unit tests
         run: uv run --directory backend pytest tests/unit -q
 
+      # The MinIO mirror is a private GHCR package; the job's own token reads
+      # it (the package must grant this repository Actions access).
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       # Integration tests need Docker. ubuntu-latest has it; testcontainers
       # manages lifecycles itself, so no service containers are declared.
       - name: Integration tests
@@ -55,6 +70,9 @@ jobs:
 
   frontend:
     runs-on: ubuntu-latest
+    # The whole job takes a few minutes; a hung step must fail, not idle for
+    # GitHub's six-hour default (lib/sse.test.ts once did exactly that).
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: frontend
@@ -74,7 +92,10 @@ jobs:
       # backend job's test_v1_openapi_snapshot.py checks the JSON against the
       # backend. Together a /api/v1 shape change cannot drift from the UI.
       - run: pnpm run check:api
-      - run: pnpm exec vitest run
+      # verbose names every test as it finishes, so a hang points at its file;
+      # hanging-process prints what keeps the run alive if it will not exit.
+      - run: pnpm exec vitest run --reporter=verbose --reporter=hanging-process
+        timeout-minutes: 10
       - run: pnpm run build
 
   # Renders both compose files exactly as an operator would, with .env.example

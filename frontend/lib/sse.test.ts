@@ -38,7 +38,11 @@ describe("createSseParser", () => {
 });
 
 describe("subscribeEvents", () => {
-  const instantSleep = () => Promise.resolve();
+  // No real delay, but a real macrotask: `Promise.resolve()` here let a
+  // client stuck between failing streams and unfinished pages spin on
+  // microtasks alone, which starves every timer -- vitest's own test timeout
+  // included -- so the file hung CI for six hours instead of failing.
+  const instantSleep = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
   it("streams events in order and stops when the feed is finished", async () => {
     server.use(
