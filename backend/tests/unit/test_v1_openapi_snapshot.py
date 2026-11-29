@@ -39,5 +39,8 @@ def test_every_v1_response_has_a_schema() -> None:
                 continue  # 204: nothing to type
             if not body.get("content", {}).get("application/json", {}).get("schema"):
                 untyped.append(f"{method.upper()} {path}")
-    allowed = {"GET /api/v1/extractions/{run_id}/reports/{doc_id}/record"}  # a scoring dump
+    allowed = {
+        "GET /api/v1/extractions/{run_id}/reports/{doc_id}/record",  # a scoring dump
+        "GET /api/v1/extractions/{run_id}/export",  # a file: CSV or XLSX (#87)
+    }
     assert set(untyped) <= allowed, sorted(set(untyped) - allowed)

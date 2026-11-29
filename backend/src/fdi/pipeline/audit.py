@@ -295,9 +295,10 @@ async def _extraction_run(s: AsyncSession, i: str) -> dict[str, object] | None:
     r = await s.get(ExtractionRun, i)
     if r is None:
         return None
-    version = await s.get(ExtractionSchemaVersion, r.schema_version_id)
+    version = (await s.get(ExtractionSchemaVersion, r.schema_version_id)
+               if r.schema_version_id else None)
     return {"label": f"Extraction run {r.id[:8]}", "status": r.status, "counts": r.counts,
-            "schema_id": version.schema_id if version else None,
+            "schema_id": r.schema_id, "is_draft": r.is_draft,
             "schema_version": version.version if version else None}
 
 
@@ -424,11 +425,11 @@ async def _approvals(s: AsyncSession, before: datetime) -> list[BackfillRow]:
 
 async def _extraction_runs(s: AsyncSession, before: datetime) -> list[BackfillRow]:
     rows = (await s.execute(
-        select(ExtractionRun, ExtractionSchemaVersion.schema_id,
+        select(ExtractionRun, ExtractionRun.schema_id,
                ExtractionSchemaVersion.version, ExtractionSchema.name)
-        .join(ExtractionSchemaVersion,
-              ExtractionSchemaVersion.id == ExtractionRun.schema_version_id)
-        .join(ExtractionSchema, ExtractionSchema.id == ExtractionSchemaVersion.schema_id)
+        .outerjoin(ExtractionSchemaVersion,
+                   ExtractionSchemaVersion.id == ExtractionRun.schema_version_id)
+        .join(ExtractionSchema, ExtractionSchema.id == ExtractionRun.schema_id)
         .where(ExtractionRun.created_at < before)
     )).all()
     return [
@@ -439,8 +440,9 @@ async def _extraction_runs(s: AsyncSession, before: datetime) -> list[BackfillRo
             path=AuditPath.EXTRACTION, subject_type="extraction_run", subject_id=r.id,
             company_id=None,
             summary=(f"{'retried' if r.retry_of else 'started'} an Extraction run of "
-                     f"{name} v{version}"),
-            details={"schema_id": schema_id, "version": version, "retry_of": r.retry_of})
+                     + (f"the draft of {name} (dry run)" if r.is_draft else f"{name} v{version}")),
+            details={"schema_id": schema_id, "version": version, "use_draft": r.is_draft,
+                     "retry_of": r.retry_of})
         for r, schema_id, version, name in rows
     ]
 

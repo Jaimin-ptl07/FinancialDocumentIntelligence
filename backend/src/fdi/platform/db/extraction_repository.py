@@ -20,9 +20,10 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from fdi.platform.db.models import (
     AppUser,
@@ -40,6 +41,29 @@ from fdi.platform.db.models import (
 
 def _new_id() -> str:
     return str(uuid.uuid4())
+
+
+def authoritative_read() -> ColumnElement[bool]:
+    """A `field_read` FDI may stand behind (ADR-0023): one not made by a
+    draft run (a published run's, `POST /extract/document`'s, or a run's
+    since gone), or one a run of a PUBLISHED version has used since. A
+    draft run's read becomes authoritative only when a published run adopts
+    it (reuses it for free), never by being read. Every place a read feeds
+    a Report view, a Financial fact or an agent tool filters on this."""
+    draft_run = aliased(ExtractionRun)
+    adopting = aliased(ExtractionRun)
+    made_by_draft = (
+        select(draft_run.id)
+        .where(draft_run.id == FieldRead.run_id, draft_run.is_draft.is_(True))
+        .exists()
+    )
+    adopted = (
+        select(ExtractionRunItem.run_id)
+        .join(adopting, adopting.id == ExtractionRunItem.run_id)
+        .where(ExtractionRunItem.read_id == FieldRead.id, adopting.is_draft.is_(False))
+        .exists()
+    )
+    return or_(~made_by_draft, adopted)
 
 
 class ExtractionRepository:
@@ -325,19 +349,17 @@ class ExtractionRepository:
         self, schema_ids: Sequence[str], user_id: str | None
     ) -> dict[str, datetime]:
         """When `user_id` last started an Extraction run of each schema (any
-        version). Runs are private to their Invitee (ADR-0004), so only the
-        caller's own count."""
+        version, draft runs included). Runs are private to their Invitee
+        (ADR-0004), so only the caller's own count."""
         if not schema_ids or user_id is None:
             return {}
         rows = (
             await self._s.execute(
-                select(ExtractionSchemaVersion.schema_id,
+                select(ExtractionRun.schema_id,
                        func.max(ExtractionRun.created_at).label("at"))
-                .join(ExtractionRun,
-                      ExtractionRun.schema_version_id == ExtractionSchemaVersion.id)
-                .where(ExtractionSchemaVersion.schema_id.in_(schema_ids),
+                .where(ExtractionRun.schema_id.in_(schema_ids),
                        ExtractionRun.user_id == user_id)
-                .group_by(ExtractionSchemaVersion.schema_id)
+                .group_by(ExtractionRun.schema_id)
             )
         ).all()
         return {r.schema_id: r.at for r in rows}
@@ -345,24 +367,33 @@ class ExtractionRepository:
     # -- reads ------------------------------------------------------------
 
     async def live_reads(
-        self, doc_ids: Sequence[str], field_ids: Sequence[str]
+        self, doc_ids: Sequence[str], field_ids: Sequence[str], *,
+        authoritative_only: bool = False,
     ) -> list[FieldRead]:
         """Every un-superseded read of these Fields in these Reports, newest
-        first (per pair the first one is the latest)."""
+        first (per pair the first one is the latest). `authoritative_only`
+        leaves out reads only a draft run has used (`authoritative_read`)."""
         if not doc_ids or not field_ids:
             return []
+        stmt = select(FieldRead).where(
+            FieldRead.doc_id.in_(doc_ids),
+            FieldRead.field_id.in_(field_ids),
+            FieldRead.superseded_at.is_(None),
+        )
+        if authoritative_only:
+            stmt = stmt.where(authoritative_read())
         rows = (
-            await self._s.execute(
-                select(FieldRead)
-                .where(
-                    FieldRead.doc_id.in_(doc_ids),
-                    FieldRead.field_id.in_(field_ids),
-                    FieldRead.superseded_at.is_(None),
-                )
-                .order_by(FieldRead.created_at.desc(), FieldRead.id)
-            )
+            await self._s.execute(stmt.order_by(FieldRead.created_at.desc(), FieldRead.id))
         ).scalars().all()
         return list(rows)
+
+    async def is_authoritative(self, read_id: str) -> bool:
+        found = (
+            await self._s.execute(
+                select(FieldRead.id).where(FieldRead.id == read_id, authoritative_read())
+            )
+        ).scalar_one_or_none()
+        return found is not None
 
     async def supersede(self, *, doc_id: str, field_id: str, cache_key: str) -> None:
         """Retire the live read for this key (a forced or failed re-read is
@@ -459,15 +490,22 @@ class ExtractionRepository:
         self,
         *,
         run_id: str,
-        schema_version_id: str,
+        schema_id: str,
+        schema_version_id: str | None,
         user_id: str,
         doc_ids: Sequence[str],
         field_ids: Sequence[str] | None,
         forced_field_ids: Sequence[str],
         retry_of: str | None = None,
+        draft_snapshot: Mapping[str, object] | None = None,
     ) -> ExtractionRun:
+        """A published run names `schema_version_id`; a draft run passes
+        `draft_snapshot` instead (the CHECK refuses anything else)."""
         run = ExtractionRun(
-            id=run_id, schema_version_id=schema_version_id, user_id=user_id,
+            id=run_id, schema_id=schema_id, schema_version_id=schema_version_id,
+            is_draft=draft_snapshot is not None,
+            draft_snapshot=None if draft_snapshot is None else dict(draft_snapshot),
+            user_id=user_id,
             status="queued", field_ids=None if field_ids is None else list(field_ids),
             forced_field_ids=list(forced_field_ids), counts={}, retry_of=retry_of,
         )
@@ -498,14 +536,72 @@ class ExtractionRepository:
             )
         ).scalar_one_or_none()
 
-    async def list_runs(self, user_id: str, *, limit: int, offset: int) -> list[ExtractionRun]:
+    async def list_runs(
+        self, user_id: str, *, limit: int, offset: int, schema_id: str | None = None,
+        version: int | None = None, is_draft: bool | None = None,
+    ) -> list[ExtractionRun]:
+        """`user_id`'s runs, newest first; optionally only one schema's, one
+        published version's (`version`), or only draft / published runs."""
+        stmt = select(ExtractionRun).where(ExtractionRun.user_id == user_id)
+        if schema_id is not None:
+            stmt = stmt.where(ExtractionRun.schema_id == schema_id)
+        if version is not None:
+            stmt = stmt.join(
+                ExtractionSchemaVersion,
+                ExtractionSchemaVersion.id == ExtractionRun.schema_version_id,
+            ).where(ExtractionSchemaVersion.version == version)
+        if is_draft is not None:
+            stmt = stmt.where(ExtractionRun.is_draft.is_(is_draft))
         rows = (
             await self._s.execute(
-                select(ExtractionRun)
-                .where(ExtractionRun.user_id == user_id)
-                .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id)
+                stmt.order_by(ExtractionRun.created_at.desc(), ExtractionRun.id)
                 .limit(limit)
                 .offset(offset)
+            )
+        ).scalars().all()
+        return list(rows)
+
+    async def versions_by_ids(
+        self, version_ids: Iterable[str]
+    ) -> dict[str, ExtractionSchemaVersion]:
+        ids = list(set(version_ids))
+        if not ids:
+            return {}
+        rows = (
+            await self._s.execute(
+                select(ExtractionSchemaVersion).where(ExtractionSchemaVersion.id.in_(ids))
+            )
+        ).scalars().all()
+        return {r.id: r for r in rows}
+
+    async def item_reads(
+        self, run_ids: Sequence[str]
+    ) -> list[tuple[str, str, str, str, str | None, float | None]]:
+        """(run id, doc id, item action, item outcome, read status, read
+        confidence) for every item of these runs -- what a run's summary
+        counts are computed from, in one query."""
+        if not run_ids:
+            return []
+        rows = (
+            await self._s.execute(
+                select(ExtractionRunItem.run_id, ExtractionRunItem.doc_id,
+                       ExtractionRunItem.action, ExtractionRunItem.outcome,
+                       FieldRead.status, FieldRead.confidence)
+                .outerjoin(FieldRead, FieldRead.id == ExtractionRunItem.read_id)
+                .where(ExtractionRunItem.run_id.in_(list(run_ids)))
+            )
+        ).all()
+        return [(r[0], r[1], r[2], r[3], r[4], r[5]) for r in rows]
+
+    async def reports_of_runs(self, run_ids: Sequence[str]) -> list[ExtractionRunReport]:
+        if not run_ids:
+            return []
+        rows = (
+            await self._s.execute(
+                select(ExtractionRunReport)
+                .where(ExtractionRunReport.run_id.in_(list(run_ids)))
+                .order_by(ExtractionRunReport.run_id, ExtractionRunReport.position)
+                .execution_options(populate_existing=True)
             )
         ).scalars().all()
         return list(rows)

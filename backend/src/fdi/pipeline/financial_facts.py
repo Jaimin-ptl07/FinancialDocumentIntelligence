@@ -69,6 +69,7 @@ from fdi.core.hashing import sha256_hex
 from fdi.core.reporting_unit import ReportingUnit
 from fdi.core.serialization import canonical_json_bytes
 from fdi.pipeline.crossdoc import read_artifact
+from fdi.platform.db.extraction_repository import authoritative_read
 from fdi.platform.db.models import (
     Company,
     ConceptRow,
@@ -391,12 +392,14 @@ class FinancialFactService:
     async def _extracted_values(self, doc_id: str) -> list[ExtractedValue]:
         """Each Field's latest review on this Report version, where the Field
         names a Concept. A correction carries its own value; an acceptance
-        carries the read's."""
+        carries the read's. Only authoritative reads count."""
         q = (
             sa.select(FieldRead.id, FieldRead.field_id, FieldRead.basis, FieldRead.value,
                       ValueReview.action, ValueReview.value)
             .join(ValueReview, ValueReview.read_id == FieldRead.id)
-            .where(FieldRead.doc_id == doc_id)
+            # A draft run's read is never a source (ADR-0023); reviewing one
+            # is refused anyway -- this keeps facts safe from any that slip by.
+            .where(FieldRead.doc_id == doc_id, authoritative_read())
             .order_by(FieldRead.field_id, ValueReview.created_at.desc(), ValueReview.id.desc())
         )
         latest: dict[str, tuple[str, str | None, object, str, object]] = {}
@@ -418,8 +421,8 @@ class FinancialFactService:
         for field_id, (read_id, basis, read_value, action, review_value) in sorted(
             latest.items()
         ):
-            if field_id not in tags:
-                continue
+            if field_id not in tags or action == "rejected":
+                continue  # a rejected value is no Observation
             tag, name = tags[field_id]
             out.append(ExtractedValue(
                 id=read_id, tag=tag, action=action,

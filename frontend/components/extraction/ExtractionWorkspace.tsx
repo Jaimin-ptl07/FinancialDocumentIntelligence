@@ -228,7 +228,7 @@ function RunLauncher({
   const [plan, setPlan] = useState<ExtractionPlan | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
 
-  const body = { schema_id: schemaId, version, report_ids: reportIds, field_ids: fieldIds, force_field_ids: [] };
+  const body = { schema_id: schemaId, version, report_ids: reportIds, field_ids: fieldIds, force_field_ids: [], use_draft: false };
   const planning = useMutation({ mutationFn: () => planExtraction(body), onSuccess: setPlan });
   const starting = useMutation({
     mutationFn: () => startExtraction(body),

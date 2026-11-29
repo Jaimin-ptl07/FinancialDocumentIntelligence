@@ -28,9 +28,10 @@ from typing import Final
 from fdi.core.extraction_schema import NUMERIC_DATA_TYPES, FieldDefinition
 
 READ_STATUSES: Final = frozenset({"extracted", "not_found", "failed"})
-REVIEW_ACTIONS: Final = frozenset({"accepted", "corrected"})
+REVIEW_ACTIONS: Final = frozenset({"accepted", "corrected", "rejected"})
 VALUE_STATUSES: Final = frozenset({
-    "extracted", "not_found", "failed", "needs_review", "accepted", "corrected", "derived",
+    "extracted", "not_found", "failed", "needs_review", "accepted", "corrected", "rejected",
+    "derived",
 })
 _PERIODS: Final = ("current", "prior")
 
