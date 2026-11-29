@@ -160,11 +160,22 @@ def decode_cursor(token: str) -> Cursor:
     return Cursor(occurred_at=occurred_at, event_id=event_id)
 
 
+def _like_escape(text: str) -> str:
+    """`text` with LIKE's wildcards (and the escape char itself) escaped."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def like_prefix(prefix: str) -> str:
     """`prefix` as a SQL LIKE pattern matching every action that starts with
     it, wildcards in the prefix itself escaped (escape char backslash)."""
-    escaped = prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return escaped + "%"
+    return _like_escape(prefix) + "%"
+
+
+def like_contains(text: str) -> str:
+    """`text` as a SQL LIKE pattern matching anything that contains it,
+    wildcards in the text itself escaped (escape char backslash). The Audit
+    log's free-text search uses it with ILIKE."""
+    return "%" + _like_escape(text) + "%"
 
 
 # -- CSV -------------------------------------------------------------------------

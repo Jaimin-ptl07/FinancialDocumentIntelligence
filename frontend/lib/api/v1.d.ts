@@ -3958,6 +3958,10 @@ export interface operations {
                 from?: string | null;
                 /** @description Exclusive, with a timezone. */
                 to?: string | null;
+                /** @description Free text: a case-insensitive match anywhere in the summary or the action. */
+                q?: string | null;
+                /** @description Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals). */
+                agent_run_id?: string | null;
             };
             header?: never;
             path?: never;
@@ -4000,6 +4004,10 @@ export interface operations {
                 from?: string | null;
                 /** @description Exclusive, with a timezone. */
                 to?: string | null;
+                /** @description Free text: a case-insensitive match anywhere in the summary or the action. */
+                q?: string | null;
+                /** @description Events about one Agent run: the run as the subject, or the run named in the event's details (the question that started it, its Approvals). */
+                agent_run_id?: string | null;
             };
             header?: never;
             path?: never;

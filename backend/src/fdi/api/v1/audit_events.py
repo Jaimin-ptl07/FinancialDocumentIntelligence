@@ -1,6 +1,7 @@
 """`/api/v1/audit-events`: the Audit log (UX7, #88, ADR-0018).
 
-    GET /audit-events                  newest first; filters; cursor pagination
+    GET /audit-events                  newest first; filters (incl. `q` free text and
+                                       `agent_run_id`); cursor pagination
     GET /audit-events/export           the same filters, ?format=csv|json
     GET /audit-events/{id}             one event, its subject as it is now and,
                                        for an Agent run, the run's summary
@@ -89,7 +90,7 @@ def _out(e: EventView) -> AuditEventOut:
 def _filter(
     user_id: str | None, action: str | None, path: AuditPath | None, company_id: str | None,
     subject_type: str | None, subject_id: str | None, occurred_from: datetime | None,
-    occurred_to: datetime | None,
+    occurred_to: datetime | None, text: str | None = None, agent_run_id: str | None = None,
 ) -> AuditFilter:
     for label, value in (("from", occurred_from), ("to", occurred_to)):
         if value is not None and value.tzinfo is None:
@@ -99,6 +100,7 @@ def _filter(
         user_id=user_id, action_prefix=action, path=path.value if path else None,
         company_id=company_id, subject_type=subject_type, subject_id=subject_id,
         occurred_from=occurred_from, occurred_to=occurred_to,
+        text=(text or "").strip() or None, agent_run_id=agent_run_id,
     )
 
 
@@ -119,9 +121,17 @@ class _Filters:
             alias="from", description="Inclusive, with a timezone.")] = None,
         occurred_to: Annotated[datetime | None, Query(
             alias="to", description="Exclusive, with a timezone.")] = None,
+        q: Annotated[str | None, Query(
+            max_length=200, description="Free text: a case-insensitive match anywhere in "
+                                        "the summary or the action.")] = None,
+        agent_run_id: Annotated[str | None, Query(
+            min_length=1, max_length=64,
+            description="Events about one Agent run: the run as the subject, or the run "
+                        "named in the event's details (the question that started it, "
+                        "its Approvals).")] = None,
     ) -> None:
         self.value = _filter(user_id, action, path, company_id, subject_type, subject_id,
-                             occurred_from, occurred_to)
+                             occurred_from, occurred_to, q, agent_run_id)
 
 
 FiltersDep = Annotated[_Filters, Depends()]

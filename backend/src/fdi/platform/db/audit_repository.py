@@ -29,6 +29,7 @@ from fdi.core.audit import (
     bound_details,
     clip,
     clip_summary,
+    like_contains,
     like_prefix,
     validate_action,
     validate_subject_type,
@@ -90,6 +91,11 @@ class AuditFilter:
     subject_id: str | None = None
     occurred_from: datetime | None = None
     occurred_to: datetime | None = None
+    # Free text: case-insensitive "contains" over the summary and the action.
+    text: str | None = None
+    # Events about one Agent run: the run as their subject, or named in
+    # `details.agent_run_id` (the question that started it, its Approvals).
+    agent_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -136,6 +142,15 @@ class AuditEventRepository:
             stmt = stmt.where(e.occurred_at >= f.occurred_from)
         if f.occurred_to is not None:
             stmt = stmt.where(e.occurred_at < f.occurred_to)
+        if f.text:
+            pattern = like_contains(f.text)
+            stmt = stmt.where(or_(e.summary.ilike(pattern, escape="\\"),
+                                  e.action.ilike(pattern, escape="\\")))
+        if f.agent_run_id is not None:
+            stmt = stmt.where(or_(
+                and_(e.subject_type == "agent_run", e.subject_id == f.agent_run_id),
+                e.details.op("->>")("agent_run_id") == f.agent_run_id,
+            ))
         return stmt
 
     async def page(
