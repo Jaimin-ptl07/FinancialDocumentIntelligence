@@ -1,0 +1,108 @@
+"use client";
+
+/** `/schemas/[id]` (#86): one schema's workspace. The header says whose it
+ *  is and where it came from; Fork is the primary action on a schema the
+ *  caller cannot edit (the FDI system schema, or someone else's).
+ *
+ *  The body is a tab set. #87 adds an **Extraction** tab: append an entry to
+ *  `schemaTabs` and a case to `SchemaTabPanel`. Every panel stays mounted
+ *  (hidden when not selected), so unsaved edits in the Editor survive a
+ *  look at Versions -- keep that when adding a tab. The selected tab is in
+ *  the address (`?tab=versions`), so a link can open one. */
+
+import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
+
+import type { ExtractionSchemaSummary } from "@/lib/api/schema";
+import { getSchemaSummary } from "@/lib/api/v1client";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { Badge, Button, Skeleton, Tabs, buttonClass, type TabItem } from "@/components/ui";
+import { SchemaEditor } from "./SchemaEditor";
+import { ForkDialog, lineageLabel, ownerLabel } from "./SchemaList";
+import { VersionsPanel } from "./VersionsPanel";
+
+export type SchemaTab = "editor" | "versions";
+
+/** The tabs of a schema, in order. #87 appends `{ id: "extraction", ... }`. */
+export function schemaTabs(): (TabItem & { id: SchemaTab })[] {
+  return [
+    { id: "editor", label: "Editor" },
+    { id: "versions", label: "Versions" },
+  ];
+}
+
+export function SchemaWorkspace({ schemaId }: { schemaId: string }) {
+  const summary = useQuery({ queryKey: ["extraction-schema", schemaId], queryFn: () => getSchemaSummary(schemaId) });
+  const s = summary.data;
+  const [forking, setForking] = useState(false);
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const requested = params?.get("tab");
+  const tab: SchemaTab = requested === "versions" ? "versions" : "editor";
+  const select = (next: string) => {
+    const q = new URLSearchParams(params?.toString() ?? "");
+    if (next === "editor") q.delete("tab");
+    else q.set("tab", next);
+    const search = q.toString();
+    router.replace(`${pathname ?? `/schemas/${schemaId}`}${search ? `?${search}` : ""}`);
+  };
+
+  const readOnly = s ? !s.owned_by_me : true;
+  const lede = s
+    ? [
+        s.owner_kind === "fdi" ? "System schema · read-only" : `Owner: ${ownerLabel(s)}`,
+        s.latest_version ? `latest v${s.latest_version}` : "not yet published",
+        lineageLabel(s),
+      ].filter(Boolean).join(" · ")
+    : undefined;
+
+  return (
+    <>
+      <PageHeader eyebrow="Schemas & Extraction" title={s?.name ?? "…"} lede={lede}>
+        <Link href="/schemas" className={buttonClass("ghost")}>All schemas</Link>
+        {s ? (
+          <Button variant={readOnly ? "primary" : "secondary"} disabled={!s.latest_version} onClick={() => setForking(true)}
+            title={s.latest_version ? undefined : "Nothing published to fork yet"}>
+            Fork
+          </Button>
+        ) : null}
+      </PageHeader>
+      <div style={{ padding: "var(--sp-5) var(--sp-8)", maxWidth: "90rem" }}>
+        {summary.isError ? <p role="alert">{(summary.error as Error).message}</p> : null}
+        {!s ? (summary.isPending ? <Skeleton height="12rem" /> : null) : (
+          <>
+            {readOnly ? (
+              <p role="note" className="sheet-flat" style={{ padding: "var(--sp-3) var(--sp-4)", marginBottom: "var(--sp-4)", fontSize: "var(--text-sm)" }}>
+                {s.owner_kind === "fdi" ? <Badge>System</Badge> : null}{" "}
+                {s.owner_kind === "fdi"
+                  ? "FDI's standard schema is read-only. Fork it to make a copy you can edit and publish."
+                  : "Only its owner edits this schema. Fork it to make your own copy."}
+              </p>
+            ) : null}
+            <Tabs label="Schema" items={schemaTabs()} value={tab} onChange={select} />
+            {schemaTabs().map((t) => (
+              <div key={t.id} role="tabpanel" aria-label={String(t.label)} hidden={t.id !== tab} style={{ paddingTop: "var(--sp-4)" }}>
+                <SchemaTabPanel tab={t.id} schema={s} onShowEditor={() => select("editor")} />
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+      <ForkDialog source={forking ? s ?? null : null} onClose={() => setForking(false)} />
+    </>
+  );
+}
+
+function SchemaTabPanel({ tab, schema, onShowEditor }: {
+  tab: SchemaTab; schema: ExtractionSchemaSummary; onShowEditor: () => void;
+}) {
+  switch (tab) {
+    case "editor":
+      return <SchemaEditor schema={schema} />;
+    case "versions":
+      return <VersionsPanel schemaId={schema.id} editable={schema.owned_by_me} onRestored={onShowEditor} />;
+  }
+}

@@ -1,9 +1,6 @@
 import type {
   DocumentListView,
   DocumentView,
-  ExtractionSchema,
-  SchemaValidationView,
-  SchemaView,
   StagesView,
 } from "./types";
 
@@ -64,34 +61,6 @@ export const getArtifact = (docId: string, stage: string) =>
 export const startStage = (docId: string, stage: string) =>
   request<{ doc_id: string; stage: string }>(`/documents/${docId}/${stage}`, {
     method: "POST",
-  });
-
-export const getSchema = () => request<SchemaView>("/schema");
-
-/** `base_version` must match the version currently stored or the write is
- *  refused 409 — two tabs editing the same schema must not clobber each other.
- *  The new version is stamped server-side by bumping the patch component, so
- *  nothing here chooses one. */
-export const putSchema = (
-  schemaDocument: ExtractionSchema,
-  baseVersion: string,
-) =>
-  request<SchemaView>("/schema", {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      base_version: baseVersion,
-      schema_document: schemaDocument,
-    }),
-  });
-
-/** Dry-runs the PUT gate without touching storage, so the editor can validate
- *  as the analyst types. */
-export const validateSchema = (schemaDocument: ExtractionSchema) =>
-  request<SchemaValidationView>("/schema/validate", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ schema_document: schemaDocument }),
   });
 
 // The Quality (/analytics) and Costing (/costing, /documents/{id}/cost)

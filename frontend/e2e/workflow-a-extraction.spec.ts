@@ -11,19 +11,21 @@ test.describe("Workflow A: extraction", () => {
     const stamp = Date.now();
     const field = `E2E field ${stamp}`;
 
-    // A schema of the Invitee's own, started from a published one.
+    // A schema of the Invitee's own: a fork of FDI's standard (system) schema.
     await page.goto("/schemas");
-    await page.getByLabel("New schema").fill(`E2E schema ${stamp}`);
-    await page.getByLabel("Start from").selectOption({ index: 1 });
-    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("button", { name: "Fork FDI standard" }).click();
+    const fork = page.getByRole("dialog", { name: "Fork FDI standard" });
+    await fork.getByLabel("Name").fill(`E2E schema ${stamp}`);
+    await fork.getByRole("button", { name: "Fork" }).click();
     await page.getByRole("button", { name: "Add a Field" }).click();
-    const form = page.getByRole("form", { name: "New Field" });
-    await form.getByLabel("Name").fill(field);
-    await form.getByLabel("How to read it").fill("Revenue from operations as printed in the Statement of Profit and Loss.");
-    await form.getByRole("button", { name: "Save to draft" }).click();
-    await expect(page.getByRole("cell", { name: field })).toBeVisible();
-    await page.getByRole("button", { name: "Publish" }).click();
-    await expect(page.getByText("The draft matches the published version")).toBeVisible();
+    await page.getByLabel("Label").fill(field);
+    await page.getByLabel("How to read it").fill("Revenue from operations as printed in the Statement of Profit and Loss.");
+    await page.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.getByRole("button", { name: new RegExp(field) })).toBeVisible();
+    await page.getByRole("button", { name: "Publish as v1" }).click();
+    await page.getByRole("dialog", { name: "Publish as v1" }).getByLabel("Change note").fill("E2E: adds one Field");
+    await page.getByRole("button", { name: "Publish v1" }).click();
+    await expect(page.getByText("No changes since v1")).toBeVisible();
 
     await openCompany(page);
     await page.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Extraction" }).click();
