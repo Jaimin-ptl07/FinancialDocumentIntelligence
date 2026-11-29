@@ -24,9 +24,9 @@ the lease this worker holds, so a worker that lost its run stops cold.
 """
 
 import uuid
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Final, Protocol
 
@@ -60,11 +60,19 @@ from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
+from fdi.pipeline.spend import SpendCap, admit_spend
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
+from fdi.platform.model_policy import (
+    RetryBudget,
+    bind_retry_budget,
+    current_retry_budget,
+    reset_retry_budget,
+)
+from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
@@ -170,6 +178,20 @@ class RuntimeDeps:
 # --------------------------------------------------------------------------
 
 
+NodeFn = Callable[..., "Awaitable[dict[str, object]]"]
+
+
+def traced_node(name: str, fn: NodeFn) -> NodeFn:
+    """A graph node wrapped in an `agent.node` span (S10, ADR-0015)."""
+
+    async def node(state: object) -> dict[str, object]:
+        with tracing.span("agent.node", {"fdi.node": name}):
+            return await fn(state)
+
+    node.__name__ = getattr(fn, "__name__", name)
+    return node
+
+
 class RunContext:
     """One execution of one run, as its graph's nodes see it.
 
@@ -257,9 +279,9 @@ class RunContext:
                 await RegistryRepository(s).record_llm_usage(
                     str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=source,
                     correlation_id=self.correlation_id, api_job_id=self.api_job_id,
-                    agent_run_id=self.run_id, model=usage.model,
+                    agent_run_id=self.run_id, user_id=self.user_id, model=usage.model,
                     input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-                    duration_ms=usage.duration_ms,
+                    duration_ms=usage.duration_ms, attempts=usage.attempts,
                 )
             await repo.append_event(self.run_id, event(EventType.AGENT_STEP, step=step,
                                                        agent=agent))
@@ -384,20 +406,31 @@ class AgentRunService:
         company_id: str | None = None,
         conversation_id: str | None = None,
         research_session_id: str | None = None,
+        spend_cap: SpendCap | None = None,
     ) -> Submitted:
         """Create the run, its Agent tasks, its first event and its outbox
         row in the CALLER's transaction (the caller commits, then publishes
-        the outbox row). Static: submitting needs no runtime clients."""
+        the outbox row). Static: submitting needs no runtime clients.
+
+        S10: under a `spend_cap`, an Invitee who has spent today's cap is
+        refused (`DailySpendExceeded`), and what is left of it becomes the
+        run's token allowance. The submitting request's trace context is
+        stored so the worker's spans join its trace."""
         if not request.strip():
             raise RunRejected("the request is empty")
         budget = spec.budget(base_budget, params)
+        allowance = await admit_spend(session, user_id, spend_cap)
+        if allowance is not None:
+            current = budget.daily_allowance_tokens
+            budget = replace(budget, daily_allowance_tokens=allowance if current is None
+                             else min(current, allowance))
         run_id = str(uuid.uuid4())
         repo = AgentRunRepository(session)
         await repo.create(
             run_id=run_id, user_id=user_id, graph=spec.name, request=request, params=params,
             budget=budget.as_dict(), correlation_id=correlation_id, api_job_id=api_job_id,
             company_id=company_id, conversation_id=conversation_id,
-            research_session_id=research_session_id,
+            research_session_id=research_session_id, trace_parent=tracing.inject(),
         )
         for specialist, description in spec.tasks(request):
             await repo.create_task(run_id=run_id, specialist=specialist,
@@ -471,8 +504,10 @@ class AgentRunService:
     @staticmethod
     async def resume(session: AsyncSession, run_id: str, user_id: str) -> tuple[AgentRunRow, str]:
         """Re-dispatch one of the caller's FAILED runs from its last checkpoint.
-        A run that never took a step, or whose checkpoints were purged, has
-        nothing to resume from."""
+        A run whose checkpoints were purged has nothing to resume from. A run
+        that failed before its first checkpoint (S10: e.g. the model was
+        unreachable at its first step) starts again from the beginning --
+        nothing it did is lost, and tool calls are deduplicated anyway."""
         repo = AgentRunRepository(session)
         run = await repo.get_for_user(run_id, user_id)
         if run is None:
@@ -480,7 +515,7 @@ class AgentRunService:
         if run.status != RunStatus.FAILED.value:
             raise RunConflict(f"only a failed run can be resumed; agent run {run_id} is "
                               f"{run.status}")
-        if run.checkpoint_purged_at is not None or run.steps == 0:
+        if run.checkpoint_purged_at is not None:
             raise RunConflict(f"agent run {run_id} has no checkpoint to resume from")
         version = await repo.redispatch(run_id, from_statuses=(RunStatus.FAILED.value,))
         if version is None:
@@ -503,7 +538,34 @@ class AgentRunService:
         duplicate. Returns what happened (for logs and tests).
 
         An unexpected exception marks the run failed (its checkpoint kept, so
-        it can be resumed) and re-raises, so Celery and Sentry see the crash."""
+        it can be resumed) and re-raises, so Celery and Sentry see the crash.
+
+        S10: the delivery is one `agent.run` span, continuing the trace of the
+        request that submitted the run, with the run's correlation attributes
+        bound for every span and log line under it."""
+        ids: dict[str, str | None] = {"run_id": run_id}
+        graph: str | None = None
+        trace_parent: str | None = None
+        async with self._deps.session_factory() as s:
+            meta = await AgentRunRepository(s).get(run_id)
+            if meta is not None:
+                ids |= {"user_id": meta.user_id, "company_id": meta.company_id,
+                        "correlation_id": meta.correlation_id}
+                graph, trace_parent = meta.graph, meta.trace_parent
+            await s.rollback()
+        with tracing.bind(**ids), tracing.span(
+                "agent.run", {"fdi.graph": graph, "fdi.dispatch_version": dispatch_version},
+                parent=tracing.extract(trace_parent)) as s_:
+            # Sized from the run's budget once it is claimed (_execute).
+            retries = bind_retry_budget(RetryBudget(0))
+            try:
+                outcome = await self._execute(run_id, dispatch_version)
+            finally:
+                reset_retry_budget(retries)
+            tracing.set_attributes(s_, {"fdi.outcome": outcome})
+            return outcome
+
+    async def _execute(self, run_id: str, dispatch_version: int) -> str:
         token = str(uuid.uuid4())
         deps = self._deps
         async with deps.session_factory() as s:
@@ -553,6 +615,10 @@ class AgentRunService:
                 deps.checkpointer() as saver,
             ):
                 ctx = RunContext(deps, run, token, task_id, keeper)
+                # S10: the model-call policy's retries spend this run's budget.
+                bound = current_retry_budget()
+                if bound is not None:
+                    bound.remaining = ctx.budget.max_model_retries
                 graph = spec.build(ctx).compile(checkpointer=saver)
                 budget = ctx.budget
                 config: RunnableConfig = {
@@ -692,6 +758,28 @@ class AgentRunService:
         except Exception as exc:  # noqa: BLE001 -- must not mask the cause
             log.error("agent_run.mark_failed_failed", run_id=run.id, error=repr(exc))
 
+
+
+async def fail_stuck_run(session: AsyncSession, run_id: str, *, reason: str) -> bool:
+    """Mark a queued or running run failed (an operator's runbook action for
+    a stuck run, S10): its open tasks fail, its job fails, its Conversation
+    says so, and it stays resumable from its checkpoint. The caller commits.
+    False if the run was not queued or running."""
+    repo = AgentRunRepository(session)
+    error = f"stopped by an operator: {reason}"[:500]
+    run = await repo.fail_unowned(run_id, error)
+    if run is None:
+        return False
+    for task in await repo.tasks(run_id):
+        if task.status in (TaskStatus.PENDING.value, TaskStatus.RUNNING.value):
+            await repo.set_task_status(task.id, TaskStatus.FAILED, error=error)
+    await repo.withdraw_pending_approvals(run_id)
+    await repo.append_event(run_id, run_finished_event(RunStatus.FAILED, error=error))
+    if run.api_job_id:
+        await JobRepository(session).mark_failed(run.api_job_id, error)
+    await _conversation_notice(session, run, "it was stopped; resume the run to try again")
+    log.warning("agent_run.failed_by_operator", run_id=run_id, reason=reason)
+    return True
 
 
 async def _conversation_notice(session: AsyncSession, run: AgentRunRow, why: str) -> None:

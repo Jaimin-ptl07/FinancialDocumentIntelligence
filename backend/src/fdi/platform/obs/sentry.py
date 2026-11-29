@@ -38,7 +38,8 @@ CORRELATION_TAG = "correlation_id"
 
 
 def init_sentry(
-    dsn: str | None, *integrations: Any, transport: Transport | None = None
+    dsn: str | None, *integrations: Any, transport: Transport | None = None,
+    tracing: bool = False,
 ) -> bool:
     """Start Sentry when a DSN is configured; do nothing at all otherwise.
 
@@ -74,10 +75,17 @@ def init_sentry(
     if sentry_sdk.get_client().dsn is not None:
         return True
     try:
+        # S10 (ADR-0015): with `tracing`, spans come from OpenTelemetry
+        # (fdi.platform.obs.tracing) and Sentry exports them; Sentry's own
+        # instrumentation steps aside (`instrumenter="otel"`). Sampling is
+        # OpenTelemetry's, so Sentry keeps every span it is handed.
+        extra: dict[str, Any] = (
+            {"instrumenter": "otel", "traces_sample_rate": 1.0} if tracing else {})
         sentry_sdk.init(
             dsn=dsn,
             integrations=list(integrations),
             transport=transport,
+            **extra,
         )
     except Exception as exc:  # noqa: BLE001 -- degrade, never block boot
         log.warning("sentry.init_failed", error=repr(exc))

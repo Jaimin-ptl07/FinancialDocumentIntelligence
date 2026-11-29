@@ -216,6 +216,6 @@ async def _flush_llm_usage(
                 source=call.source, correlation_id=correlation_id,
                 model=call.usage.model, input_tokens=call.usage.input_tokens,
                 output_tokens=call.usage.output_tokens,
-                duration_ms=call.usage.duration_ms,
+                duration_ms=call.usage.duration_ms, attempts=call.usage.attempts,
             )
         await s.commit()

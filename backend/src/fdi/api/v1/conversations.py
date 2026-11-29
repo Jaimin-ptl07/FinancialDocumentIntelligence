@@ -235,7 +235,8 @@ async def post_message(
         result = await service.post(
             conversation_id, user_id, text=body.message, spec=graphs[SUPERVISOR_GRAPH],
             base_budget=budget, correlation_id=correlation_id,
-            context=body.context.model_dump(exclude_none=True), api_job_id=job_id)
+            context=body.context.model_dump(exclude_none=True), api_job_id=job_id,
+            spend_cap=limits.spend)
         posted.append(result)
         return result.outbox_id
 

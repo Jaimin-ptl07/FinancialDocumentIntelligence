@@ -12,6 +12,9 @@ import structlog
 
 from fdi.platform.config import get_settings
 
+# The fault-injection harness's `scenario` fixture and report (#15 / S10).
+pytest_plugins = ["tests.harness.plugin"]
+
 # 32+ bytes: pyjwt warns on short HS256 keys (RFC 7518 s3.2), and the warning
 # is correct -- production secrets are generated at least this long, so the
 # test environment should not normalize anything shorter. ONE constant, not a

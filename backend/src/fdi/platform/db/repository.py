@@ -260,14 +260,16 @@ class RegistryRepository:
         duration_ms: int,
         api_job_id: str | None = None,
         agent_run_id: str | None = None,
+        user_id: str | None = None,
+        attempts: int = 1,
     ) -> None:
         self._s.add(
             LlmUsageEvent(
                 id=id, doc_id=doc_id, stage_run_id=stage_run_id, source=source,
                 correlation_id=correlation_id, api_job_id=api_job_id,
-                agent_run_id=agent_run_id, model=model,
+                agent_run_id=agent_run_id, user_id=user_id, model=model,
                 input_tokens=input_tokens, output_tokens=output_tokens,
-                duration_ms=duration_ms,
+                duration_ms=duration_ms, attempts=attempts,
             )
         )
         await self._s.flush()

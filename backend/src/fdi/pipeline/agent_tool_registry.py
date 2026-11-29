@@ -58,6 +58,7 @@ from fdi.pipeline.retrieval_service import (
     StructuralTarget,
 )
 from fdi.pipeline.vectorstore import VectorStore
+from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
@@ -241,7 +242,23 @@ class ToolRegistry:
                    env: ToolEnv, *, approved: bool = False) -> ToolOutcome:
         """Make one call. `approved`: the Invitee approved it (the caller
         checked `gate` and held the Approval); a call that needs an Approval
-        and has none is refused, never made."""
+        and has none is refused, never made.
+
+        One `agent.tool` span per call (S10): the tool, the specialist, the
+        write class, whether it succeeded and how much Evidence it returned
+        -- never its arguments or result (model output and Report text)."""
+        with tracing.span("agent.tool", {"fdi.tool": name, "fdi.specialist": specialist}) as s:
+            outcome = await self._call(specialist, name, arguments, env, approved=approved)
+            tracing.set_attributes(s, {
+                "fdi.write_class": outcome.write_class.value,
+                "fdi.tool.ok": outcome.error is None,
+                "fdi.tool.error_kind": _error_kind(outcome.error),
+                "fdi.evidence_count": len(outcome.evidence_ids)})
+            tracing.content(s, "fdi.content.arguments", dict(arguments))
+            return outcome
+
+    async def _call(self, specialist: str, name: str, arguments: Mapping[str, object],
+                    env: ToolEnv, *, approved: bool) -> ToolOutcome:
         admitted = self._admit(specialist, name, arguments)
         if isinstance(admitted, ToolOutcome):
             return admitted
@@ -266,6 +283,22 @@ class ToolRegistry:
             return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: {exc}"},
                                validated, tool.write_class)
         return ToolOutcome(result.data, validated, tool.write_class, result.evidence_ids)
+
+
+def _error_kind(error: str | None) -> str | None:
+    """A refusal or failure as a fixed category, for spans and metrics (the
+    message itself can quote model output)."""
+    if error is None:
+        return None
+    for prefix, kind in (("unknown tool", "unknown_tool"), ("invalid arguments", "invalid"),
+                         ("needs the Invitee's Approval", "needs_approval")):
+        if error.startswith(prefix) or prefix in error:
+            return kind
+    if "is not available to the" in error:
+        return "not_allowed"
+    if "agents may only read" in error:
+        return "write_refused"
+    return "failed"
 
 
 # --------------------------------------------------------------------------
@@ -438,7 +471,10 @@ class GetNoteReferencesArgs(_Args):
     evidence_id: _EvidenceId | None = Field(
         default=None, description="a statement or note line_item Evidence id")
     doc_id: _Id | None = None
-    note_ref: Annotated[str, StringConstraints(pattern=r"^[^\s:]{1,64}$")] | None = None
+    # A printed note number ("24", "2.1(a)", "4A"). S10: identifier-shaped
+    # only -- the tool-security suite refuses path, SQL and template shapes.
+    note_ref: Annotated[str, StringConstraints(
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9.()_-]{0,31}$")] | None = None
 
 
 async def _get_note_references(args: BaseModel, env: ToolEnv) -> ToolResult:

@@ -22,6 +22,7 @@ from sentry_sdk.integrations.celery import CeleryIntegration
 
 from fdi.platform.config import get_settings
 from fdi.platform.obs.sentry import init_sentry, tag_celery_correlation_ids
+from fdi.platform.obs.tracing import instrument_libraries, setup_process_tracing
 
 # Agent runs' queue (S6, design §15). Its own worker service consumes it
 # (`-Q fdi.agent`, docker/compose.yml `agent-worker`); the pipeline worker
@@ -38,8 +39,16 @@ def create_celery_app() -> Celery:
     # integration wraps the task tracer, and the prerun tagging is what carries
     # each task's correlation_id kwarg onto its events (see obs/sentry.py for
     # why the kwarg, not the contextvar). Both inert when the DSN is unset.
-    if init_sentry(settings.sentry_dsn, CeleryIntegration()):
+    if init_sentry(settings.sentry_dsn, CeleryIntegration(), tracing=True):
         tag_celery_correlation_ids()
+        # S10 (ADR-0015): OpenTelemetry spans for tasks, Postgres, httpx and
+        # the agent runtime, exported by Sentry. Instrumented again in each
+        # prefork child: instrumentation patches modules per process.
+        if setup_process_tracing("fdi-worker", sentry_active=True, celery=True):
+            from celery import signals
+
+            signals.worker_process_init.connect(
+                lambda **_: instrument_libraries(celery=True), weak=False)
     app = Celery("fdi")
     app.conf.update(
         broker_url=settings.broker_url,

@@ -111,12 +111,14 @@ class AgentRunRepository:
         api_job_id: str | None = None,
         intent: str | None = None,
         research_session_id: str | None = None,
+        trace_parent: str | None = None,
     ) -> AgentRunRow:
         row = AgentRunRow(
             id=run_id, user_id=user_id, graph=graph, request=request, params=dict(params),
             budget=dict(budget), status=RunStatus.QUEUED.value, correlation_id=correlation_id,
             company_id=company_id, conversation_id=conversation_id, api_job_id=api_job_id,
             research_session_id=research_session_id, intent=intent, dispatch_version=1,
+            trace_parent=trace_parent,
             last_event_seq=0, steps=0, dispatches=0, tool_calls=0, input_tokens=0,
             output_tokens=0,
         )
@@ -363,6 +365,22 @@ class AgentRunRepository:
                     finished_at=func.now())
         )
         return bool(res.rowcount == 1)  # type: ignore[attr-defined]
+
+    async def fail_unowned(self, run_id: str, error: str) -> AgentRunRow | None:
+        """An operator's override (S10 runbook): mark a queued or running run
+        failed whatever its lease. Its lease is dropped and its dispatch
+        version bumped, so a wedged worker that wakes up can write nothing
+        more and a queued message is a no-op. The checkpoint is kept: the
+        Invitee can resume. None if the run was not queued or running."""
+        return (await self._s.execute(
+            update(AgentRunRow)
+            .where(AgentRunRow.id == run_id,
+                   AgentRunRow.status.in_((RunStatus.QUEUED.value, RunStatus.RUNNING.value)))
+            .values(status=RunStatus.FAILED.value, error=error, lease_token=None,
+                    heartbeat_at=None, finished_at=func.now(),
+                    dispatch_version=AgentRunRow.dispatch_version + 1)
+            .returning(AgentRunRow)
+        )).scalar_one_or_none()
 
     async def redispatch(self, run_id: str, *, from_statuses: Sequence[str]) -> int | None:
         """Re-queue a run that is waiting (an Approval decided, a failed run

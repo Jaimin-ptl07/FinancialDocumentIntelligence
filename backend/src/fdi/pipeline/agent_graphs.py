@@ -45,7 +45,13 @@ from fdi.core.agent_runtime import (
     event,
     needs_approval,
 )
-from fdi.pipeline.agent_runs import GraphSpec, RunCancelled, RunContext, RunOutcome
+from fdi.pipeline.agent_runs import (
+    GraphSpec,
+    RunCancelled,
+    RunContext,
+    RunOutcome,
+    traced_node,
+)
 from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
 from fdi.pipeline.ask import ASK_SYSTEM_PROMPT, exhausted_answer
 from fdi.platform.config import Settings
@@ -198,8 +204,8 @@ class AskGraph:
             return "tools" if state.get("pending") else END
 
         graph: StateGraph = StateGraph(AskState)  # type: ignore[type-arg]
-        graph.add_node("agent", agent, retry_policy=retry)
-        graph.add_node("tools", tools, retry_policy=retry)
+        graph.add_node("agent", traced_node("agent", agent), retry_policy=retry)
+        graph.add_node("tools", traced_node("tools", tools), retry_policy=retry)
         graph.add_edge(START, "agent")
         graph.add_conditional_edges("agent", route, ["tools", END])
         # A step that stopped mid-way (budget, rejected Approval) ends the run
@@ -323,6 +329,7 @@ _STOP_TEXT: Final = {
     StopReason.MAX_TOOL_CALLS: "its tool-call budget",
     StopReason.MAX_TOKENS: "its token budget",
     StopReason.WALL_CLOCK: "its time budget",
+    StopReason.DAILY_SPEND_CAP: "your daily spend limit",
     StopReason.MAX_DISPATCHES: "its dispatch budget",
     StopReason.APPROVAL_REJECTED: "a rejected Approval",
 }
@@ -342,6 +349,7 @@ def budget_from_settings(settings: Settings) -> Budget:
         max_retries_per_task=settings.agent_max_retries_per_task,
         max_tokens=settings.agent_max_tokens,
         wall_clock_seconds=settings.agent_wall_clock_seconds,
+        max_model_retries=settings.agent_max_model_retries,
     )
 
 

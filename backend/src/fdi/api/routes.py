@@ -1160,7 +1160,7 @@ async def ask(
         submitted = await AgentRunService.submit(
             session, spec, user_id=user_id, request=body.question,
             params=body.model_dump(exclude_none=True), base_budget=budget,
-            correlation_id=correlation_id, api_job_id=job_id,
+            correlation_id=correlation_id, api_job_id=job_id, spend_cap=limits.spend,
         )
         return submitted.outbox_id
 

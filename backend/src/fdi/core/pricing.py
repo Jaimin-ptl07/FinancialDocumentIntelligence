@@ -17,6 +17,10 @@ class LlmCallUsage:
     input_tokens: int
     output_tokens: int
     duration_ms: int
+    # How many requests the model-call policy made for this one call (S10):
+    # 1 unless a transient failure was retried. Tokens are the successful
+    # attempt's -- Azure does not bill a 429.
+    attempts: int = 1
 
 
 def ocr_cost_inr(page_count: int, price_per_page_inr: float) -> float:

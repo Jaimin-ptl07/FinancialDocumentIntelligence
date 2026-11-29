@@ -168,6 +168,9 @@ class ExtractContext:
     # GET /jobs/{job_id}/usage reads by, since correlation_id is caller-
     # supplied and cannot prove whose job a usage row belongs to.
     api_job_id: str | None = None
+    # The Invitee the calls are spent for (S10): what the daily spend cap
+    # sums. None for work done for nobody.
+    user_id: str | None = None
 
 
 async def _record_llm_usage(
@@ -179,8 +182,9 @@ async def _record_llm_usage(
     await RegistryRepository(ctx.session).record_llm_usage(
         str(uuid.uuid4()), doc_id=ctx.doc_id, stage_run_id=None,
         source=source, correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id,
-        model=usage.model, input_tokens=usage.input_tokens,
+        user_id=ctx.user_id, model=usage.model, input_tokens=usage.input_tokens,
         output_tokens=usage.output_tokens, duration_ms=usage.duration_ms,
+        attempts=usage.attempts,
     )
 
 

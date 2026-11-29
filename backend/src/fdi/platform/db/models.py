@@ -299,6 +299,14 @@ class LlmUsageEvent(Base):
     agent_run_id: Mapped[str | None] = mapped_column(
         ForeignKey("agent_run.id"), index=True, nullable=True
     )
+    # The Invitee it was spent for (migration 0026, S10): what the daily
+    # spend cap sums. NULL for work done for nobody (pipeline stages).
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    # Requests the model-call policy made for this call (migration 0026).
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1",
+                                          default=1)
     model: Mapped[str] = mapped_column(String(64), nullable=False)
     input_tokens: Mapped[int] = mapped_column(nullable=False)
     output_tokens: Mapped[int] = mapped_column(nullable=False)
@@ -862,6 +870,13 @@ class AgentRunRow(Base):
     )
     # The prompt versions and model(s) the run used (migration 0022, S7).
     versions: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    # S10 (migration 0026): the submitting request's W3C traceparent, so the
+    # worker's spans join its trace (ADR-0015); and what the run's events and
+    # tool audit said, kept after retention deletes them.
+    trace_parent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    activity_summary: Mapped[dict[str, object] | None] = mapped_column(JSON, nullable=True)
+    activity_summarised_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

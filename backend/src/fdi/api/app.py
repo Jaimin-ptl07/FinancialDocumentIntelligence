@@ -23,6 +23,7 @@ from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
+from fdi.pipeline.spend import SpendCap
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_engine, make_session_factory
@@ -32,6 +33,7 @@ from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import Neo4jGraphStore
 from fdi.platform.obs.logging import configure_logging
 from fdi.platform.obs.sentry import init_sentry
+from fdi.platform.obs.tracing import instrument_fastapi, setup_process_tracing
 from fdi.platform.ratelimit import DailyQuota
 from fdi.platform.storage.artifact_store import ArtifactStore, build_presign_client
 from fdi.platform.vectorstore import MilvusVectorStore
@@ -217,6 +219,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         uploads_per_day=settings.rate_limit_uploads_per_day,
         max_concurrent_jobs=settings.rate_limit_max_concurrent_jobs,
         stale_job_seconds=settings.rate_limit_stale_job_seconds,
+        spend=SpendCap.from_settings(settings),
     )
     try:
         yield
@@ -274,7 +277,10 @@ def create_app() -> FastAPI:
     # Before the app is built: the Starlette integration instruments
     # Starlette.__call__, and a DSN-less deployment must initialise nothing at
     # all (obs/sentry.py's no-op contract).
-    init_sentry(_sentry_dsn(), FastApiIntegration(), StarletteIntegration())
+    sentry_on = init_sentry(_sentry_dsn(), FastApiIntegration(), StarletteIntegration(),
+                            tracing=True)
+    # S10 (ADR-0015): OpenTelemetry spans, exported by Sentry when it is on.
+    tracing_on = setup_process_tracing("fdi-api", sentry_active=sentry_on)
     # docs_url/redoc_url/openapi_url None: FastAPI mounts these on the APP,
     # not either router, so the auth gate below never covers them -- and an
     # anonymous /openapi.json is a complete inventory of every protected
@@ -291,6 +297,8 @@ def create_app() -> FastAPI:
         openapi_url=None,
     )
     install_error_handlers(app)
+    if tracing_on:
+        instrument_fastapi(app)
     # Must sit INSIDE ServerErrorMiddleware (which is always outermost) so that
     # the id is still bound when `errors._unhandled` renders a 500 and reaches
     # for `instance`. add_middleware() prepends, so this is exactly where a

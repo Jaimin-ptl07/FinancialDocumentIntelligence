@@ -98,6 +98,7 @@ from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
+from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
@@ -373,6 +374,17 @@ class RetrievalService:
     # -- retrieve ---------------------------------------------------------
 
     async def retrieve(self, request: RetrievalRequest) -> EvidencePackage:
+        """One `service.retrieval` span (S10): how many Evidence came back
+        and whether any path degraded."""
+        with tracing.span("service.retrieval", {"fdi.service": "retrieval",
+                                                "fdi.k": request.k}) as s:
+            package = await self._retrieve(request)
+            tracing.set_attributes(s, {
+                "fdi.hits": len(package.evidence),
+                "fdi.degraded": any(p.status == "degraded" for p in package.paths)})
+            return package
+
+    async def _retrieve(self, request: RetrievalRequest) -> EvidencePackage:
         try:
             reports = await self._resolve(request.scope)
         except SQLAlchemyError as exc:

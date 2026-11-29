@@ -21,9 +21,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.api import limits as ratelimit
 from fdi.api.schemas import JobAccepted
 from fdi.pipeline.outbox import OutboxDispatcher
+from fdi.pipeline.spend import admit_spend
 from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)
+
+# Job kinds whose model spend counts against the Invitee's daily cap and that
+# are not Agent runs (an Agent run is admitted by AgentRunService.submit,
+# which also turns what is left of the cap into the run's allowance).
+SPEND_CAPPED_JOBS = frozenset({"extraction", "extract"})
 
 
 async def submit_job(
@@ -53,6 +59,10 @@ async def submit_job(
 
     `enqueue(job_id)` replaces the job's own outbox row with another's (it
     returns that row's id): `/ask` queues an Agent run, not the job."""
+    if kind in SPEND_CAPPED_JOBS:
+        # S10: spend-capped work an Agent run does not admit for itself.
+        # Before the quota, so a refusal spends none.
+        await admit_spend(session, user_id, limits.spend)
     quota = await ratelimit.admit_job(session, limits, user_id)
     job_id = str(uuid.uuid4())
     try:

@@ -329,6 +329,48 @@ class Settings(BaseSettings):
     # The outbox relay's poll interval.
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
 
+    # S10 (#39): the one model-call policy every Azure OpenAI client uses
+    # (fdi.platform.model_policy). The SDK's own retries are off; these are.
+    # A call is retried on 429, 5xx, timeouts and dropped connections --
+    # never on a 4xx that says the request itself is wrong.
+    model_timeout_seconds: float = Field(default=60.0, gt=0)
+    model_max_attempts: int = Field(default=4, ge=1)
+    model_backoff_base_seconds: float = Field(default=1.0, gt=0)
+    model_backoff_cap_seconds: float = Field(default=30.0, gt=0)
+    # A Retry-After longer than this is not waited out: the call gives up.
+    model_retry_after_max_seconds: float = Field(default=60.0, gt=0)
+    # Model-call retries one Agent run may spend, across all its calls
+    # (snapshotted onto the run's budget like every other limit).
+    agent_max_model_retries: int = Field(default=8, ge=0)
+
+    # S10: a per-Invitee daily spend cap on Agent runs and Extraction runs,
+    # in INR at the configured token prices, checked at submit and enforced
+    # mid-run through the run's budget. 0 turns it off. The default is
+    # sized from S1's baseline (~INR 6.6 per answered question): about 75
+    # questions a day.
+    daily_cost_cap_inr: float = Field(default=500.0, ge=0)
+
+    # S10: OpenTelemetry tracing, exported to Sentry (ADR-0015). Agent runs
+    # are always traced; this fraction of plain API requests is.
+    trace_sample_ratio: float = Field(default=0.1, ge=0, le=1)
+    # Debug only: put prompts, answers and tool arguments on spans. Never on
+    # in a deployment that serves Invitees (design §13.5).
+    trace_content: bool = False
+
+    # S10: operator alerts (stuck runs, outbox backlog, error rate, spend),
+    # checked by the outbox relay and `fdi-agent health`.
+    alert_stuck_run_heartbeats: int = Field(default=3, ge=1)
+    alert_outbox_backlog: int = Field(default=100, ge=1)
+    alert_outbox_age_seconds: int = Field(default=300, ge=1)
+    alert_error_rate: float = Field(default=0.25, gt=0, le=1)
+    alert_error_rate_min_runs: int = Field(default=8, ge=1)
+    alert_error_window_minutes: int = Field(default=60, ge=1)
+    alert_daily_spend_inr: float = Field(default=5_000.0, ge=0)
+    alert_cooldown_seconds: int = Field(default=1_800, ge=0)
+    # Run events and the tool audit are kept this long after a run ends,
+    # then summarised onto the run and deleted.
+    agent_activity_retention_days: int = Field(default=180, ge=1)
+
     @classmethod
     def settings_customise_sources(
         cls,

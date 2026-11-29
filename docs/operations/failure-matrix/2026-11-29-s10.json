@@ -1,0 +1,154 @@
+{
+  "generated_at": "2026-11-29T02:06:21.042536+00:00",
+  "scenarios": [
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_llm_429_and_timeouts_are_retried_and_the_run_carries_on",
+      "id": "llm_transient",
+      "fault": "Azure 429 (Retry-After) and a timeout on model calls",
+      "expected": "bounded retry by the model-call policy; the run completes; the ledger records every attempt",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 7.74,
+      "notes": [
+        "4 model calls, 7 attempts"
+      ]
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_an_unrecoverable_model_fails_the_run_clearly_and_it_resumes",
+      "id": "llm_down",
+      "fault": "every model call times out (Azure unreachable)",
+      "expected": "retries exhausted -> run failed with the reason; nothing published; checkpoint kept; resumes once the model is back",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": 2.994,
+      "duration_seconds": 6.77,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_milvus_down_degrades_the_hybrid_path_and_structured_answers_still_verify",
+      "id": "milvus_down",
+      "fault": "Milvus refuses every connection",
+      "expected": "hybrid retrieval reported degraded to the agent; the structured (Financial fact) answer is verified; nothing claims Milvus results",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 5.736,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_failing_retrieval_tool_fails_its_call_and_the_run_still_answers",
+      "id": "retrieval_failure",
+      "fault": "the retrieval service raises inside a tool",
+      "expected": "the call fails with its reason (no crash); the task carries on with other tools and the run answers from what suffices",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 5.656,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_minio_down_means_nothing_is_verified_without_its_evidence",
+      "id": "minio_down",
+      "fault": "MinIO refuses every connection",
+      "expected": "Evidence inspection degrades; a claim whose Evidence text cannot be read is not verified; figures from Postgres still are",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 7.422,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes",
+      "id": "postgres_down",
+      "fault": "every Postgres connection reset mid-run, new ones refused (TCP proxy cut)",
+      "expected": "the run stops; nothing is published (no result, no answer); once Postgres is back the stale-lease sweep resumes it from its checkpoint and it completes, tool calls not repeated",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": 0.829,
+      "duration_seconds": 17.353,
+      "notes": [
+        "delivery during the outage: raised ConnectionRefusedError"
+      ]
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_worker_crash_resumes_from_its_checkpoint_without_repeating_calls",
+      "id": "worker_crash",
+      "fault": "the worker dies mid-step (lease held, no cleanup)",
+      "expected": "redelivery after the lease goes stale resumes from the last checkpoint; completed tool calls are not repeated",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": 0.975,
+      "duration_seconds": 2.506,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_node_exception_is_recorded_and_the_run_resumes",
+      "id": "node_exception",
+      "fault": "an unexpected exception inside a graph node",
+      "expected": "run failed with the error; checkpoint kept; the Invitee's resume completes it without repeating earlier calls",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": 0.528,
+      "duration_seconds": 2.738,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_duplicate_delivery_executes_once",
+      "id": "duplicate_delivery",
+      "fault": "the same message delivered twice, concurrently",
+      "expected": "exactly one execution; the other delivery does nothing",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 1.89,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_insufficient_evidence_answers_inconclusively_never_with_a_guess",
+      "id": "insufficient_evidence",
+      "fault": "research finds nothing that answers",
+      "expected": "an inconclusive answer that says so; no verified claim; no figure stated",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 5.923,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_runaway_loop_is_stopped_by_the_budget",
+      "id": "runaway_loop",
+      "fault": "the model calls tools forever",
+      "expected": "the runtime's budget stops it: completed_partial with the reason, never an unbounded run",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 7.579,
+      "notes": [
+        "outcome completed, stop None, 6 tool calls"
+      ]
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_a_pending_approval_survives_worker_restarts",
+      "id": "approval_pending",
+      "fault": "workers restart while an Approval is pending",
+      "expected": "the run stays paused across restarts and redeliveries; nothing is written until the Invitee approves; then it runs once",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": 0.658,
+      "duration_seconds": 2.194,
+      "notes": []
+    },
+    {
+      "test": "tests/integration/agent_runtime/test_failure_matrix.py::test_after_a_cancel_nothing_is_written",
+      "id": "cancel",
+      "fault": "the Invitee cancels while the model is mid-call",
+      "expected": "the run ends cancelled; no tool call and no write after the cancel",
+      "epic": "S10",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 1.759,
+      "notes": []
+    }
+  ]
+}
