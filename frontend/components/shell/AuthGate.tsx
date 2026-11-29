@@ -4,8 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
 import { hasSession, logout, onSessionExpired, restoreSession } from "@/lib/auth";
 import { loginHref } from "@/lib/returnTo";
+import { Breadcrumbs } from "./Breadcrumbs";
 import { Spine } from "./Spine";
 
 /** The login wall in the browser (T4), wrapped around the app shell.
@@ -89,16 +91,14 @@ function GatedShell({
         <p role="alert" style={{ fontSize: "var(--text-sm)", marginBottom: "var(--sp-3)" }}>
           Cannot reach the server to check your session.
         </p>
-        <button
-          type="button"
-          className="btn"
+        <Button
           onClick={() => {
             setUnreachable(false);
             setAttempt((n) => n + 1);
           }}
         >
           Try again
-        </button>
+        </Button>
       </div>
     );
   }
@@ -112,7 +112,12 @@ function GatedShell({
   return (
     <div className="app-shell">
       <Spine onSignOut={signOut} />
-      <main className="flex-1 min-w-0">{children}</main>
+      <div className="app-main">
+        <div className="app-chrome">
+          <Breadcrumbs />
+        </div>
+        <main className="flex-1 min-w-0">{children}</main>
+      </div>
     </div>
   );
 }

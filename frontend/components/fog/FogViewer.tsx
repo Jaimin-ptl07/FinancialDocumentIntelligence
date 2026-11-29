@@ -129,7 +129,7 @@ export function FogViewer({ docId }: { docId: string }) {
 
       <div
         className="viewer-split relative"
-        style={{ height: "calc(100vh - 129px)" }}
+        style={{ height: "var(--page-body-h)" }}
       >
         <div
           className="flex-1 min-w-0 flex flex-col"

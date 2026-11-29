@@ -27,7 +27,7 @@ export function CompanyShell({ companyId, children }: { companyId: string; child
   const current = pathname.slice(base.length).split("/")[1] ?? "";
 
   return (
-    <div className="flex flex-col" style={{ minHeight: "100vh" }}>
+    <div className="flex flex-col" style={{ minHeight: "calc(100vh - var(--chrome-h))" }}>
       <header
         style={{
           padding: "var(--sp-5) var(--sp-8) 0",
@@ -35,10 +35,9 @@ export function CompanyShell({ companyId, children }: { companyId: string; child
           borderBottom: "var(--hairline)",
         }}
       >
-        <nav aria-label="Breadcrumb" className="eyebrow">
-          <Link href="/companies">Companies</Link> /
-        </nav>
-        <h1 className="display" style={{ fontSize: "var(--text-xl)", marginTop: "var(--sp-1)" }}>
+        {/* The trail (Companies / this Company / page) is the shell's
+            breadcrumb bar (components/shell/Breadcrumbs). */}
+        <h1 className="display" style={{ fontSize: "var(--text-xl)" }}>
           {company.data?.name ?? (company.isError ? "Company not found" : "…")}
         </h1>
         {company.data ? (

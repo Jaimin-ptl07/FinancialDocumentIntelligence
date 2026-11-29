@@ -99,7 +99,7 @@ export function ReportViewer({ docId }: { docId: string }) {
       <div
         ref={containerRef}
         className="viewer-split relative"
-        style={{ height: "calc(100vh - 129px)" }}
+        style={{ height: "var(--page-body-h)" }}
       >
         <div
           className="flex-1 min-w-0 flex flex-col"
