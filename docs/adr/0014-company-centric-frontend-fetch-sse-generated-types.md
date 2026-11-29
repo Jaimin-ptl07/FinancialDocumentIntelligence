@@ -6,6 +6,8 @@ status: accepted
 
 S9 (#38) puts the agent system on screen: Companies as the entry point, the AI research workspace with its live execution timeline, the extraction workspace, analytics inside a Company, Research reports and agent activity. Three decisions shape it.
 
+> **Partly superseded by [ADR-0017](0017-four-section-navigation-and-design-system-v2.md) (#82):** its navigation -- the routes, the operator views, and the global Quality and Costing pages -- gives way to four sections, and its Monochrome Ledger tokens grow into design system v2. The live-events, generated-types, Evidence-panel and narrow-screen decisions stand.
+
 ## Decisions
 
 - **Live events are read with `fetch`, not the browser's `EventSource`.**
