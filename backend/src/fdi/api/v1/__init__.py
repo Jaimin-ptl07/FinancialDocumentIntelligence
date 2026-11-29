@@ -8,6 +8,7 @@ every other protected route."""
 from fastapi import APIRouter
 
 from fdi.api.v1.agent_runs import router as agent_runs_router
+from fdi.api.v1.audit_events import router as audit_events_router
 from fdi.api.v1.companies import router as companies_router
 from fdi.api.v1.conversations import router as conversations_router
 from fdi.api.v1.extraction_schemas import router as extraction_schemas_router
@@ -31,3 +32,4 @@ v1_router.include_router(agent_runs_router)
 v1_router.include_router(conversations_router)
 v1_router.include_router(research_router)
 v1_router.include_router(usage_router)
+v1_router.include_router(audit_events_router)
