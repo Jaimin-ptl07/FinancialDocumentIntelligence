@@ -11,8 +11,10 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import SessionDep, StoreDep
+from fdi.core.audit import ActorKind, AuditPath
 from fdi.pipeline.companies import (
     ChangeView,
     CompanyConflict,
@@ -22,6 +24,7 @@ from fdi.pipeline.companies import (
     IdentifierView,
     ReportView,
 )
+from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(prefix="/companies", tags=["companies"])
 
@@ -193,6 +196,7 @@ def _not_found(company_id: str) -> HTTPException:
 
 
 @router.post("", response_model=CompanyOut, status_code=status.HTTP_201_CREATED)
+@audited("company.created")
 async def create_company(
     body: CompanyIn, session: SessionDep, store: StoreDep, invitee_id: CurrentUserDep
 ) -> CompanyOut:
@@ -204,11 +208,18 @@ async def create_company(
         )
     except CompanyCurationError as exc:
         raise refused(exc) from exc
+    record_audit(
+        session, action="company.created", path=AuditPath.FILINGS, subject_type="company",
+        subject_id=company.id, company_id=company.id, user_id=invitee_id,
+        actor_kind=ActorKind.USER, summary=f"created Company {company.name}",
+        details={"name": company.name, "cin": company.cin},
+    )
     await session.commit()
     return _company_out(company)
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)
+@audited("company.updated")
 async def update_company(
     company_id: str, body: CompanyPatch, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep,
@@ -221,6 +232,12 @@ async def update_company(
         raise refused(exc) from exc
     if company is None:
         raise _not_found(company_id)
+    record_audit(
+        session, action="company.updated", path=AuditPath.FILINGS, subject_type="company",
+        subject_id=company.id, company_id=company.id, user_id=invitee_id,
+        actor_kind=ActorKind.USER, summary=f"updated Company {company.name}",
+        details=body.model_dump(exclude_none=True),
+    )
     await session.commit()
     return _company_out(company)
 
@@ -241,6 +258,7 @@ async def list_identifiers(
     response_model=IdentifierOut,
     status_code=status.HTTP_201_CREATED,
 )
+@audited("company.identifier_added")
 async def add_identifier(
     company_id: str, body: IdentifierIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep,
@@ -255,6 +273,14 @@ async def add_identifier(
         raise refused(exc) from exc
     if identifier is None:
         raise _not_found(company_id)
+    record_audit(
+        session, action="company.identifier_added", path=AuditPath.FILINGS,
+        subject_type="company", subject_id=company_id, company_id=company_id,
+        user_id=invitee_id, actor_kind=ActorKind.USER,
+        summary=f"added the {identifier.kind} {identifier.value} to a Company",
+        details={"identifier_id": identifier.id, "type": identifier.kind,
+                 "value": identifier.value},
+    )
     await session.commit()
     return _identifier_out(identifier)
 
@@ -262,11 +288,15 @@ async def add_identifier(
 @router.delete(
     "/{company_id}/identifiers/{identifier_id}", status_code=status.HTTP_204_NO_CONTENT
 )
+@audited("company.identifier_removed")
 async def remove_identifier(
     company_id: str, identifier_id: str, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep,
 ) -> Response:
-    removed = await CompanyRegistry(session, store).remove_identifier(
+    registry = CompanyRegistry(session, store)
+    gone = next((i for i in await registry.identifiers(company_id) if i.id == identifier_id),
+                None)
+    removed = await registry.remove_identifier(
         company_id, identifier_id, invitee_id=invitee_id
     )
     if not removed:
@@ -274,6 +304,15 @@ async def remove_identifier(
             status_code=404,
             detail=f"company {company_id} has no identifier {identifier_id}",
         )
+    record_audit(
+        session, action="company.identifier_removed", path=AuditPath.FILINGS,
+        subject_type="company", subject_id=company_id, company_id=company_id,
+        user_id=invitee_id, actor_kind=ActorKind.USER,
+        summary=(f"removed the {gone.kind} {gone.value} from a Company" if gone
+                 else "removed an identifier from a Company"),
+        details={"identifier_id": identifier_id}
+        | ({"type": gone.kind, "value": gone.value} if gone else {}),
+    )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

@@ -30,15 +30,19 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import JobDispatcherDep, RunEventNotifierDep, SessionDep, SessionFactoryDep
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, RunStatus
+from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.pricing import llm_cost_inr
 from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.models import AgentEventRow, AgentRunRow
+from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.db.repository import RegistryRepository
 
@@ -344,8 +348,20 @@ def _refused(exc: Exception) -> HTTPException:
     return HTTPException(status_code=409, detail=str(exc))
 
 
+def _audit_run(session: SessionDep, user_id: str, action: str, run: AgentRunRow,
+               summary: str, details: dict[str, object] | None = None) -> None:
+    record_audit(
+        session, action=action, path=AuditPath.RESEARCH, subject_type="agent_run",
+        subject_id=run.id, company_id=run.company_id, user_id=user_id,
+        actor_kind=ActorKind.USER, summary=summary,
+        details={"agent_run_id": run.id, "graph": run.graph, "status": run.status}
+        | (details or {}),
+    )
+
+
 @router.post("/{run_id}/cancel", response_model=AgentRunOut,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("agent_run.cancelled")
 async def cancel_run(run_id: str, session: SessionDep, user_id: CurrentUserDep) -> AgentRunOut:
     """Stop the run. Queued or waiting on an Approval: cancelled now. Running:
     its worker stops before its next model call or tool call and writes
@@ -355,12 +371,15 @@ async def cancel_run(run_id: str, session: SessionDep, user_id: CurrentUserDep) 
     except (RunNotFound, RunConflict) as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit_run(session, user_id, "agent_run.cancelled", run,
+               f"cancelled the agent run for: {clip(run.request, 200)}")
     await session.commit()
     return await _run_out(session, run)
 
 
 @router.post("/{run_id}/resume", response_model=AgentRunOut,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("agent_run.resumed")
 async def resume_run(
     run_id: str, session: SessionDep, dispatcher: JobDispatcherDep, user_id: CurrentUserDep
 ) -> AgentRunOut:
@@ -371,6 +390,8 @@ async def resume_run(
     except (RunNotFound, RunConflict) as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    _audit_run(session, user_id, "agent_run.resumed", run,
+               f"resumed the agent run for: {clip(run.request, 200)}")
     await session.commit()
     await dispatcher.flush([outbox_id])
     return await _run_out(session, run)
@@ -378,6 +399,7 @@ async def resume_run(
 
 @router.post("/{run_id}/approvals/{approval_id}", response_model=AgentRunOut,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("approval.decided")
 async def decide_approval(
     run_id: str, approval_id: str, body: ApprovalDecisionIn, session: SessionDep,
     dispatcher: JobDispatcherDep, user_id: CurrentUserDep, response: Response,
@@ -391,6 +413,18 @@ async def decide_approval(
     except (RunNotFound, RunConflict) as exc:
         await session.rollback()
         raise _refused(exc) from exc
+    # A column read, not an ORM load: nothing stale enters the identity map.
+    requested = (await session.execute(
+        select(AgentApprovalRow.action).where(AgentApprovalRow.id == approval_id)
+    )).scalar_one_or_none()
+    verb = "approved" if body.decision == "approve" else "rejected"
+    record_audit(
+        session, action="approval.decided", path=AuditPath.RESEARCH,
+        subject_type="agent_approval", subject_id=approval_id, company_id=run.company_id,
+        user_id=user_id, actor_kind=ActorKind.USER,
+        summary=f"{verb} the agent's request to {requested or 'act'}",
+        details={"agent_run_id": run.id, "decision": verb, "action": requested},
+    )
     await session.commit()
     await dispatcher.flush([outbox_id])
     return await _run_out(session, run)

@@ -8,7 +8,12 @@ console script ships with the package, so the image has it too).
     fdi-admin create-user --email mentor@example.org [--password <pw>]
     fdi-admin deactivate-user --email mentor@example.org
     fdi-admin activate-user --email mentor@example.org
+    fdi-admin grant-admin --email mentor@example.org
+    fdi-admin revoke-admin --email mentor@example.org
     fdi-admin list-users
+
+An admin sees every Invitee's Audit events in the Audit log; everyone else
+sees only their own (ADR-0018). Nothing else depends on it.
 
 Passwords: --password for scripts; without it a 24-character value is
 GENERATED and printed once -- the operator pastes it into the invitation and
@@ -71,6 +76,21 @@ async def _set_active(email: str, *, active: bool) -> None:
         await engine.dispose()
 
 
+async def _set_admin(email: str, *, admin: bool) -> None:
+    engine = make_engine(get_settings().database_url)
+    try:
+        factory = make_session_factory(engine)
+        async with factory() as session:
+            repo = UserRepository(session)
+            user = await repo.get_by_email(email)
+            if user is None:
+                _fail(f"No account with email {email!r}.")
+            await repo.set_admin(user.id, admin=admin)
+            await session.commit()
+    finally:
+        await engine.dispose()
+
+
 async def _list_users() -> None:
     engine = make_engine(get_settings().database_url)
     try:
@@ -81,7 +101,9 @@ async def _list_users() -> None:
         await engine.dispose()
     for u in users:
         # Tab-separated: one line per account, cut-paste friendly.
-        print(f"{u.email}\t{'active' if u.active else 'deactivated'}\t{u.created_at:%Y-%m-%d}")
+        state = "active" if u.active else "deactivated"
+        role = "admin" if u.is_admin else "invitee"
+        print(f"{u.email}\t{state}\t{role}\t{u.created_at:%Y-%m-%d}")
 
 
 def _fail(message: str) -> NoReturn:
@@ -109,6 +131,12 @@ async def amain(argv: list[str]) -> None:
     activate = sub.add_parser("activate-user", help="Restore a deactivated Invitee.")
     activate.add_argument("--email", required=True)
 
+    grant = sub.add_parser("grant-admin", help="Let an Invitee see everyone's Audit events.")
+    grant.add_argument("--email", required=True)
+
+    revoke = sub.add_parser("revoke-admin", help="Back to seeing only their own events.")
+    revoke.add_argument("--email", required=True)
+
     sub.add_parser("list-users", help="List every account and its state.")
 
     args = parser.parse_args(argv)
@@ -131,6 +159,12 @@ async def amain(argv: list[str]) -> None:
     elif args.command == "activate-user":
         await _set_active(args.email, active=True)
         print(f"Activated {args.email}.")
+    elif args.command == "grant-admin":
+        await _set_admin(args.email, admin=True)
+        print(f"{args.email} is now an admin: they see every Invitee's Audit events.")
+    elif args.command == "revoke-admin":
+        await _set_admin(args.email, admin=False)
+        print(f"{args.email} is no longer an admin.")
     elif args.command == "list-users":
         await _list_users()
 

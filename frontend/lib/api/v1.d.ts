@@ -243,6 +243,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Audit Events
+         * @description Newest first. A non-admin only ever gets their own events; asking for
+         *     another Invitee's (`user_id`) returns none.
+         */
+        get: operations["list_audit_events_api_v1_audit_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Audit Events
+         * @description Every event the list would page through, newest first (at most
+         *     50,000; `X-Audit-Truncated: true` when there were more).
+         */
+        get: operations["export_audit_events_api_v1_audit_events_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit-events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Audit Event */
+        get: operations["get_audit_event_api_v1_audit_events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companies": {
         parameters: {
             query?: never;
@@ -1245,6 +1304,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/usage/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * My Spend Today
+         * @description What my Agent runs and Extraction runs have spent today, my cap, and
+         *     what is left of it. `capped` false: no cap is configured.
+         */
+        get: operations["my_spend_today_api_v1_usage_today_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces": {
         parameters: {
             query?: never;
@@ -1310,6 +1390,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * ActorKind
+         * @description Who acted. An agent or system action still names the Invitee who
+         *     started it in `user_id` when there is one.
+         * @enum {string}
+         */
+        ActorKind: "user" | "agent" | "system";
         /** AgentRunListOut */
         AgentRunListOut: {
             /** Runs */
@@ -1503,6 +1590,114 @@ export interface components {
             decided_at: string | null;
             /** Status */
             status: string;
+        };
+        /** AuditEventDetailOut */
+        AuditEventDetailOut: {
+            /** Action */
+            action: string;
+            actor_kind: components["schemas"]["ActorKind"];
+            /** Agent Run */
+            agent_run: {
+                [key: string]: unknown;
+            } | null;
+            /** Company Id */
+            company_id: string | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            path: components["schemas"]["AuditPath"];
+            /** Request Id */
+            request_id: string | null;
+            /** Source Table */
+            source_table: string | null;
+            subject: components["schemas"]["AuditSubjectOut"];
+            /** Subject Id */
+            subject_id: string;
+            /** Subject Type */
+            subject_type: string;
+            /** Summary */
+            summary: string;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Workspace Id */
+            workspace_id: string | null;
+        };
+        /** AuditEventListOut */
+        AuditEventListOut: {
+            /** All Users */
+            all_users: boolean;
+            /** Events */
+            events: components["schemas"]["AuditEventOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** AuditEventOut */
+        AuditEventOut: {
+            /** Action */
+            action: string;
+            actor_kind: components["schemas"]["ActorKind"];
+            /** Company Id */
+            company_id: string | null;
+            /** Details */
+            details: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            path: components["schemas"]["AuditPath"];
+            /** Request Id */
+            request_id: string | null;
+            /** Source Table */
+            source_table: string | null;
+            /** Subject Id */
+            subject_id: string;
+            /** Subject Type */
+            subject_type: string;
+            /** Summary */
+            summary: string;
+            /** User Email */
+            user_email: string | null;
+            /** User Id */
+            user_id: string | null;
+            /** Workspace Id */
+            workspace_id: string | null;
+        };
+        /**
+         * AuditPath
+         * @description Which part of the product the action belongs to -- the Audit log's
+         *     top-level filter.
+         * @enum {string}
+         */
+        AuditPath: "research" | "extraction" | "filings" | "schema";
+        /** AuditSubjectOut */
+        AuditSubjectOut: {
+            /** Attributes */
+            attributes: {
+                [key: string]: unknown;
+            };
+            /** Exists */
+            exists: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string | null;
+            /** Type */
+            type: string;
         };
         /**
          * Basis
@@ -3005,6 +3200,30 @@ export interface components {
             /** Section */
             section: string | null;
         };
+        /** SpendTodayOut */
+        SpendTodayOut: {
+            /** Calls */
+            calls: number;
+            /** Cap Inr */
+            cap_inr: number | null;
+            /** Capped */
+            capped: boolean;
+            /** Input Tokens */
+            input_tokens: number;
+            /** Output Tokens */
+            output_tokens: number;
+            /** Remaining Inr */
+            remaining_inr: number | null;
+            /** Reset Seconds */
+            reset_seconds: number;
+            /** Spent Inr */
+            spent_inr: number;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
         /**
          * StructuralTarget
          * @description One structural lookup, applied to every scoped Report.
@@ -3686,6 +3905,122 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AnalyticsResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_audit_events_api_v1_audit_events_get: {
+        parameters: {
+            query?: {
+                cursor?: string | null;
+                limit?: number;
+                user_id?: string | null;
+                /** @description An action or its prefix: `company` matches `company.created`, `company.updated`, ... */
+                action?: string | null;
+                path?: components["schemas"]["AuditPath"] | null;
+                company_id?: string | null;
+                subject_type?: string | null;
+                subject_id?: string | null;
+                /** @description Inclusive, with a timezone. */
+                from?: string | null;
+                /** @description Exclusive, with a timezone. */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_audit_events_api_v1_audit_events_export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "json";
+                user_id?: string | null;
+                /** @description An action or its prefix: `company` matches `company.created`, `company.updated`, ... */
+                action?: string | null;
+                path?: components["schemas"]["AuditPath"] | null;
+                company_id?: string | null;
+                subject_type?: string | null;
+                subject_id?: string | null;
+                /** @description Inclusive, with a timezone. */
+                from?: string | null;
+                /** @description Exclusive, with a timezone. */
+                to?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events, or with `format=csv` a CSV file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_audit_event_api_v1_audit_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -5862,6 +6197,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    my_spend_today_api_v1_usage_today_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpendTodayOut"];
                 };
             };
         };

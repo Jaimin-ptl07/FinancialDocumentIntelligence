@@ -162,6 +162,10 @@ _Avoid_: "chunk" (a chunk is how text is indexed, one possible kind of Evidence)
 What one retrieval request returns: the Evidence found, each Report in scope marked matched, no match or not processed, and which retrieval paths answered, degraded or were skipped. Not processed (the Report has not reached the stage a path reads) is never the same as no match (it has, and nothing matched).
 _Avoid_: "search results", "hits"
 
+**Audit event**:
+One append-only record of who did what, when -- an Invitee creating a Company, confirming a Report's Company, posting a question, publishing a schema version, reviewing an Extracted value -- written in the same transaction as the change it records. An Invitee sees their own; an admin sees everyone's. Agent runs are linked from it, never copied into it (ADR-0018).
+_Avoid_: "log" (a log line is diagnostics, not a record), "history" (each change table keeps its own), "Run event" (that is an Agent run's progress)
+
 **Workspace**:
 An Invitee's working set of Companies — a view for focusing research, never an access boundary. Two Workspaces holding the same Company see the same reports and facts.
 _Avoid_: "tenant", "organization", "account"

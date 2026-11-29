@@ -111,11 +111,16 @@ async def _owned(session_factory, owner: str, client: AsyncClient) -> dict[str, 
             "INSERT INTO agent_approval (id, run_id, tool_call_key, action, arguments_summary, "
             "status) VALUES (:id, :r, 'k', 'run_extraction', '', 'pending')"),
             {"id": approval_id, "r": run_id})
+        # UX7 (#88): an Audit event is its actor's own (creating the
+        # Workspace above wrote one).
+        event_id = (await s.execute(text(
+            "SELECT id FROM audit_event WHERE user_id = :u LIMIT 1"), {"u": owner})
+        ).scalar_one()
         await s.commit()
     return {"run_id": run_id, "conversation_id": conversation["conversation_id"],
             "workspace_id": workspace["id"], "session_id": session.id,
             "report_id": report.id, "finding_id": finding_id, "job_id": job_id,
-            "approval_id": approval_id}
+            "approval_id": approval_id, "event_id": event_id}
 
 
 def _probes(app: object) -> list[tuple[str, str, list[str]]]:

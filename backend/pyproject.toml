@@ -85,6 +85,8 @@ fdi-graph = "fdi.workers.graph_cli:main"
 # Operates the agent runtime: checkpoint setup (deploy step), the outbox
 # relay, checkpoint retention (S6, ADR-0008/0009/0010).
 fdi-agent = "fdi.workers.agent_cli:main"
+# Copies older change history into the Audit log, once (UX7, #88, ADR-0018).
+fdi-audit = "fdi.workers.audit_cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fdi"]

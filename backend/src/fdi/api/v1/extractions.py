@@ -29,6 +29,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
+from fdi.api.audit import audited
 from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
     CorrelationIdDep,
@@ -38,7 +39,9 @@ from fdi.api.deps import (
     SessionDep,
 )
 from fdi.api.job_submit import submit_job
+from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import SchemaInputError
+from fdi.pipeline.audit import company_of_read, schema_name
 from fdi.pipeline.extraction_runs import (
     ExtractionService,
     NothingToRetry,
@@ -53,6 +56,7 @@ from fdi.pipeline.extraction_runs import (
     ValueView,
 )
 from fdi.pipeline.extraction_schemas import SchemaNotFound, VersionNotFound
+from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(tags=["extractions"])
 
@@ -287,7 +291,30 @@ async def plan_extraction(
     return _plan_out(plan)
 
 
+def _run_audit(
+    session: SessionDep, user_id: str, *, schema_id: str, version: int | None,
+    report_ids: list[str], field_ids: list[str] | None, retry_of: str | None = None,
+) -> Callable[[str, str], Awaitable[None]]:
+    """The Audit event of a run being queued, written beside its job row."""
+
+    async def write(run_id: str, job_id: str) -> None:
+        name = await schema_name(session, schema_id) or schema_id
+        which = f"{name} v{version}" if version is not None else f"{name} (latest)"
+        record_audit(
+            session, action="extraction_run.retried" if retry_of else "extraction_run.started",
+            path=AuditPath.EXTRACTION, subject_type="extraction_run", subject_id=run_id,
+            user_id=user_id, actor_kind=ActorKind.USER,
+            summary=(f"{'retried' if retry_of else 'started'} an Extraction run of {which} "
+                     f"over {len(report_ids)} Report(s)"),
+            details={"schema_id": schema_id, "version": version, "report_ids": report_ids,
+                     "field_ids": field_ids, "retry_of": retry_of, "job_id": job_id},
+        )
+
+    return write
+
+
 @router.post("/extractions", response_model=RunAccepted, status_code=status.HTTP_202_ACCEPTED)
+@audited("extraction_run.started")
 async def create_extraction(
     payload: ExtractionIn, request: Request, response: Response, session: SessionDep,
     extractor_client: ExtractorClientDep, dispatcher: JobDispatcherDep,
@@ -305,6 +332,9 @@ async def create_extraction(
             report_ids=payload.report_ids, field_ids=payload.field_ids,
             forced_field_ids=payload.force_field_ids,
         ),
+        audit=_run_audit(session, user_id, schema_id=payload.schema_id,
+                         version=payload.version, report_ids=list(payload.report_ids),
+                         field_ids=payload.field_ids),
     )
 
 
@@ -318,15 +348,22 @@ async def _start(
     user_id: str,
     correlation_id: str,
     create: Callable[[], Awaitable[str]],
+    audit: Callable[[str, str], Awaitable[None]],
 ) -> RunAccepted:
     """Validate and record the run FIRST (so a refusal costs no quota), then
-    admit and queue its job in the same transaction."""
+    admit and queue its job -- and its Audit event -- in the same
+    transaction."""
     run_id = await _call(create)
+
+    async def attach(job_id: str) -> None:
+        await service.attach_job(run_id, job_id)
+        await audit(run_id, job_id)
+
     try:
         accepted = await submit_job(
             session, dispatcher, limits, response, user_id=user_id, kind="extraction",
             params={"run_id": run_id}, correlation_id=correlation_id,
-            before_commit=lambda job_id: service.attach_job(run_id, job_id),
+            before_commit=attach,
         )
     except Exception:
         # Refused before commit (e.g. 429): the run row rolls back with the
@@ -363,6 +400,7 @@ async def get_extraction(
 
 @router.post("/extractions/{run_id}/retry", response_model=RunAccepted,
              status_code=status.HTTP_202_ACCEPTED)
+@audited("extraction_run.retried")
 async def retry_extraction(
     run_id: str, request: Request, response: Response, session: SessionDep,
     extractor_client: ExtractorClientDep, dispatcher: JobDispatcherDep,
@@ -380,6 +418,9 @@ async def retry_extraction(
             schema_id=schema_id, version=version, report_ids=doc_ids, field_ids=field_ids,
             retry_of=run_id,
         ),
+        audit=_run_audit(session, user_id, schema_id=schema_id, version=version,
+                         report_ids=list(doc_ids), field_ids=list(field_ids),
+                         retry_of=run_id),
     )
 
 
@@ -432,6 +473,7 @@ async def report_extracted_values(
 
 
 @router.post("/extracted-values/{read_id}/review", response_model=ValueOut)
+@audited("extracted_value.reviewed")
 async def review_value(
     read_id: str, payload: ReviewIn, request: Request, session: SessionDep,
     user_id: CurrentUserDep,
@@ -442,6 +484,15 @@ async def review_value(
     value = await _call(lambda: service.review(
         read_id, action=payload.action, value=payload.value, note=payload.note
     ))
+    record_audit(
+        session, action="extracted_value.reviewed", path=AuditPath.EXTRACTION,
+        subject_type="extracted_value", subject_id=read_id,
+        company_id=await company_of_read(session, read_id), user_id=user_id,
+        actor_kind=ActorKind.USER,
+        summary=f"{payload.action} an "
+                f"Extracted value",
+        details={"review": payload.action, "value": payload.value, "note": payload.note},
+    )
     await session.commit()
     return _value_out(value)
 

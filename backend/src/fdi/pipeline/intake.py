@@ -10,6 +10,7 @@ failing the request.
 """
 
 import uuid
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -32,7 +33,14 @@ async def intake_document(
     content_type: str,
     session_factory: async_sessionmaker[AsyncSession],
     store: ArtifactStore,
+    on_created: Callable[[AsyncSession, Document], Awaitable[None]] | None = None,
 ) -> Document:
+    """The Document for `pdf`: the existing row when these bytes were
+    uploaded before, else a new version of `doc_key`.
+
+    `on_created(session, doc)` runs only for a NEW row, inside the
+    transaction that creates it -- so whatever it records (an Audit event)
+    commits with the row or not at all."""
     checksum = sha256_hex(pdf)
 
     async with session_factory() as s:
@@ -55,6 +63,8 @@ async def intake_document(
                 doc_key=doc_key,
                 version=version,
             )
+            if on_created is not None:
+                await on_created(s, doc)
             await s.commit()
         except IntegrityError:
             # Lost the UNIQUE(checksum) race to a concurrent identical upload.
