@@ -96,7 +96,7 @@ async def _publish(client, name: str, fields: list[dict], groups: list[dict] | N
         assert put.status_code == 200, put.text
         draft = put.json()
     v = await client.post(f"{SCHEMAS}/{schema['id']}/draft/publish",
-                          json={"revision": draft["revision"]})
+                          json={"revision": draft["revision"], "notes": "a change"})
     assert v.status_code == 201, v.text
     return v.json()
 

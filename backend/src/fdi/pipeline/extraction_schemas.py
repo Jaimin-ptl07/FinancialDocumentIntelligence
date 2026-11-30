@@ -12,7 +12,11 @@ never the tables. Rules it enforces:
   latest version, and freezes it as the next version number (chosen under a
   row lock, so two concurrent publishes cannot both claim it);
 * a copy keeps each Field's identity -- it is the same Field until it is
-  edited -- so the copy reuses every read its source already paid for.
+  edited -- so the copy reuses every read its source already paid for, and
+  records its lineage (the schema and version it was forked from, #86);
+* publishing needs a change note; restoring an old version or discarding the
+  draft is an ordinary draft write (same compare-and-set), so revisions only
+  ever grow.
 
 pipeline -> platform + core, like `fdi.pipeline.workspaces`. The caller owns
 the transaction: writes flush, the caller commits.
@@ -21,6 +25,7 @@ the transaction: writes flush, the caller commits.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import uuid
 from collections.abc import Mapping, Sequence
@@ -38,6 +43,7 @@ from fdi.core.extraction_schema import (
     FieldDiff,
     GroupDefinition,
     SchemaInputError,
+    SchemaIssue,
     compile_standard_schema,
     default_instructions,
     definition_hash,
@@ -47,6 +53,7 @@ from fdi.core.extraction_schema import (
     group_from_mapping,
     group_to_mapping,
     resolve_group,
+    review_fields,
     schema_hash,
     validate_fields,
 )
@@ -62,8 +69,9 @@ STANDARD_KEY: Final = "fdi-standard"
 STANDARD_NAME: Final = "FDI standard"
 STANDARD_DESCRIPTION: Final = (
     "FDI's standard financial-statement schema (v4.3 taxonomy): profit and loss, "
-    "assets, liabilities, equity and cash flow. Read-only -- copy it to edit."
+    "assets, liabilities, equity and cash flow. Read-only -- fork it to edit."
 )
+MAX_NOTES: Final = 4000
 
 
 class SchemaNotFound(LookupError):
@@ -95,6 +103,31 @@ class NothingToPublish(RuntimeError):
 
 
 @dataclass(frozen=True)
+class DraftStatus:
+    """How a schema's draft stands against its latest version. A schema
+    with no draft row reads as its latest version at revision 0."""
+
+    revision: int
+    base_version: int | None
+    field_count: int
+    unpublished: bool
+    added: int
+    removed: int
+    changed: int
+
+    @property
+    def change_count(self) -> int:
+        return self.added + self.removed + self.changed
+
+
+@dataclass(frozen=True)
+class Lineage:
+    schema_id: str | None  # None once the source is gone
+    name: str | None
+    version: int | None
+
+
+@dataclass(frozen=True)
 class SchemaSummary:
     id: str
     name: str
@@ -106,6 +139,17 @@ class SchemaSummary:
     field_count: int
     created_at: datetime
     updated_at: datetime
+    owner_email: str | None = None
+    forked_from: Lineage | None = None
+    draft: DraftStatus | None = None
+    last_run_at: datetime | None = None
+
+    @property
+    def owner_kind(self) -> str:
+        """`fdi` (a system schema, owner NULL), `me`, or `other`."""
+        if self.owner_user_id is None:
+            return "fdi"
+        return "me" if self.owned_by_me else "other"
 
 
 @dataclass(frozen=True)
@@ -117,6 +161,21 @@ class VersionSummary:
     published_by: str | None
     published_at: datetime
     source_version: str | None
+    published_by_email: str | None = None
+
+
+@dataclass(frozen=True)
+class ValidationReport:
+    """`review_fields` over a draft (stored or submitted), plus the errors
+    that stopped a submitted Field or group from parsing at all."""
+
+    issues: tuple[SchemaIssue, ...]
+    field_count: int
+    group_count: int
+
+    @property
+    def valid(self) -> bool:
+        return not any(i.severity == "error" for i in self.issues)
 
 
 @dataclass(frozen=True)
@@ -179,17 +238,22 @@ class SchemaService:
     # -- reading ----------------------------------------------------------
 
     async def list_all(self) -> list[SchemaSummary]:
-        schemas = await self._repo.list_schemas()
-        latest = await self._repo.latest_versions([s.id for s in schemas])
-        return [self._schema_summary(s, latest.get(s.id)) for s in schemas]
+        """Every schema with what a list shows: owner, latest version, how
+        its draft stands, lineage, and the caller's last run of it."""
+        return await self._summaries(await self._repo.list_schemas())
 
     async def get(self, schema_id: str) -> SchemaSummary:
-        schema = await self._schema(schema_id)
-        return self._schema_summary(schema, await self._repo.latest_version(schema_id))
+        (summary,) = await self._summaries([await self._schema(schema_id)])
+        return summary
 
     async def versions(self, schema_id: str) -> list[VersionSummary]:
         await self._schema(schema_id)
-        return [_summary(v) for v in await self._repo.list_versions(schema_id)]
+        rows = await self._repo.list_versions(schema_id)
+        emails = await self._repo.emails_of(v.published_by for v in rows)
+        return [
+            dataclasses.replace(_summary(v), published_by_email=emails.get(v.published_by or ""))
+            for v in rows
+        ]
 
     async def version(self, schema_id: str, version: int | None) -> VersionView:
         """`version` None means the latest published one."""
@@ -231,11 +295,14 @@ class SchemaService:
         fields: tuple[FieldDefinition, ...] = ()
         groups: tuple[GroupDefinition, ...] = ()
         threshold = DEFAULT_REVIEW_THRESHOLD
+        forked_version: int | None = None
         if copy_from is not None:
             source = await self.version(copy_from, copy_version)
             fields, groups, threshold = source.fields, source.groups, source.review_threshold
+            forked_version = source.summary.version
         schema = await self._repo.create_schema(
-            owner_user_id=self._user, name=name, description=description
+            owner_user_id=self._user, name=name, description=description,
+            forked_from_schema_id=copy_from, forked_from_version=forked_version,
         )
         if copy_from is not None:
             # An empty schema needs no row: its draft reads as empty at
@@ -246,7 +313,23 @@ class SchemaService:
                 groups=[group_to_mapping(g) for g in groups],
                 review_threshold=threshold, updated_by=self._user, expected_revision=None,
             )
-        return self._schema_summary(schema, None)
+        return await self.get(schema.id)
+
+    async def fork(
+        self, schema_id: str, *, version: int | None, name: str | None = None,
+        description: str | None = None,
+    ) -> SchemaSummary:
+        """A copy of `schema_id`'s published `version` (default: its latest),
+        owned by the caller, with lineage. The fork starts as a draft only:
+        its v1 is whatever the caller publishes first."""
+        source = await self._schema(schema_id)
+        resolved = await self.version(schema_id, version)
+        return await self.create(
+            name=(name or f"{source.name} (fork)")[:200],
+            description=(description if description is not None
+                         else f"Forked from {source.name} v{resolved.summary.version}."),
+            copy_from=schema_id, copy_version=resolved.summary.version,
+        )
 
     async def update(
         self, schema_id: str, *, name: str | None, description: str | None
@@ -321,12 +404,88 @@ class SchemaService:
         return await self._write_draft(schema, current, kept, current.groups,
                                        current.review_threshold, revision)
 
+    async def restore_version(
+        self, schema_id: str, version: int, *, revision: int
+    ) -> DraftView:
+        """Copy published `version` into the draft (an edit like any other:
+        the draft's revision grows, the version is untouched). Restoring the
+        latest version is discarding the draft."""
+        schema = await self._editable(schema_id)
+        source = await self.version(schema_id, version)
+        current = await self._draft_view(schema)
+        return await self._write_draft(schema, current, source.fields, source.groups,
+                                       source.review_threshold, revision)
+
+    async def discard_draft(self, schema_id: str, *, revision: int) -> DraftView:
+        """Throw away every unpublished change: the draft becomes the latest
+        version again (or empty, before the first publish)."""
+        schema = await self._editable(schema_id)
+        current = await self._draft_view(schema)
+        latest = await self._repo.latest_version(schema_id)
+        if latest is None:
+            return await self._write_draft(schema, current, (), (), DEFAULT_REVIEW_THRESHOLD,
+                                           revision)
+        view = await self._version_view(latest)
+        return await self._write_draft(schema, current, view.fields, view.groups,
+                                       view.review_threshold, revision)
+
+    async def validate_draft(
+        self,
+        schema_id: str,
+        *,
+        fields: Sequence[object] | None = None,
+        groups: Sequence[object] | None = None,
+    ) -> ValidationReport:
+        """Judge the draft without writing anything: the stored draft, or the
+        `fields` (and `groups`) a client is about to save. Anyone who may read
+        a schema may validate it."""
+        schema = await self._schema(schema_id)
+        current = await self._draft_view(schema)
+        issues: list[SchemaIssue] = []
+        parsed_fields = current.fields
+        parsed_groups = current.groups
+        if groups is not None:
+            kept_groups: list[GroupDefinition] = []
+            for i, entry in enumerate(groups):
+                try:
+                    kept_groups.append(group_from_mapping(entry, where=f"groups[{i}]"))
+                except SchemaInputError as exc:
+                    key = entry.get("key") if isinstance(entry, Mapping) else None
+                    issues.extend(SchemaIssue("error", m, None, str(key) if key else None)
+                                  for m in exc.errors)
+            parsed_groups = tuple(kept_groups)
+        if fields is not None:
+            kept: list[FieldDefinition] = []
+            for i, entry in enumerate(fields):
+                raw_id = entry.get("field_id") if isinstance(entry, Mapping) else None
+                field_id = str(raw_id) if raw_id else None
+                try:
+                    kept.append(field_from_mapping(
+                        entry, field_id=field_id or str(uuid.uuid4()), where=f"fields[{i}]"
+                    ))
+                except SchemaInputError as exc:
+                    issues.extend(SchemaIssue("error", m, field_id) for m in exc.errors)
+            parsed_fields = tuple(kept)
+        issues.extend(review_fields(parsed_fields, parsed_groups))
+        return ValidationReport(
+            issues=tuple(issues),
+            field_count=len(fields) if fields is not None else len(parsed_fields),
+            group_count=len(parsed_groups),
+        )
+
     async def publish(self, schema_id: str, *, revision: int, notes: str) -> VersionView:
+        """Freeze the draft as the next version. `notes` -- the change note --
+        is required (#86); versions published before it was may have none."""
         locked = await self._repo.lock_schema(schema_id)
         if locked is None:
             raise SchemaNotFound(f"schema {schema_id} not found")
         if not is_editable_by(locked, self._user or ""):
             raise SchemaReadOnly(self._read_only_reason(locked))
+        notes = notes.strip()
+        if not notes:
+            raise SchemaInputError(["a change note is required to publish a version"])
+        if len(notes) > MAX_NOTES:
+            raise SchemaInputError([f"the change note is longer than {MAX_NOTES} characters"])
         current = await self._draft_view(locked)
         if current.revision != revision:
             raise StaleRevision(current.revision)
@@ -416,8 +575,59 @@ class SchemaService:
     @staticmethod
     def _read_only_reason(schema: ExtractionSchema) -> str:
         if schema.owner_user_id is None:
-            return "the FDI standard schema is read-only; copy it to make your own"
-        return "only the schema's owner can edit it; copy it to make your own"
+            return (f"{schema.name} is a system schema and read-only; "
+                    "fork it to make your own copy")
+        return "only the schema's owner can edit it; fork it to make your own copy"
+
+    async def _summaries(self, schemas: Sequence[ExtractionSchema]) -> list[SchemaSummary]:
+        """Summaries in a fixed number of queries, plus one version read per
+        schema whose draft differs from its latest version (to count the
+        changes)."""
+        ids = [s.id for s in schemas]
+        latest = await self._repo.latest_versions(ids)
+        drafts = await self._repo.drafts_of(ids)
+        last_runs = await self._repo.last_runs(ids, self._user)
+        emails = await self._repo.emails_of(s.owner_user_id for s in schemas)
+        names = await self._repo.names_of(
+            s.forked_from_schema_id for s in schemas if s.forked_from_schema_id
+        )
+        out: list[SchemaSummary] = []
+        for s in schemas:
+            lineage = None
+            if s.forked_from_schema_id is not None or s.forked_from_version is not None:
+                lineage = Lineage(schema_id=s.forked_from_schema_id,
+                                  name=names.get(s.forked_from_schema_id or ""),
+                                  version=s.forked_from_version)
+            out.append(dataclasses.replace(
+                self._schema_summary(s, latest.get(s.id)),
+                owner_email=emails.get(s.owner_user_id or ""), forked_from=lineage,
+                draft=await self._draft_status(drafts.get(s.id), latest.get(s.id)),
+                last_run_at=last_runs.get(s.id),
+            ))
+        return out
+
+    async def _draft_status(
+        self, draft: ExtractionSchemaDraft | None, latest: ExtractionSchemaVersion | None
+    ) -> DraftStatus:
+        if draft is None:
+            return DraftStatus(revision=0, base_version=latest.version if latest else None,
+                               field_count=latest.field_count if latest else 0,
+                               unpublished=False, added=0, removed=0, changed=0)
+        fields = tuple(field_from_mapping(f, field_id=str(f["field_id"])) for f in draft.fields)
+        groups = _groups_from(draft.groups)
+        if latest is None:
+            return DraftStatus(revision=draft.revision, base_version=None,
+                               field_count=len(fields), unpublished=bool(fields),
+                               added=len(fields), removed=0, changed=0)
+        if schema_hash(fields, groups, draft.review_threshold) == latest.definition_hash:
+            return DraftStatus(revision=draft.revision, base_version=latest.version,
+                               field_count=len(fields), unpublished=False,
+                               added=0, removed=0, changed=0)
+        diff = diff_fields(_fields_from_rows(await self._repo.fields_of(latest.id)), fields)
+        return DraftStatus(revision=draft.revision, base_version=latest.version,
+                           field_count=len(fields), unpublished=True,
+                           added=len(diff.added), removed=len(diff.removed),
+                           changed=len(diff.changed))
 
     def _schema_summary(
         self, schema: ExtractionSchema, latest: ExtractionSchemaVersion | None

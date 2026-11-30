@@ -182,6 +182,40 @@ export const publishDraft = (schemaId: string, revision: number, notes: string) 
     json("POST", { revision, notes } satisfies In["PublishIn"]),
   );
 
+/** A copy of a published version (default: the latest) that the caller
+ *  owns, recording where it came from (#86). */
+export const forkSchema = (schemaId: string, body: In["ForkIn"] = {}) =>
+  request<S.ExtractionSchemaSummary>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/fork`,
+    json("POST", body),
+  );
+
+export const getSchemaVersion = (schemaId: string, version: number) =>
+  request<S.SchemaVersion>(`${V1}/extraction-schemas/${enc(schemaId)}/versions/${version}`);
+
+/** Replace the whole draft (order included) in one compare-and-set write. */
+export const replaceDraft = (schemaId: string, body: In["DraftReplace"]) =>
+  request<S.SchemaDraft>(`${V1}/extraction-schemas/${enc(schemaId)}/draft`, json("PUT", body));
+
+/** A dry run: the stored draft, or the Fields about to be saved. */
+export const validateDraft = (schemaId: string, body: In["DraftValidateIn"] = {}) =>
+  request<S.SchemaValidation>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/validate`,
+    json("POST", body),
+  );
+
+export const restoreVersion = (schemaId: string, version: number, revision: number) =>
+  request<S.SchemaDraft>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/versions/${version}/restore`,
+    json("POST", { revision } satisfies In["RevisionIn"]),
+  );
+
+export const discardDraft = (schemaId: string, revision: number) =>
+  request<S.SchemaDraft>(
+    `${V1}/extraction-schemas/${enc(schemaId)}/draft/discard`,
+    json("POST", { revision } satisfies In["RevisionIn"]),
+  );
+
 // --------------------------------------------------------------- Extractions
 
 export const planExtraction = (body: In["ExtractionIn"]) =>

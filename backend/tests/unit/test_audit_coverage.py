@@ -25,6 +25,8 @@ MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/extractions/plan"):
         "a dry run: says which Field x Report pairs a run would read; writes nothing",
+    ("POST", "/api/v1/extraction-schemas/{schema_id}/draft/validate"):
+        "a dry run: judges a draft (stored or submitted) and writes nothing",
     ("POST", "/api/v1/retrieval"):
         "a read: retrieves an Evidence package; writes nothing",
     ("POST", "/api/v1/analytics/calculate"):

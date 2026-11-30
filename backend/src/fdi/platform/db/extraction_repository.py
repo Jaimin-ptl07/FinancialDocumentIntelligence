@@ -18,12 +18,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.platform.db.models import (
+    AppUser,
     ExtractionField,
     ExtractionRun,
     ExtractionRunItem,
@@ -48,11 +50,14 @@ class ExtractionRepository:
 
     async def create_schema(
         self, *, owner_user_id: str | None, name: str, description: str,
-        standard_key: str | None = None,
+        standard_key: str | None = None, forked_from_schema_id: str | None = None,
+        forked_from_version: int | None = None,
     ) -> ExtractionSchema:
         schema = ExtractionSchema(
             id=_new_id(), owner_user_id=owner_user_id, name=name,
             description=description, standard_key=standard_key,
+            forked_from_schema_id=forked_from_schema_id,
+            forked_from_version=forked_from_version,
         )
         self._s.add(schema)
         await self._s.flush()
@@ -280,6 +285,62 @@ class ExtractionRepository:
                 .execution_options(populate_existing=True)
             )
         ).scalar_one()
+
+    async def drafts_of(self, schema_ids: Sequence[str]) -> dict[str, ExtractionSchemaDraft]:
+        if not schema_ids:
+            return {}
+        rows = (
+            await self._s.execute(
+                select(ExtractionSchemaDraft).where(
+                    ExtractionSchemaDraft.schema_id.in_(schema_ids)
+                )
+            )
+        ).scalars().all()
+        return {d.schema_id: d for d in rows}
+
+    # -- listing helpers ----------------------------------------------------
+
+    async def names_of(self, schema_ids: Iterable[str]) -> dict[str, str]:
+        ids = sorted(set(schema_ids))
+        if not ids:
+            return {}
+        rows = (
+            await self._s.execute(
+                select(ExtractionSchema.id, ExtractionSchema.name)
+                .where(ExtractionSchema.id.in_(ids))
+            )
+        ).all()
+        return {r.id: r.name for r in rows}
+
+    async def emails_of(self, user_ids: Iterable[str | None]) -> dict[str, str]:
+        ids = sorted({u for u in user_ids if u})
+        if not ids:
+            return {}
+        rows = (
+            await self._s.execute(select(AppUser.id, AppUser.email).where(AppUser.id.in_(ids)))
+        ).all()
+        return {r.id: r.email for r in rows}
+
+    async def last_runs(
+        self, schema_ids: Sequence[str], user_id: str | None
+    ) -> dict[str, datetime]:
+        """When `user_id` last started an Extraction run of each schema (any
+        version). Runs are private to their Invitee (ADR-0004), so only the
+        caller's own count."""
+        if not schema_ids or user_id is None:
+            return {}
+        rows = (
+            await self._s.execute(
+                select(ExtractionSchemaVersion.schema_id,
+                       func.max(ExtractionRun.created_at).label("at"))
+                .join(ExtractionRun,
+                      ExtractionRun.schema_version_id == ExtractionSchemaVersion.id)
+                .where(ExtractionSchemaVersion.schema_id.in_(schema_ids),
+                       ExtractionRun.user_id == user_id)
+                .group_by(ExtractionSchemaVersion.schema_id)
+            )
+        ).all()
+        return {r.schema_id: r.at for r in rows}
 
     # -- reads ------------------------------------------------------------
 

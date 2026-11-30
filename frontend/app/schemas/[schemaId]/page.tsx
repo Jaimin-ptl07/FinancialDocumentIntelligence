@@ -2,9 +2,9 @@
 
 import { use } from "react";
 
-import { SchemaEditor } from "@/components/schemas/SchemaBuilder";
+import { SchemaWorkspace } from "@/components/schemas/SchemaWorkspace";
 
 export default function Page({ params }: { params: Promise<{ schemaId: string }> }) {
   const { schemaId } = use(params);
-  return <SchemaEditor schemaId={schemaId} />;
+  return <SchemaWorkspace schemaId={schemaId} />;
 }

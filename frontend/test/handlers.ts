@@ -51,51 +51,6 @@ export const handlers = [
     }),
   ),
 
-  http.get(`${API}/schema`, () =>
-    HttpResponse.json({
-      version: "3.1.0",
-      source: "seed",
-      module_count: 1,
-      unit_count: 1,
-      field_count: 1,
-      schema_document: {
-        version: "3.1.0",
-        title: "Field extraction schema",
-        description: "Retrieve-once, extract-many.",
-        modules: [
-        {
-          id: 3,
-          key: "module_3_balance_sheet",
-          name: "Balance Sheet",
-          retrieval_unit_count: 1,
-          retrieval_units: [
-            {
-              unit_id: "ru_bs_01",
-              title: "Balance Sheet",
-              scope: "primary_statement",
-              statement_type: "BS",
-              locator_keywords: ["balance sheet"],
-              retrieval_query: "consolidated balance sheet total assets",
-              field_count: 1,
-              fields: [
-                {
-                  field_name: "total_assets",
-                  field_path: "module_3_balance_sheet.total_assets",
-                  canonical_label: "Total assets",
-                  aliases: ["Total assets", "TOTAL ASSETS"],
-                  data_type: "decimal",
-                  description: "Total assets as stated in the Balance Sheet.",
-                  extraction_prompt:
-                    "Extract the total assets from the Balance Sheet.",
-                },
-              ],
-            },
-          ],
-          },
-        ],
-      },
-    }),
-  ),
 
   // The navigation's Workspace filter asks on every gated screen; none by
   // default, so it stays out of the way of tests about something else.

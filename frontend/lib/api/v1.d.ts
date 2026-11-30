@@ -709,7 +709,8 @@ export interface paths {
         };
         /**
          * List Schemas
-         * @description Every schema: FDI's standard one first, then everyone's by name.
+         * @description Every schema: FDI's system schemas first, then everyone's by name, each
+         *     with its owner, latest version, draft status, lineage and last run.
          */
         get: operations["list_schemas_api_v1_extraction_schemas_get"];
         put?: never;
@@ -766,6 +767,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/extraction-schemas/{schema_id}/draft/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Draft
+         * @description Throw away the draft's unpublished changes: it becomes the latest
+         *     version again (empty before the first publish).
+         */
+        post: operations["discard_draft_api_v1_extraction_schemas__schema_id__draft_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/extraction-schemas/{schema_id}/draft/fields": {
         parameters: {
             query?: never;
@@ -816,10 +838,56 @@ export interface paths {
         put?: never;
         /**
          * Publish Draft
-         * @description Freeze the draft as the next version. 409 when the draft is stale or
-         *     identical to the latest version; 422 when it is invalid.
+         * @description Freeze the draft as the next version, with its change note. 403 on a
+         *     system schema; 409 when the draft is stale or identical to the latest
+         *     version; 422 when it is invalid or the note is blank.
          */
         post: operations["publish_draft_api_v1_extraction_schemas__schema_id__draft_publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extraction-schemas/{schema_id}/draft/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Validate Draft
+         * @description Judge the draft and write nothing: errors (what a save or publish
+         *     would refuse) and warnings, each naming its Field or group. The legacy
+         *     `/schema/validate` rules, carried over to Fields-as-data.
+         */
+        post: operations["validate_draft_api_v1_extraction_schemas__schema_id__draft_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extraction-schemas/{schema_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Schema
+         * @description A copy of this schema's published version (default its latest), owned
+         *     by the caller, recording where it came from. Its draft is the copy; its
+         *     v1 is the caller's first publish. Every Field keeps its identity, so the
+         *     fork reuses every read its source paid for.
+         */
+        post: operations["fork_schema_api_v1_extraction_schemas__schema_id__fork_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -891,6 +959,27 @@ export interface paths {
         get: operations["diff_versions_api_v1_extraction_schemas__schema_id__versions__version__diff_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extraction-schemas/{schema_id}/versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Version
+         * @description Copy version `version` into the draft. The version is untouched; the
+         *     draft's revision grows like any edit (409 when it is stale).
+         */
+        post: operations["restore_version_api_v1_extraction_schemas__schema_id__versions__version__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2221,6 +2310,45 @@ export interface components {
             revision: number;
         };
         /**
+         * DraftStatusOut
+         * @description The draft against the latest version: `change_count` Fields added,
+         *     removed or changed since `base_version`.
+         */
+        DraftStatusOut: {
+            /** Added */
+            added: number;
+            /** Base Version */
+            base_version: number | null;
+            /** Change Count */
+            change_count: number;
+            /** Changed */
+            changed: number;
+            /** Field Count */
+            field_count: number;
+            /** Removed */
+            removed: number;
+            /** Revision */
+            revision: number;
+            /** Unpublished */
+            unpublished: boolean;
+        };
+        /**
+         * DraftValidateIn
+         * @description Leave both out to validate the stored draft; send the Fields (and
+         *     groups) about to be saved to validate those instead. Entries are taken
+         *     as raw objects, so every problem comes back as an issue, not a 422.
+         */
+        DraftValidateIn: {
+            /** Fields */
+            fields?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Groups */
+            groups?: {
+                [key: string]: unknown;
+            }[] | null;
+        };
+        /**
          * EvidenceKind
          * @enum {string}
          */
@@ -2573,6 +2701,18 @@ export interface components {
             /** Fiscal Year */
             fiscal_year: string;
         };
+        /** ForkIn */
+        ForkIn: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Version
+             * @description The published version to fork; default the latest.
+             */
+            version?: number | null;
+        };
         /** GapOut */
         GapOut: {
             /** Basis */
@@ -2682,6 +2822,27 @@ export interface components {
                 [key: string]: unknown;
             };
             evidence: components["schemas"]["EvidenceOut"];
+        };
+        /** IssueOut */
+        IssueOut: {
+            /** Field Id */
+            field_id: string | null;
+            /** Group */
+            group: string | null;
+            /** Message */
+            message: string;
+        };
+        /**
+         * LineageOut
+         * @description Where a fork came from. `schema_id` is null once the source is gone.
+         */
+        LineageOut: {
+            /** Name */
+            name: string | null;
+            /** Schema Id */
+            schema_id: string | null;
+            /** Version */
+            version: number | null;
         };
         /** MessageContext */
         MessageContext: {
@@ -2928,7 +3089,7 @@ export interface components {
         PublishIn: {
             /**
              * Notes
-             * @default
+             * @description The change note, stored on the version. Required and not blank.
              */
             notes: string;
             /** Revision */
@@ -3105,6 +3266,15 @@ export interface components {
             /** Value */
             value: unknown;
         };
+        /**
+         * RevisionIn
+         * @description A draft write that carries no content of its own (restore, discard):
+         *     it still names the revision it was based on.
+         */
+        RevisionIn: {
+            /** Revision */
+            revision: number;
+        };
         /** RunAccepted */
         RunAccepted: {
             /** Correlation Id */
@@ -3229,18 +3399,36 @@ export interface components {
             created_at: string;
             /** Description */
             description: string;
-            /** Field Count */
+            draft: components["schemas"]["DraftStatusOut"];
+            /**
+             * Field Count
+             * @description Fields in the latest published version.
+             */
             field_count: number;
+            forked_from: components["schemas"]["LineageOut"] | null;
             /** Id */
             id: string;
             /** Is Standard */
             is_standard: boolean;
+            /**
+             * Last Run At
+             * @description When the caller last started an Extraction run of this schema.
+             */
+            last_run_at: string | null;
             /** Latest Version */
             latest_version: number | null;
             /** Name */
             name: string;
             /** Owned By Me */
             owned_by_me: boolean;
+            /** Owner Email */
+            owner_email: string | null;
+            /**
+             * Owner Kind
+             * @description `fdi`: a read-only system schema (owner null). `me`: the caller's.
+             * @enum {string}
+             */
+            owner_kind: "fdi" | "me" | "other";
             /** Owner User Id */
             owner_user_id: string | null;
             /**
@@ -3620,6 +3808,23 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /**
+         * ValidationOut
+         * @description `valid` is false exactly when there is an error: what saving or
+         *     publishing would refuse. Warnings never block.
+         */
+        ValidationOut: {
+            /** Errors */
+            errors: components["schemas"]["IssueOut"][];
+            /** Field Count */
+            field_count: number;
+            /** Group Count */
+            group_count: number;
+            /** Valid */
+            valid: boolean;
+            /** Warnings */
+            warnings: components["schemas"]["IssueOut"][];
+        };
         /** ValueOut */
         ValueOut: {
             /** Basis */
@@ -3700,6 +3905,8 @@ export interface components {
             published_at: string;
             /** Published By */
             published_by: string | null;
+            /** Published By Email */
+            published_by_email?: string | null;
             /** Review Threshold */
             review_threshold: number;
             /** Schema Id */
@@ -3724,6 +3931,8 @@ export interface components {
             published_at: string;
             /** Published By */
             published_by: string | null;
+            /** Published By Email */
+            published_by_email?: string | null;
             /** Source Version */
             source_version: string | null;
             /** Version */
@@ -5454,6 +5663,41 @@ export interface operations {
             };
         };
     };
+    discard_draft_api_v1_extraction_schemas__schema_id__draft_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schema_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_field_api_v1_extraction_schemas__schema_id__draft_fields_post: {
         parameters: {
             query?: never;
@@ -5594,6 +5838,76 @@ export interface operations {
             };
         };
     };
+    validate_draft_api_v1_extraction_schemas__schema_id__draft_validate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schema_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftValidateIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ValidationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_schema_api_v1_extraction_schemas__schema_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schema_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_versions_api_v1_extraction_schemas__schema_id__versions_get: {
         parameters: {
             query?: never;
@@ -5710,6 +6024,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VersionDiffOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_version_api_v1_extraction_schemas__schema_id__versions__version__restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                schema_id: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftOut"];
                 };
             };
             /** @description Validation Error */

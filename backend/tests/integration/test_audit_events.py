@@ -246,7 +246,7 @@ async def test_schema_changes_are_audited(make_client, invitee, session_factory)
         draft = (await client.post(f"{base}/draft/fields", json={
             "revision": 0, "field": {"name": "Revenue"}})).json()
         published = await client.post(f"{base}/draft/publish",
-                                      json={"revision": draft["revision"]})
+                                      json={"revision": draft["revision"], "notes": "a change"})
         forked = (await client.post("/api/v1/extraction-schemas", json={
             "name": "Fork", "copy_from": {"schema_id": sc["id"]}})).json()
     assert published.status_code == 201, published.text

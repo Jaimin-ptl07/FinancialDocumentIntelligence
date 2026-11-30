@@ -47,7 +47,7 @@ _Avoid_: "unlinked" (says nothing about why), "pending" (overloaded with process
 ## Extraction
 
 **Extraction schema**:
-A named list of Fields an Invitee wants read out of Reports. Published versions never change; editing produces the next version. FDI ships one standard Extraction schema; an Invitee's own schemas start empty or as a copy of it.
+A named list of Fields an Invitee wants read out of Reports. Published versions never change; editing produces the next version, published with a change note. FDI ships one standard Extraction schema, a read-only **system schema**; an Invitee's own schemas start empty or as a **fork** of a published version, which records where it came from (ADR-0022).
 _Avoid_: "template", "form", "the schema" (ambiguous with database schemas)
 
 **Field**:
