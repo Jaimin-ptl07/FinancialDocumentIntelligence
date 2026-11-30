@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
-import { File as NodeFile } from "node:buffer";
+import { Blob as NodeBlob, File as NodeFile } from "node:buffer";
 import { transferableAbortController } from "node:util";
 import { handlers } from "./handlers";
 
@@ -20,6 +20,29 @@ import { handlers } from "./handlers";
   for (const scope of [globalThis, window] as unknown as Record<string, unknown>[]) {
     scope.AbortController = NativeAbortController;
     scope.AbortSignal = NativeAbortSignal;
+  }
+}
+
+// The same seam for uploads. The app builds its body with `new FormData()`
+// and the tests hand it `new File(...)` -- jsdom's classes, while `fetch`,
+// `Request` and msw's `request.formData()` are Node's. Node 24 does not
+// recognise jsdom's FormData (it goes out as text, not multipart) nor
+// jsdom's File (undici's multipart parser asserts `webidl.is.File`), so
+// every upload test failed in CI while Node 21 let them through. Use
+// Node's FormData, File and Blob throughout, as a browser has one of each.
+// Node's FormData is reached through a native Response; the body is a plain
+// string with an explicit type, since a URLSearchParams here would be
+// jsdom's too. test/form-data.test.ts pins this seam.
+{
+  const NativeFormData = Object.getPrototypeOf(
+    await new Response("realm=node", {
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+    }).formData(),
+  ).constructor as typeof FormData;
+  for (const scope of [globalThis, window] as unknown as Record<string, unknown>[]) {
+    scope.FormData = NativeFormData;
+    scope.File = NodeFile;
+    scope.Blob = NodeBlob;
   }
 }
 
@@ -74,63 +97,7 @@ if (typeof window.matchMedia !== "function") {
   });
 }
 
-/** The same two-realm seam as the AbortSignal above, for uploads: the app
- *  builds its body with jsdom's FormData and the tests hand it jsdom Files
- *  (a jsdom <input type=file> only holds those), but Node 24's fetch does not
- *  recognise a foreign FormData and sends it as text -- so every upload
- *  arrived without "multipart/form-data" in CI while Node 21 let it through.
- *  Unlike the signal, these cannot simply be swapped for Node's classes, so
- *  fetch converts a jsdom FormData to Node's on the way in. Installed after
- *  `server.listen`, so it wraps msw's interception rather than being
- *  bypassed by it. test/form-data.test.ts pins this seam. */
-let restoreFetch: (() => void) | null = null;
-
-async function bytesOf(blob: Blob): Promise<ArrayBuffer> {
-  if (typeof blob.arrayBuffer === "function") return blob.arrayBuffer();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as ArrayBuffer);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsArrayBuffer(blob);
-  });
-}
-
-async function bridgeFormDataToNode(): Promise<void> {
-  // Node's own FormData class, reached through a native Response (jsdom
-  // has replaced the global one).
-  const nativeProto = Object.getPrototypeOf(
-    await new Response(new URLSearchParams("realm=node")).formData(),
-  ) as { constructor: new () => FormData };
-  const NativeFormData = nativeProto.constructor;
-  const intercepted = globalThis.fetch;
-  const bridged: typeof fetch = async (input, init) => {
-    const body: unknown = init?.body;
-    if (!(body instanceof FormData) || Object.getPrototypeOf(body) === nativeProto) {
-      return intercepted(input, init);
-    }
-    const native = new NativeFormData();
-    for (const [name, value] of body.entries()) {
-      if (typeof value === "string") {
-        native.append(name, value);
-      } else {
-        const file = value as File;
-        const bytes = await bytesOf(file);
-        const copy = new NodeFile([new Uint8Array(bytes)], file.name, { type: file.type, lastModified: file.lastModified });
-        native.append(name, copy as unknown as Blob, file.name);
-      }
-    }
-    return intercepted(input, { ...init, body: native });
-  };
-  globalThis.fetch = bridged;
-  restoreFetch = () => {
-    if (globalThis.fetch === bridged) globalThis.fetch = intercepted;
-  };
-}
-
-beforeAll(async () => {
-  server.listen({ onUnhandledRequest: "error" });
-  await bridgeFormDataToNode();
-});
+beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
 afterEach(() => {
   server.resetHandlers();
   cleanup();
@@ -138,7 +105,4 @@ afterEach(() => {
   searchParams = new URLSearchParams();
   Object.values(router).forEach((spy) => spy.mockReset());
 });
-afterAll(() => {
-  restoreFetch?.();
-  server.close();
-});
+afterAll(() => server.close());
