@@ -79,6 +79,35 @@ describe("ValueCell", () => {
     expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
   });
 
+  it("rejects a value: nothing replaces it, the value as read stays visible", async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.post(`${V1}/extracted-values/read-1/review`, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ ...doubtful, status: "rejected", value: null });
+      }),
+    );
+    cell(doubtful);
+    await userEvent.click(screen.getByRole("button", { name: "Reject Revenue, FY2025-26" }));
+    await waitFor(() => expect(bodies).toEqual([{ action: "rejected", note: "" }]));
+  });
+
+  it("shows a rejected value as rejected, beside the value as read", () => {
+    cell({ ...doubtful, status: "rejected", value: null });
+    expect(screen.getAllByText("Rejected").length).toBeGreaterThan(0);
+    expect(screen.getByText("as read: 2,67,021")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reject/ })).toBeNull();
+  });
+
+  it("offers no review when review is blocked (a draft run's value)", () => {
+    renderWithQuery(
+      <ValueCell value={doubtful} docId="doc-26" label="Revenue, FY2025-26" target={null}
+        active={false} onOpen={vi.fn()} reviewBlocked="a dry run" />,
+    );
+    expect(screen.getByText("2,67,021")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Accept|Correct|Reject) / })).toBeNull();
+  });
+
   it("opens where the value was read", async () => {
     const open = vi.fn();
     cell(doubtful, open);

@@ -48,6 +48,7 @@ dependencies = [
     "opentelemetry-instrumentation-asyncpg>=0.66b2",
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-httpx>=0.66b2",
+    "xlsxwriter>=3.2",
 ]
 
 [dependency-groups]

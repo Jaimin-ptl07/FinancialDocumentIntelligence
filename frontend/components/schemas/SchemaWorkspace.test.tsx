@@ -136,7 +136,11 @@ describe("SchemaWorkspace", () => {
     expect(await screen.findByText("No versions yet")).toBeVisible();
     // The editor stays mounted (hidden), so nothing typed there is lost.
     const panels = screen.getAllByRole("tabpanel", { hidden: true });
-    expect(panels.map((p) => [p.getAttribute("aria-label"), p.hidden])).toEqual([["Editor", true], ["Versions", false]]);
+    expect(panels.map((p) => [p.getAttribute("aria-label"), p.hidden])).toEqual([
+      ["Editor", true], ["Versions", false], ["Extraction", true],
+    ]);
     expect(within(panels[0]).getByRole("region", { name: "Draft", hidden: true })).toBeInTheDocument();
+    // The Extraction tab (#87) mounts on its first visit: it polls live runs.
+    expect(panels[2]).toBeEmptyDOMElement();
   });
 });

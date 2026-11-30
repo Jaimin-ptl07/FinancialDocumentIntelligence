@@ -187,6 +187,15 @@ CSV_COLUMNS: Final[Sequence[str]] = (
 )
 
 
+def spreadsheet_safe(text: str) -> str:
+    """Spreadsheet formula injection: a cell an Invitee (or a Report) typed
+    must not run. Text that starts like a formula is prefixed with `'`.
+    Every CSV/XLSX export uses it (the Audit log, Extraction run results)."""
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
 def _csv_cell(value: object) -> str:
     if value is None:
         return ""
@@ -194,11 +203,7 @@ def _csv_cell(value: object) -> str:
         return value.isoformat()
     if isinstance(value, (dict, list)):
         return json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    text = str(value)
-    # Spreadsheet formula injection: a cell an Invitee typed must not run.
-    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
-        text = "'" + text
-    return text
+    return spreadsheet_safe(str(value))
 
 
 def to_csv(rows: Iterable[Mapping[str, object]]) -> str:

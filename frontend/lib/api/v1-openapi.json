@@ -1716,6 +1716,52 @@
         "title": "CompanyUploadOut",
         "type": "object"
       },
+      "CompareCellOut": {
+        "properties": {
+          "a": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompareValueOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "b": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompareValueOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "change": {
+            "enum": [
+              "changed",
+              "new",
+              "lost",
+              "unchanged"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "change",
+          "a",
+          "b"
+        ],
+        "title": "CompareCellOut",
+        "type": "object"
+      },
       "CompareCompaniesIn": {
         "additionalProperties": false,
         "properties": {
@@ -1750,6 +1796,238 @@
           "fiscal_year"
         ],
         "title": "CompareCompaniesIn",
+        "type": "object"
+      },
+      "CompareFieldOut": {
+        "properties": {
+          "cells": {
+            "items": {
+              "$ref": "#/components/schemas/CompareCellOut"
+            },
+            "title": "Cells",
+            "type": "array"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "field_id_a": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Id A"
+          },
+          "field_id_b": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field Id B"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "matched_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "field_id",
+                  "tag"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched By"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "tag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tag"
+          }
+        },
+        "required": [
+          "key",
+          "name",
+          "tag",
+          "field_id_a",
+          "field_id_b",
+          "matched_by",
+          "counts",
+          "cells"
+        ],
+        "title": "CompareFieldOut",
+        "type": "object"
+      },
+      "CompareOut": {
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/CompareFieldOut"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/CompareReportOut"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "reports_only_in_a": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reports Only In A",
+            "type": "array"
+          },
+          "reports_only_in_b": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Reports Only In B",
+            "type": "array"
+          },
+          "run_a": {
+            "$ref": "#/components/schemas/RunOut"
+          },
+          "run_b": {
+            "$ref": "#/components/schemas/RunOut"
+          },
+          "totals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Totals",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run_a",
+          "run_b",
+          "reports",
+          "reports_only_in_a",
+          "reports_only_in_b",
+          "totals",
+          "fields"
+        ],
+        "title": "CompareOut",
+        "type": "object"
+      },
+      "CompareReportOut": {
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "doc_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Key"
+          },
+          "fiscal_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Year"
+          }
+        },
+        "required": [
+          "doc_id",
+          "doc_key",
+          "fiscal_year",
+          "company_id"
+        ],
+        "title": "CompareReportOut",
+        "type": "object"
+      },
+      "CompareValueOut": {
+        "properties": {
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence"
+          },
+          "read_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "status",
+          "confidence",
+          "read_id"
+        ],
+        "title": "CompareValueOut",
         "type": "object"
       },
       "ComparisonOut": {
@@ -2739,6 +3017,12 @@
             "title": "Schema Id",
             "type": "string"
           },
+          "use_draft": {
+            "default": false,
+            "description": "Run the schema's current draft as a dry run (owner only). The draft is frozen into the run; its values are never authoritative.",
+            "title": "Use Draft",
+            "type": "boolean"
+          },
           "version": {
             "anyOf": [
               {
@@ -2749,7 +3033,7 @@
                 "type": "null"
               }
             ],
-            "description": "Default: the latest.",
+            "description": "The published version to run. Default: the latest. Not with use_draft.",
             "title": "Version"
           }
         },
@@ -4906,6 +5190,10 @@
             "title": "Cells",
             "type": "array"
           },
+          "is_draft": {
+            "title": "Is Draft",
+            "type": "boolean"
+          },
           "schema_id": {
             "title": "Schema Id",
             "type": "string"
@@ -4922,13 +5210,22 @@
             "type": "integer"
           },
           "version": {
-            "title": "Version",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a plan of the draft.",
+            "title": "Version"
           }
         },
         "required": [
           "schema_id",
           "version",
+          "is_draft",
           "to_extract",
           "summary",
           "cells"
@@ -5225,6 +5522,10 @@
             "title": "Columns",
             "type": "array"
           },
+          "is_draft": {
+            "title": "Is Draft",
+            "type": "boolean"
+          },
           "rows": {
             "items": {
               "$ref": "#/components/schemas/ReportRowOut"
@@ -5237,13 +5538,22 @@
             "type": "string"
           },
           "version": {
-            "title": "Version",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a draft run's results.",
+            "title": "Version"
           }
         },
         "required": [
           "schema_id",
           "version",
+          "is_draft",
           "columns",
           "rows"
         ],
@@ -5371,9 +5681,11 @@
       "ReviewIn": {
         "properties": {
           "action": {
+            "description": "accepted: the value as read is right; corrected: `value` replaces it; rejected: it is wrong and nothing replaces it.",
             "enum": [
               "accepted",
-              "corrected"
+              "corrected",
+              "rejected"
             ],
             "title": "Action",
             "type": "string"
@@ -5577,6 +5889,39 @@
             "title": "Created At",
             "type": "string"
           },
+          "draft_base_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Base Version"
+          },
+          "draft_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Revision"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
           "error": {
             "anyOf": [
               {
@@ -5625,6 +5970,10 @@
             "title": "Id",
             "type": "string"
           },
+          "is_draft": {
+            "title": "Is Draft",
+            "type": "boolean"
+          },
           "job_id": {
             "anyOf": [
               {
@@ -5670,19 +6019,48 @@
             ],
             "title": "Started At"
           },
+          "started_by": {
+            "title": "Started By",
+            "type": "string"
+          },
+          "started_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By Email"
+          },
           "status": {
             "title": "Status",
             "type": "string"
           },
+          "summary": {
+            "$ref": "#/components/schemas/RunSummaryOut"
+          },
           "version": {
-            "title": "Version",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "None for a draft run.",
+            "title": "Version"
           }
         },
         "required": [
           "id",
           "schema_id",
           "version",
+          "is_draft",
+          "draft_revision",
+          "draft_base_version",
           "status",
           "field_ids",
           "forced_field_ids",
@@ -5693,7 +6071,11 @@
           "error",
           "created_at",
           "started_at",
-          "finished_at"
+          "finished_at",
+          "duration_seconds",
+          "started_by",
+          "started_by_email",
+          "summary"
         ],
         "title": "RunOut",
         "type": "object"
@@ -5749,6 +6131,42 @@
         ],
         "title": "RunStatus",
         "type": "string"
+      },
+      "RunSummaryOut": {
+        "properties": {
+          "filled": {
+            "description": "Fields read with a value (derived Fields excluded).",
+            "title": "Filled",
+            "type": "integer"
+          },
+          "low_confidence": {
+            "description": "Filled, but under the review threshold.",
+            "title": "Low Confidence",
+            "type": "integer"
+          },
+          "missing": {
+            "description": "Fields with no value: not in the Report, failed, or not read yet.",
+            "title": "Missing",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "reports_done": {
+            "title": "Reports Done",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filled",
+          "missing",
+          "low_confidence",
+          "reports",
+          "reports_done"
+        ],
+        "title": "RunSummaryOut",
+        "type": "object"
       },
       "SchemaCreate": {
         "properties": {
@@ -10340,7 +10758,7 @@
     },
     "/api/v1/extracted-values/{read_id}/review": {
       "post": {
-        "description": "Accept or correct one Extracted value. The value as read is never\nchanged; the review is recorded beside it with who and when.",
+        "description": "Accept or correct one Extracted value. The value as read is never\nchanged; the review is recorded beside it with who and when. A value\nonly a draft run read is a 409: a dry run is never reviewed.",
         "operationId": "review_value_api_v1_extracted_values__read_id__review_post",
         "parameters": [
           {
@@ -11328,6 +11746,7 @@
     },
     "/api/v1/extractions": {
       "get": {
+        "description": "The caller's runs, newest first, each with its summary counts\n(filled / missing / low confidence, Reports covered and done).",
         "operationId": "list_extractions_api_v1_extractions_get",
         "parameters": [
           {
@@ -11351,6 +11770,61 @@
               "minimum": 0,
               "title": "Offset",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only this schema's runs.",
+            "in": "query",
+            "name": "schema_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this schema's runs.",
+              "title": "Schema Id"
+            }
+          },
+          {
+            "description": "Only runs of this published version.",
+            "in": "query",
+            "name": "schema_version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only runs of this published version.",
+              "title": "Schema Version"
+            }
+          },
+          {
+            "description": "true: only draft runs; false: only published runs.",
+            "in": "query",
+            "name": "use_draft",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true: only draft runs; false: only published runs.",
+              "title": "Use Draft"
             }
           }
         ],
@@ -11417,6 +11891,62 @@
           }
         },
         "summary": "Create Extraction",
+        "tags": [
+          "extractions"
+        ]
+      }
+    },
+    "/api/v1/extractions/compare": {
+      "get": {
+        "description": "Run A against run B, Field by Field, over the Reports both covered:\nper Field and Report `changed`, `new` (only B found a value), `lost`\n(only A did) or `unchanged`, with counts. Fields match by their stable\nField id, else by tag when the tag is unique on both sides\n(`fdi.core.extraction_compare`). Values compare as read. A read: not\naudited.",
+        "operationId": "compare_extractions_api_v1_extractions_compare_get",
+        "parameters": [
+          {
+            "description": "The baseline run (e.g. v5).",
+            "in": "query",
+            "name": "run_a",
+            "required": true,
+            "schema": {
+              "description": "The baseline run (e.g. v5).",
+              "title": "Run A",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The run to judge against it (e.g. v6, or the draft).",
+            "in": "query",
+            "name": "run_b",
+            "required": true,
+            "schema": {
+              "description": "The run to judge against it (e.g. v6, or the draft).",
+              "title": "Run B",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompareOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compare Extractions",
         "tags": [
           "extractions"
         ]
@@ -11501,6 +12031,63 @@
           }
         },
         "summary": "Get Extraction",
+        "tags": [
+          "extractions"
+        ]
+      }
+    },
+    "/api/v1/extractions/{run_id}/export": {
+      "get": {
+        "description": "The run's results (Reports x Fields, effective values) as a file. Text\ncells are guarded against spreadsheet formula injection; numbers stay\nnumbers. A draft run's file says so in its name. A read: not audited.",
+        "operationId": "export_extraction_api_v1_extractions__run_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "format",
+            "required": false,
+            "schema": {
+              "default": "csv",
+              "enum": [
+                "csv",
+                "xlsx"
+              ],
+              "title": "Format",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {},
+              "text/csv": {}
+            },
+            "description": "The run's results as CSV or XLSX."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Export Extraction",
         "tags": [
           "extractions"
         ]

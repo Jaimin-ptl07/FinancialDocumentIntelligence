@@ -4,8 +4,9 @@
  *  and the aliases and exchange codes it is known by, with Edit -- and its
  *  three sub-tabs: Filings (its Reports by Fiscal year), Financials and
  *  Research. The Company's Extraction tab moved to Schemas & Extraction
- *  (#86/#87). The active tab carries the ink inset rule, as the navigation
- *  does. */
+ *  (#86/#87): "Extraction results" opens the schema's Extraction tab
+ *  narrowed to this Company. The active tab carries the ink inset rule, as
+ *  the navigation does. */
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -13,6 +14,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 
 import { EditCompanyDialog } from "@/components/companies/CompanyForm";
+import { CompanyExtractionLink } from "@/components/extraction/CompanyExtraction";
 import { Button } from "@/components/ui/Button";
 import { getCompany, listIdentifiers } from "@/lib/api/v1client";
 
@@ -67,9 +69,12 @@ export function CompanyShell({ companyId, children }: { companyId: string; child
             ) : null}
           </div>
           {company.data ? (
-            <Button size="sm" onClick={() => setEditing(true)}>
-              Edit
-            </Button>
+            <div className="flex items-center" style={{ gap: "var(--sp-2)" }}>
+              <CompanyExtractionLink companyId={companyId} />
+              <Button size="sm" onClick={() => setEditing(true)}>
+                Edit
+              </Button>
+            </div>
           ) : null}
         </div>
         {company.isError ? (

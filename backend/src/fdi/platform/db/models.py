@@ -556,18 +556,39 @@ class ExtractionSchemaDraft(Base):
 
 
 class ExtractionRun(Base):
+    """One Extraction run. A run of a published version names it
+    (`schema_version_id`); a **draft run** (#87, migration 0032) runs the
+    schema's draft as a dry run and carries a frozen copy of the draft it
+    ran (`draft_snapshot`), so it stays reproducible after the draft moves
+    on. Draft runs' reads are never authoritative (ADR-0023)."""
+
     __tablename__ = "extraction_run"
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued','running','succeeded','partial','failed')",
             name="ck_extraction_run_status",
         ),
+        CheckConstraint(
+            "(is_draft AND schema_version_id IS NULL AND draft_snapshot IS NOT NULL)"
+            " OR (NOT is_draft AND schema_version_id IS NOT NULL AND draft_snapshot IS NULL)",
+            name="ck_extraction_run_definition",
+        ),
         Index("ix_extraction_run_user_created", "user_id", "created_at"),
+        Index("ix_extraction_run_user_schema", "user_id", "schema_id", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    schema_version_id: Mapped[str] = mapped_column(
-        ForeignKey("extraction_schema_version.id"), nullable=False
+    schema_id: Mapped[str] = mapped_column(
+        ForeignKey("extraction_schema.id", name="fk_extraction_run_schema"), nullable=False
+    )
+    schema_version_id: Mapped[str | None] = mapped_column(
+        ForeignKey("extraction_schema_version.id"), nullable=True
+    )
+    is_draft: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false()
+    )
+    draft_snapshot: Mapped[dict[str, object] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"), nullable=False)
     api_job_id: Mapped[str | None] = mapped_column(

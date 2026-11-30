@@ -788,3 +788,64 @@ async def import_standard_schema_file(
         raise SchemaInputError([f"{path} does not hold a JSON object"])
     _summary, version = await service.import_standard(compile_standard_schema(doc))
     return version
+
+
+# -- draft runs (#87) ----------------------------------------------------------
+
+DRAFT_SNAPSHOT_FORMAT: Final = 1
+
+
+def draft_snapshot(draft: DraftView) -> dict[str, object]:
+    """A draft frozen for a draft Extraction run (ADR-0023): its Fields with
+    the definition hash each would be read under, its groups, threshold and
+    revision. `snapshot_view` reads it back, so the run is reproducible
+    after the draft moves on."""
+    by_key = {g.key: g for g in draft.groups}
+    return {
+        "format": DRAFT_SNAPSHOT_FORMAT,
+        "revision": draft.revision,
+        "base_version": draft.base_version,
+        "review_threshold": draft.review_threshold,
+        "definition_hash": schema_hash(draft.fields, draft.groups, draft.review_threshold),
+        "groups": [group_to_mapping(g) for g in draft.groups],
+        "fields": [
+            {"definition": field_to_mapping(f),
+             "definition_hash": definition_hash(f, resolve_group(f, by_key))}
+            for f in draft.fields
+        ],
+    }
+
+
+def snapshot_view(schema_id: str, snapshot: Mapping[str, object], at: datetime) -> VersionView:
+    """A draft run's snapshot as a `VersionView`, so planning, execution and
+    results treat both kinds of run alike. Its `summary.version` is 0: a
+    draft has no version number, and callers say "draft" instead."""
+    raw_fields = snapshot.get("fields")
+    raw_groups = snapshot.get("groups")
+    entries = [e for e in raw_fields if isinstance(e, Mapping)] if isinstance(
+        raw_fields, list) else []
+    fields: list[FieldDefinition] = []
+    hashes: dict[str, str] = {}
+    for e in entries:
+        definition = e.get("definition")
+        if not isinstance(definition, Mapping):
+            continue
+        f = field_from_mapping(definition, field_id=str(definition.get("field_id")))
+        fields.append(f)
+        hashes[f.field_id] = str(e.get("definition_hash"))
+    groups = _groups_from(
+        [g for g in raw_groups if isinstance(g, Mapping)] if isinstance(raw_groups, list) else []
+    )
+    threshold = snapshot.get("review_threshold")
+    revision = snapshot.get("revision")
+    return VersionView(
+        schema_id=schema_id,
+        summary=VersionSummary(
+            version=0, definition_hash=str(snapshot.get("definition_hash", "")),
+            field_count=len(fields), notes=f"draft revision {revision}",
+            published_by=None, published_at=at, source_version=None,
+        ),
+        review_threshold=float(threshold) if isinstance(threshold, int | float)
+        else DEFAULT_REVIEW_THRESHOLD,
+        groups=groups, fields=tuple(fields), definition_hashes=hashes,
+    )

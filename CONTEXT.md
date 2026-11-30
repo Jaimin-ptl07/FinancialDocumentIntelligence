@@ -55,11 +55,11 @@ One thing to read from a Report — its name, meaning, data type, unit and instr
 _Avoid_: "column", "attribute", "tag" (a tag is the standard schema's code for a Field, e.g. `PATR`)
 
 **Extraction run**:
-One request to read a set of Fields from a set of Reports with one Extraction schema version. Only Fields whose result is missing or out of date cost anything.
-_Avoid_: "job" (a job is how any long request is queued, not what it does)
+One request to read a set of Fields from a set of Reports with one Extraction schema version. Only Fields whose result is missing or out of date cost anything. A **draft run** reads with the schema's draft instead, frozen when it starts: a dry run whose values are shown on the run but never stand as FDI's values, and are never reviewed, until a run of a published version reuses them (ADR-0023).
+_Avoid_: "job" (a job is how any long request is queued, not what it does), "test run" for a draft run
 
 **Extracted value**:
-What an Extraction run read for one Field in one Report, with its source location. An Invitee may correct it; the value as read is kept beside the correction.
+What an Extraction run read for one Field in one Report, with its source location. An Invitee may accept, correct or reject it; the value as read is kept beside the review.
 _Avoid_: "fact" (a financial fact is the canonical, cross-Report observation — S5)
 
 ## Financial knowledge

@@ -674,7 +674,8 @@ export interface paths {
         /**
          * Review Value
          * @description Accept or correct one Extracted value. The value as read is never
-         *     changed; the review is recorded beside it with who and when.
+         *     changed; the review is recorded beside it with who and when. A value
+         *     only a draft run read is a 409: a dry run is never reviewed.
          */
         post: operations["review_value_api_v1_extracted_values__read_id__review_post"];
         delete?: never;
@@ -993,7 +994,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Extractions */
+        /**
+         * List Extractions
+         * @description The caller's runs, newest first, each with its summary counts
+         *     (filled / missing / low confidence, Reports covered and done).
+         */
         get: operations["list_extractions_api_v1_extractions_get"];
         put?: never;
         /**
@@ -1002,6 +1007,31 @@ export interface paths {
          *     date cost a model call; poll `GET /extractions/{run_id}`.
          */
         post: operations["create_extraction_api_v1_extractions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extractions/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Extractions
+         * @description Run A against run B, Field by Field, over the Reports both covered:
+         *     per Field and Report `changed`, `new` (only B found a value), `lost`
+         *     (only A did) or `unchanged`, with counts. Fields match by their stable
+         *     Field id, else by tag when the tag is unique on both sides
+         *     (`fdi.core.extraction_compare`). Values compare as read. A read: not
+         *     audited.
+         */
+        get: operations["compare_extractions_api_v1_extractions_compare_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1039,6 +1069,28 @@ export interface paths {
         };
         /** Get Extraction */
         get: operations["get_extraction_api_v1_extractions__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/extractions/{run_id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Extraction
+         * @description The run's results (Reports x Fields, effective values) as a file. Text
+         *     cells are guarded against spreadsheet formula injection; numbers stay
+         *     numbers. A draft run's file says so in its name. A read: not audited.
+         */
+        get: operations["export_extraction_api_v1_extractions__run_id__export_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2102,6 +2154,18 @@ export interface components {
             ingestion_started: boolean;
             report: components["schemas"]["fdi__api__v1__companies__ReportOut"];
         };
+        /** CompareCellOut */
+        CompareCellOut: {
+            a: components["schemas"]["CompareValueOut"] | null;
+            b: components["schemas"]["CompareValueOut"] | null;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "changed" | "new" | "lost" | "unchanged";
+            /** Doc Id */
+            doc_id: string;
+        };
         /** CompareCompaniesIn */
         CompareCompaniesIn: {
             /** @default consolidated */
@@ -2112,6 +2176,66 @@ export interface components {
             fiscal_year: string;
             /** Metric */
             metric: string;
+        };
+        /** CompareFieldOut */
+        CompareFieldOut: {
+            /** Cells */
+            cells: components["schemas"]["CompareCellOut"][];
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Field Id A */
+            field_id_a: string | null;
+            /** Field Id B */
+            field_id_b: string | null;
+            /** Key */
+            key: string;
+            /** Matched By */
+            matched_by: ("field_id" | "tag") | null;
+            /** Name */
+            name: string;
+            /** Tag */
+            tag: string | null;
+        };
+        /** CompareOut */
+        CompareOut: {
+            /** Fields */
+            fields: components["schemas"]["CompareFieldOut"][];
+            /** Reports */
+            reports: components["schemas"]["CompareReportOut"][];
+            /** Reports Only In A */
+            reports_only_in_a: string[];
+            /** Reports Only In B */
+            reports_only_in_b: string[];
+            run_a: components["schemas"]["RunOut"];
+            run_b: components["schemas"]["RunOut"];
+            /** Totals */
+            totals: {
+                [key: string]: number;
+            };
+        };
+        /** CompareReportOut */
+        CompareReportOut: {
+            /** Company Id */
+            company_id: string | null;
+            /** Doc Id */
+            doc_id: string;
+            /** Doc Key */
+            doc_key: string | null;
+            /** Fiscal Year */
+            fiscal_year: string | null;
+        };
+        /** CompareValueOut */
+        CompareValueOut: {
+            /** Confidence */
+            confidence: number | null;
+            /** Read Id */
+            read_id: string | null;
+            /** Status */
+            status: string;
+            /** Value */
+            value: unknown;
         };
         /** ComparisonOut */
         ComparisonOut: {
@@ -2440,8 +2564,14 @@ export interface components {
             /** Schema Id */
             schema_id: string;
             /**
+             * Use Draft
+             * @description Run the schema's current draft as a dry run (owner only). The draft is frozen into the run; its values are never authoritative.
+             * @default false
+             */
+            use_draft: boolean;
+            /**
              * Version
-             * @description Default: the latest.
+             * @description The published version to run. Default: the latest. Not with use_draft.
              */
             version?: number | null;
         };
@@ -3056,6 +3186,8 @@ export interface components {
         PlanOut: {
             /** Cells */
             cells: components["schemas"]["PlanCellOut"][];
+            /** Is Draft */
+            is_draft: boolean;
             /** Schema Id */
             schema_id: string;
             /** Summary */
@@ -3064,8 +3196,11 @@ export interface components {
             };
             /** To Extract */
             to_extract: number;
-            /** Version */
-            version: number;
+            /**
+             * Version
+             * @description None for a plan of the draft.
+             */
+            version: number | null;
         };
         /** PostedOut */
         PostedOut: {
@@ -3167,12 +3302,17 @@ export interface components {
         ResultTableOut: {
             /** Columns */
             columns: components["schemas"]["ColumnOut"][];
+            /** Is Draft */
+            is_draft: boolean;
             /** Rows */
             rows: components["schemas"]["ReportRowOut"][];
             /** Schema Id */
             schema_id: string;
-            /** Version */
-            version: number;
+            /**
+             * Version
+             * @description None for a draft run's results.
+             */
+            version: number | null;
         };
         /** ResultsOut */
         ResultsOut: {
@@ -3234,9 +3374,10 @@ export interface components {
         ReviewIn: {
             /**
              * Action
+             * @description accepted: the value as read is right; corrected: `value` replaces it; rejected: it is wrong and nothing replaces it.
              * @enum {string}
              */
-            action: "accepted" | "corrected";
+            action: "accepted" | "corrected" | "rejected";
             /**
              * Note
              * @default
@@ -3329,6 +3470,12 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Draft Base Version */
+            draft_base_version: number | null;
+            /** Draft Revision */
+            draft_revision: number | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
             /** Error */
             error: string | null;
             /** Field Ids */
@@ -3339,6 +3486,8 @@ export interface components {
             forced_field_ids: string[];
             /** Id */
             id: string;
+            /** Is Draft */
+            is_draft: boolean;
             /** Job Id */
             job_id: string | null;
             /** Reports */
@@ -3349,10 +3498,18 @@ export interface components {
             schema_id: string;
             /** Started At */
             started_at: string | null;
+            /** Started By */
+            started_by: string;
+            /** Started By Email */
+            started_by_email: string | null;
             /** Status */
             status: string;
-            /** Version */
-            version: number;
+            summary: components["schemas"]["RunSummaryOut"];
+            /**
+             * Version
+             * @description None for a draft run.
+             */
+            version: number | null;
         };
         /** RunReportOut */
         RunReportOut: {
@@ -3374,6 +3531,28 @@ export interface components {
          * @enum {string}
          */
         RunStatus: "queued" | "running" | "awaiting_approval" | "completed" | "completed_partial" | "failed" | "cancelled";
+        /** RunSummaryOut */
+        RunSummaryOut: {
+            /**
+             * Filled
+             * @description Fields read with a value (derived Fields excluded).
+             */
+            filled: number;
+            /**
+             * Low Confidence
+             * @description Filled, but under the review threshold.
+             */
+            low_confidence: number;
+            /**
+             * Missing
+             * @description Fields with no value: not in the Report, failed, or not read yet.
+             */
+            missing: number;
+            /** Reports */
+            reports: number;
+            /** Reports Done */
+            reports_done: number;
+        };
         /** SchemaCreate */
         SchemaCreate: {
             copy_from?: components["schemas"]["CopyFrom"] | null;
@@ -6078,6 +6257,12 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                /** @description Only this schema's runs. */
+                schema_id?: string | null;
+                /** @description Only runs of this published version. */
+                schema_version?: number | null;
+                /** @description true: only draft runs; false: only published runs. */
+                use_draft?: boolean | null;
             };
             header?: never;
             path?: never;
@@ -6125,6 +6310,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_extractions_api_v1_extractions_compare_get: {
+        parameters: {
+            query: {
+                /** @description The baseline run (e.g. v5). */
+                run_a: string;
+                /** @description The run to judge against it (e.g. v6, or the draft). */
+                run_b: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompareOut"];
                 };
             };
             /** @description Validation Error */
@@ -6189,6 +6408,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_extraction_api_v1_extractions__run_id__export_get: {
+        parameters: {
+            query?: {
+                format?: "csv" | "xlsx";
+            };
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run's results as CSV or XLSX. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */
