@@ -14,11 +14,11 @@ stay valid.
 
 Additive: no existing table loses a column or a row.
 
-#85 adds 0030 in parallel. Whichever of the two merges second re-points its
-down_revision to the other ("0030" here, or "0031" there).
+Written alongside #85's 0030 (both off 0029); #85 merged first, so this
+revises 0030 to keep a single head.
 
 Revision ID: 0031
-Revises: 0029
+Revises: 0030
 Create Date: 2026-11-30
 """
 
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0031"
-down_revision = "0029"
+down_revision = "0030"
 branch_labels = None
 depends_on = None
 
