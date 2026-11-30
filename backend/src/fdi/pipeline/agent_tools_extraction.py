@@ -257,6 +257,10 @@ async def _reviewed(env: ToolEnv, a: RunArgs) -> list[dict[str, object]]:
     return out
 
 
+def _n(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
 async def _run_gate(args: BaseModel, env: ToolEnv) -> Gate | None:
     a = RunArgs.model_validate(args)
     if env.run_id and env.write_key and await ResearchRepository(env.session).write_for(
@@ -264,17 +268,26 @@ async def _run_gate(args: BaseModel, env: ToolEnv) -> Gate | None:
         return None  # already started (and approved, if it had to be)
     reviewed = await _reviewed(env, a)
     if reviewed:
+        fields = sorted({str(r["field_id"]) for r in reviewed})
+        reports = sorted({str(r["doc_id"]) for r in reviewed})
         return Gate(action="overwrite_reviewed_values",
                     write_class=WriteClass.CONSEQUENTIAL_WRITE,
-                    summary={"values": len(reviewed),
-                             "fields": sorted({str(r["field_id"]) for r in reviewed}),
-                             "reports": sorted({str(r["doc_id"]) for r in reviewed})})
+                    summary={"values": len(reviewed), "fields": fields, "reports": reports},
+                    reason=f"Reading again would overwrite {_n(len(reviewed), 'value')} you "
+                           "accepted or corrected.",
+                    impact=f"{_n(len(reviewed), 'reviewed value')} in "
+                           f"{_n(len(fields), 'Field')} across {_n(len(reports), 'Report')} "
+                           "would be replaced by a new reading.")
     plan = await _plan(env, a, a.force_field_ids)
     cells = sum(1 for c in plan.cells if c.action == "extract")
     if cells > env.extraction_approval_cells:
         return Gate(action="run_extraction", write_class=WriteClass.CONTROLLED_WRITE,
                     summary={"cells": cells, "reports": len(a.report_ids),
-                             "threshold": env.extraction_approval_cells})
+                             "threshold": env.extraction_approval_cells},
+                    reason=f"This extraction reads {_n(cells, 'value')}, more than the "
+                           f"{env.extraction_approval_cells} FDI reads without asking.",
+                    impact=f"{_n(cells, 'value')} to read from "
+                           f"{_n(len(a.report_ids), 'Report')}, about one model call each.")
     return None
 
 

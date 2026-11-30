@@ -3,8 +3,12 @@
  *  Pure: the same events always make the same timeline, so a reload that
  *  replays the stream from the start, or a reconnect that resumes it, draws
  *  exactly what was there before. Payloads are flat scalars by the backend's
- *  own rule (`fdi.core.agent_runtime.event`) -- never model text, never tool
- *  arguments -- so nothing here can show private reasoning. */
+ *  own rule (`fdi.core.agent_runtime.event`) -- never model reasoning, and
+ *  tool arguments and results only as bounded structural summaries
+ *  (ADR-0021) -- so nothing here can show private reasoning.
+ *
+ *  The Audit log's run drawer draws this timeline; the Research chat draws
+ *  the same events as an inline activity block (lib/activity, #85). */
 
 export interface TimelineEvent {
   /** The feed cursor: a run's `seq`, or a Conversation's `{run_id}:{seq}`. */

@@ -58,6 +58,15 @@ export type AgentTask = Schemas["AgentTaskOut"];
 export type Approval = Schemas["ApprovalOut"];
 export type RunEvent = Schemas["RunEventOut"];
 export type RunEventPage = Schemas["RunEventPageOut"];
+/** The Run event payloads the chat's activity block reads (UX4, #85; the
+ *  backend's `fdi.api.v1.run_events`). */
+export type PlanCreatedPayload = Schemas["PlanCreatedPayload"];
+export type TaskStartedPayload = Schemas["TaskStartedPayload"];
+export type TaskCompletedPayload = Schemas["TaskCompletedPayload"];
+export type ToolStartedPayload = Schemas["ToolStartedPayload"];
+export type ToolCompletedPayload = Schemas["ToolCompletedPayload"];
+export type ApprovalRequestedPayload = Schemas["ApprovalRequestedPayload"];
+export type ApprovalDecidedPayload = Schemas["ApprovalDecidedPayload"];
 
 export type Conversation = Schemas["ConversationOut"];
 export type ConversationList = Schemas["ConversationListOut"];
@@ -217,7 +226,8 @@ export type AuditEventDetail = Schemas["AuditEventDetailOut"];
 export type AuditSubject = Schemas["AuditSubjectOut"];
 
 /** An Approval as the Audit log's run summary carries it
- *  (`fdi.pipeline.audit.agent_run_summary`): who answered it, and when. */
+ *  (`fdi.pipeline.audit.agent_run_summary`): who answered it, when, and
+ *  the note they wrote with the decision (#85; absent before it). */
 export interface AuditApproval {
   approval_id: string;
   action: string;
@@ -225,6 +235,7 @@ export interface AuditApproval {
   status: string;
   decided_by_email: string | null;
   decided_at: string | null;
+  note?: string | null;
 }
 
 /** The linked Agent run's summary on `GET /audit-events/{id}`

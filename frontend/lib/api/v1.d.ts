@@ -49,9 +49,9 @@ export interface paths {
         put?: never;
         /**
          * Decide Approval
-         * @description Approve or reject the run's pending Approval; the run resumes. On
-         *     approve the action is taken; on reject it is not, and the run stops with
-         *     what it has (`completed_partial`, `approval_rejected`).
+         * @description Approve or reject the run's pending Approval, with an optional note;
+         *     the run resumes. On approve the action is taken; on reject it is not, and
+         *     the run stops with what it has (`completed_partial`, `approval_rejected`).
          */
         post: operations["decide_approval_api_v1_agent_runs__run_id__approvals__approval_id__post"];
         delete?: never;
@@ -1615,6 +1615,33 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /**
+         * ApprovalDecidedPayload
+         * @description `approval.decided`: who decided, how, and their note.
+         */
+        ApprovalDecidedPayload: {
+            /** Action */
+            action: string;
+            /** Approval Id */
+            approval_id: string;
+            /** Decided By */
+            decided_by: string;
+            /**
+             * Decided By Email
+             * @default null
+             */
+            decided_by_email: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approved" | "rejected";
+            /**
+             * Note
+             * @default null
+             */
+            note: string | null;
+        };
         /** ApprovalDecisionIn */
         ApprovalDecisionIn: {
             /**
@@ -1622,6 +1649,8 @@ export interface components {
              * @enum {string}
              */
             decision: "approve" | "reject";
+            /** Note */
+            note?: string | null;
         };
         /** ApprovalOut */
         ApprovalOut: {
@@ -1633,8 +1662,54 @@ export interface components {
             arguments_summary: string;
             /** Decided At */
             decided_at: string | null;
+            /** Note */
+            note?: string | null;
             /** Status */
             status: string;
+        };
+        /**
+         * ApprovalRequestedPayload
+         * @description `approval.requested`: what the agent wants to do (`action`, `summary`
+         *     of its arguments), why it asks (`reason`) and what it would cost or
+         *     change (`impact`, when known).
+         */
+        ApprovalRequestedPayload: {
+            /** Action */
+            action: string;
+            /**
+             * Agent
+             * @default null
+             */
+            agent: string | null;
+            /** Approval Id */
+            approval_id: string;
+            /**
+             * Call Id
+             * @default null
+             */
+            call_id: string | null;
+            /**
+             * Impact
+             * @default null
+             */
+            impact: string | null;
+            /**
+             * Reason
+             * @default null
+             */
+            reason: string | null;
+            /** Summary */
+            summary: string;
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+            /**
+             * Tool
+             * @default null
+             */
+            tool: string | null;
         };
         /** AuditEventDetailOut */
         AuditEventDetailOut: {
@@ -2800,6 +2875,22 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * PlanCreatedPayload
+         * @description `plan.created`: the checklist, one item per planned task in order.
+         */
+        PlanCreatedPayload: {
+            /** Specialists */
+            specialists: string[];
+            /** Task Keys */
+            task_keys: string[];
+            /** Task Specialists */
+            task_specialists: string[];
+            /** Task Titles */
+            task_titles: string[];
+            /** Tasks */
+            tasks: number;
+        };
         /** PlanOut */
         PlanOut: {
             /** Cells */
@@ -3367,6 +3458,122 @@ export interface components {
             target: "statement" | "note" | "table" | "page" | "section" | "references";
             /** Title */
             title?: string | null;
+        };
+        /**
+         * TaskCompletedPayload
+         * @description `task.completed`: how the task ended (`completed`, `failed`,
+         *     `cancelled`, `needs_review`), with a bounded error when it stopped.
+         */
+        TaskCompletedPayload: {
+            /**
+             * Agent
+             * @default null
+             */
+            agent: string | null;
+            /**
+             * Error
+             * @default null
+             */
+            error: string | null;
+            /**
+             * Specialist
+             * @default null
+             */
+            specialist: string | null;
+            /** Status */
+            status: string;
+            /** Task Id */
+            task_id: string;
+            /**
+             * Title
+             * @default null
+             */
+            title: string | null;
+        };
+        /**
+         * TaskStartedPayload
+         * @description `task.started`: a specialist began a task. `key` is the plan item it
+         *     carries out (absent for a task no plan listed, such as verification); a
+         *     retried step starts a new task under the same key.
+         */
+        TaskStartedPayload: {
+            /** Agent */
+            agent: string;
+            /**
+             * Key
+             * @default null
+             */
+            key: string | null;
+            /** Specialist */
+            specialist: string;
+            /** Task Id */
+            task_id: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * ToolCompletedPayload
+         * @description `tool.completed`: the same call, finished -- its duration, Evidence
+         *     count and a bounded structural preview of the result. `rejected` marks a
+         *     call the Invitee's rejection stopped (it never ran).
+         */
+        ToolCompletedPayload: {
+            /**
+             * Agent
+             * @default null
+             */
+            agent: string | null;
+            /** Args */
+            args: string;
+            /** Call Id */
+            call_id: string;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Evidence */
+            evidence: number;
+            /** Ok */
+            ok: boolean;
+            /** Preview */
+            preview: string;
+            /**
+             * Rejected
+             * @default null
+             */
+            rejected: boolean | null;
+            /** Step */
+            step: number;
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+            /** Tool */
+            tool: string;
+        };
+        /**
+         * ToolStartedPayload
+         * @description `tool.started`: one tool call, as the row shows it. `call_id` pairs it
+         *     with its `tool.completed`; `task_id` nests it under its task.
+         */
+        ToolStartedPayload: {
+            /**
+             * Agent
+             * @default null
+             */
+            agent: string | null;
+            /** Args */
+            args: string;
+            /** Call Id */
+            call_id: string;
+            /** Step */
+            step: number;
+            /**
+             * Task Id
+             * @default null
+             */
+            task_id: string | null;
+            /** Tool */
+            tool: string;
         };
         /** UnitOut */
         UnitOut: {

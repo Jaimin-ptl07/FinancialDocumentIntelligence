@@ -3,17 +3,22 @@
 /** Research, Claude-web style (UX3, #84, ADR-0019): history on the left, the
  *  thread in a readable centre column with the composer pinned under it, and
  *  -- on demand -- a right-hand panel for Evidence (the cited page or table,
- *  tethered), the run's activity (with its Approvals), or a Research report.
+ *  tethered) or a Research report.
  *
  *  Answers stream over the Conversation's event feed (lib/useEventFeed, the
  *  fetch-based SSE of #70) and survive a reload: the feed replays from the
  *  start and lib/answerStream folds it to the same thread. Only the stored
- *  answer is drawn as fact (ADR-0012). */
+ *  answer is drawn as fact (ADR-0012).
+ *
+ *  Each reply carries its run's activity inline (UX4, #85, ADR-0021): the
+ *  plan, the specialists and their tool calls, and any Approval, decided
+ *  where it was asked. The same feed drives it (lib/activity). */
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { activityByRun, buildActivity } from "@/lib/activity";
 import { streamFromEvents } from "@/lib/answerStream";
 import type { Message } from "@/lib/api/schema";
 import {
@@ -22,33 +27,28 @@ import {
   createResearchSession,
   decideApproval,
   generateResearchReport,
-  getAgentRun,
   getCompany,
   getConversation,
   listCompanyReports,
   listMessages,
   listResearchSessions,
   postMessage,
+  resumeAgentRun,
   setConversationScope,
 } from "@/lib/api/v1client";
-import { pendingApprovals, buildTimeline, type TimelineEvent } from "@/lib/timeline";
 import { useConversationEvents } from "@/lib/useEventFeed";
 import { EvidencePanel, type EvidenceTarget } from "@/components/evidence/EvidencePanel";
 import { ReportPreview } from "@/components/reports/ResearchReports";
 import { EmptyState } from "@/components/ui";
-import { Timeline } from "../Timeline";
+import { ActivityBlock } from "./ActivityBlock";
 import { AssistantMessage, UserMessage } from "./ChatMessage";
 import { Composer } from "./Composer";
 import { ConversationList } from "./ConversationList";
-import { RunStatusLine } from "./RunStatusLine";
 import type { ScopeCompany } from "./ScopePicker";
 
 const ACTIVE = new Set(["queued", "running", "awaiting_approval"]);
 
-type Side =
-  | { tab: "evidence"; target: EvidenceTarget }
-  | { tab: "activity" }
-  | { tab: "report"; reportId: string };
+type Side = { tab: "evidence"; target: EvidenceTarget } | { tab: "report"; reportId: string };
 
 export function ResearchChat({
   conversationId,
@@ -73,9 +73,7 @@ export function ResearchChat({
             conversationId={conversationId}
             activeEvidence={activeEvidence}
             onOpenEvidence={(target) => setSide({ tab: "evidence", target })}
-            onShowActivity={() => setSide({ tab: "activity" })}
             onOpenReport={(reportId) => setSide({ tab: "report", reportId })}
-            side={side}
           />
         ) : (
           <NewChat initialCompanyId={initialCompanyId} />
@@ -84,9 +82,7 @@ export function ResearchChat({
       {side ? (
         <SidePanel
           side={side}
-          conversationId={conversationId}
           onClose={() => setSide(null)}
-          onTab={(tab) => setSide(tab === "activity" ? { tab } : side)}
           onOpenEvidence={(target) => setSide({ tab: "evidence", target })}
         />
       ) : null}
@@ -215,7 +211,9 @@ interface Turn {
   runId: string | null;
 }
 
-/** Questions paired with their replies by run, in thread order. */
+/** Questions paired with their replies by run, in thread order. A run that
+ *  failed leaves a failure notice; resumed, it answers after all -- and that
+ *  answer replaces the notice in the same turn. */
 export function pairTurns(messages: readonly Message[]): Turn[] {
   const turns: Turn[] = [];
   const byRun = new Map<string, Turn>();
@@ -226,7 +224,7 @@ export function pairTurns(messages: readonly Message[]): Turn[] {
       if (m.run_id) byRun.set(m.run_id, turn);
     } else {
       const turn = m.run_id ? byRun.get(m.run_id) : undefined;
-      if (turn && !turn.answer) turn.answer = m;
+      if (turn && (!turn.answer || turn.answer.kind === "failure")) turn.answer = m;
       else turns.push({ question: null, answer: m, runId: m.run_id });
     }
   }
@@ -237,16 +235,12 @@ function ChatThread({
   conversationId,
   activeEvidence,
   onOpenEvidence,
-  onShowActivity,
   onOpenReport,
-  side,
 }: {
   conversationId: string;
   activeEvidence: string | null;
   onOpenEvidence: (target: EvidenceTarget) => void;
-  onShowActivity: () => void;
   onOpenReport: (reportId: string) => void;
-  side: Side | null;
 }) {
   const queryClient = useQueryClient();
   const conversation = useQuery({
@@ -262,13 +256,11 @@ function ChatThread({
   });
   const list = useMemo(() => messages.data?.messages ?? [], [messages.data]);
   const runs = list.filter((m) => m.role === "user" && m.run_id).length;
-  const feed = useConversationEvents(conversationId, runs);
+  // A resumed run reopens a feed that had finished.
+  const [resumes, setResumes] = useState(0);
+  const feed = useConversationEvents(conversationId, runs + resumes * 1000);
   const stream = useMemo(() => streamFromEvents(feed.events), [feed.events]);
-  const eventsByRun = useMemo(() => {
-    const out = new Map<string, TimelineEvent[]>();
-    for (const e of feed.events) out.set(e.run_id, [...(out.get(e.run_id) ?? []), e]);
-    return out;
-  }, [feed.events]);
+  const activities = useMemo(() => activityByRun(feed.events), [feed.events]);
   const turns = useMemo(() => pairTurns(list), [list]);
 
   // A run that ended without its reply in the list: fetch the thread again
@@ -320,6 +312,20 @@ function ChatThread({
     mutationFn: (runId: string) => cancelAgentRun(runId),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] }),
   });
+  // An Approval, decided inline: the run resumes in place and the feed,
+  // still open, carries on in the same reply.
+  const decide = useMutation({
+    mutationFn: (v: { runId: string; approvalId: string; decision: "approve" | "reject"; note: string }) =>
+      decideApproval(v.runId, v.approvalId, v.decision, v.note),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] }),
+  });
+  const resume = useMutation({
+    mutationFn: (runId: string) => resumeAgentRun(runId),
+    onSuccess: () => {
+      setResumes((n) => n + 1);
+      void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+    },
+  });
 
   const report = useMutation({
     mutationFn: async (question: string) => {
@@ -355,14 +361,6 @@ function ChatThread({
     <div className="chat-center">
       <header className="chat-head">
         <h2 className="chat-title">{conversation.data?.title || "Conversation"}</h2>
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          aria-pressed={side?.tab === "activity"}
-          onClick={onShowActivity}
-        >
-          Activity
-        </button>
       </header>
       <div className="chat-scroll">
         <div className="chat-column">
@@ -370,8 +368,15 @@ function ChatThread({
           {conversation.isError ? <p role="alert">{(conversation.error as Error).message}</p> : null}
           {turns.map((t, i) => {
             const runStream = t.runId ? stream.runs[t.runId] : undefined;
-            const active = t === activeTurn;
+            // A run with no events yet (just queued) still shows it is waiting.
+            const activity = t.runId
+              ? (activities.get(t.runId) ?? (t === activeTurn ? buildActivity(t.runId, []) : undefined))
+              : undefined;
             const question = t.question?.text ?? "";
+            const runId = t.runId;
+            // Retry asks again; it is offered once the run is over.
+            const retry = question && !activeTurn ? () => send.mutate(question) : undefined;
+            const failed = activity?.phase === "failed" || activity?.phase === "cancelled";
             return (
               <div className="chat-turn" key={t.question?.message_id ?? t.answer?.message_id ?? i}>
                 {t.question ? <UserMessage message={t.question} /> : null}
@@ -379,11 +384,26 @@ function ChatThread({
                   answer={t.answer}
                   stream={runStream}
                   activity={
-                    active ? (
-                      <RunStatusLine
-                        events={(t.runId && eventsByRun.get(t.runId)) || []}
-                        runStatus={t.question?.run_status ?? null}
-                        onReview={onShowActivity}
+                    activity && runId ? (
+                      <ActivityBlock
+                        activity={activity}
+                        actions={{
+                          onDecide: (approvalId, decision, note) =>
+                            decide.mutate({ runId, approvalId, decision, note }),
+                          deciding:
+                            decide.isPending && decide.variables?.runId === runId
+                              ? decide.variables.approvalId
+                              : null,
+                          decideError:
+                            decide.isError && decide.variables?.runId === runId
+                              ? (decide.error as Error).message
+                              : null,
+                          onRetry: retry,
+                          onResume: () => resume.mutate(runId),
+                          resuming: resume.isPending && resume.variables === runId,
+                          resumeError:
+                            resume.isError && resume.variables === runId ? (resume.error as Error).message : null,
+                        }}
                       />
                     ) : null
                   }
@@ -392,7 +412,8 @@ function ChatThread({
                   onReply={(text) => send.mutate(text)}
                   actions={{
                     onCopy: (text) => void navigator.clipboard?.writeText(text),
-                    onRetry: question && !activeTurn ? () => send.mutate(question) : undefined,
+                    // A failed run's Retry is in its activity block, beside Resume.
+                    onRetry: failed ? undefined : retry,
                     onOpenReport: () => report.mutate(question),
                     openingReport: report.isPending && report.variables === question,
                   }}
@@ -434,89 +455,34 @@ function ChatThread({
 
 // ------------------------------------------------------------------- side
 
+/** The right-hand panel: the Evidence a citation opens, or a Research
+ *  report. A run's activity is no longer here -- it is inline in its reply
+ *  (#85). */
 function SidePanel({
   side,
-  conversationId,
   onClose,
-  onTab,
   onOpenEvidence,
 }: {
   side: Side;
-  conversationId: string | null;
   onClose: () => void;
-  onTab: (tab: "activity") => void;
   onOpenEvidence: (target: EvidenceTarget) => void;
 }) {
-  const title = side.tab === "evidence" ? "Evidence" : side.tab === "activity" ? "Activity" : "Research report";
+  const title = side.tab === "evidence" ? "Evidence" : "Research report";
   return (
     <aside className="chat-side" aria-label={title}>
       <header className="chat-side-head">
         <h2 className="eyebrow">{title}</h2>
-        <span className="flex" style={{ gap: "var(--sp-1)" }}>
-          {side.tab !== "activity" && conversationId ? (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={() => onTab("activity")}>
-              Activity
-            </button>
-          ) : null}
-          <button type="button" className="btn btn-sm btn-ghost" onClick={onClose} aria-label={`Close ${title}`}>
-            <span aria-hidden="true">×</span>
-          </button>
-        </span>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose} aria-label={`Close ${title}`}>
+          <span aria-hidden="true">×</span>
+        </button>
       </header>
       <div className="chat-side-body">
         {side.tab === "evidence" ? (
           <EvidencePanel target={side.target} />
-        ) : side.tab === "report" ? (
-          <ReportPreview
-            reportId={side.reportId}
-            activeEvidence={null}
-            onOpenEvidence={onOpenEvidence}
-          />
-        ) : conversationId ? (
-          <ActivityPanel conversationId={conversationId} />
-        ) : null}
+        ) : (
+          <ReportPreview reportId={side.reportId} activeEvidence={null} onOpenEvidence={onOpenEvidence} />
+        )}
       </div>
     </aside>
-  );
-}
-
-/** The Conversation's whole timeline with its Approvals -- S9's view, kept
- *  so nothing regresses until #85 moves it inline. */
-function ActivityPanel({ conversationId }: { conversationId: string }) {
-  const queryClient = useQueryClient();
-  const messages = useQuery({
-    queryKey: ["messages", conversationId],
-    queryFn: () => listMessages(conversationId),
-  });
-  const runs = (messages.data?.messages ?? []).filter((m) => m.role === "user" && m.run_id).length;
-  const feed = useConversationEvents(conversationId, runs);
-  const waiting = pendingApprovals(buildTimeline(feed.events));
-  const waitingRun = waiting[0]?.run_id ?? null;
-  const run = useQuery({
-    queryKey: ["agent-run", waitingRun],
-    queryFn: () => getAgentRun(waitingRun!),
-    enabled: Boolean(waitingRun),
-  });
-  const decide = useMutation({
-    mutationFn: (v: { runId: string; approvalId: string; decision: "approve" | "reject" }) =>
-      decideApproval(v.runId, v.approvalId, v.decision),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["agent-run"] });
-      void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
-    },
-  });
-  // Answer text is the thread's, not the timeline's.
-  const events = useMemo(() => feed.events.filter((e) => !e.type.startsWith("answer.")), [feed.events]);
-  return (
-    <>
-      <Timeline
-        events={events}
-        status={feed.status}
-        approvals={run.data?.approvals ?? []}
-        deciding={decide.isPending ? (decide.variables?.approvalId ?? null) : null}
-        onDecide={(runId, approvalId, decision) => decide.mutate({ runId, approvalId, decision })}
-      />
-      {decide.isError ? <p role="alert" className="chat-small">{(decide.error as Error).message}</p> : null}
-    </>
   );
 }

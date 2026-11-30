@@ -237,7 +237,7 @@ describe("AuditLog drawer", () => {
     company_id: "c1", steps: 4, tool_calls: 3, input_tokens: 1000, output_tokens: 200,
     created_at: daysAgo(0), finished_at: daysAgo(0), events_path: "/api/v1/agent-runs/r1/events",
     approvals: [{ approval_id: "a1", action: "run_extraction", arguments_summary: "cells=4", status: "approved",
-      decided_by_email: "asha@example.in", decided_at: daysAgo(0) }],
+      decided_by_email: "asha@example.in", decided_at: daysAgo(0), note: "Only the FY25 filing" }],
   };
   const runEndpoints = [
     http.get(`${V1}/agent-runs/r1`, () => HttpResponse.json(run)),
@@ -258,6 +258,7 @@ describe("AuditLog drawer", () => {
     const approvals = within(drawer).getByRole("region", { name: "Approvals" });
     expect(within(approvals).getByText("Approved")).toBeInTheDocument();
     expect(within(approvals).getByText(/asha@example.in ·/)).toBeInTheDocument();
+    expect(within(approvals).getByText("Only the FY25 filing")).toBeInTheDocument();
     expect(await within(drawer).findByText("₹1.50")).toBeInTheDocument();
     expect(within(drawer).getByText("Acme's PAT was ₹10 crore.")).toBeInTheDocument();
     expect(within(drawer).getByRole("region", { name: "Plan, tasks and tool calls" })).toBeInTheDocument();

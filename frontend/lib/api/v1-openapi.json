@@ -551,6 +551,64 @@
         "title": "AnalyticsResultOut",
         "type": "object"
       },
+      "ApprovalDecidedPayload": {
+        "additionalProperties": false,
+        "description": "`approval.decided`: who decided, how, and their note.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "decided_by": {
+            "title": "Decided By",
+            "type": "string"
+          },
+          "decided_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Decided By Email"
+          },
+          "decision": {
+            "enum": [
+              "approved",
+              "rejected"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Note"
+          }
+        },
+        "required": [
+          "approval_id",
+          "decision",
+          "action",
+          "decided_by"
+        ],
+        "title": "ApprovalDecidedPayload",
+        "type": "object"
+      },
       "ApprovalDecisionIn": {
         "properties": {
           "decision": {
@@ -560,6 +618,18 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           }
         },
         "required": [
@@ -594,6 +664,17 @@
             ],
             "title": "Decided At"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -607,6 +688,103 @@
           "decided_at"
         ],
         "title": "ApprovalOut",
+        "type": "object"
+      },
+      "ApprovalRequestedPayload": {
+        "additionalProperties": false,
+        "description": "`approval.requested`: what the agent wants to do (`action`, `summary`\nof its arguments), why it asks (`reason`) and what it would cost or\nchange (`impact`, when known).",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "approval_id": {
+            "title": "Approval Id",
+            "type": "string"
+          },
+          "call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Call Id"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Impact"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Reason"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Tool"
+          }
+        },
+        "required": [
+          "approval_id",
+          "action",
+          "summary"
+        ],
+        "title": "ApprovalRequestedPayload",
         "type": "object"
       },
       "AuditEventDetailOut": {
@@ -4452,6 +4630,53 @@
         "title": "PlanCellOut",
         "type": "object"
       },
+      "PlanCreatedPayload": {
+        "additionalProperties": false,
+        "description": "`plan.created`: the checklist, one item per planned task in order.",
+        "properties": {
+          "specialists": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Specialists",
+            "type": "array"
+          },
+          "task_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Keys",
+            "type": "array"
+          },
+          "task_specialists": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Specialists",
+            "type": "array"
+          },
+          "task_titles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Task Titles",
+            "type": "array"
+          },
+          "tasks": {
+            "title": "Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tasks",
+          "specialists",
+          "task_keys",
+          "task_specialists",
+          "task_titles"
+        ],
+        "title": "PlanCreatedPayload",
+        "type": "object"
+      },
       "PlanOut": {
         "properties": {
           "cells": {
@@ -6031,6 +6256,256 @@
         "title": "StructuralTarget",
         "type": "object"
       },
+      "TaskCompletedPayload": {
+        "additionalProperties": false,
+        "description": "`task.completed`: how the task ended (`completed`, `failed`,\n`cancelled`, `needs_review`), with a bounded error when it stopped.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Error"
+          },
+          "specialist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Specialist"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Title"
+          }
+        },
+        "required": [
+          "task_id",
+          "status"
+        ],
+        "title": "TaskCompletedPayload",
+        "type": "object"
+      },
+      "TaskStartedPayload": {
+        "additionalProperties": false,
+        "description": "`task.started`: a specialist began a task. `key` is the plan item it\ncarries out (absent for a task no plan listed, such as verification); a\nretried step starts a new task under the same key.",
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Key"
+          },
+          "specialist": {
+            "title": "Specialist",
+            "type": "string"
+          },
+          "task_id": {
+            "title": "Task Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "specialist",
+          "agent",
+          "title"
+        ],
+        "title": "TaskStartedPayload",
+        "type": "object"
+      },
+      "ToolCompletedPayload": {
+        "additionalProperties": false,
+        "description": "`tool.completed`: the same call, finished -- its duration, Evidence\ncount and a bounded structural preview of the result. `rejected` marks a\ncall the Invitee's rejection stopped (it never ran).",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "args": {
+            "title": "Args",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "evidence": {
+            "title": "Evidence",
+            "type": "integer"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "preview": {
+            "title": "Preview",
+            "type": "string"
+          },
+          "rejected": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rejected"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "step",
+          "call_id",
+          "args",
+          "ok",
+          "duration_ms",
+          "evidence",
+          "preview"
+        ],
+        "title": "ToolCompletedPayload",
+        "type": "object"
+      },
+      "ToolStartedPayload": {
+        "additionalProperties": false,
+        "description": "`tool.started`: one tool call, as the row shows it. `call_id` pairs it\nwith its `tool.completed`; `task_id` nests it under its task.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Agent"
+          },
+          "args": {
+            "title": "Args",
+            "type": "string"
+          },
+          "call_id": {
+            "title": "Call Id",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Task Id"
+          },
+          "tool": {
+            "title": "Tool",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool",
+          "step",
+          "call_id",
+          "args"
+        ],
+        "title": "ToolStartedPayload",
+        "type": "object"
+      },
       "UnitOut": {
         "properties": {
           "currency": {
@@ -7145,7 +7620,7 @@
     },
     "/api/v1/agent-runs/{run_id}/approvals/{approval_id}": {
       "post": {
-        "description": "Approve or reject the run's pending Approval; the run resumes. On\napprove the action is taken; on reject it is not, and the run stops with\nwhat it has (`completed_partial`, `approval_rejected`).",
+        "description": "Approve or reject the run's pending Approval, with an optional note;\nthe run resumes. On approve the action is taken; on reject it is not, and\nthe run stops with what it has (`completed_partial`, `approval_rejected`).",
         "operationId": "decide_approval_api_v1_agent_runs__run_id__approvals__approval_id__post",
         "parameters": [
           {

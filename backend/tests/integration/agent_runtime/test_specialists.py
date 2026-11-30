@@ -246,6 +246,67 @@ async def test_forcing_a_re_read_of_a_corrected_value_waits_for_approval(
     assert run_call.write_class == "consequential_write" and run_call.status == "completed"
 
 
+async def test_rejecting_the_re_read_ends_the_run_s_work_with_why(
+    session_factory, make_runtime, user_id, reports, fakes
+) -> None:
+    """UX4 (#85, ADR-0021): the Approval says why and what it would change;
+    a rejection (with the Invitee's note) stops the task, dispatches nothing
+    more, and the run ends `completed_partial` on `approval_rejected`."""
+    from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
+
+    embedder, vector_store = fakes
+    schema_id = await _own_schema(session_factory, user_id)
+    model = AnsweringClient({"CAPEXP": 1234.0})
+    first = _runtime(make_runtime, RoleAgent(_extraction_script(schema_id, reports)),
+                     extractor=model, embedder=embedder, vector_store=vector_store)
+    first_run = await _submit(session_factory, user_id, "Add capex")
+    assert await first.execute(first_run, 1) == "completed"
+    async with session_factory() as s:
+        service = ExtractionService(s, user_id)
+        view = await SchemaService(s, user_id).version(schema_id, None)
+        capex = next(f.field_id for f in view.fields if f.tag == "CAPEXP")
+        table = await service.report_values(reports[0], schema_id=schema_id, version=None)
+        read_id = next(v.read_id for v in table.rows[0].values if v.field_id == capex)
+        assert read_id is not None
+        await service.review(read_id, action="corrected", value=1500.0, note="per note 12")
+        await s.commit()
+
+    runtime = _runtime(make_runtime, RoleAgent(_extraction_script(schema_id, reports, force=True)),
+                       extractor=model, embedder=embedder, vector_store=vector_store)
+    run_id = await _submit(session_factory, user_id, "Re-read capital expenditure")
+    assert await runtime.execute(run_id, 1) == "awaiting_approval"
+    async with session_factory() as s:
+        rows = await AgentRunRepository(s).events(run_id)
+    (asked,) = [r.payload for r in rows if r.type == "approval.requested"]
+    assert asked["action"] == "overwrite_reviewed_values" and asked["agent"] == "extraction"
+    assert asked["reason"] == "Reading again would overwrite 1 value you accepted or corrected."
+    assert asked["impact"] == ("1 reviewed value in 1 Field across 1 Report would be replaced "
+                               "by a new reading.")
+
+    async with session_factory() as s:
+        await AgentRunService.decide_approval(s, run_id, str(asked["approval_id"]),
+                                              user_id=user_id, approve=False,
+                                              note="Keep my correction")
+        await s.commit()
+    assert await runtime.execute(run_id, 2) == "completed_partial"
+    run = await run_row(session_factory, run_id)
+    assert run.stop_reason == "approval_rejected"
+    assert model.calls == [["CAPEXP"]] * 3  # nothing was read again
+    async with session_factory() as s:
+        rows = await AgentRunRepository(s).events(run_id)
+        tasks = await AgentRunRepository(s).tasks(run_id)
+    extraction = next(t for t in tasks if t.specialist == "extraction")
+    assert extraction.status == "cancelled"
+    assert extraction.error == "stopped: approval_rejected"
+    (decided,) = [r.payload for r in rows if r.type == "approval.decided"]
+    assert decided["note"] == "Keep my correction" and decided["decision"] == "rejected"
+    rejected = [r.payload for r in rows if r.type == "tool.completed" and r.payload.get("rejected")]
+    assert [p["tool"] for p in rejected] == ["run_extraction"]
+    for r in rows:
+        if r.type in RUN_EVENT_PAYLOADS:
+            RUN_EVENT_PAYLOADS[r.type].model_validate(r.payload)
+
+
 # --------------------------------------------------------------------------
 # Analytics
 # --------------------------------------------------------------------------

@@ -37,6 +37,8 @@ from fdi.core.agent_runtime import (
     RunStatus,
     WriteClass,
     event,
+    tool_argument_summary,
+    tool_result_preview,
 )
 from fdi.core.research_report import (
     KIND_GUIDANCE,
@@ -320,7 +322,11 @@ class ReportWriter:
     async def _call(self, ctx: RunContext, session_id: str, task_id: str | None, step: int,
                     key: str, name: str, arguments: Mapping[str, object]
                     ) -> AgentToolInvocationRow:
-        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, agent=REPORTING))
+        # The arguments are the model's draft: shown only as their shape.
+        shown = {"call_id": key, "task_id": task_id,
+                 "args": tool_argument_summary(arguments, quote_text=False)}
+        await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, agent=REPORTING,
+                             **shown))
         started = asyncio.get_running_loop().time()
         async with ctx.session() as s:
             outcome: ToolOutcome = await self._registry.call(
@@ -338,7 +344,8 @@ class ReportWriter:
             error=outcome.error, evidence_count=0, duration_ms=duration_ms)
         await ctx.record_tool_call(row, event(
             EventType.TOOL_COMPLETED, tool=name, step=step, ok=outcome.error is None,
-            duration_ms=duration_ms, evidence=0))
+            duration_ms=duration_ms, evidence=0, agent=REPORTING,
+            preview=tool_result_preview(outcome.result), **shown))
         return row
 
 
