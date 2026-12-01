@@ -87,7 +87,7 @@ class RecordingAgent(FakeAgentClient):
         super().__init__(list(responses))
         self.seen: list[list[dict[str, object]]] = []
 
-    def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
         self.seen.append(copy.deepcopy(messages))
         return super().complete(messages, tools)
 

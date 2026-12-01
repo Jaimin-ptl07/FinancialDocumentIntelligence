@@ -209,7 +209,7 @@ async def test_a_failed_run_resumes_from_its_checkpoint(session_factory, make_ru
     graph = AskGraph(ToolBox([_counting_tool("alpha", counts)]))
 
     class Flaky(RecordingAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             if len(self.calls) == 1 and not getattr(self, "failed", False):
                 self.failed = True
                 raise ValueError("model returned garbage")  # not transient
@@ -238,7 +238,7 @@ async def test_a_transient_model_error_is_retried_within_the_budget(
     import httpx
 
     class Blip(RecordingAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             if not getattr(self, "blipped", False):
                 self.blipped = True
                 raise openai.APITimeoutError(request=httpx.Request("POST", "https://x"))

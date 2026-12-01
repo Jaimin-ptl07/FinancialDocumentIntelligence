@@ -35,7 +35,8 @@ class AzureOpenAIAgentClient:
         self._model = model
 
     def complete(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]]
+        self, messages: list[dict[str, object]], tools: list[dict[str, object]],
+        *, require_tool: bool = False,
     ) -> AgentResponse:
         start = time.perf_counter()
         # The generated overloads declare `messages`/`tools` against the SDK's
@@ -47,7 +48,11 @@ class AzureOpenAIAgentClient:
         # already carries a type: ignore[call-overload] for.
         # No tools (the eval's LLM judge): Azure rejects an empty `tools` list
         # and a `tool_choice` with nothing to choose from, so send neither.
-        tooling: dict[str, object] = {"tools": tools, "tool_choice": "auto"} if tools else {}
+        # `require_tool`: "required" makes the model call a tool instead of
+        # answering -- with "auto" GPT-4.1 answered research tasks from its
+        # own knowledge, calling nothing, so no claim had any Evidence.
+        choice = "required" if require_tool else "auto"
+        tooling: dict[str, object] = {"tools": tools, "tool_choice": choice} if tools else {}
         resp, attempts = self._policy.call(
             lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
                 model=self._deployment, messages=messages, temperature=0, **tooling,

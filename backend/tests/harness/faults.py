@@ -58,7 +58,7 @@ class FlakyModel:
         self.policy = ModelCallPolicy(max_attempts=max_attempts, sleep=lambda _s: None,
                                       rand=lambda: 0.0)
 
-    def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
         with self._lock:
             index = self.calls
             self.calls += 1

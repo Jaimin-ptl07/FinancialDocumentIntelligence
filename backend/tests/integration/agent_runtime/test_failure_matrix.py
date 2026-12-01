@@ -272,7 +272,7 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
     cut = {"done": False}
 
     class CutAtSynthesis(RoleAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             if self._role(messages) == "synthesize" and not cut["done"]:
                 cut["done"] = True
                 proxy.down_from_thread()  # Postgres "goes down" while the model thinks
@@ -375,7 +375,7 @@ async def test_a_node_exception_is_recorded_and_the_run_resumes(
     class ExplodesOnce(RecordingAgent):
         exploded = False
 
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             if len(self.calls) == 1 and not ExplodesOnce.exploded:
                 ExplodesOnce.exploded = True
                 raise KeyError("a bug in a node")
@@ -515,7 +515,7 @@ async def test_after_a_cancel_nothing_is_written(scenario, session_factory, make
     run_ids: list[str] = []
 
     class CancelWhileThinking(RecordingAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             async def cancel() -> None:
                 async with session_factory() as s:
                     await AgentRunService.cancel(s, run_ids[0], user_id)

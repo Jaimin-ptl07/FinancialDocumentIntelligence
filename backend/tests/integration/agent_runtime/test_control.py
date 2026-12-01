@@ -70,7 +70,7 @@ async def test_cancelling_a_running_run_stops_it_before_its_next_write(
     run_ids: list[str] = []
 
     class CancelWhileThinking(RecordingAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
             # The Invitee cancels while the model is mid-call (this runs in
             # the worker's thread; the cancel goes through the real service).
             async def cancel() -> None:

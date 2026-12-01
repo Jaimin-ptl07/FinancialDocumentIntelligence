@@ -141,6 +141,8 @@ class RoleAgent:
         self._script = {k: list(v) for k, v in script.items()}
         self._lock = threading.Lock()
         self.calls: list[tuple[str, list[dict[str, object]], list[dict[str, object]]]] = []
+        # (role, require_tool) per call: whether that turn had to call a tool.
+        self.required: list[tuple[str, bool]] = []
 
     def _role(self, messages: list[dict[str, object]]) -> str:
         system = str(messages[0].get("content", ""))
@@ -155,10 +157,11 @@ class RoleAgent:
                 return role
         return "plan" if "plan an investigation" in system else "unknown"
 
-    def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
         role = self._role(messages)
         with self._lock:
             self.calls.append((role, copy.deepcopy(messages), list(tools)))
+            self.required.append((role, require_tool))
             queue = self._script.get(role)
             if not queue:
                 raise AssertionError(f"RoleAgent: no scripted reply left for {role!r}")
