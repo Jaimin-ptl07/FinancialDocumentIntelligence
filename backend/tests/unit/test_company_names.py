@@ -10,6 +10,7 @@ import pytest
 from fdi.core.company_names import (
     identifier_key,
     is_same_name,
+    matches_initialism,
     matches_query,
     normalize_cin,
     normalize_identifier,
@@ -121,3 +122,45 @@ def test_a_cin_is_upper_cased_and_checked() -> None:
     assert normalize_cin(" l17110mh1973plc019786 ") == "L17110MH1973PLC019786"
     assert normalize_cin("L17110MH1973PLC01978") is None
     assert normalize_cin("not a cin") is None
+
+
+# --- the initials people abbreviate a name to --------------------------------
+#
+# "TCS" and "RIL" are how a question names Tata Consultancy Services and
+# Reliance Industries; neither is a word of the registered name, and no
+# Invitee has added them as aliases. Without this the supervisor refused
+# "Compare TCS and RIL" with "FDI holds no Reports for a company called tcs".
+
+
+@pytest.mark.parametrize(
+    ("query", "name"),
+    [
+        ("TCS", "Tata Consultancy Services Limited"),  # initials without the legal form
+        ("tcs", "Tata Consultancy Services Ltd."),
+        ("RIL", "Reliance Industries Limited"),  # initials with the legal form
+        ("R.I.L.", "Reliance Industries Ltd"),
+        ("L&T", "Larsen & Toubro Limited"),  # connectives are skipped
+        ("LT", "Larsen and Toubro Limited"),
+        ("HUL", "Hindustan Unilever Limited"),
+        ("SBI", "State Bank of India"),
+    ],
+)
+def test_an_abbreviation_matches_the_initials_of_a_name(query: str, name: str) -> None:
+    assert matches_initialism(query, name)
+
+
+@pytest.mark.parametrize(
+    ("query", "name"),
+    [
+        ("TCL", "Tata Consultancy Services Limited"),  # wrong letters
+        ("TC", "Tata Consultancy Services Limited"),  # a prefix of the initials
+        ("Tata", "Tata Consultancy Services Limited"),  # a word, not initials: that is search
+        ("REMC", "Reliance Industries Limited"),
+        ("T", "Tata Limited"),  # one letter names nothing
+        ("TATACONSULT", "Tata Consultancy Services Limited"),  # too long to be initials
+        ("", "Tata Consultancy Services Limited"),
+        ("TCS", ""),
+    ],
+)
+def test_other_queries_do_not_match_by_initials(query: str, name: str) -> None:
+    assert not matches_initialism(query, name)

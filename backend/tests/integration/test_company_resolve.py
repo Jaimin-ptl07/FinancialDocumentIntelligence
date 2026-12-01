@@ -120,3 +120,68 @@ async def test_a_partial_name_is_a_search_not_a_resolution(
     assert partial.company is None
     assert [c.id for c in partial.candidates] == [company.id]
     assert (unknown.company, unknown.candidates) == (None, [])
+
+
+def initialled_name(initials: str) -> str:
+    """A registered name whose words start with `initials`, then "Limited":
+    random words, so no other test's Company shares the initials."""
+    words = [c + "".join(random.choices(string.ascii_lowercase, k=7)) for c in initials.lower()]
+    return " ".join(w.capitalize() for w in words) + " Limited"
+
+
+def random_initials() -> str:
+    return "".join(random.choices(string.ascii_uppercase, k=5))
+
+
+async def test_an_abbreviation_finds_the_company_whose_initials_it_is(
+    session_factory, store
+) -> None:
+    """"TCS" is how a question names Tata Consultancy Services. No alias says
+    so, yet the supervisor's scope must still find it: it resolves names
+    through `resolve_company` and takes a lone candidate (UX3 Research)."""
+    initials = random_initials()
+    name, cin = initialled_name(initials), fresh_cin()
+    _, company_id = await file_report(session_factory, store, lines=annual_report(name, cin, 2026))
+
+    async with session_factory() as s:
+        registry = CompanyRegistry(s, store)
+        resolution = await registry.resolve_company(initials)
+        with_form = await registry.resolve_company(initials + "L")  # "RIL"-style, legal form kept
+        searched = await registry.search(initials.lower())
+
+    assert resolution.company is None  # an abbreviation is a search, not an exact name
+    assert [c.id for c in resolution.candidates] == [company_id]
+    assert [c.id for c in with_form.candidates] == [company_id]
+    assert [c.id for c in searched] == [company_id]
+
+
+async def test_companies_sharing_initials_are_all_candidates_never_a_guess(
+    session_factory, store
+) -> None:
+    initials = random_initials()
+    first, second = initialled_name(initials), initialled_name(initials)
+    _, a = await file_report(session_factory, store,
+                             lines=annual_report(first, fresh_cin(), 2026))
+    _, b = await file_report(session_factory, store,
+                             lines=annual_report(second, fresh_cin(), 2026))
+
+    async with session_factory() as s:
+        resolution = await CompanyRegistry(s, store).resolve_company(initials)
+
+    assert resolution.company is None
+    assert {c.id for c in resolution.candidates} == {a, b}
+
+
+async def test_a_whole_word_match_ranks_before_an_abbreviation(session_factory, store) -> None:
+    word = "".join(random.choices(string.ascii_uppercase, k=4))
+    by_initials, cin1 = initialled_name(word), fresh_cin()
+    by_word, cin2 = f"{word.capitalize()} Holdings Limited", fresh_cin()
+    _, initials_id = await file_report(session_factory, store,
+                                       lines=annual_report(by_initials, cin1, 2026))
+    _, word_id = await file_report(session_factory, store,
+                                   lines=annual_report(by_word, cin2, 2026))
+
+    async with session_factory() as s:
+        searched = await CompanyRegistry(s, store).search(word)
+
+    assert [c.id for c in searched] == [word_id, initials_id]
