@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+import structlog
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.audit import ActorKind, AuditPath
@@ -29,6 +31,11 @@ from fdi.platform.config import Settings
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 
+log = structlog.get_logger(__name__)
+
+# Serialises concurrent seeds (two `migrate` runs, a seed beside a boot).
+SEED_LOCK_KEY = 7_117_117
+MAX_CODE_REVISION = 40  # llm_prompt_version.code_revision is varchar(40)
 PROMPT_SUBJECT = "llm_prompt_version"
 CODE_DRAFT = "llm_registry.code_draft"
 DRAFT_DISCARDED = "llm_registry.draft_discarded"
@@ -43,7 +50,8 @@ class SeedReport:
 
 def resolve_code_revision(option: str | None, settings: Settings) -> str | None:
     """`--code-revision`, else the build's git sha (`FDI_RELEASE`)."""
-    return option or settings.release
+    revision = option or settings.release
+    return revision[:MAX_CODE_REVISION] if revision else None
 
 
 async def seed_registry(
@@ -53,7 +61,12 @@ async def seed_registry(
     code_revision: str | None,
 ) -> SeedReport:
     """Seed the live versions from code and turn changed code prompts into
-    drafts (every in-code Prompt, read from `agent_prompts.ALL_PROMPTS` at call time)."""
+    drafts (every in-code Prompt, read from `agent_prompts.ALL_PROMPTS` at call time).
+
+    In prod (spec sec 5.8: no drafting there; promoted versions keep their
+    name, number and hash) only missing names/operations are seeded; a prompt
+    whose code differs from the registry is logged, never drafted."""
+    await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
     repo = LlmRegistryRepository(session)
     report = SeedReport()
     for prompt in agent_prompts.ALL_PROMPTS:
@@ -63,6 +76,11 @@ async def seed_registry(
                 prompt.name, prompt.version, prompt.text, code_revision=code_revision)
             report.seeded_prompts.append(prompt.name)
         elif all(row.hash != prompt.hash for row in history):
+            if settings.env == "prod":
+                live = next((row for row in history if row.status == "live"), None)
+                log.warning("llm_registry.prod_code_drift", prompt=prompt.name,
+                            code_hash=prompt.hash, live_hash=live.hash if live else None)
+                continue
             await _code_draft(session, repo, prompt, code_revision)
             report.code_drafts.append(prompt.name)
     prices = (Decimal(str(settings.llm_input_cost_per_mtok_usd)),
@@ -96,6 +114,7 @@ async def _code_draft(
             details={"prompt_name": prompt.name, "version": existing.version,
                      "origin": existing.origin, "code_revision": code_revision},
         )
+    updated = existing is not None
     row = await repo.create_prompt_draft(
         prompt.name, prompt.text, origin="code", user_id=None, note=note,
         code_revision=code_revision)
@@ -103,7 +122,8 @@ async def _code_draft(
         session, action=CODE_DRAFT, path=AuditPath.RESEARCH,
         subject_type=PROMPT_SUBJECT, subject_id=row.id, user_id=None,
         actor_kind=ActorKind.SYSTEM,
-        summary=f"Prompt {prompt.name} changed in code: draft v{row.version} created",
+        summary=f"Prompt {prompt.name} changed in code: draft v{row.version} "
+                f"{'updated' if updated else 'created'}",
         details={"prompt_name": prompt.name, "version": row.version, "hash": row.hash,
                  "code_revision": code_revision},
     )

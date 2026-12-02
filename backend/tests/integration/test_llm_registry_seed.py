@@ -166,3 +166,17 @@ async def test_code_text_matching_a_retired_version_creates_no_draft(
     rows = await _rows(session_factory, "plan")
     assert {r.status for r in rows} == {"live", "retired"}
     assert next(r for r in rows if r.status == "retired").text == original.text
+
+
+async def test_prod_seeds_no_code_drafts(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _seed(session_factory)
+    _patch(monkeypatch, "plan", "changed in code")
+    async with session_factory() as s:
+        report = await seed_registry(
+            s, get_settings().model_copy(update={"env": "prod"}), code_revision="abc")
+        await s.commit()
+    assert report.code_drafts == []
+    rows = await _rows(session_factory, "plan")
+    assert [(r.status, r.origin) for r in rows] == [("live", "seed")]

@@ -19,3 +19,7 @@ def test_falls_back_to_release() -> None:
 
 def test_none_without_either() -> None:
     assert resolve_code_revision(None, _settings(None)) is None
+
+
+def test_long_release_is_clamped_to_the_column() -> None:
+    assert resolve_code_revision(None, _settings("a" * 64)) == "a" * 40

@@ -224,9 +224,10 @@ services:
   migrate:
     <<: *backend-build
     environment: *backend-env
-    # Two schema steps, in order: the application's tables (Alembic), then
+    # Three steps, in order: the application's tables (Alembic), then
     # LangGraph's checkpoint tables in their own `langgraph` schema (S6,
-    # ADR-0009) -- never created at task start. Both idempotent.
+    # ADR-0009) -- never created at task start -- then the prompt/model
+    # registry seed (R1: idempotent; prod seeds no code drafts). All idempotent.
     command: ["sh", "-c", "alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry"]
     restart: "no"
     depends_on:
