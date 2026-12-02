@@ -1,0 +1,290 @@
+"""Agent runs pin their prompt and model versions at claim (registry R2,
+#118; spec docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md
+sec 5.2): the pin is stored in `agent_run.versions` as soon as the run is
+claimed, a resume re-pins from that record (never to what is live now), an
+approval affects only runs that start after it, and eval overrides are
+honoured only for `llm_eval` jobs.
+
+The registry tables are shared with other modules (the seed tests wipe
+them), so each test seeds what it needs itself."""
+
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from decimal import Decimal
+
+import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from pydantic import BaseModel
+from sqlalchemy import delete
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from fdi.core.agent import AgentResponse
+from fdi.core.agent_runtime import WriteClass
+from fdi.core.llm_call import Operation
+from fdi.pipeline import agent_runs
+from fdi.pipeline.agent_graphs import AskGraph
+from fdi.pipeline.agent_prompts import RESEARCH
+from fdi.pipeline.agent_registry import agent_registry
+from fdi.pipeline.agent_runs import AgentRunService
+from fdi.pipeline.agent_tool_registry import RegisteredTool, ToolEnv, ToolResult
+from fdi.pipeline.ask import ASK_PROMPT
+from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.platform.agent import effective_model
+from fdi.platform.config import get_settings
+from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+from fdi.platform.db.repository import JobRepository
+from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.obs import tracing
+from tests.integration.agent_runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
+from tests.integration.agent_runtime.supervisor_support import (
+    Acme,
+    RoleAgent,
+    call,
+    reply,
+    seed_acme,
+)
+from tests.integration.agent_runtime.supervisor_support import text as say
+
+pytestmark = pytest.mark.integration
+
+NEW_RESEARCH = RESEARCH.text + "\nRegistry pinning test: a newer research prompt."
+NEW_DEPLOYMENT, NEW_MODEL = "gpt-next-deployment", "gpt-next"
+
+
+@pytest.fixture
+def spans() -> Iterator[InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", sample_ratio=1.0, exporter=exporter)
+    yield exporter
+    tracing.reset_tracing()
+
+
+@pytest.fixture
+async def seeded(session_factory: async_sessionmaker[AsyncSession], stub_fdi_env: None
+                 ) -> AsyncIterator[None]:
+    """The registry as a fresh deploy leaves it: every code prompt live."""
+    async with session_factory() as s:
+        await s.execute(delete(PromptVersionRow))
+        await s.execute(delete(ModelConfigRow))
+        await seed_registry(s, get_settings(), code_revision=None)
+        await s.commit()
+    yield
+
+
+@pytest.fixture
+def registry(session_factory, seeded) -> LlmRegistry:  # type: ignore[no-untyped-def]
+    # No cache: every pin reads what is live now, so only the pin a run
+    # stored can keep it on its old versions.
+    return LlmRegistry(session_factory, refresh_seconds=0.0,
+                       fallback=fallback_versions(get_settings()))
+
+
+@pytest.fixture
+async def acme(session_factory, store) -> Acme:  # type: ignore[no-untyped-def]
+    return await seed_acme(session_factory, store)
+
+
+class PolicyModel:
+    """The scripted model behind the real model-call policy, described as the
+    Azure client describes a call (the pinned config's model, else its own),
+    so every call is a `model.call` span."""
+
+    def __init__(self, inner: RoleAgent) -> None:
+        self.inner = inner
+        self.policy = ModelCallPolicy(max_attempts=1, sleep=lambda _s: None)
+
+    def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
+        _deployment, model, _temperature = effective_model(
+            meta, deployment="gpt-test", model="gpt-test")
+        resp, _info = self.policy.call(
+            lambda: self.inner.complete(messages, tools, meta=meta, require_tool=require_tool),
+            meta=meta, model=model, source="agent")
+        return resp
+
+
+class _FlagArgs(BaseModel):
+    note: str
+
+
+async def _flag(_args: BaseModel, _env: ToolEnv) -> ToolResult:
+    return ToolResult({"flagged": True})
+
+
+def _tools_with_a_consequential_one():  # type: ignore[no-untyped-def]
+    reg = agent_registry()
+    reg.register(RegisteredTool(
+        name="flag_figure", description="Flag a figure for review.", args=_FlagArgs,
+        write_class=WriteClass.CONSEQUENTIAL_WRITE, allowed=frozenset({"research"}),
+        run=_flag))
+    return reg
+
+
+def _revenue(acme: Acme) -> dict[str, object]:
+    return {"text": "Revenue from operations was ₹2,67,021 crore in FY2025-26",
+            "kind": "figure", "evidence_ids": [acme.fact("RFOGRS")], "concept": "RFOGRS",
+            "fiscal_year": "FY2025-26", "basis": "consolidated", "value": "2,67,021",
+            "unit": "crore"}
+
+
+def _script(acme: Acme, *first: AgentResponse) -> dict[str, list[object]]:
+    return {
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"]})],
+        "research": [*first,
+                     call("get_financial_fact", call_id="c2", concept="RFOGRS",
+                          fiscal_year="FY2025-26"),
+                     reply({"claims": [_revenue(acme)]})],
+        "synthesize": [say("Revenue was ₹2,67,021 crore [1].")],
+    }
+
+
+async def _submit(session_factory, user_id: str, question: str, *,  # type: ignore[no-untyped-def]
+                  spec=None, params=None, api_job_id: str | None = None) -> str:
+    async with session_factory() as s:
+        submitted = await AgentRunService.submit(
+            s, spec or SupervisorGraph(), user_id=user_id, request=question,
+            params=params or {}, base_budget=BIG_BUDGET, correlation_id=str(uuid.uuid4()),
+            api_job_id=api_job_id)
+        await s.commit()
+    return submitted.run_id
+
+
+async def _new_live_prompt(session_factory, name: str, text: str) -> int:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        draft = await repo.create_prompt_draft(name, text, origin="screen", user_id=None,
+                                               note=None)
+        await repo.make_live("prompt", draft.id, user_id=None, eval_run_id=None)
+        await s.commit()
+        return draft.version
+
+
+async def _new_live_model(session_factory, op: Operation) -> int:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        draft = await repo.create_model_draft(
+            op.value, deployment=NEW_DEPLOYMENT, model=NEW_MODEL, temperature=0.0,
+            prices=(Decimal("1"), Decimal("4")), user_id=None, note=None)
+        await repo.make_live("model", draft.id, user_id=None, eval_run_id=None)
+        await s.commit()
+        return draft.version
+
+
+async def _live_version(session_factory, name: str) -> int:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        return (await LlmRegistryRepository(s).live_prompts())[name].version
+
+
+def _research_turns(spans: InMemorySpanExporter) -> list[dict[str, object]]:
+    return [dict(s.attributes or {}) for s in spans.get_finished_spans()
+            if s.name == "model.call"
+            and (s.attributes or {}).get("fdi.operation") == Operation.RESEARCH_TURN.value]
+
+
+async def test_run_keeps_its_versions_across_a_mid_run_approval(
+    session_factory, make_runtime, user_id, acme, registry, spans
+) -> None:
+    old = await _live_version(session_factory, "research")
+    agent = RoleAgent(_script(acme, call("flag_figure", note="check revenue")))
+    runtime = make_runtime(PolicyModel(agent), registry=registry,
+                           graphs={SUPERVISOR_GRAPH:
+                                   SupervisorGraph(_tools_with_a_consequential_one())})
+    run_id = await _submit(session_factory, user_id, "ACME revenue FY2025-26?")
+    assert await runtime.execute(run_id, 1) == "awaiting_approval"
+    # The pin is stored at claim, before the run finishes.
+    parked = await run_row(session_factory, run_id)
+    assert parked.versions["prompts"]["research"] == old
+    assert parked.versions["graph"] == SUPERVISOR_GRAPH
+
+    # While the run waits on a person, a new research version goes live.
+    new = await _new_live_prompt(session_factory, "research", NEW_RESEARCH)
+    assert new != old
+    async with session_factory() as s:
+        (approval,) = await AgentRunRepository(s).approvals(run_id)
+        await AgentRunService.decide_approval(s, run_id, approval.id, user_id=user_id,
+                                              approve=True)
+        await s.commit()
+    assert await runtime.execute(run_id, 2) == "completed"
+
+    turns = _research_turns(spans)
+    assert len(turns) == 3, turns  # one before the pause, two after it
+    assert {t["fdi.prompt.version"] for t in turns} == {old}
+    sent = [m[0]["content"] for r, m, _ in agent.calls if r == "research"]
+    assert sent and all(c == RESEARCH.text for c in sent)
+    run = await run_row(session_factory, run_id)
+    assert run.versions["prompts"]["research"] == old
+    assert run.versions["graph"] == SUPERVISOR_GRAPH
+
+
+async def test_new_run_uses_new_live_version_and_model(
+    session_factory, make_runtime, user_id, acme, registry, spans
+) -> None:
+    new = await _new_live_prompt(session_factory, "research", NEW_RESEARCH)
+    model_version = await _new_live_model(session_factory, Operation.RESEARCH_TURN)
+    agent = RoleAgent(_script(acme))
+    runtime = make_runtime(PolicyModel(agent), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    run_id = await _submit(session_factory, user_id, "ACME revenue FY2025-26?")
+    assert await runtime.execute(run_id, 1) == "completed"
+
+    turns = _research_turns(spans)
+    assert turns
+    assert {t["fdi.prompt.version"] for t in turns} == {new}
+    assert {t["gen_ai.request.model"] for t in turns} == {NEW_MODEL}
+    assert {t["fdi.model_config.version"] for t in turns} == {model_version}
+    research = [m for r, m in agent.metas if r == "research"]
+    assert {m.model.deployment for m in research if m.model} == {NEW_DEPLOYMENT}
+    assert len(research) == len([m for m in research if m.model])
+    # Other operations keep the seeded config.
+    others = {m.model.deployment for r, m in agent.metas if r != "research" and m.model}
+    assert NEW_DEPLOYMENT not in others
+    run = await run_row(session_factory, run_id)
+    assert run.versions["prompts"]["research"] == new
+    assert run.versions["models"][Operation.RESEARCH_TURN.value] == model_version
+
+
+class _Warnings:
+    """Records `log.warning` calls (structlog caches a module's logger on
+    first use, so `capture_logs` misses it once another test ran first)."""
+
+    def __init__(self, real: object) -> None:
+        self._real = real
+        self.events: list[dict[str, object]] = []
+
+    def warning(self, event: str, **kw: object) -> None:
+        self.events.append({"event": event, **kw})
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._real, name)
+
+
+async def test_overrides_ignored_outside_eval_jobs(
+    session_factory, make_runtime, user_id, registry, monkeypatch
+) -> None:
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        draft = await repo.create_prompt_draft("ask", "A DRAFT ask prompt.", origin="screen",
+                                               user_id=None, note=None)
+        job = await JobRepository(s).create(job_id=str(uuid.uuid4()), user_id=user_id,
+                                            kind="ask", params={},
+                                            correlation_id=str(uuid.uuid4()))
+        await s.commit()
+    live = await _live_version(session_factory, "ask")
+    agent = RecordingAgent([AgentResponse(content="No answer in the filings.")])
+    runtime = make_runtime(agent, registry=registry)
+    run_id = await _submit(
+        session_factory, user_id, "What was revenue?", spec=AskGraph(), api_job_id=job.id,
+        params={"llm_overrides": {"prompt_ids": {"ask": draft.id}, "model_ids": {}}})
+    logs = _Warnings(agent_runs.log)
+    monkeypatch.setattr(agent_runs, "log", logs)
+    assert await runtime.execute(run_id, 1) == "completed"
+
+    assert agent.seen[0][0]["content"] == ASK_PROMPT.text  # never the draft
+    run = await run_row(session_factory, run_id)
+    assert run.versions["prompts"]["ask"] == live != draft.version
+    assert any(e["event"] == "agent_run.llm_overrides_ignored" and e["job_kind"] == "ask"
+               for e in logs.events), logs.events

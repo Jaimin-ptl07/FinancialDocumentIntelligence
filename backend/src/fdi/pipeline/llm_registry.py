@@ -192,6 +192,8 @@ class RegistrySource(Protocol):
     async def live_models(self) -> Mapping[str, Any]: ...
     async def prompt_by_id(self, row_id: str) -> Any: ...
     async def model_by_id(self, row_id: str) -> Any: ...
+    async def prompt_version(self, name: str, version: int) -> Any: ...
+    async def model_version(self, op: str, version: int) -> Any: ...
     async def code_draft_prompt_names(self) -> list[str]: ...
 
 
@@ -209,6 +211,14 @@ def fallback_versions(settings: Settings) -> PinnedVersions:
         prompts={p.name: p for p in agent_prompts.ALL_PROMPTS},
         models={op.value: choice for op in Operation},
     )
+
+
+def _versions(value: object) -> dict[str, int]:
+    """A record's `{name: version}` map; anything else (an older record's
+    shape) is empty."""
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(k): v for k, v in value.items() if isinstance(v, int) and not isinstance(v, bool)}
 
 
 def raw_dsn(database_url: str) -> str:
@@ -325,6 +335,44 @@ class LlmRegistry:
                 if mrow is None or mrow.status != "draft" or mrow.operation != op:
                     raise ValueError(f"{row_id} is not a draft model config of {op}")
                 models[op] = self._choice(mrow)
+        return PinnedVersions(prompts, models)
+
+    async def pin_from_record(self, record: Mapping[str, object]) -> PinnedVersions:
+        """Re-pin a run from the `as_record()` it stored (spec sec 5.2: resumes
+        keep the pin): the exact (name, version) and (operation, version) rows,
+        whatever their status now -- never what is live. A recorded version
+        the registry no longer has, or a registry that cannot be read, is
+        served from the code fallback with a warning. Never touches the cache."""
+        self._bind_loop()
+        prompts = dict(self._fallback.prompts)
+        models = dict(self._fallback.models)
+        missing: list[str] = []
+        try:
+            async with self._sessions() as session:
+                source = self._source_factory(session)
+                for name, version in _versions(record.get("prompts")).items():
+                    prow = await source.prompt_version(name, version)
+                    if prow is None:
+                        missing.append(f"prompt {name} v{version}")
+                        continue
+                    prompts[name] = Prompt(name, prow.version, prow.text)
+                for op, version in _versions(record.get("models")).items():
+                    mrow = await source.model_version(op, version)
+                    if mrow is None:
+                        missing.append(f"model {op} v{version}")
+                        continue
+                    models[op] = self._choice(mrow)
+        except Exception as exc:  # noqa: BLE001 - an unreadable registry falls back
+            log.warning("llm_registry.repin_unreadable_using_code_fallback", error=repr(exc))
+            return self._fallback
+        if missing:
+            log.warning("llm_registry.repin_missing_using_code_fallback", missing=missing)
+        hashes = record.get("hashes")
+        if isinstance(hashes, Mapping):
+            changed = sorted(n for n, h in hashes.items()
+                             if n in prompts and prompts[n].hash != h)
+            if changed:
+                log.warning("llm_registry.repin_hash_mismatch", prompts=changed)
         return PinnedVersions(prompts, models)
 
     def on_notify(self) -> None:

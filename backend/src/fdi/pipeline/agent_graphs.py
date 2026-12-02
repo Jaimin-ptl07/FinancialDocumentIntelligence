@@ -56,7 +56,7 @@ from fdi.pipeline.agent_runs import (
 )
 from fdi.pipeline.agent_tool_registry import consequential_reason
 from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
-from fdi.pipeline.ask import ASK_PROMPT, ASK_SYSTEM_PROMPT, exhausted_answer
+from fdi.pipeline.ask import exhausted_answer
 from fdi.platform.config import Settings
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 
@@ -111,12 +111,13 @@ def _assistant_message(step: StepState) -> dict[str, object]:
 
 def build_messages(
     question: str, rounds: Sequence[StepState],
-    results: Mapping[tuple[int, str], AgentToolInvocationRow],
+    results: Mapping[tuple[int, str], AgentToolInvocationRow], *, system: str,
 ) -> list[dict[str, object]]:
     """The model's messages for the next step, rebuilt from state + the tool
-    audit -- the exact sequence `answer_question` accumulates in memory."""
+    audit -- the exact sequence `answer_question` accumulates in memory.
+    `system` is the run's pinned `ask` prompt text."""
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": ASK_SYSTEM_PROMPT},
+        {"role": "system", "content": system},
         {"role": "user", "content": question},
     ]
     for step in rounds:
@@ -171,10 +172,12 @@ class AskGraph:
             if stop is not None:
                 return {"stop_reason": stop.value, "pending": None}
             invocations = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
-            messages = build_messages(state["question"], rounds, invocations)
+            prompt = ctx.prompt("ask")
+            messages = build_messages(state["question"], rounds, invocations,
+                                      system=prompt.text)
             step = len(rounds)
-            meta = ASK_PROMPT.meta(Operation.ASK_TURN, agent=ASK_GRAPH, task_id=ctx.task_id,
-                                   step=step)
+            meta = prompt.meta(Operation.ASK_TURN, agent=ASK_GRAPH, task_id=ctx.task_id,
+                               step=step)
             resp = await ctx.complete(messages, toolbox.schemas, meta=meta,
                                       source=USAGE_SOURCE)
             await ctx.record_model_step(resp.usage, step=step, source=USAGE_SOURCE, meta=meta)
@@ -312,6 +315,7 @@ class AskGraph:
             status=status, stop_reason=stop_reason,
             result={"answer": text, "citations": citations},
             job_result=body, citations=len(citations),
+            versions={**ctx.pinned.as_record(), "graph": ASK_GRAPH},
         )
 
     @staticmethod

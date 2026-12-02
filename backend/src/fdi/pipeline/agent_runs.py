@@ -61,15 +61,17 @@ from fdi.core.agent_runtime import (
     run_finished_event,
     task_title,
 )
-from fdi.core.llm_call import CallMeta
+from fdi.core.llm_call import CallMeta, Prompt
 from fdi.core.pricing import LlmCallUsage
 from fdi.core.run_quality import Score
+from fdi.pipeline import agent_prompts
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
+from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
 from fdi.pipeline.spend import SpendCap, admit_spend
 from fdi.pipeline.vectorstore import VectorStore
@@ -88,6 +90,18 @@ from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
+
+
+# The one API job kind whose runs may carry `llm_overrides` (registry R4 adds
+# the kind; spec sec 2: no other path serves a draft).
+LLM_EVAL_JOB: Final = "llm_eval"
+
+
+def code_versions() -> PinnedVersions:
+    """The pin of a runtime without a registry: the in-code prompts, and no
+    model config, so every client calls its own deployment -- exactly as
+    before the registry existed."""
+    return PinnedVersions(prompts={p.name: p for p in agent_prompts.ALL_PROMPTS}, models={})
 
 
 # Each step's checkpoint is written BEFORE the next step starts (LangGraph's
@@ -191,6 +205,9 @@ class RuntimeDeps:
     # (`fdi.platform.obs.langfuse_api.score_sink`); None when Langfuse is off.
     # Called after the run's commit, off the event loop; it never raises.
     score_sink: Callable[[str, Sequence[Score]], None] | None = None
+    # Registry R2 (#118): what a run pins its prompt and model versions from
+    # at claim; None runs on `code_versions()`.
+    registry: LlmRegistry | None = None
 
 
 # --------------------------------------------------------------------------
@@ -221,7 +238,8 @@ class RunContext:
     before its next model call or tool call."""
 
     def __init__(self, deps: RuntimeDeps, run: AgentRunRow, lease_token: str,
-                 task_id: str | None, keeper: LeaseKeeper | None = None) -> None:
+                 task_id: str | None, keeper: LeaseKeeper | None = None,
+                 pinned: PinnedVersions | None = None) -> None:
         self.deps = deps
         self.run_id = run.id
         self.request = run.request
@@ -234,6 +252,18 @@ class RunContext:
         self.task_id = task_id
         self._token = lease_token
         self.keeper = keeper
+        # The versions this run pinned at claim (spec sec 5.2): every model
+        # call it makes, resumes included, uses these and nothing else.
+        self.pinned = pinned or code_versions()
+
+    def prompt(self, name: str) -> Prompt:
+        """The run's pinned version of prompt `name`."""
+        return self.pinned.prompt(name)
+
+    def _pinned_meta(self, meta: CallMeta) -> CallMeta:
+        if meta.model is not None:
+            return meta
+        return replace(meta, model=self.pinned.model(meta.operation))
 
     @property
     def agent_client(self) -> AgentClient:
@@ -287,7 +317,9 @@ class RunContext:
         (fdi.pipeline.agent); a thread keeps the lease keeper's heartbeat
         running while the model thinks. A call the model-call policy gives up
         on is written to the usage ledger as a `failed` row, then re-raised:
-        the run fails exactly as it did before the row existed."""
+        the run fails exactly as it did before the row existed. The call
+        runs on the model config this run pinned for its operation."""
+        meta = self._pinned_meta(meta)
         try:
             return await asyncio.to_thread(self.agent_client.complete, messages, tools,
                                            meta=meta, require_tool=require_tool)
@@ -301,6 +333,7 @@ class RunContext:
         (Azure bills no failed request), its attempts and `error_kind`. Best
         effort, and outside the lease: the caller is about to re-raise
         `error`, and a bookkeeping failure must not replace it."""
+        meta = self._pinned_meta(meta)
         try:
             async with self.session() as s:
                 await RegistryRepository(s).record_llm_call(
@@ -320,6 +353,7 @@ class RunContext:
         budget -- as a step when `count_step` (a supervisor iteration); a
         specialist's calls are bounded by its own tool budget instead -- and
         tell the Invitee. One transaction."""
+        meta = self._pinned_meta(meta)
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(
@@ -695,10 +729,18 @@ class AgentRunService:
                         EventType.AGENT_STARTED, agent=task.specialist, task_id=task.id))
             if run.api_job_id:
                 await JobRepository(s).mark_running(run.api_job_id)
+            pin_error: str | None = None
+            try:
+                pinned = await self._pin(s, run)
+            except RunRejected as exc:
+                pinned, pin_error = code_versions(), str(exc)
             await s.commit()
 
         log.info("agent_run.claimed", run_id=run_id, dispatch_version=dispatch_version,
                  resumed=claim.resumed, graph=run.graph)
+        if pin_error is not None:
+            await self._finish_failed(run, token, task_id, pin_error)
+            return "failed"
         try:
             spec = self._spec(run.graph)
         except RunRejected as exc:
@@ -715,7 +757,7 @@ class AgentRunService:
                 LeaseKeeper(renew, interval=renewal_interval(deps.lease_seconds)) as keeper,
                 deps.checkpointer() as saver,
             ):
-                ctx = RunContext(deps, run, token, task_id, keeper)
+                ctx = RunContext(deps, run, token, task_id, keeper, pinned=pinned)
                 # S10: the model-call policy's retries spend this run's budget.
                 bound = current_retry_budget()
                 if bound is not None:
@@ -762,6 +804,37 @@ class AgentRunService:
             await self._finish_failed(run, token, task_id, f"{type(exc).__name__}: {exc}")
             raise
         return await self._finish_done(run, token, task_id, outcome)
+
+    async def _pin(self, session: AsyncSession, run: AgentRunRow) -> PinnedVersions:
+        """The versions this run uses for its whole life (spec sec 5.2),
+        resolved in the claim's transaction and stored on it.
+
+        A run that pinned before (a resume, a redelivery) re-pins from its
+        stored record -- the exact versions, never what is live now. A new run
+        pins what is live; its `llm_overrides` (draft ids) count only when
+        its API job is an `llm_eval` job, and are ignored otherwise."""
+        registry = self._deps.registry
+        if run.versions is not None and _is_pin_record(run.versions):
+            return code_versions() if registry is None \
+                else await registry.pin_from_record(run.versions)
+        overrides = _overrides(run.params.get("llm_overrides"))
+        pinned: PinnedVersions | None = None
+        if overrides is not None:
+            job = await JobRepository(session).get(run.api_job_id) if run.api_job_id else None
+            kind = job.kind if job is not None else None
+            if kind != LLM_EVAL_JOB:
+                log.warning("agent_run.llm_overrides_ignored", run_id=run.id, job_kind=kind)
+            elif registry is None:
+                raise RunRejected("llm_overrides need the prompt and model registry")
+            else:
+                try:
+                    pinned = await registry.pin_with_overrides(overrides)
+                except ValueError as exc:
+                    raise RunRejected(f"invalid llm_overrides: {exc}") from exc
+        if pinned is None:
+            pinned = code_versions() if registry is None else await registry.pin()
+        run.versions = {**pinned.as_record(), "graph": run.graph}
+        return pinned
 
     # ------------------------------------------------------------- finishing
 
@@ -937,3 +1010,24 @@ async def _quality(repo: AgentRunRepository, run_id: str, task_id: str | None,
     return run_quality.scores(
         outcome.result, tasks, calls,
         stop_reason=outcome.stop_reason.value if outcome.stop_reason else None)
+
+
+def _is_pin_record(versions: Mapping[str, object]) -> bool:
+    """A pin stored at claim (`PinnedVersions.as_record()`); a run finished
+    before the registry stored only its prompts and model names."""
+    return isinstance(versions.get("prompts"), Mapping) and \
+        isinstance(versions.get("models"), Mapping) and "hashes" in versions
+
+
+def _overrides(value: object) -> Overrides | None:
+    """A run's `llm_overrides` param ({"prompt_ids": {name: id}, "model_ids":
+    {operation: id}}), or None when it has none."""
+    if not isinstance(value, Mapping):
+        return None
+    prompts, models = value.get("prompt_ids"), value.get("model_ids")
+    prompt_ids = {str(k): str(v) for k, v in prompts.items()} \
+        if isinstance(prompts, Mapping) else {}
+    model_ids = {str(k): str(v) for k, v in models.items()} if isinstance(models, Mapping) else {}
+    if not prompt_ids and not model_ids:
+        return None
+    return Overrides(prompt_ids=prompt_ids, model_ids=model_ids)

@@ -81,7 +81,10 @@ async def test_a_lookup_takes_the_fast_path_and_answers_with_a_verified_cited_fi
     assert citation["doc_id"] == acme.doc_2026 and citation["page"] == 4
     assert citation["claims"] == [1]
     assert result["scope"]["company_id"] == acme.company_id
-    assert run.versions["prompts"]["research"] >= 1 and run.versions["models"] == ["gpt-test"]
+    # Registry R2: the versions pinned at claim (no registry here: the code's
+    # prompts, and no model config, so the client's own model).
+    assert run.versions["prompts"]["research"] >= 1 and run.versions["models"] == {}
+    assert run.versions["graph"] == SUPERVISOR_GRAPH and "research" in run.versions["hashes"]
     types = await event_types(session_factory, run_id)
     assert {"scope.resolved", "plan.created", "claims.verified"} <= set(types)
     async with session_factory() as s:

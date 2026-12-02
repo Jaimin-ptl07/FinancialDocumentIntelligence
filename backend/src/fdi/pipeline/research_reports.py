@@ -56,7 +56,7 @@ from fdi.core.research_report import (
     render_markdown,
     validate_body,
 )
-from fdi.pipeline.agent_prompts import REPORT, as_data, versions
+from fdi.pipeline.agent_prompts import as_data
 from fdi.pipeline.agent_runs import (
     AgentRunService,
     GraphSpec,
@@ -276,8 +276,9 @@ class ReportWriter:
         if status == "ready":
             return Written(report_id, "ready", False, 0)
         made = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
+        prompt = ctx.prompt("research_report")
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": REPORT.text},
+            {"role": "system", "content": prompt.text},
             {"role": "user", "content": json.dumps({
                 "report_kind": KIND_LABELS[kind], "guidance": KIND_GUIDANCE[kind],
                 "title": title, "instructions": instructions or stored_instructions,
@@ -294,7 +295,7 @@ class ReportWriter:
                     stop = await ctx.guard("tool", task_tool_calls=attempt)
                     if stop is not None:
                         break
-                    meta = REPORT.meta(Operation.REPORT_WRITE, agent=REPORTING,
+                    meta = prompt.meta(Operation.REPORT_WRITE, agent=REPORTING,
                                        task_id=task_id, step=step,
                                        attempt_of=REPAIR if attempt else None,
                                        json_reply=True)
@@ -417,7 +418,7 @@ class ResearchReportGraph:
         result = {"kind": "research_report", "research_report_id": w.get("report_id"),
                   "status": w.get("status"), "fallback": bool(w.get("fallback"))}
         return RunOutcome(status=RunStatus.COMPLETED, result=result, job_result=result,
-                          versions={"prompts": versions(), "models": await ctx.models_used(),
+                          versions={**ctx.pinned.as_record(),
                                     "graph": RESEARCH_REPORT_GRAPH})
 
 

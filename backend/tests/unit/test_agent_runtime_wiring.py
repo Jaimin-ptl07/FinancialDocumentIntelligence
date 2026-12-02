@@ -76,7 +76,8 @@ def test_messages_are_rebuilt_in_the_loops_order() -> None:
 
     rounds = [{"step": 0, "calls": [{"id": "a", "name": "search", "arguments": {"q": 1}},
                                     {"id": "b", "name": "get_tables", "arguments": {}}]}]
-    msgs = build_messages("Q?", rounds, {(0, "a"): Row({"r": 1})})  # type: ignore[arg-type]
+    msgs = build_messages("Q?", rounds, {(0, "a"): Row({"r": 1})},  # type: ignore[arg-type]
+                          system=ASK_SYSTEM_PROMPT)
     assert msgs[0] == {"role": "system", "content": ASK_SYSTEM_PROMPT}
     assert msgs[1] == {"role": "user", "content": "Q?"}
     assert msgs[2]["role"] == "assistant"
