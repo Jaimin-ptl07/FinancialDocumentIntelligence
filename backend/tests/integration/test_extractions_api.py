@@ -392,3 +392,57 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
     assert retry.status_code == 202
     assert retried["status"] == "succeeded"
     assert sorted(p for call in model.calls for p in call) == ["AUD", "OI", "REV"]
+
+
+async def test_an_extraction_run_is_one_trace(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    """O4 (#105): the worker's run of a structured extraction is ONE
+    `extraction.run` trace root, with an `extract.field` generation per model
+    call under it -- Langfuse names it `extraction.run`, session = the run."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from fdi.platform.obs import tracing
+    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+    from tests.integration.extraction_support import PolicyExtractor
+
+    model = PolicyExtractor(AnsweringClient())
+    raw, mapped = InMemorySpanExporter(), InMemorySpanExporter()
+    async with api(invitee, model) as client:
+        version = await _publish(client, "Traced", TOTALS, GROUPS)
+        accepted = await _run(client, {"schema_id": version["schema_id"],
+                                       "report_ids": reports[:2], "force_field_ids": []})
+        tracing.reset_tracing()
+        tracing.configure_tracing(
+            service="test", sample_ratio=0.0, exporter=raw,
+            langfuse=LangfuseSpanProcessor(mapped, config=LangfuseConfig(
+                host="http://lf", public_key="p", secret_key="s"), batch=False))
+        try:
+            await _work(session_factory, store, fakes, accepted, model)
+        finally:
+            tracing.reset_tracing()
+        run = (await client.get(f"{RUNS}/{accepted['run_id']}")).json()
+
+    assert run["status"] == "succeeded"
+    spans = raw.get_finished_spans()
+    (root,) = [s for s in spans if s.name == "extraction.run"]
+    attrs = dict(root.attributes or {})
+    assert attrs["fdi.extraction_run_id"] == accepted["run_id"]
+    assert attrs["fdi.draft"] is False and attrs["fdi.status"] == "succeeded"
+    assert attrs.get("fdi.invitee_id")
+    calls = [s for s in spans if s.name == "model.call"]
+    assert len(calls) == len(model.inner.calls) > 0
+    assert all(s.context.trace_id == root.context.trace_id for s in calls)
+    for c in calls:
+        a = dict(c.attributes or {})
+        assert a["fdi.operation"] == "extract.field"
+        assert a["gen_ai.response.model"] == PolicyExtractor.SERVED_MODEL
+        assert a["fdi.llm.json_ok"] is True
+
+    view = [dict(s.attributes or {}) for s in mapped.get_finished_spans()]
+    assert {v["langfuse.trace.name"] for v in view} == {"extraction.run"}
+    assert {v["langfuse.session.id"] for v in view} == {accepted["run_id"]}
+    gens = [v for v in view if v["langfuse.observation.type"] == "generation"]
+    assert len(gens) == len(calls)
+    roots = [s for s in mapped.get_finished_spans() if s.parent is None]
+    assert [s.name for s in roots] == ["extraction.run"]

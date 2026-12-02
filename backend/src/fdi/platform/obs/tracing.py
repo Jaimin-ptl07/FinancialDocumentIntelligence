@@ -107,6 +107,8 @@ SPAN_KEYS: Final = frozenset({
     "fdi.claims.checked", "fdi.claims.verified", "fdi.claims.unsupported",
     "fdi.claims.contradicted", "fdi.claims.inconclusive", "fdi.claims.failed_checks",
     "fdi.policy.replaced", "fdi.policy.offending", "fdi.answer.kind",
+    # O4 (spec §5.6): roots for LLM work outside the agent runtime.
+    "fdi.stage", "fdi.draft", "fdi.eval_item",
 })
 
 # A list attribute holds identifiers (Evidence ids, `doc_key:page`), never
@@ -186,11 +188,17 @@ class _ContextAttributes(SpanProcessor):
 # --------------------------------------------------------------------------
 
 
+# LLM work outside the agent runtime (O4): each is a trace root that must be
+# kept whole, whatever the Celery task or request around it sampled.
+ALWAYS_SAMPLED: Final = frozenset({"stage.run", "extraction.run", "eval.judge"})
+
+
 class _FdiSampler(Sampler):
     """Agent-run work (an `agent.` span, or any span under a bound run id) is
     ALWAYS sampled -- even under an unsampled request, so a run submitted by
-    a request that fell outside the ratio is still fully traced. Anything
-    else follows its parent, and a root follows the trace-id ratio."""
+    a request that fell outside the ratio is still fully traced. So are the
+    roots of other LLM work (`ALWAYS_SAMPLED`, O4). Anything else follows
+    its parent, and a root follows the trace-id ratio."""
 
     def __init__(self, ratio: float) -> None:
         self._ratio = TraceIdRatioBased(ratio)
@@ -198,7 +206,7 @@ class _FdiSampler(Sampler):
     def should_sample(self, parent_context: otel_context.Context | None, trace_id: int,
                       name: str, kind: Any = None, attributes: Any = None,
                       links: Any = None, trace_state: Any = None) -> SamplingResult:
-        if name.startswith("agent.") or "run_id" in _ids.get():
+        if name.startswith("agent.") or name in ALWAYS_SAMPLED or "run_id" in _ids.get():
             return SamplingResult(Decision.RECORD_AND_SAMPLE, attributes, trace_state)
         parent = trace.get_current_span(parent_context).get_span_context()
         if parent.is_valid:

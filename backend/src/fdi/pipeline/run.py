@@ -4,7 +4,8 @@ and successor scheduling. A stage stays a pure transform; all of that lives here
 import contextlib
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from typing import Final
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -23,9 +24,27 @@ from fdi.pipeline.stage import Stage, StageContext
 from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
+
+# The stages that call a model (LLM observability O4, spec §5.6). Each run of
+# one is a `stage.run` trace root -- `stage.<name>` in Langfuse, its session
+# the Report -- so its model calls are a complete trace, not orphan spans.
+# Other stages get no root: a trace per OCR or chunking run would be noise.
+LLM_STAGES: Final = frozenset({"semantic", "fog_mapping"})
+
+
+@contextlib.contextmanager
+def _stage_root(stage_name: str, doc_id: str, run_id: str,
+                correlation_id: str | None) -> Iterator[None]:
+    if stage_name not in LLM_STAGES:
+        yield
+        return
+    with (tracing.bind(correlation_id=correlation_id, doc_id=doc_id, stage_run_id=run_id),
+          tracing.span("stage.run", {"fdi.stage": stage_name})):
+        yield
 
 
 async def run_stage(
@@ -141,12 +160,13 @@ async def _run_claimed(
     # 4. cache miss: run, validate, store, record.
     start = time.perf_counter()
     try:
-        body = await stage.run(
-            StageContext(
-                doc_id=doc_id, read_artifact=read_artifact,
-                read_source=read_source, services=svcs,
+        with _stage_root(stage_name, doc_id, run_id, correlation_id):
+            body = await stage.run(
+                StageContext(
+                    doc_id=doc_id, read_artifact=read_artifact,
+                    read_source=read_source, services=svcs,
+                )
             )
-        )
         validate_finite(body)
         await store.put_json(key, body)
     except Exception as exc:

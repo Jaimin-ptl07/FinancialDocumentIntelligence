@@ -102,6 +102,16 @@ Level `ERROR` marks a failed call or span. Level `WARNING` marks any of these:
 
 SQL, HTTP, MinIO and Celery spans are **not** sent to Langfuse; Sentry has them.
 
+**LLM work outside the agent runtime** (O4) has its own traces, always sampled:
+
+| Trace name | When | Session | Tags |
+|---|---|---|---|
+| `stage.semantic`, `stage.fog_mapping` | a model-calling pipeline stage runs for a Report (not on a cache hit) | the Report (`doc_id`) | `stage:<name>` |
+| `extraction.run` | the worker runs a structured extraction run (under an agent's `run_extraction` tool it nests in the agent trace instead) | the extraction run | |
+| `eval.judge` | `scripts/eval_answers.py --judge` judges one item; `report.json` records each item's `judge_trace_id` | the eval run | `eval` |
+
+Their generations are `semantic.classify`, `fog.mapping`, `extract.field` and `eval.judge`. The eval script exports only when `FDI_LANGFUSE_*` is set in its own environment.
+
 **From the ledger to the trace.** Every `llm_usage_event` row has a `trace_id`. Open `http://localhost:9516/project/fdi/traces/<trace_id>`.
 
 ## Saved dashboards (create by hand, once)

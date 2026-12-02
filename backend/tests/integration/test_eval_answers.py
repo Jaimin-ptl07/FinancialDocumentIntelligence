@@ -311,3 +311,57 @@ async def test_the_azure_judge_bills_each_call_under_eval_judge(session_factory)
     ]
     assert (await judge.recent_costs())[0] == pytest.approx(1.045)
     assert judge.name == "azure-openai:judge-dep"
+
+
+async def test_each_judge_call_is_an_eval_judge_trace(session_factory) -> None:
+    """O4 (#105): a judge call is its own `eval.judge` trace -- tagged `eval`,
+    its session the eval run, the generation under it -- and the judgement
+    carries the trace id that report.json records."""
+    from eval_answers import AzureJudge
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from fdi.core.pricing import LlmCallUsage
+    from fdi.platform.config import Settings
+    from fdi.platform.obs import tracing
+    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+    from tests.harness.faults import FlakyModel
+
+    item = parse_benchmark({"version": "v-test", "items": [{
+        "id": "research:acme:r9", "kind": "research", "question": "What does the note say?",
+        "gold": {"answerable": True, "evidence": [{"doc_key": "acme-2025-26", "page": 31}],
+                 "required_claims": ["Interest is the largest component."]},
+    }]}).items[0]
+    reply = json.dumps({"claims": [{"index": 0, "supported": True, "reason": "note 26"}]})
+    inner = FakeAgentClient([AgentResponse(content=reply, usage=LlmCallUsage(
+        model="gpt-4.1", input_tokens=4_000, output_tokens=100, duration_ms=900))])
+    run_id = str(uuid.uuid4())
+    settings = Settings(
+        database_url="postgresql+asyncpg://u:p@h:5432/db", broker_url="amqp://g:g@h:5672/%2F",
+        result_backend="redis://h:6379/0", s3_endpoint="h:9000", s3_access_key="ak",
+        s3_secret_key="sk", auth_secret=TEST_SIGNING_SECRET, gpt_deployment="judge-dep")
+    judge = AzureJudge(settings, FlakyModel(inner, lambda _i: []), run_id,
+                       sessions=session_factory)
+
+    raw, mapped = InMemorySpanExporter(), InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(
+        service="test", sample_ratio=0.0, exporter=raw,
+        langfuse=LangfuseSpanProcessor(mapped, config=LangfuseConfig(
+            host="http://lf", public_key="p", secret_key="s"), batch=False))
+    try:
+        judged = await judge.judge(item, "Interest is the largest component.", ["{}"])
+    finally:
+        tracing.reset_tracing()
+
+    spans = raw.get_finished_spans()
+    (root,) = [s for s in spans if s.name == "eval.judge"]
+    assert root.parent is None
+    assert dict(root.attributes or {})["fdi.eval_item"] == "research:acme:r9"
+    assert judged.trace_id == f"{root.context.trace_id:032x}"
+    (call,) = [s for s in spans if s.name == "model.call"]
+    assert call.parent is not None and call.parent.span_id == root.context.span_id
+    assert dict(call.attributes or {})["fdi.operation"] == "eval.judge"
+    view = [dict(s.attributes or {}) for s in mapped.get_finished_spans()]
+    assert {v["langfuse.trace.name"] for v in view} == {"eval.judge"}
+    assert all("eval" in list(v["langfuse.trace.tags"]) for v in view)  # type: ignore[call-overload]
+    assert {v["langfuse.session.id"] for v in view} == {run_id}
