@@ -296,7 +296,8 @@ class ReportWriter:
                         break
                     meta = REPORT.meta(Operation.REPORT_WRITE, agent=REPORTING,
                                        task_id=task_id, step=step,
-                                       attempt_of=REPAIR if attempt else None)
+                                       attempt_of=REPAIR if attempt else None,
+                                       json_reply=True)
                     resp = await ctx.complete(messages, [], meta=meta, source=SOURCE_REPORTING)
                     await ctx.record_model_step(resp.usage, step=step, source=SOURCE_REPORTING,
                                                 meta=meta, count_step=False, agent=REPORTING)

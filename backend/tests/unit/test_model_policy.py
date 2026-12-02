@@ -223,3 +223,117 @@ def test_the_call_reports_its_model_call_span_ids() -> None:
     finally:
         tracing.reset_tracing()
 
+
+
+# ---------------------------------------------------------------------------
+# O2 (#103): the `model.call` span is a full generation
+# ---------------------------------------------------------------------------
+
+
+def _completion(*, content: str | None = None, tool_calls: int = 0) -> object:
+    from types import SimpleNamespace
+
+    calls = [SimpleNamespace(id=f"c{i}", function=SimpleNamespace(
+        name="search_company_documents", arguments='{"query": "revenue"}'))
+        for i in range(tool_calls)] or None
+    msg = SimpleNamespace(content=content, tool_calls=calls)
+    return SimpleNamespace(
+        id="chatcmpl-1", model="gpt-4.1-2025-04-14", system_fingerprint="fp_1",
+        choices=[SimpleNamespace(message=msg, finish_reason="tool_calls" if calls else "stop")],
+        usage=SimpleNamespace(prompt_tokens=120, completion_tokens=8))
+
+
+def _traced_call(*, content_on: bool, resp: object, json_reply: bool = False,
+                 tools_offered: int = 0) -> dict[str, object]:
+    """The attributes of one traced `model.call` made through the policy."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from fdi.platform.agent import chat_reply
+    from fdi.platform.model_policy import ChatRequest
+    from fdi.platform.obs import tracing
+
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", exporter=exporter, content=content_on)
+    try:
+        policy, _ = _policy()
+        meta = Prompt("research", 2, "find figures").meta(
+            Operation.RESEARCH_TURN, agent="research", step=1, json_reply=json_reply)
+        with tracing.span("agent.run"):  # agent work is always sampled
+            policy.call(lambda: resp, meta=meta, model="gpt-4.1", source="agent",
+                        request=ChatRequest(
+                            messages=[{"role": "user", "content": "QUESTION"}],
+                            tools_offered=tools_offered,
+                            tool_choice="required" if tools_offered else "none"),
+                        reply=chat_reply)
+        (span,) = [s for s in exporter.get_finished_spans() if s.name == "model.call"]
+        return dict(span.attributes or {})
+    finally:
+        tracing.reset_tracing()
+
+
+def test_generation_attributes_describe_the_request_and_the_reply() -> None:
+    attrs = _traced_call(content_on=False, resp=_completion(tool_calls=2), tools_offered=9)
+    assert attrs["gen_ai.operation.name"] == "chat"
+    assert attrs["gen_ai.response.model"] == "gpt-4.1-2025-04-14"
+    assert attrs["gen_ai.response.id"] == "chatcmpl-1"
+    assert list(attrs["gen_ai.response.finish_reasons"]) == ["tool_calls"]  # type: ignore[arg-type]
+    assert attrs["gen_ai.request.temperature"] == 0.0
+    assert (attrs["fdi.operation"], attrs["fdi.prompt.name"], attrs["fdi.prompt.version"]) == (
+        "research.turn", "research", 2)
+    assert attrs["fdi.prompt.hash"] == Prompt("research", 2, "find figures").hash
+    assert (attrs["fdi.agent"], attrs["fdi.step"]) == ("research", 1)
+    assert (attrs["fdi.llm.tools_offered"], attrs["fdi.llm.tool_choice"]) == (9, "required")
+    assert (attrs["fdi.llm.tool_calls"], attrs["fdi.llm.reply_kind"]) == (2, "tool_calls")
+    assert attrs["fdi.status"] == "ok"
+    assert attrs["fdi.azure.system_fingerprint"] == "fp_1"
+    assert "fdi.llm.json_ok" not in attrs  # a tool-call turn is not a JSON reply
+
+
+def test_json_ok_flags_prose_where_json_was_expected() -> None:
+    prose = _traced_call(content_on=False, json_reply=True,
+                         resp=_completion(content="Revenue grew strongly."))
+    assert prose["fdi.llm.json_ok"] is False and prose["fdi.llm.reply_kind"] == "content"
+    fenced = _traced_call(content_on=False, json_reply=True,
+                          resp=_completion(content='```json\n{"claims": []}\n```'))
+    assert fenced["fdi.llm.json_ok"] is True
+    empty = _traced_call(content_on=False, json_reply=True, resp=_completion(content=""))
+    assert empty["fdi.llm.reply_kind"] == "empty" and empty["fdi.llm.json_ok"] is False
+    free = _traced_call(content_on=False, resp=_completion(content="prose is fine"))
+    assert "fdi.llm.json_ok" not in free
+
+
+def test_content_off_means_no_content() -> None:
+    attrs = _traced_call(content_on=False, resp=_completion(content="ANSWER"))
+    assert not {k for k in attrs if k.startswith("fdi.content.")}
+
+
+def test_content_on_records_the_prompt_and_the_answer() -> None:
+    text = _traced_call(content_on=True, resp=_completion(content="ANSWER"))
+    assert "QUESTION" in str(text["fdi.content.prompt"])
+    assert text["fdi.content.answer"] == "ANSWER"
+    calls = _traced_call(content_on=True, resp=_completion(tool_calls=1), tools_offered=1)
+    assert "search_company_documents" in str(calls["fdi.content.answer"])
+
+
+def test_a_failed_call_says_why_on_its_span() -> None:
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from fdi.platform.obs import tracing
+
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", exporter=exporter)
+    try:
+        policy, _ = _policy(max_attempts=2)
+        with tracing.span("agent.run"):
+            with pytest.raises(ModelCallFailed):
+                policy.call(Script(*[_status(503)] * 2), meta=META)
+            with pytest.raises(openai.BadRequestError):
+                policy.call(Script(_status(400)), meta=META)
+        gave_up, bad = (dict(s.attributes or {}) for s in exporter.get_finished_spans()
+                        if s.name == "model.call")
+        assert (gave_up["fdi.status"], gave_up["fdi.error_kind"]) == ("failed", "server_error")
+        assert (bad["fdi.status"], bad["fdi.error_kind"]) == ("failed", "bad_request")
+    finally:
+        tracing.reset_tracing()

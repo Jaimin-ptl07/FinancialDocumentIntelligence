@@ -47,7 +47,7 @@ import contextlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
-from typing import Annotated, Literal, cast, get_args
+from typing import Annotated, Final, Literal, cast, get_args
 
 import structlog
 from pydantic import (
@@ -245,6 +245,22 @@ class PathOutcome:
     evidence_count: int = 0
 
 
+TOP_PAGES: Final = 10
+
+
+def top_pages(evidence: Sequence[Evidence], limit: int = TOP_PAGES) -> list[str]:
+    """The first `limit` distinct `doc_key:page` (doc id when the Report has
+    no key) of the Evidence, in rank order."""
+    out: dict[str, None] = {}
+    for e in evidence:
+        if e.page is None:
+            continue
+        out.setdefault(f"{e.report.doc_key or e.report.doc_id}:{e.page}")
+        if len(out) >= limit:
+            break
+    return list(out)
+
+
 @dataclass(frozen=True)
 class EvidencePackage:
     """What `retrieve` returns: the Evidence (structured facts, then
@@ -375,13 +391,17 @@ class RetrievalService:
 
     async def retrieve(self, request: RetrievalRequest) -> EvidencePackage:
         """One `service.retrieval` span (S10): how many Evidence came back
-        and whether any path degraded."""
+        and whether any path degraded. O2 adds which paths ran and the top
+        pages found (`doc_key:page`), so a trace shows what the turn was
+        given to read."""
         with tracing.span("service.retrieval", {"fdi.service": "retrieval",
                                                 "fdi.k": request.k}) as s:
             package = await self._retrieve(request)
             tracing.set_attributes(s, {
                 "fdi.hits": len(package.evidence),
-                "fdi.degraded": any(p.status == "degraded" for p in package.paths)})
+                "fdi.degraded": any(p.status == "degraded" for p in package.paths),
+                "fdi.retrieval.path": [p.path for p in package.paths if p.status != "skipped"],
+                "fdi.top_pages": top_pages(package.evidence)})
             return package
 
     async def _retrieve(self, request: RetrievalRequest) -> EvidencePackage:

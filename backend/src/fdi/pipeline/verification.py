@@ -10,12 +10,14 @@ Also here: citations for an answer, built from its verified Claims' Evidence
 (one shape for every answer, replacing `/ask`'s per-tool normaliser).
 """
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
 from fdi.core.claims import (
     Claim,
     ClaimKind,
+    ClaimStatus,
     EvidenceView,
     FactView,
     MetricView,
@@ -28,6 +30,7 @@ from fdi.core.numbers import parse_decimal
 from fdi.core.reporting_unit import UNKNOWN, ReportingUnit, unit_from_text
 from fdi.pipeline.financial_facts import FinancialFactsError, FinancialFactService
 from fdi.pipeline.retrieval_service import InspectedEvidence, RetrievalService
+from fdi.platform.obs import tracing
 
 
 def _unit_from_label(label: object) -> ReportingUnit | None:
@@ -126,18 +129,38 @@ async def metric_view(facts: FinancialFactService, claim: Claim) -> MetricView |
 
 async def verify_figures(retrieval: RetrievalService, facts: FinancialFactService,
                          claims: Sequence[Claim]) -> list[Claim]:
-    """Every figure Claim, checked. Non-figures are returned unchanged."""
-    ids = {i for c in claims if c.kind is ClaimKind.FIGURE for i in c.evidence_ids}
-    views = await evidence_views(retrieval, sorted(ids))
-    out: list[Claim] = []
-    for c in claims:
-        if c.kind is not ClaimKind.FIGURE:
-            out.append(c)
-            continue
-        cited = [views[i] for i in c.evidence_ids if i in views]
-        out.append(verify_figure(c, cited, fact=await fact_view(facts, c),
-                                 metric=await metric_view(facts, c)))
-    return out
+    """Every figure Claim, checked. Non-figures are returned unchanged.
+
+    One `verify.figures` span (O2, spec §5.3): how many figures were checked,
+    how each ended, and which checks failed -- the deterministic evaluator's
+    verdict, next to the model calls that made the claims."""
+    with tracing.span("verify.figures") as s:
+        ids = {i for c in claims if c.kind is ClaimKind.FIGURE for i in c.evidence_ids}
+        views = await evidence_views(retrieval, sorted(ids))
+        out: list[Claim] = []
+        for c in claims:
+            if c.kind is not ClaimKind.FIGURE:
+                out.append(c)
+                continue
+            cited = [views[i] for i in c.evidence_ids if i in views]
+            out.append(verify_figure(c, cited, fact=await fact_view(facts, c),
+                                     metric=await metric_view(facts, c)))
+        tracing.set_attributes(s, verification_attributes(
+            [c for c in out if c.kind is ClaimKind.FIGURE]))
+        return out
+
+
+def verification_attributes(checked: Sequence[Claim]) -> dict[str, object]:
+    """A `verify.figures` span's attributes: counts by status and the names
+    of the checks that failed (e.g. ["basis", "value"])."""
+    by_status = Counter(c.status for c in checked)
+    failed = sorted({r.check.value for c in checked for r in c.checks if r.passed is False})
+    attrs: dict[str, object] = {"fdi.claims.checked": len(checked),
+                                "fdi.claims.failed_checks": failed}
+    for status in (ClaimStatus.VERIFIED, ClaimStatus.UNSUPPORTED, ClaimStatus.CONTRADICTED,
+                   ClaimStatus.INCONCLUSIVE):
+        attrs[f"fdi.claims.{status.value}"] = by_status.get(status, 0)
+    return attrs
 
 
 # --------------------------------------------------------------------------

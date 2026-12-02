@@ -11,10 +11,14 @@ or failed investigation can be explained after the fact. Three pieces:
   ones included (a SQL span inside a tool call carries the run, the task, the
   Company and the Invitee). The same ids are bound into structlog, so every
   log line carries them too. Workspace is not one: it is not a boundary.
-* **No content by default.** `span(...)` takes only allow-listed attribute
-  keys with scalar values. Prompts, answers, tool arguments and Report text
-  go through `content(...)`, which is a no-op unless `FDI_TRACE_CONTENT` is
-  on -- a debug switch, never on where Invitees are served.
+* **Content only where it may go.** `span(...)` takes only allow-listed
+  attribute keys with scalar values (or short bounded lists of identifiers).
+  Prompts, answers, tool arguments and Report text go through
+  `content(...)`, a no-op unless content tracing is on
+  (`FDI_LLM_TRACE_CONTENT`, default on since LLM observability O2,
+  ADR-0024). Content is meant for the self-hosted Langfuse only: Sentry's
+  `before_send_transaction` scrubber (`fdi.platform.obs.sentry`) deletes
+  every `CONTENT_KEYS` key, so none of it is sent to Sentry.
 * **Sampling.** Every span of an Agent run is sampled (runs are what need
   explaining); a configurable fraction of plain API requests is.
 
@@ -63,6 +67,12 @@ CONTEXT_KEYS: Final[Mapping[str, str]] = {
     "task_id": "fdi.agent_task_id",
     "company_id": "fdi.company_id",
     "user_id": "fdi.invitee_id",
+    # LLM observability O2 (spec §5.6): the ids a trace is grouped by.
+    "conversation_id": "fdi.conversation_id",
+    "research_session_id": "fdi.research_session_id",
+    "doc_id": "fdi.doc_id",
+    "stage_run_id": "fdi.stage_run_id",
+    "extraction_run_id": "fdi.extraction_run_id",
 }
 
 # Every other attribute a span may carry: identifiers, names, counts and
@@ -77,20 +87,51 @@ SPAN_KEYS: Final = frozenset({
     "gen_ai.system", "gen_ai.request.model", "gen_ai.usage.input_tokens",
     "gen_ai.usage.output_tokens", "fdi.model.attempts", "fdi.model.retry_reason",
     "fdi.model.timeout_s",
+    # O2 (spec §5.2): a `model.call` is a full generation.
+    "gen_ai.operation.name", "gen_ai.response.model", "gen_ai.response.id",
+    "gen_ai.response.finish_reasons", "gen_ai.request.temperature",
+    "fdi.prompt.name", "fdi.prompt.version", "fdi.prompt.hash", "fdi.agent", "fdi.step",
+    "fdi.llm.tools_offered", "fdi.llm.tool_choice", "fdi.llm.tool_calls",
+    "fdi.llm.reply_kind", "fdi.llm.json_ok", "fdi.error_kind",
+    "fdi.azure.system_fingerprint",
+    # O2 (spec §5.3): context provenance -- which Evidence and Reports
+    # entered a turn. Identifiers and counts only.
+    "fdi.evidence_ids", "fdi.doc_ids", "fdi.result_chars", "fdi.result_truncated",
+    "fdi.outside_scope", "fdi.approval",
+    "fdi.retrieval.path", "fdi.top_pages",
+    "fdi.context.rounds", "fdi.context.chars", "fdi.context.memory_claims",
+    "fdi.memory.messages", "fdi.memory.claims", "fdi.memory.session_claims",
+    "fdi.scope.companies", "fdi.scope.reports", "fdi.scope.restricted",
+    "fdi.claims.checked", "fdi.claims.verified", "fdi.claims.unsupported",
+    "fdi.claims.contradicted", "fdi.claims.inconclusive", "fdi.claims.failed_checks",
+    "fdi.policy.replaced", "fdi.policy.offending", "fdi.answer.kind",
 })
 
+# A list attribute holds identifiers (Evidence ids, `doc_key:page`), never
+# text: bounded in length and in each item's size.
+LIST_MAX_ITEMS: Final = 50
+LIST_ITEM_MAX_CHARS: Final = 128
+
 # Content keys, set only through `content()` and only when content tracing is
-# on (FDI_TRACE_CONTENT, debug only).
+# on (FDI_LLM_TRACE_CONTENT). Never sent to Sentry (ADR-0024).
 CONTENT_KEYS: Final = frozenset({
     "fdi.content.prompt", "fdi.content.answer", "fdi.content.arguments",
     "fdi.content.result",
 })
-CONTENT_MAX_CHARS: Final = 4_000
+# Langfuse's own content properties (O3's mapper derives them from
+# CONTENT_KEYS); the Sentry scrubber removes them too.
+LANGFUSE_CONTENT_KEYS: Final = frozenset({
+    "langfuse.observation.input", "langfuse.observation.output",
+})
+# Per content attribute (FDI_LLM_TRACE_CONTENT_MAX_CHARS): a longer value is
+# cut and marked `[TRUNCATED n chars]`.
+CONTENT_MAX_CHARS: Final = 200_000
 
 _ids: ContextVar[Mapping[str, str]] = ContextVar("fdi_trace_ids",
                                                  default=MappingProxyType({}))
 _lock = threading.Lock()
-_state: dict[str, Any] = {"provider": None, "content": False, "instrumented": set()}
+_state: dict[str, Any] = {"provider": None, "content": False,
+                          "content_max_chars": CONTENT_MAX_CHARS, "instrumented": set()}
 
 
 # --------------------------------------------------------------------------
@@ -175,14 +216,16 @@ class _FdiSampler(Sampler):
 
 
 def configure_tracing(*, service: str, sample_ratio: float = 0.1, sentry: bool = False,
-                      content: bool = False, exporter: SpanExporter | None = None
-                      ) -> TracerProvider:
+                      content: bool = False, content_max_chars: int = CONTENT_MAX_CHARS,
+                      exporter: SpanExporter | None = None) -> TracerProvider:
     """Install the tracer provider for this process. First caller wins (the
     API process also imports the worker module, as with Sentry); tests reset
     with `reset_tracing()`.
 
     `sentry`: Sentry is active, so its span processor exports every sampled
-    span. `exporter`: an extra exporter (tests: in-memory)."""
+    span. `content`: model prompts and replies, tool arguments (never sent
+    to Sentry: its scrubber removes them). `exporter`: an extra exporter
+    (tests: in-memory)."""
     with _lock:
         existing = _state["provider"]
         if existing is not None:
@@ -207,6 +250,7 @@ def configure_tracing(*, service: str, sample_ratio: float = 0.1, sentry: bool =
         trace.set_tracer_provider(provider)
         _state["provider"] = provider
         _state["content"] = content
+        _state["content_max_chars"] = content_max_chars
         log.info("tracing.configured", service=service, sample_ratio=sample_ratio,
                  sentry=sentry, content=content)
         return provider
@@ -223,12 +267,23 @@ def setup_process_tracing(service: str, *, sentry_active: bool, celery: bool = F
         from fdi.platform.config import get_settings
 
         settings = get_settings()
-        ratio, content_on = settings.trace_sample_ratio, settings.trace_content
+        ratio = settings.trace_sample_ratio
+        content_on, max_chars = content_settings(settings)
     except Exception:  # noqa: BLE001 -- monitoring falls back to off, never blocks boot
         return False
-    configure_tracing(service=service, sample_ratio=ratio, sentry=True, content=content_on)
+    configure_tracing(service=service, sample_ratio=ratio, sentry=True, content=content_on,
+                      content_max_chars=max_chars)
     instrument_libraries(celery=celery)
     return True
+
+
+def content_settings(settings: object) -> tuple[bool, int]:
+    """(content on, per-attribute cap) from Settings: `FDI_LLM_TRACE_CONTENT`
+    (or the older debug switch `FDI_TRACE_CONTENT`) and
+    `FDI_LLM_TRACE_CONTENT_MAX_CHARS`."""
+    on = bool(getattr(settings, "llm_trace_content", True)) or bool(
+        getattr(settings, "trace_content", False))
+    return on, int(getattr(settings, "llm_trace_content_max_chars", CONTENT_MAX_CHARS))
 
 
 def reset_tracing() -> None:
@@ -241,6 +296,7 @@ def reset_tracing() -> None:
             provider.shutdown()
         _state["provider"] = None
         _state["content"] = False
+        _state["content_max_chars"] = CONTENT_MAX_CHARS
 
 
 def _tracer() -> trace.Tracer:
@@ -304,12 +360,20 @@ def instrument_libraries(*, celery: bool = False) -> None:
 
 
 def _clean(attributes: Mapping[str, object]) -> dict[str, Any]:
+    """Allow-listed keys only; scalar values, or a list/tuple of strings --
+    identifiers, bounded to LIST_MAX_ITEMS items of LIST_ITEM_MAX_CHARS each
+    (cut, not refused: a turn that read 300 Evidence still gets its span)."""
     out: dict[str, Any] = {}
     for key, value in attributes.items():
         if value is None:
             continue
         if key not in SPAN_KEYS:
             raise ValueError(f"span attribute {key!r} is not allow-listed (tracing.SPAN_KEYS)")
+        if isinstance(value, (list, tuple)):
+            if not all(isinstance(v, str) for v in value):
+                raise TypeError(f"span attribute {key!r}: a list must hold strings only")
+            out[key] = [v[:LIST_ITEM_MAX_CHARS] for v in value[:LIST_MAX_ITEMS]]
+            continue
         if not isinstance(value, (str, bool, int, float)):
             raise TypeError(f"span attribute {key!r} must be a scalar, not "
                             f"{type(value).__name__}")
@@ -352,15 +416,28 @@ def set_attributes(s: trace.Span, attributes: Mapping[str, object]) -> None:
         s.set_attribute(key, value)
 
 
+def set_current(attributes: Mapping[str, object]) -> None:
+    """Add allow-listed attributes to the CURRENT span (a node, a
+    specialist's turn) from code that does not hold it. Nothing when no
+    span is recording."""
+    s = trace.get_current_span()
+    if s.is_recording():
+        set_attributes(s, attributes)
+
+
 def content(s: trace.Span, key: str, value: object) -> None:
     """Content on a span (a prompt, an answer, tool arguments) -- ONLY when
-    content tracing is on (FDI_TRACE_CONTENT, debug). Otherwise nothing."""
+    content tracing is on (FDI_LLM_TRACE_CONTENT). Otherwise nothing. A
+    value longer than the cap is cut and marked `[TRUNCATED n chars]`."""
     if key not in CONTENT_KEYS:
         raise ValueError(f"not a content key: {key!r}")
     if not _state["content"]:
         return
     text = value if isinstance(value, str) else repr(value)
-    s.set_attribute(key, text[:CONTENT_MAX_CHARS])
+    cap: int = _state["content_max_chars"]
+    if len(text) > cap:
+        text = f"{text[:cap]}[TRUNCATED {len(text) - cap} chars]"
+    s.set_attribute(key, text)
 
 
 # --------------------------------------------------------------------------

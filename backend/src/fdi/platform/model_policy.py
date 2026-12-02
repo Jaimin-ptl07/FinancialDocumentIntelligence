@@ -34,18 +34,20 @@ returned nothing.
 
 from __future__ import annotations
 
+import json
 import random
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Final, TypeVar
+from typing import Any, Final, TypeVar
 
 import httpx
 import openai
 import structlog
 
+from fdi.core.agent_plan import json_object
 from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
 from fdi.platform.obs import tracing
@@ -209,21 +211,26 @@ class ModelCallPolicy:
 
     def call(self, fn: Callable[[], T], *, meta: CallMeta, model: str = "",
              deployment: str | None = None, source: str = "",
-             tokens: Callable[[T], tuple[int, int]] | None = None) -> tuple[T, CallInfo]:
+             request: ChatRequest | None = None,
+             reply: Callable[[T], ChatReply] | None = None) -> tuple[T, CallInfo]:
         """Call `fn` under the policy; returns (its result, CallInfo).
-        `meta` says what the call is; `tokens(result)` gives (input, output)
-        tokens for the call's span. Raises ModelCallFailed when it gives up,
-        or the original exception when it is not retryable."""
+        `meta` says what the call is; `request` what was sent and
+        `reply(result)` what came back -- together they make the call's
+        `model.call` span a full generation (O2, spec §5.2). Raises
+        ModelCallFailed when it gives up, or the original exception when it
+        is not retryable."""
         attempts = 0
         start = time.perf_counter()
-        with tracing.span("model.call", {"gen_ai.system": "azure_openai",
-                                         "gen_ai.request.model": model or None,
-                                         "fdi.usage_source": source or None,
-                                         "fdi.operation": meta.operation.value,
-                                         "fdi.model.timeout_s": self.timeout_seconds}) as s:
+        with tracing.span("model.call", _request_attributes(
+                meta, request, model=model, source=source,
+                timeout_s=self.timeout_seconds)) as s:
             trace_id, span_id = tracing.span_ids(s)
+            if request is not None and tracing.content_enabled():
+                tracing.content(s, "fdi.content.prompt", json.dumps(
+                    list(request.messages), ensure_ascii=False, default=str))
 
             def failed(reason: str, detail: str) -> ModelCallFailed:
+                tracing.set_attributes(s, {"fdi.status": FAILED, "fdi.error_kind": reason})
                 return ModelCallFailed(
                     reason, attempts, detail, model=model, deployment=deployment,
                     duration_ms=int((time.perf_counter() - start) * 1000),
@@ -236,7 +243,9 @@ class ModelCallPolicy:
                 except Exception as exc:
                     reason = classify(exc)
                     if reason is None:
-                        tracing.set_attributes(s, {"fdi.model.attempts": attempts})
+                        tracing.set_attributes(s, {"fdi.model.attempts": attempts,
+                                                   "fdi.status": FAILED,
+                                                   "fdi.error_kind": error_kind(exc)})
                         raise
                     log.warning("model_call.attempt_failed", reason=reason, attempt=attempts,
                                 source=source or None, operation=meta.operation.value,
@@ -254,9 +263,100 @@ class ModelCallPolicy:
                         raise failed("retry_budget_exhausted", reason) from exc
                     self.sleep(self.backoff(attempts, wait_hint))
                     continue
-                tracing.set_attributes(s, {"fdi.model.attempts": attempts})
-                if tokens is not None:
-                    used_in, used_out = tokens(result)
-                    tracing.set_attributes(s, {"gen_ai.usage.input_tokens": used_in,
-                                               "gen_ai.usage.output_tokens": used_out})
+                tracing.set_attributes(s, {"fdi.model.attempts": attempts, "fdi.status": OK})
+                if reply is not None:
+                    _record_reply(s, reply(result), meta)
                 return result, CallInfo(attempts, trace_id, span_id)
+
+
+# --------------------------------------------------------------------------
+# The generation: what was asked and what came back (O2, spec §5.2)
+# --------------------------------------------------------------------------
+
+OK: Final = "ok"
+FAILED: Final = "failed"
+
+REPLY_TOOL_CALLS: Final = "tool_calls"
+REPLY_CONTENT: Final = "content"
+REPLY_EMPTY: Final = "empty"
+
+
+@dataclass(frozen=True)
+class ChatRequest:
+    """What one chat completion sends, as its span describes it.
+    `tools_offered` 0 means the model COULD NOT call a tool."""
+
+    messages: Sequence[Mapping[str, object]] = ()
+    tools_offered: int = 0
+    tool_choice: str | None = None
+    temperature: float = 0.0
+
+
+@dataclass(frozen=True)
+class ChatReply:
+    """What one chat completion returned: Azure's ids for it, its tokens,
+    and the reply itself (`content`, or the tool calls as JSON)."""
+
+    input_tokens: int = 0
+    output_tokens: int = 0
+    response_model: str | None = None
+    response_id: str | None = None
+    finish_reason: str | None = None
+    system_fingerprint: str | None = None
+    tool_calls: int = 0
+    content: str | None = None
+    tool_calls_json: str | None = None
+
+    @property
+    def kind(self) -> str:
+        if self.tool_calls:
+            return REPLY_TOOL_CALLS
+        return REPLY_CONTENT if self.content and self.content.strip() else REPLY_EMPTY
+
+
+def error_kind(exc: BaseException) -> str:
+    """A non-retryable failure as a fixed category (the message can quote
+    the prompt)."""
+    if isinstance(exc, openai.BadRequestError):
+        return "bad_request"
+    if isinstance(exc, openai.AuthenticationError | openai.PermissionDeniedError):
+        return "auth"
+    if isinstance(exc, openai.APIStatusError):
+        return f"http_{exc.status_code}"
+    return type(exc).__name__
+
+
+def _request_attributes(meta: CallMeta, request: ChatRequest | None, *, model: str,
+                        source: str, timeout_s: float) -> dict[str, object]:
+    attrs: dict[str, object] = {
+        "gen_ai.system": "azure_openai", "gen_ai.operation.name": "chat",
+        "gen_ai.request.model": model or None, "fdi.usage_source": source or None,
+        "fdi.operation": meta.operation.value, "fdi.model.timeout_s": timeout_s,
+        "fdi.prompt.name": meta.prompt_name, "fdi.prompt.version": meta.prompt_version,
+        "fdi.prompt.hash": meta.prompt_hash, "fdi.agent": meta.agent, "fdi.step": meta.step,
+    }
+    if request is not None:
+        attrs |= {"gen_ai.request.temperature": request.temperature,
+                  "fdi.llm.tools_offered": request.tools_offered,
+                  "fdi.llm.tool_choice": request.tool_choice}
+    return attrs
+
+
+def _record_reply(s: Any, r: ChatReply, meta: CallMeta) -> None:
+    kind = r.kind
+    attrs: dict[str, object] = {
+        "gen_ai.usage.input_tokens": r.input_tokens,
+        "gen_ai.usage.output_tokens": r.output_tokens,
+        "gen_ai.response.model": r.response_model, "gen_ai.response.id": r.response_id,
+        "gen_ai.response.finish_reasons": [r.finish_reason] if r.finish_reason else None,
+        "fdi.azure.system_fingerprint": r.system_fingerprint,
+        "fdi.llm.tool_calls": r.tool_calls, "fdi.llm.reply_kind": kind,
+    }
+    if meta.json_reply and kind != REPLY_TOOL_CALLS:
+        # Parsed exactly as the caller will parse it: prose where a JSON
+        # object was expected is a reply the caller drops.
+        attrs["fdi.llm.json_ok"] = json_object(r.content) is not None
+    tracing.set_attributes(s, attrs)
+    answer = r.tool_calls_json if kind == REPLY_TOOL_CALLS else r.content
+    if answer:
+        tracing.content(s, "fdi.content.answer", answer)

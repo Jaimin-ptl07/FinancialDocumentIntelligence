@@ -11,14 +11,15 @@ use -- no new config."""
 
 import json
 import time
+from dataclasses import replace
 
 from openai import AzureOpenAI
 
 from fdi.core.extractor import ExtractResult
 from fdi.core.llm_call import CallMeta
-from fdi.platform.agent import call_usage, chat_tokens
+from fdi.platform.agent import call_usage, chat_reply
 from fdi.platform.config import Settings
-from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
 
 
 class AzureOpenAIExtractorClient:
@@ -45,18 +46,22 @@ class AzureOpenAIExtractorClient:
 
     def extract(self, *, system: str, user: str, meta: CallMeta) -> ExtractResult:
         start = time.perf_counter()
+        messages: list[dict[str, object]] = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        # JSON mode: the reply is parsed as one object, whatever the caller's
+        # CallMeta says.
+        meta = replace(meta, json_reply=True)
         resp, info = self._policy.call(
-            lambda: self._sdk.chat.completions.create(
+            lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
                 model=self._deployment,
-                messages=[
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
+                messages=messages,
                 response_format={"type": "json_object"},
                 temperature=0,
             ),
             meta=meta, model=self._model, deployment=self._deployment, source="extractor",
-            tokens=chat_tokens,
+            request=ChatRequest(messages=messages), reply=chat_reply,
         )
         usage = call_usage(resp, model=self._model, deployment=self._deployment,
                            start=start, info=info)

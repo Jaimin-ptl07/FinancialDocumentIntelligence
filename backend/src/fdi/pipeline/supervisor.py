@@ -343,7 +343,7 @@ class SupervisorGraph:
         ]
         for attempt in range(2):
             meta = prompt.meta(operation, agent=agent, task_id=ctx.task_id, step=step,
-                               attempt_of=REPAIR if attempt else None)
+                               attempt_of=REPAIR if attempt else None, json_reply=True)
             resp = await ctx.complete(messages, [], meta=meta, source=source)
             await ctx.record_model_step(resp.usage, step=step, source=source, meta=meta,
                                         count_step=count_step and attempt == 0, agent=agent)
@@ -437,6 +437,7 @@ class SupervisorGraph:
         conversation_id = hint.get("conversation_id")
         session_id = state.get("research_session_id")
         memory: dict[str, object] = {"messages": [], "verified_claims": []}
+        session_claims = 0
         async with ctx.session() as s:
             if isinstance(conversation_id, str):
                 rows = await ConversationRepository(s).recent_messages(
@@ -449,7 +450,11 @@ class SupervisorGraph:
                 extra = [c for c in found
                          if (c.get("text"), c.get("value"), c.get("fiscal_year")) not in known]
                 memory["verified_claims"] = [*extra, *_list(memory.get("verified_claims"))]
+                session_claims = len(extra)
             await s.rollback()
+        tracing.set_current({"fdi.memory.messages": len(_list(memory.get("messages"))),
+                             "fdi.memory.claims": len(_list(memory.get("verified_claims"))),
+                             "fdi.memory.session_claims": session_claims})
         return {"memory": memory}
 
     # ------------------------------------------------------------ scope
@@ -532,6 +537,9 @@ class SupervisorGraph:
                              fiscal_years=list(years),
                              basis=basis if isinstance(basis, str) else None,
                              reports=len(_list(resolved["reports"]))))
+        tracing.set_current({"fdi.scope.companies": len(companies),
+                             "fdi.scope.reports": len(_list(resolved["reports"])),
+                             "fdi.scope.restricted": bool(pinned_views)})
         return {"scope": resolved}
 
     # ------------------------------------------------------------ plan
@@ -719,9 +727,17 @@ class SupervisorGraph:
         # the first round it may answer once it has looked.
         require = bool(schemas) and iteration == 0
         source = SOURCES.get(specialist, SOURCE_RESEARCH)
+        # What this turn's context holds (O2, spec §5.3), on its
+        # `agent.specialist` span.
+        tracing.set_current({
+            "fdi.context.rounds": len(_list(t.get("rounds"))),
+            "fdi.context.chars": len(json.dumps(messages, ensure_ascii=False, default=str)),
+            "fdi.context.memory_claims": len(_list(
+                (state.get("memory") or {}).get("verified_claims")))})
+        # Findings come back as one JSON object; prose there is dropped.
         meta = AGENT_PROMPTS.get(specialist, prompts.RESEARCH).meta(
             SPECIALIST_TURNS.get(specialist, Operation.RESEARCH_TURN), agent=specialist,
-            task_id=str(t["task_id"]), step=iteration)
+            task_id=str(t["task_id"]), step=iteration, json_reply=True)
         resp = await ctx.complete(messages, schemas, meta=meta, source=source,
                                   require_tool=require)
         await ctx.record_model_step(resp.usage, step=iteration, source=source, meta=meta,
@@ -831,6 +847,7 @@ class SupervisorGraph:
             await s.rollback()
         if outside is not None:
             # The Conversation pinned its Companies: nothing outside is read.
+            _unmade_tool_span(name, specialist, outside_scope=True, error_kind="outside_scope")
             await ctx.record_tool_call(AgentToolInvocationRow(
                 id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
                 step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
@@ -848,10 +865,13 @@ class SupervisorGraph:
                                           impact=gate.impact, tool=name, agent=specialist,
                                           call_id=str(call["id"]), task_id=str(t["task_id"]))
             if approval.status == ApprovalStatus.PENDING.value:
+                _unmade_tool_span(name, specialist, approval="pending")
                 return _Called(awaiting=approval.id)
             if approval.status == ApprovalStatus.WITHDRAWN.value:
                 raise RunCancelled(ctx.run_id)
             if approval.status != ApprovalStatus.APPROVED.value:
+                _unmade_tool_span(name, specialist, approval="rejected",
+                                  error_kind="approval_rejected")
                 await ctx.record_tool_call(AgentToolInvocationRow(
                     id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
                     step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
@@ -1023,17 +1043,25 @@ class SupervisorGraph:
                 text = resp.content or ""
             else:
                 stop_reason = stop_reason or stop.value
-        if text is None:
-            policy_text, replaced = render_answer(verified, lead=lead), False
-        else:
-            # Figures the Invitee wrote, and those in the scope line (a Company
-            # name may carry digits), are not claims FDI makes.
-            outcome = enforce(text, verified, lead=lead,
-                              allowed=[*figures_in(state["question"]), *figures_in(lead)])
-            policy_text, replaced = outcome.text, outcome.replaced
-            if replaced:
-                log.warning("supervisor.answer_policy_replaced", run_id=ctx.run_id,
-                            offending=list(outcome.offending))
+        # The guardrail's verdict on the model's prose (O2): one
+        # `answer.policy` span.
+        with tracing.span("answer.policy") as policy_span:
+            offending = 0
+            if text is None:
+                policy_text, replaced = render_answer(verified, lead=lead), False
+            else:
+                # Figures the Invitee wrote, and those in the scope line (a
+                # Company name may carry digits), are not claims FDI makes.
+                outcome = enforce(text, verified, lead=lead,
+                                  allowed=[*figures_in(state["question"]), *figures_in(lead)])
+                policy_text, replaced = outcome.text, outcome.replaced
+                offending = len(outcome.offending)
+                if replaced:
+                    log.warning("supervisor.answer_policy_replaced", run_id=ctx.run_id,
+                                offending=list(outcome.offending))
+            tracing.set_attributes(policy_span, {
+                "fdi.policy.replaced": replaced, "fdi.policy.offending": offending,
+                "fdi.answer.kind": "answer" if text is not None else "rendered"})
         async with ctx.session() as s:
             retrieval = RetrievalService(session=s, store=ctx.deps.store)
             citations = await citations_for(retrieval, verified)
@@ -1217,6 +1245,18 @@ def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] 
             continue
         kept.append(replace(t, depends_on=tuple(d for d in t.depends_on if d not in reporting)))
     return kept, report
+
+
+def _unmade_tool_span(name: str, specialist: str, *, outside_scope: bool = False,
+                      approval: str = "none", error_kind: str | None = None) -> None:
+    """An `agent.tool` span for a call the supervisor did not make -- outside
+    the pinned scope, or held for (or refused by) the Invitee's Approval --
+    so the trace shows every call the model asked for (O2)."""
+    with tracing.span("agent.tool", {
+            "fdi.tool": name, "fdi.specialist": specialist, "fdi.outside_scope": outside_scope,
+            "fdi.approval": approval, "fdi.tool.ok": False if error_kind else None,
+            "fdi.tool.error_kind": error_kind, "fdi.evidence_count": 0}):
+        pass
 
 
 async def _in_task(operation: str, t: Mapping[str, object],

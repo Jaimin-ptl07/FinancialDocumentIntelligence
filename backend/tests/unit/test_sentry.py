@@ -436,3 +436,76 @@ def test_the_api_process_keeps_its_own_instrumentation(
     create_app()
     create_celery_app()
     assert sentry_sdk.get_client().get_integration(StarletteIntegration) is not None
+
+
+# ---------------------------------------------------------------------------
+# ADR-0024: content is for Langfuse; Sentry never receives it
+# ---------------------------------------------------------------------------
+
+
+def _content_laden_transaction() -> dict[str, Any]:
+    """A transaction as Sentry's OpenTelemetry span processor builds it: span
+    attributes copied into each span's `data`, the root's into
+    `contexts.trace.data` and `contexts.otel.attributes`."""
+    attrs = {"fdi.operation": "research.turn", "fdi.content.prompt": "the prompt",
+             "fdi.content.answer": "the reply", "fdi.content.arguments": "{}",
+             "fdi.content.result": "report text", "langfuse.observation.input": "in",
+             "langfuse.observation.output": "out"}
+    return {"type": "transaction",
+            "contexts": {"trace": {"data": dict(attrs)},
+                         "otel": {"attributes": dict(attrs)}},
+            "spans": [{"op": "model.call", "data": dict(attrs)},
+                      {"op": "agent.tool", "data": {"fdi.tool": "search"}},
+                      {"op": "no-data"}]}
+
+
+def test_sentry_scrubber_removes_content() -> None:
+    from fdi.platform.obs.sentry import scrub_content
+    from fdi.platform.obs.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
+
+    event = scrub_content(_content_laden_transaction(), {})
+    stores = [event["contexts"]["trace"]["data"], event["contexts"]["otel"]["attributes"],
+              *(s.get("data", {}) for s in event["spans"])]
+    for data in stores:
+        assert not (CONTENT_KEYS | LANGFUSE_CONTENT_KEYS) & data.keys()
+    # Identifiers stay: the trace is still useful in Sentry.
+    assert event["spans"][0]["data"] == {"fdi.operation": "research.turn"}
+    assert event["spans"][1]["data"] == {"fdi.tool": "search"}
+
+
+class _TransactionTransport(Transport):
+    """Keeps transactions. Built WITH the DSN: Sentry's span processor reads
+    the client's parsed DSN from its transport and exports nothing without
+    one."""
+
+    def __init__(self) -> None:
+        super().__init__({"dsn": _DUMMY_DSN})
+        self.transactions: list[dict[str, Any]] = []
+
+    def capture_envelope(self, envelope: Any) -> None:
+        event = envelope.get_transaction_event()
+        if event is not None:
+            self.transactions.append(event)
+
+
+def test_content_on_spans_never_reaches_sentry(sentry_off: None) -> None:
+    """End to end: content tracing ON, Sentry exporting the spans -- the
+    transaction Sentry would send holds the identifiers, not the content."""
+    from fdi.platform.obs import tracing
+
+    transport = _TransactionTransport()
+    assert init_sentry(_DUMMY_DSN, transport=transport, tracing=True) is True
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", sentry=True, content=True)
+    try:
+        with tracing.span("agent.run"), tracing.span(
+                "model.call", {"fdi.operation": "synthesize"}) as s:
+            tracing.content(s, "fdi.content.prompt", "SECRET QUESTION")
+            tracing.content(s, "fdi.content.answer", "SECRET ANSWER")
+        sentry_sdk.flush()
+    finally:
+        tracing.reset_tracing()
+    assert transport.transactions, "Sentry exported no transaction"
+    sent = repr(transport.transactions)
+    assert "SECRET" not in sent
+    assert "synthesize" in sent
