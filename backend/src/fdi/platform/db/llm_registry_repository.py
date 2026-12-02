@@ -1,0 +1,266 @@
+"""The prompt and model registry's persistence (registry R1, #117; spec
+docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.1).
+
+Two version histories -- `llm_prompt_version` per prompt name,
+`llm_model_config` per Operation -- each with at most one `live` and one
+`draft` row (partial unique indexes, migration 0034). Rows come back as the
+ORM objects (`PromptVersionRow`, `ModelConfigRow`), as the other repositories'
+rows do.
+
+The caller owns the transaction: this module flushes, never commits, so a
+version and the Audit event that records it commit together.
+
+Version numbers only grow past any version that was ever live or retired: a
+new draft takes max(version)+1 across ALL statuses of its name. A discarded
+draft is deleted, so its number may be taken again (it never served a call).
+Seeding is the one
+exception -- it inserts a `live` row at the code's own version (v0 included).
+"""
+
+from __future__ import annotations
+
+import uuid
+from decimal import Decimal
+from typing import Literal
+
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from fdi.core.llm_call import prompt_hash
+from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+
+RegistryKind = Literal["prompt", "model"]
+Origin = Literal["seed", "screen", "code", "import"]
+# (input, output) USD per million tokens; None when the price is unknown.
+ModelPrices = tuple[Decimal | None, Decimal | None]
+
+
+class DraftConflict(Exception):
+    """A draft of a different origin already holds the name's one draft slot.
+    The caller decides: discard it, or surface it to the owner (spec sec 5.9)."""
+
+
+class LlmRegistryRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    # --- reads -----------------------------------------------------------
+
+    async def live_prompts(self) -> dict[str, PromptVersionRow]:
+        rows = await self._s.scalars(
+            select(PromptVersionRow).where(PromptVersionRow.status == "live")
+        )
+        return {r.prompt_name: r for r in rows}
+
+    async def live_models(self) -> dict[str, ModelConfigRow]:
+        rows = await self._s.scalars(
+            select(ModelConfigRow).where(ModelConfigRow.status == "live")
+        )
+        return {r.operation: r for r in rows}
+
+    async def prompt_history(self, name: str) -> list[PromptVersionRow]:
+        """Every version of `name`, newest first."""
+        rows = await self._s.scalars(
+            select(PromptVersionRow)
+            .where(PromptVersionRow.prompt_name == name)
+            .order_by(PromptVersionRow.version.desc())
+        )
+        return list(rows)
+
+    async def model_history(self, op: str) -> list[ModelConfigRow]:
+        rows = await self._s.scalars(
+            select(ModelConfigRow)
+            .where(ModelConfigRow.operation == op)
+            .order_by(ModelConfigRow.version.desc())
+        )
+        return list(rows)
+
+    async def draft_prompt(self, name: str) -> PromptVersionRow | None:
+        rows = await self._s.scalars(
+            select(PromptVersionRow).where(
+                PromptVersionRow.prompt_name == name, PromptVersionRow.status == "draft"
+            )
+        )
+        return rows.first()
+
+    async def draft_model(self, op: str) -> ModelConfigRow | None:
+        rows = await self._s.scalars(
+            select(ModelConfigRow).where(
+                ModelConfigRow.operation == op, ModelConfigRow.status == "draft"
+            )
+        )
+        return rows.first()
+
+    # --- drafts ----------------------------------------------------------
+
+    async def create_prompt_draft(
+        self,
+        name: str,
+        text: str,
+        *,
+        origin: Origin,
+        user_id: str | None,
+        note: str | None,
+        code_revision: str | None = None,
+    ) -> PromptVersionRow:
+        """The next version of `name` as a draft -- or, when `name` already
+        has a draft of the same `origin`, that draft with its content
+        replaced (same id and version). A draft of another origin raises
+        `DraftConflict`."""
+        existing = await self.draft_prompt(name)
+        if existing is not None:
+            if existing.origin != origin:
+                raise DraftConflict(f"{name} already has a {existing.origin} draft")
+            existing.text = text
+            existing.hash = prompt_hash(text)
+            existing.note = note
+            existing.code_revision = code_revision
+            existing.created_by = user_id
+            await self._s.flush()
+            return existing
+        version = await self._s.scalar(
+            select(func.coalesce(func.max(PromptVersionRow.version), 0) + 1).where(
+                PromptVersionRow.prompt_name == name
+            )
+        )
+        assert version is not None
+        row = PromptVersionRow(
+            id=str(uuid.uuid4()), prompt_name=name, version=version, text=text,
+            hash=prompt_hash(text), status="draft", origin=origin,
+            code_revision=code_revision, note=note, created_by=user_id,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row
+
+    async def create_model_draft(
+        self,
+        op: str,
+        *,
+        deployment: str,
+        model: str,
+        temperature: float,
+        prices: ModelPrices,
+        user_id: str | None,
+        note: str | None,
+        origin: Origin = "screen",
+    ) -> ModelConfigRow:
+        """As `create_prompt_draft`, for an operation's model config."""
+        existing = await self.draft_model(op)
+        if existing is not None:
+            if existing.origin != origin:
+                raise DraftConflict(f"{op} already has a {existing.origin} draft")
+            existing.deployment = deployment
+            existing.model = model
+            existing.temperature = temperature
+            existing.input_usd_per_mtok, existing.output_usd_per_mtok = prices
+            existing.note = note
+            existing.created_by = user_id
+            await self._s.flush()
+            return existing
+        version = await self._s.scalar(
+            select(func.coalesce(func.max(ModelConfigRow.version), 0) + 1).where(
+                ModelConfigRow.operation == op
+            )
+        )
+        assert version is not None
+        row = ModelConfigRow(
+            id=str(uuid.uuid4()), operation=op, version=version, deployment=deployment,
+            model=model, temperature=temperature, input_usd_per_mtok=prices[0],
+            output_usd_per_mtok=prices[1], status="draft", origin=origin, note=note,
+            created_by=user_id,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row
+
+    async def discard_draft(self, kind: RegistryKind, row_id: str) -> None:
+        """Delete a draft. A live or retired row is history and is left alone."""
+        row = await self._row(kind, row_id)
+        if row is not None and row.status == "draft":
+            await self._s.delete(row)
+            await self._s.flush()
+
+    # --- promotion -------------------------------------------------------
+
+    async def make_live(
+        self,
+        kind: RegistryKind,
+        row_id: str,
+        *,
+        user_id: str | None,
+        eval_run_id: str | None,
+    ) -> None:
+        """Retire the name's live row and make `row_id` live, recording who
+        approved it and the eval that gated it (None for a review-only
+        approval). The old row is retired first so the one-live index never
+        sees two."""
+        row = await self._row(kind, row_id)
+        if row is None:
+            raise LookupError(f"no {kind} version {row_id}")
+        if kind == "prompt":
+            assert isinstance(row, PromptVersionRow)
+            await self._s.execute(
+                update(PromptVersionRow)
+                .where(PromptVersionRow.prompt_name == row.prompt_name,
+                       PromptVersionRow.status == "live")
+                .values(status="retired")
+            )
+        else:
+            assert isinstance(row, ModelConfigRow)
+            await self._s.execute(
+                update(ModelConfigRow)
+                .where(ModelConfigRow.operation == row.operation,
+                       ModelConfigRow.status == "live")
+                .values(status="retired")
+            )
+        row.status = "live"
+        row.approved_by = user_id
+        row.approved_at = func.now()
+        row.eval_run_id = eval_run_id
+        await self._s.flush()
+        await self._s.refresh(row)
+
+    # --- seeding ---------------------------------------------------------
+
+    async def seed_live_prompt(
+        self, name: str, version: int, text: str, *, code_revision: str | None
+    ) -> PromptVersionRow:
+        """Insert `name` directly as `live` at the code's own `version`
+        (seeding keeps the in-code numbering, v0 included)."""
+        row = PromptVersionRow(
+            id=str(uuid.uuid4()), prompt_name=name, version=version, text=text,
+            hash=prompt_hash(text), status="live", origin="seed",
+            code_revision=code_revision,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row
+
+    async def seed_live_model(
+        self,
+        op: str,
+        version: int,
+        *,
+        deployment: str,
+        model: str,
+        temperature: float,
+        prices: ModelPrices,
+    ) -> ModelConfigRow:
+        row = ModelConfigRow(
+            id=str(uuid.uuid4()), operation=op, version=version, deployment=deployment,
+            model=model, temperature=temperature, input_usd_per_mtok=prices[0],
+            output_usd_per_mtok=prices[1], status="live", origin="seed",
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row
+
+    # --- internals -------------------------------------------------------
+
+    async def _row(
+        self, kind: RegistryKind, row_id: str
+    ) -> PromptVersionRow | ModelConfigRow | None:
+        if kind == "prompt":
+            return await self._s.get(PromptVersionRow, row_id)
+        return await self._s.get(ModelConfigRow, row_id)
