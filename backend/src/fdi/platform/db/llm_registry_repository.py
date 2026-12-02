@@ -95,6 +95,21 @@ class LlmRegistryRepository:
         )
         return rows.first()
 
+    async def prompt_by_id(self, row_id: str) -> PromptVersionRow | None:
+        return await self._s.get(PromptVersionRow, row_id)
+
+    async def model_by_id(self, row_id: str) -> ModelConfigRow | None:
+        return await self._s.get(ModelConfigRow, row_id)
+
+    async def code_draft_prompt_names(self) -> list[str]:
+        """Names with a pending draft the code produced (deploy-window check)."""
+        rows = await self._s.scalars(
+            select(PromptVersionRow.prompt_name).where(
+                PromptVersionRow.status == "draft", PromptVersionRow.origin == "code"
+            )
+        )
+        return sorted(rows)
+
     # --- drafts ----------------------------------------------------------
 
     async def create_prompt_draft(

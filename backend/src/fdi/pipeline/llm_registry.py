@@ -13,19 +13,30 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.1, 5.9).
 
 Each code draft and each discard writes an Audit event (actor `system`).
 The caller owns the transaction.
+
+R2 (#118, spec sec 5.2) adds the resolver: `LlmRegistry.pin()` returns the
+live versions (cached `refresh_seconds`, invalidated by a Postgres NOTIFY on
+`fdi_llm_registry`), falling back to the in-code prompts and the settings
+model when the registry is unreadable -- never to a draft.
 """
 
 from __future__ import annotations
 
+import asyncio
+import time
+from collections.abc import Callable, Mapping
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from decimal import Decimal
+from typing import Any, Protocol
 
+import asyncpg
 import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.audit import ActorKind, AuditPath
-from fdi.core.llm_call import Operation, Prompt
+from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings
 from fdi.platform.db.audit_repository import record_audit
@@ -127,3 +138,235 @@ async def _code_draft(
         details={"prompt_name": prompt.name, "version": row.version, "hash": row.hash,
                  "code_revision": code_revision},
     )
+
+
+# --- the resolver (R2) ---------------------------------------------------
+
+NOTIFY_CHANNEL = "fdi_llm_registry"
+STALE_CACHE_FACTOR = 10  # a failed refresh may serve a cache up to 10x refresh_seconds old
+LISTEN_CONNECT_TIMEOUT = 5.0
+
+
+@dataclass(frozen=True)
+class PinnedVersions:
+    """One consistent set of prompt and model versions a run pins at start."""
+
+    prompts: Mapping[str, Prompt]
+    models: Mapping[str, ModelChoice]
+
+    def prompt(self, name: str) -> Prompt:
+        return self.prompts[name]
+
+    def model(self, op: Operation) -> ModelChoice | None:
+        return self.models.get(op.value)
+
+    def as_record(self) -> dict[str, object]:
+        return {
+            "prompts": {n: p.version for n, p in self.prompts.items()},
+            "models": {op: m.version for op, m in self.models.items()},
+            "hashes": {n: p.hash for n, p in self.prompts.items()},
+        }
+
+
+@dataclass(frozen=True)
+class Overrides:
+    """Draft row ids to evaluate, keyed by prompt name / operation value."""
+
+    prompt_ids: Mapping[str, str]
+    model_ids: Mapping[str, str]
+
+
+class RegistrySource(Protocol):
+    """What the resolver reads (`LlmRegistryRepository` implements it)."""
+
+    async def live_prompts(self) -> Mapping[str, Any]: ...
+    async def live_models(self) -> Mapping[str, Any]: ...
+    async def prompt_by_id(self, row_id: str) -> Any: ...
+    async def model_by_id(self, row_id: str) -> Any: ...
+    async def code_draft_prompt_names(self) -> list[str]: ...
+
+
+SessionFactory = Callable[[], AbstractAsyncContextManager[Any]]
+SourceFactory = Callable[[Any], RegistrySource]
+
+
+def fallback_versions(settings: Settings) -> PinnedVersions:
+    """The in-code prompts and the settings model: what the seed writes."""
+    choice = ModelChoice(
+        version=1, deployment=settings.gpt_deployment, model=settings.gpt_model,
+        temperature=0.0, input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
+        output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd)
+    return PinnedVersions(
+        prompts={p.name: p for p in agent_prompts.ALL_PROMPTS},
+        models={op.value: choice for op in Operation},
+    )
+
+
+def raw_dsn(database_url: str) -> str:
+    """The asyncpg DSN of a SQLAlchemy URL (drop the `+asyncpg` driver)."""
+    return database_url.replace("+asyncpg", "", 1)
+
+
+async def notify(session: AsyncSession) -> None:
+    """Tell every resolver the registry changed; delivered on commit."""
+    await session.execute(text("SELECT pg_notify(:c, '')"), {"c": NOTIFY_CHANNEL})
+
+
+def _price(value: Any, fallback: float | None, side: str, op: str) -> float:
+    if value is not None:
+        return float(value)
+    log.warning("llm_registry.missing_price", operation=op, side=side)
+    return fallback if fallback is not None else 0.0
+
+
+class LlmRegistry:
+    """Resolves the versions a run pins. `pin()` serves live versions from a
+    cache (refresh_seconds, or until a NOTIFY); `pin_with_overrides` is the
+    eval job's way to pin named drafts and never touches the cache."""
+
+    def __init__(
+        self,
+        session_factory: SessionFactory,
+        *,
+        refresh_seconds: float = 30.0,
+        fallback: PinnedVersions,
+        listen_dsn: str | None = None,
+        source_factory: SourceFactory = LlmRegistryRepository,
+    ) -> None:
+        self._sessions = session_factory
+        self._refresh = refresh_seconds
+        self._fallback = fallback
+        self._listen_dsn = listen_dsn
+        self._source_factory = source_factory
+        self._cache: PinnedVersions | None = None
+        self._cached_at = 0.0
+        self._valid = False
+        self._generation = 0
+        self._lock = asyncio.Lock()
+        self._listener: Any = None
+        self._warned_code_drafts = False
+
+    # --- public ----------------------------------------------------------
+
+    async def pin(self) -> PinnedVersions:
+        await self._ensure_listening()
+        if self._fresh():
+            assert self._cache is not None
+            return self._cache
+        async with self._lock:
+            if self._fresh():
+                assert self._cache is not None
+                return self._cache
+            generation = self._generation
+            try:
+                pinned = await self._load_live(first_pin_checks=True)
+            except Exception as exc:  # noqa: BLE001 - any registry failure falls back
+                return self._on_failure(exc)
+            self._cache, self._cached_at = pinned, time.monotonic()
+            self._valid = generation == self._generation  # a NOTIFY raced the read
+            return pinned
+
+    async def pin_with_overrides(self, overrides: Overrides) -> PinnedVersions:
+        live = await self._load_live(first_pin_checks=False)
+        prompts = dict(live.prompts)
+        models = dict(live.models)
+        async with self._sessions() as session:
+            source = self._source_factory(session)
+            for name, row_id in overrides.prompt_ids.items():
+                prow = await source.prompt_by_id(row_id)
+                if prow is None or prow.status != "draft" or prow.prompt_name != name:
+                    raise ValueError(f"{row_id} is not a draft of prompt {name}")
+                prompts[name] = Prompt(prow.prompt_name, prow.version, prow.text)
+            for op, row_id in overrides.model_ids.items():
+                mrow = await source.model_by_id(row_id)
+                if mrow is None or mrow.status != "draft" or mrow.operation != op:
+                    raise ValueError(f"{row_id} is not a draft model config of {op}")
+                models[op] = self._choice(mrow)
+        return PinnedVersions(prompts, models)
+
+    def on_notify(self) -> None:
+        self._generation += 1
+        self._valid = False
+
+    async def close(self) -> None:
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            try:
+                await listener.close()
+            except Exception:  # noqa: BLE001
+                log.warning("llm_registry.listen_close_failed")
+
+    # --- internals -------------------------------------------------------
+
+    def _fresh(self) -> bool:
+        return (self._valid and self._cache is not None
+                and time.monotonic() - self._cached_at < self._refresh)
+
+    def _choice(self, row: Any) -> ModelChoice:
+        base = self._fallback.models.get(row.operation)
+        return ModelChoice(
+            version=row.version, deployment=row.deployment, model=row.model,
+            temperature=float(row.temperature),
+            input_usd_per_mtok=_price(
+                row.input_usd_per_mtok, base.input_usd_per_mtok if base else None, "input",
+                row.operation),
+            output_usd_per_mtok=_price(
+                row.output_usd_per_mtok, base.output_usd_per_mtok if base else None, "output",
+                row.operation),
+        )
+
+    async def _load_live(self, *, first_pin_checks: bool) -> PinnedVersions:
+        async with self._sessions() as session:
+            source = self._source_factory(session)
+            prows = await source.live_prompts()
+            mrows = await source.live_models()
+            code_drafts: list[str] = []
+            if first_pin_checks and not self._warned_code_drafts:
+                code_drafts = await source.code_draft_prompt_names()
+        prompts = dict(self._fallback.prompts)
+        for name, prow in prows.items():
+            prompts[name] = Prompt(name, prow.version, prow.text)
+        models = dict(self._fallback.models)
+        for op, mrow in mrows.items():
+            models[op] = self._choice(mrow)
+        if first_pin_checks:
+            self._warned_code_drafts = True
+            if code_drafts:
+                log.warning("llm_registry.pending_code_drafts", prompts=code_drafts)
+        return PinnedVersions(prompts, models)
+
+    def _on_failure(self, exc: Exception) -> PinnedVersions:
+        cache = self._cache
+        age = time.monotonic() - self._cached_at
+        hashes = {
+            name: {"code": p.hash,
+                   "live": cache.prompts[name].hash if cache and name in cache.prompts else None}
+            for name, p in self._fallback.prompts.items()
+        }
+        if cache is not None and age <= STALE_CACHE_FACTOR * self._refresh:
+            log.warning("llm_registry.unreadable_serving_cache", error=repr(exc),
+                        age_seconds=age, hashes=hashes)
+            return cache
+        log.warning("llm_registry.unreadable_using_code_fallback", error=repr(exc),
+                    hashes=hashes)
+        return self._fallback
+
+    async def _ensure_listening(self) -> None:
+        if self._listen_dsn is None or self._listener is not None:
+            return
+        try:
+            conn = await asyncio.wait_for(
+                asyncpg.connect(self._listen_dsn), LISTEN_CONNECT_TIMEOUT)
+            await conn.add_listener(NOTIFY_CHANNEL, self._on_listen)
+            conn.add_termination_listener(self._on_listener_lost)
+            self._listener = conn
+            self.on_notify()  # anything changed before LISTEN began is not cached
+        except Exception as exc:  # noqa: BLE001 - polling still bounds staleness
+            log.warning("llm_registry.listen_failed", error=repr(exc))
+
+    def _on_listen(self, *_args: object) -> None:
+        self.on_notify()
+
+    def _on_listener_lost(self, *_args: object) -> None:
+        self._listener = None
+        log.warning("llm_registry.listen_dropped")
