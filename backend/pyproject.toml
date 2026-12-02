@@ -49,6 +49,7 @@ dependencies = [
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-httpx>=0.66b2",
     "xlsxwriter>=3.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.30",
 ]
 
 [dependency-groups]

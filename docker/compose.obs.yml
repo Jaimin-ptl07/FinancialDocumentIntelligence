@@ -1,0 +1,27 @@
+# Connect the application to the `fdi-obs` Langfuse stack (O3, ADR-0024).
+#
+# An OPTIONAL overlay: pass it as an extra -f only while observability/
+# compose.yml is up (it creates the external `fdi-obs-net` network). Without
+# it -- or with FDI_LANGFUSE_* unset -- the app runs exactly as before.
+#
+#   docker compose -f docker/compose.yml -f docker/compose.override.yml \
+#                  -f docker/compose.obs.yml up -d
+#
+# Every process that makes or explains model calls joins the network. The
+# FDI_LANGFUSE_* keys reach the containers through docker/compose.yml's
+# x-backend-env like every other setting; this overlay only supplies the
+# in-network host when .env leaves it unset.
+x-langfuse: &langfuse
+  networks: [default, fdi-obs-net]
+  environment:
+    FDI_LANGFUSE_HOST: ${FDI_LANGFUSE_HOST:-http://langfuse-web:3000}
+
+services:
+  api: *langfuse
+  worker: *langfuse
+  agent-worker: *langfuse
+  outbox-relay: *langfuse
+
+networks:
+  fdi-obs-net:
+    external: true

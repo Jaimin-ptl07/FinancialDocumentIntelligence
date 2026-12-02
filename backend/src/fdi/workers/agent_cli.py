@@ -7,6 +7,8 @@
     fdi-agent health
     fdi-agent costs [--days N]
     fdi-agent fail-run RUN_ID [--reason TEXT]
+    fdi-agent setup-langfuse
+    fdi-agent purge-langfuse [--days N] [--dry-run]
 
 * `setup-checkpoints` creates LangGraph's checkpoint tables in their own
   `langgraph` schema. A DEPLOY STEP, run beside `alembic upgrade head`
@@ -33,6 +35,13 @@
   Agent task over the last N days (design §16.2).
 * `fail-run` (S10, runbook) marks a stuck run failed with a reason, so its
   Invitee sees it ended and can resume it from its checkpoint.
+* `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
+  reachable with the project keys, makes it price the GPT deployment as the
+  usage ledger does (`FDI_LLM_*_COST_PER_MTOK_USD`), creates the run-quality
+  score configs, and prints the trace-link template. Idempotent.
+* `purge-langfuse` (O3) deletes Langfuse traces older than
+  `FDI_LANGFUSE_RETENTION_DAYS` (180): the self-hosted edition has no
+  retention setting. Run it daily (cron) beside the stack.
 
 Nothing here calls a model.
 """
@@ -173,6 +182,12 @@ async def amain(argv: list[str]) -> int:
     fail = sub.add_parser("fail-run", help="mark a stuck run failed (it stays resumable)")
     fail.add_argument("run_id")
     fail.add_argument("--reason", default="marked failed by an operator")
+    sub.add_parser("setup-langfuse",
+                   help="check Langfuse, set the model price, create score configs")
+    lf_purge = sub.add_parser("purge-langfuse", help="delete Langfuse traces past retention")
+    lf_purge.add_argument("--days", type=int, default=None,
+                          help="override FDI_LANGFUSE_RETENTION_DAYS")
+    lf_purge.add_argument("--dry-run", action="store_true", help="count, delete nothing")
     args = parser.parse_args(argv)
 
     settings = get_settings()
@@ -190,6 +205,8 @@ async def amain(argv: list[str]) -> int:
         return 0
     if args.command in ("purge-activity", "health", "costs", "fail-run"):
         return await _operate(settings, args)
+    if args.command in ("setup-langfuse", "purge-langfuse"):
+        return _langfuse(settings, args)
     parser.error(f"unknown command {args.command!r}")
     return 2
 
@@ -239,6 +256,49 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
     finally:
         await engine.dispose()
     return 2
+
+
+def _langfuse(settings: Settings, args: argparse.Namespace) -> int:
+    """The Langfuse operator commands. Exit 1 when Langfuse is not
+    configured or cannot be reached; nothing else depends on it."""
+    from datetime import UTC, datetime, timedelta
+
+    import httpx
+
+    from fdi.platform.obs.langfuse import LangfuseConfig
+    from fdi.platform.obs.langfuse_api import LangfuseApi
+
+    config = LangfuseConfig.from_settings(settings)
+    if config is None:
+        print("Langfuse is not configured: set FDI_LANGFUSE_HOST, FDI_LANGFUSE_PUBLIC_KEY "
+              "and FDI_LANGFUSE_SECRET_KEY")
+        return 1
+    api = LangfuseApi(config)
+    try:
+        version = api.health()
+        api.check_keys()
+        if args.command == "purge-langfuse":
+            days = args.days or settings.langfuse_retention_days
+            before = datetime.now(UTC) - timedelta(days=days)
+            count = api.purge_traces(before, dry_run=args.dry_run)
+            print(f"{'would delete' if args.dry_run else 'deleted'} {count} trace(s) "
+                  f"older than {days} day(s)")
+            return 0
+        print(f"langfuse {version} at {config.host}: reachable, keys accepted")
+        state = api.ensure_model(settings.gpt_model,
+                                 input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
+                                 output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd)
+        print(f"model price for {settings.gpt_model}: {state}")
+        made = api.ensure_score_configs()
+        print(f"score configs created: {', '.join(made) if made else 'none (all present)'}")
+        print(f"trace links: {settings.langfuse_ui_url.rstrip('/')}/trace/<trace_id> "
+              "(trace_id = llm_usage_event.trace_id)")
+        return 0
+    except httpx.HTTPError as exc:
+        print(f"langfuse at {config.host} failed: {exc!r}")
+        return 1
+    finally:
+        api.close()
 
 
 def main() -> None:
