@@ -1,0 +1,177 @@
+# FDI's LLM observability stack: a self-hosted Langfuse v4 (ADR-0024,
+# spec docs/superpowers/specs/2026-12-02-llm-observability-design.md §7).
+#
+# Its OWN compose project (`fdi-obs`) with its OWN stores -- nothing is shared
+# with the application stack, which runs unchanged when this one is stopped.
+# Langfuse holds Invitee questions and Report text, so:
+#   * the UI is published on 127.0.0.1:9516 only (admin, this machine);
+#   * no store publishes a host port at all;
+#   * sign-up is disabled: the headless init creates the one org, the `fdi`
+#     project, its API keys and the admin user from observability/.env;
+#   * Langfuse's own telemetry is off.
+# The application reaches Langfuse over the `fdi-obs-net` network, which only
+# `langfuse-web` joins on this side (docker/compose.obs.yml adds the app).
+#
+#   python scripts/obs_init_env.py          # once: writes observability/.env
+#   docker compose -f observability/compose.yml up -d
+#
+# Adapted from Langfuse's docker-compose.yml (v4). The image is PINNED: read
+# the release notes before raising LANGFUSE_IMAGE_TAG, and re-run
+# backend/tests/unit/test_langfuse.py's mapper checks against the new docs.
+name: fdi-obs
+
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:9516
+  DATABASE_URL: postgresql://langfuse:${OBS_POSTGRES_PASSWORD:?run scripts/obs_init_env.py}@obs-postgres:5432/langfuse
+  SALT: ${LANGFUSE_SALT:?}
+  ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:?}
+  TELEMETRY_ENABLED: "false"
+  LANGFUSE_ENABLE_EXPERIMENTAL_FEATURES: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://obs-clickhouse:9000
+  CLICKHOUSE_URL: http://obs-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: ${OBS_CLICKHOUSE_PASSWORD:?}
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${OBS_MINIO_PASSWORD:?}
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://obs-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${OBS_MINIO_PASSWORD:?}
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://obs-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+  REDIS_HOST: obs-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: ${OBS_REDIS_PASSWORD:?}
+  REDIS_TLS_ENABLED: "false"
+
+x-langfuse-depends: &langfuse-depends
+  obs-postgres: {condition: service_healthy}
+  obs-minio: {condition: service_healthy}
+  obs-redis: {condition: service_healthy}
+  obs-clickhouse: {condition: service_healthy}
+
+services:
+  langfuse-worker:
+    image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4.91.0}
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    environment: *langfuse-env
+    mem_limit: 1g
+
+  langfuse-web:
+    image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-4.91.0}
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    ports:
+      - "127.0.0.1:9516:3000"  # admin UI and API, this machine only
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?}
+      # Next.js binds to $HOSTNAME, which Docker sets to the container id.
+      # On two networks that resolves to ONE interface, and the published
+      # port lands on the other ("server disconnected"): listen on all.
+      HOSTNAME: 0.0.0.0
+      AUTH_DISABLE_SIGNUP: "true"
+      # Headless init: one org, the `fdi` project and its keys, the admin.
+      LANGFUSE_INIT_ORG_ID: fdi
+      LANGFUSE_INIT_ORG_NAME: FDI
+      LANGFUSE_INIT_PROJECT_ID: fdi
+      LANGFUSE_INIT_PROJECT_NAME: fdi
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:?}
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:?}
+    networks: [default, fdi-obs-net]
+    mem_limit: 1g
+
+  obs-clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${OBS_CLICKHOUSE_PASSWORD:?}
+    volumes:
+      - obs_clickhouse_data:/var/lib/clickhouse
+      - obs_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+    mem_limit: 2g
+
+  obs-minio:
+    image: cgr.dev/chainguard/minio
+    restart: unless-stopped
+    entrypoint: sh
+    # create the 'langfuse' bucket before starting the service
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${OBS_MINIO_PASSWORD:?}
+    volumes:
+      - obs_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 1s
+      timeout: 5s
+      retries: 5
+      start_period: 1s
+    mem_limit: 512m
+
+  obs-redis:
+    image: docker.io/redis:7
+    restart: unless-stopped
+    command: >
+      --requirepass ${OBS_REDIS_PASSWORD:?}
+      --maxmemory-policy noeviction
+    volumes:
+      - obs_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${OBS_REDIS_PASSWORD:?}", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+    mem_limit: 256m
+
+  obs-postgres:
+    image: docker.io/postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${OBS_POSTGRES_PASSWORD:?}
+      POSTGRES_DB: langfuse
+      TZ: UTC
+      PGTZ: UTC
+    volumes:
+      - obs_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    mem_limit: 512m
+
+networks:
+  # The bridge the application joins (docker/compose.obs.yml) to reach
+  # langfuse-web. Created here, so it exists exactly while this stack does.
+  fdi-obs-net:
+    name: fdi-obs-net
+
+volumes:
+  obs_postgres_data:
+  obs_clickhouse_data:
+  obs_clickhouse_logs:
+  obs_minio_data:
+  obs_redis_data:

@@ -223,3 +223,97 @@ async def test_tool_span_provenance(session_factory, make_runtime, user_id, acme
     assert list(retrieval["fdi.retrieval.path"])  # type: ignore[call-overload]
     pages = list(retrieval.get("fdi.top_pages") or [])  # type: ignore[call-overload]
     assert len(pages) <= 10 and all(":" in p for p in pages)
+
+
+# --------------------------------------------------------------------------
+# O3 (#104): the Langfuse exporter
+# --------------------------------------------------------------------------
+
+
+def _with_langfuse(processor) -> InMemorySpanExporter:  # type: ignore[no-untyped-def]
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", sample_ratio=1.0, exporter=exporter,
+                              content=True, langfuse=processor)
+    return exporter
+
+
+async def test_langfuse_down_run_completes(session_factory, make_runtime, user_id,
+                                           acme) -> None:
+    """Langfuse unreachable: the run completes as if it were not there, and
+    every span meant for it is counted as dropped (D9)."""
+    import socket
+    import time
+
+    from fdi.platform.obs.langfuse import LangfuseConfig, otlp_processor
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    processor = otlp_processor(LangfuseConfig(host=f"http://127.0.0.1:{port}",
+                                              public_key="pk", secret_key="sk"))
+    spans = _with_langfuse(processor)
+    try:
+        started = time.monotonic()
+        run = await _scripted_research_run(session_factory, make_runtime, user_id, acme, spans)
+        elapsed = time.monotonic() - started
+        processor.force_flush(60_000)
+    finally:
+        tracing.reset_tracing()
+    assert any(s.name == "agent.run" for s in run)
+    assert elapsed < 60  # export never sits on the run's path
+    assert processor.stats.exported == 0
+    assert processor.stats.dropped >= len([s for s in run if s.name in (
+        "agent.run", "model.call", "agent.tool")])
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("LANGFUSE_TEST_HOST"),
+                    reason="live Langfuse check: set LANGFUSE_TEST_HOST/_PUBLIC_KEY/"
+                           "_SECRET_KEY to a running fdi-obs stack")
+async def test_live_langfuse_receives_one_connected_trace(session_factory, make_runtime,
+                                                          user_id, acme) -> None:
+    """Against a RUNNING fdi-obs stack (opt-in): one scripted supervisor run
+    is one Langfuse trace, sessioned and attributed, with nested agent,
+    chain, generation, tool and retriever observations."""
+    import asyncio
+    import os
+
+    import httpx
+
+    from fdi.platform.obs.langfuse import LangfuseConfig, otlp_processor
+
+    config = LangfuseConfig(host=os.environ["LANGFUSE_TEST_HOST"],
+                            public_key=os.environ["LANGFUSE_TEST_PUBLIC_KEY"],
+                            secret_key=os.environ["LANGFUSE_TEST_SECRET_KEY"])
+    processor = otlp_processor(config)
+    spans = _with_langfuse(processor)
+    try:
+        run = await _scripted_research_run(session_factory, make_runtime, user_id, acme, spans)
+        assert processor.force_flush(60_000)
+    finally:
+        tracing.reset_tracing()
+    assert processor.stats.dropped == 0, processor.stats
+    root = next(s for s in run if s.name == "agent.run")
+    trace_id = f"{root.context.trace_id:032x}"
+    expected = len([s for s in run if s.name in (
+        "agent.run", "agent.node", "agent.specialist", "agent.tool", "model.call",
+        "service.retrieval", "verify.figures", "answer.policy")])
+    async with httpx.AsyncClient(base_url=config.host, timeout=10,
+                                 auth=(config.public_key, config.secret_key)) as api:
+        observations: list[dict[str, object]] = []
+        for _ in range(40):  # ingestion is asynchronous
+            observations = (await api.get("/api/public/v2/observations", params={
+                "traceId": trace_id, "fields": "core,basic,model,usage,io",
+                "limit": 100})).json()["data"]
+            if len(observations) >= expected:
+                break
+            await asyncio.sleep(3)
+    types = {str(o["type"]) for o in observations}
+    assert {"AGENT", "CHAIN", "GENERATION", "TOOL", "RETRIEVER"} <= types, types
+    roots = [o for o in observations if o.get("parentObservationId") is None]
+    assert [r["name"] for r in roots] == ["agent.run"]
+    ids = {o["id"] for o in observations}
+    assert all(o["parentObservationId"] in ids for o in observations if o not in roots)
+    assert {o.get("userId") for o in observations} == {user_id}
+    gens = [o for o in observations if o["type"] == "GENERATION"]
+    assert all(o.get("model") and o.get("input") and o.get("usageDetails") for o in gens)

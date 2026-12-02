@@ -4,6 +4,7 @@ import os
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -276,6 +277,26 @@ class Settings(BaseSettings):
     # project's ingest endpoint and is set per deployment, not per image --
     # like every FDI_ var it is injected at runtime and never baked in.
     sentry_dsn: str | None = None
+
+    # LLM observability O3 (ADR-0024): the self-hosted Langfuse that LLM
+    # traces (with content) are exported to over OTLP. All optional: with any
+    # of host/public key/secret key unset the exporter is off and nothing
+    # changes. The host is the `fdi-obs` stack's web service as the app
+    # reaches it (e.g. http://langfuse-web:3000 on the fdi-obs-net network).
+    langfuse_host: str | None = None
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    # Langfuse's `environment` on every trace: the only two environments.
+    env: Literal["local", "prod"] = "local"
+    # Langfuse's `release` (the build's git sha), when the build sets it.
+    release: str | None = None
+    # How long Langfuse keeps traces (`fdi-agent purge-langfuse`; the
+    # self-hosted edition has no retention setting of its own). Matches the
+    # agent-activity retention: traces hold Invitee questions and Report text.
+    langfuse_retention_days: int = Field(default=180, ge=1)
+    # Where an operator opens the Langfuse UI (for printed trace links); the
+    # app reaches the API at `langfuse_host`.
+    langfuse_ui_url: str = "http://localhost:9516"
 
     # Per-Invitee rate limits (productionization T7): they bound what one
     # Invitee can spend on Azure. Checked when a job is submitted

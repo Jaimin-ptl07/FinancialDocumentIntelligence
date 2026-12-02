@@ -351,16 +351,22 @@ The observability stack is its **own compose project**, separate from the applic
   - restarting, upgrading or wiping either stack never touches the other
   - the app's data volumes hold no observability data
   - moving the stack to another host is a copy of one directory plus its volumes
-- **Networking.** A pre-created external Docker network `fdi-obs-net` (`docker network create fdi-obs-net`). `langfuse-web` joins it. The application stack's `api`, `worker`, `agent-worker` and `outbox-relay` join it through a few lines in `docker/compose.override.yml`. The app then exports to `http://langfuse-web:3000` by service name. If the network doesn't exist (the obs stack was never started), the app runs exactly as before: export is off when `FDI_LANGFUSE_HOST` is unset (§5.9).
+- **Networking.** The Docker network `fdi-obs-net` is created by the `fdi-obs` stack itself, so it exists exactly while that stack does. `langfuse-web` joins it. The application stack's `api`, `worker`, `agent-worker` and `outbox-relay` join it through the committed overlay `docker/compose.obs.yml`, passed as an extra `-f` (`docker/compose.override.yml` is git-ignored, so it cannot carry this). *(Amended in O3.)* The app then exports to `http://langfuse-web:3000` by service name. If the network doesn't exist (the obs stack was never started), the app runs exactly as before: export is off when `FDI_LANGFUSE_HOST` is unset (§5.9).
 
 | Service (`fdi-obs`) | Image (pin exact versions) | Notes |
 |---|---|---|
-| `langfuse-web` | `langfuse/langfuse:3.x.y` | UI and OTLP ingest; host port **127.0.0.1:9516** only (classic ports are taken by Atlas) |
-| `langfuse-worker` | `langfuse/langfuse-worker:3.x.y` | async ingestion |
-| `obs-postgres` | `postgres:16` | Langfuse metadata; volume `obs_pgdata` |
-| `obs-clickhouse` | `clickhouse/clickhouse-server:24.x` | trace storage; volume `obs_chdata`; memory limit 2 GB |
+| `langfuse-web` | `langfuse/langfuse:4.91.0` | UI and OTLP ingest; host port **127.0.0.1:9516** only (classic ports are taken by Atlas) |
+| `langfuse-worker` | `langfuse/langfuse-worker:4.91.0` | async ingestion |
+| `obs-postgres` | `postgres:17` | Langfuse metadata; volume `obs_postgres_data` |
+| `obs-clickhouse` | `clickhouse/clickhouse-server:26.3.62.3` | trace storage; volume `obs_clickhouse_data`; memory limit 2 GB |
 | `obs-redis` | `redis:7` | queue and cache |
 | `obs-minio` | `minio/minio` | event blobs and media; volume `obs_miniodata`; internal only |
+
+**Version (amended in O3, 2026-12-02).** The stack runs **Langfuse v4**, not v3. v4 is the maintained line, and the user chose it when the image was pinned. v4 consequences, checked against a live 4.91.0:
+- the trace-wide properties (trace name, user, session, tags, environment, release) must be on *every* span;
+- exports send `x-langfuse-ingestion-version: 4`, or ingestion can lag by up to 10 minutes;
+- the v1 trace and observation APIs are disabled (`events_only`), so `purge-langfuse` lists old traces through `GET /api/public/v2/observations?toStartTime=` with cursor paging and deletes them with `DELETE /api/public/traces`;
+- `langfuse-web` needs `HOSTNAME=0.0.0.0`. On two networks, Next.js otherwise binds to only one interface.
 
 **Resource budget.** About 3.5–4 GB in total, which is expected to be ClickHouse plus the two Langfuse services plus the small stores; measure it on first start. On a laptop that also runs the app stack, start `fdi-obs` only when you're investigating, or keep it running. Nothing in the app depends on it.
 

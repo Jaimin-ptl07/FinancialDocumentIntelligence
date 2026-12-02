@@ -39,16 +39,19 @@ def create_celery_app() -> Celery:
     # integration wraps the task tracer, and the prerun tagging is what carries
     # each task's correlation_id kwarg onto its events (see obs/sentry.py for
     # why the kwarg, not the contextvar). Both inert when the DSN is unset.
-    if init_sentry(settings.sentry_dsn, CeleryIntegration(), tracing=True):
+    sentry_on = init_sentry(settings.sentry_dsn, CeleryIntegration(), tracing=True)
+    if sentry_on:
         tag_celery_correlation_ids()
-        # S10 (ADR-0015): OpenTelemetry spans for tasks, Postgres, httpx and
-        # the agent runtime, exported by Sentry. Instrumented again in each
-        # prefork child: instrumentation patches modules per process.
-        if setup_process_tracing("fdi-worker", sentry_active=True, celery=True):
-            from celery import signals
+    # S10 (ADR-0015): OpenTelemetry spans for tasks, Postgres, httpx and the
+    # agent runtime, exported by Sentry and (O3, ADR-0024) by Langfuse when
+    # it is configured -- either one turns tracing on. Instrumented again in
+    # each prefork child: instrumentation patches modules per process (the
+    # Langfuse batch processor re-creates its export thread after fork).
+    if setup_process_tracing("fdi-worker", sentry_active=sentry_on, celery=True):
+        from celery import signals
 
-            signals.worker_process_init.connect(
-                lambda **_: instrument_libraries(celery=True), weak=False)
+        signals.worker_process_init.connect(
+            lambda **_: instrument_libraries(celery=True), weak=False)
     app = Celery("fdi")
     app.conf.update(
         broker_url=settings.broker_url,

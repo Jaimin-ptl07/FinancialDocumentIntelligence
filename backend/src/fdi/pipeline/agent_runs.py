@@ -624,6 +624,7 @@ class AgentRunService:
         ids: dict[str, str | None] = {"run_id": run_id}
         graph: str | None = None
         trace_parent: str | None = None
+        request: str | None = None
         async with self._deps.session_factory() as s:
             meta = await AgentRunRepository(s).get(run_id)
             if meta is not None:
@@ -633,11 +634,15 @@ class AgentRunService:
                         "correlation_id": meta.correlation_id,
                         "conversation_id": meta.conversation_id,
                         "research_session_id": meta.research_session_id}
-                graph, trace_parent = meta.graph, meta.trace_parent
+                graph, trace_parent, request = meta.graph, meta.trace_parent, meta.request
             await s.rollback()
         with tracing.bind(**ids), tracing.span(
                 "agent.run", {"fdi.graph": graph, "fdi.dispatch_version": dispatch_version},
                 parent=tracing.extract(trace_parent)) as s_:
+            # O3: the run's input is the Invitee's request (content: Langfuse
+            # only, never Sentry -- ADR-0024).
+            if request:
+                tracing.content(s_, "fdi.content.prompt", request)
             # Sized from the run's budget once it is claimed (_execute).
             retries = bind_retry_budget(RetryBudget(0))
             try:
