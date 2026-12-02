@@ -85,7 +85,10 @@ async def test_the_run_answers_exactly_as_the_loop_did(
 
     run = await run_row(session_factory, run_id)
     assert run.status == "completed" and run.stop_reason is None
-    assert run.result == {"answer": expected["answer"], "citations": expected["citations"]}
+    # O5: every finished run also carries its quality scores.
+    result = dict(run.result)
+    assert set(result.pop("quality")) >= {"zero_tool_tasks", "budget_truncated"}
+    assert result == {"answer": expected["answer"], "citations": expected["citations"]}
     assert (run.steps, run.tool_calls) == (3, 3)
     assert (run.input_tokens, run.output_tokens) == (6000, 120)
 

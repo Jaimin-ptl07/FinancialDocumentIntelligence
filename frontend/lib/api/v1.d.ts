@@ -3830,6 +3830,8 @@ export interface components {
          * TaskCompletedPayload
          * @description `task.completed`: how the task ended (`completed`, `failed`,
          *     `cancelled`, `needs_review`), with a bounded error when it stopped.
+         *     `truncated`: the per-task tool budget or iteration cap forced the task
+         *     to finish before it was done (O5).
          */
         TaskCompletedPayload: {
             /**
@@ -3856,6 +3858,11 @@ export interface components {
              * @default null
              */
             title: string | null;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /**
          * TaskStartedPayload

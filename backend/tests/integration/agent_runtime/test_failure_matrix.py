@@ -463,11 +463,20 @@ async def test_a_runaway_loop_is_stopped_by_the_budget(scenario, session_factory
     run_id = await _submit(session_factory, user_id, "ACME revenue?", budget=budget)
     outcome = await _supervisor(make_runtime, agent).execute(run_id, 1)
     run = await run_row(session_factory, run_id)
-    assert outcome in ("completed", "completed_partial")
+    # O5 (#106): the budget cut the research short, so the run says so --
+    # completed_partial with the reason, and the budget_truncated score --
+    # instead of reporting `completed` with stop None.
+    assert outcome == "completed_partial"
+    assert run.stop_reason == "max_tool_calls"
+    assert run.result["quality"]["budget_truncated"] == 1.0
     async with session_factory() as s:
         made = len(await AgentRunRepository(s).invocations(run_id))
+        events = await AgentRunRepository(s).events(run_id)
     assert made <= 3 * 2  # one task (plus one sufficiency round) at most
-    scenario.note(f"outcome {outcome}, stop {run.stop_reason}, {made} tool calls")
+    assert any(e.type == "task.completed" and (e.payload or {}).get("truncated")
+               for e in events)
+    scenario.note(f"outcome {outcome}, stop {run.stop_reason}, {made} tool calls, "
+                  f"budget_truncated {run.result['quality']['budget_truncated']}")
 
 
 def _approval_graph(deleted: list[str]) -> AskGraph:

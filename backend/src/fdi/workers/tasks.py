@@ -60,6 +60,8 @@ from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import get_settings
+from fdi.platform.obs.langfuse import LangfuseConfig
+from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
     bind_correlation_id,
     clear_correlation_id,
@@ -283,6 +285,8 @@ async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | 
             graphs=default_graphs(ask_max_tool_calls=rt.settings.agent_ask_max_tool_calls),
             extractor=c.extractor,
             extraction_approval_cells=rt.settings.agent_extraction_approval_cells,
+            # O5 (#106): run-quality scores onto the run's Langfuse trace.
+            score_sink=score_sink(LangfuseConfig.from_settings(rt.settings)),
         )
         return await AgentRunService(deps).execute(run_id, dispatch_version)
 

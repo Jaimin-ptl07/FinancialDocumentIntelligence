@@ -1,27 +1,33 @@
-"""Langfuse's public REST API, for the operator commands (LLM observability
-O3): checking the stack is reachable, keeping the model price in step with
-the usage ledger's, creating the run-quality score configs O5 writes, and
-the retention purge (self-hosted retention is an Enterprise feature, so FDI
-purges for itself).
+"""Langfuse's public REST API (LLM observability O3/O5): checking the stack
+is reachable, keeping the model price in step with the usage ledger's,
+creating the run-quality score configs, the retention purge (self-hosted
+retention is an Enterprise feature, so FDI purges for itself) -- and, O5,
+pushing a finished run's quality scores to its trace.
 
-Small and synchronous on purpose: it runs from `fdi-agent`, never on a
-request or a run. httpx, Basic auth with the project's keys, 10 s timeout.
+Small and synchronous on purpose. The operator commands use a 10 s timeout;
+the score push runs once per finished run, off the event loop, with a 3 s
+timeout and no retries, and never raises (`score_sink`).
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
 
 import httpx
+import structlog
 
 from fdi.core.agent_runtime import StopReason
+from fdi.core.run_quality import Score
 from fdi.platform.obs.langfuse import LangfuseConfig
 
+log = structlog.get_logger(__name__)
+
 TIMEOUT_S: Final = 10.0
+SCORE_TIMEOUT_S: Final = 3.0
 PURGE_PAGE: Final = 100
 
 # The model definition Langfuse prices generations with. It matches both
@@ -80,11 +86,12 @@ def model_match_pattern(model: str) -> str:
 
 
 class LangfuseApi:
-    def __init__(self, config: LangfuseConfig, *, client: httpx.Client | None = None) -> None:
+    def __init__(self, config: LangfuseConfig, *, client: httpx.Client | None = None,
+                 timeout: float = TIMEOUT_S) -> None:
         self._config = config
         self._http = client or httpx.Client(
             base_url=config.host.rstrip("/"), auth=(config.public_key, config.secret_key),
-            timeout=TIMEOUT_S)
+            timeout=timeout)
 
     def close(self) -> None:
         self._http.close()
@@ -156,6 +163,22 @@ class LangfuseApi:
                 made.append(c.name)
         return made
 
+    # -- run-quality scores (O5) ---------------------------------------------
+
+    def push_scores(self, trace_id: str, scores: Sequence[Score]) -> int:
+        """Attach a run's quality scores to its trace. Each score's id is
+        derived from the trace and the name, so a re-pushed score replaces
+        the earlier one instead of adding a second. A score without a value
+        (not applicable) is skipped. Returns how many were sent."""
+        sent = 0
+        for s in scores:
+            body = score_body(trace_id, s)
+            if body is None:
+                continue
+            self._json("POST", "/api/public/scores", json=body)
+            sent += 1
+        return sent
+
     # -- retention ----------------------------------------------------------
 
     def old_trace_ids(self, before: datetime) -> list[str]:
@@ -197,3 +220,37 @@ def _prices(row: Mapping[str, Any]) -> dict[str, float]:
             p = tier.get("prices") or {}
             return {k: float(p.get(k) or 0) for k in ("input", "output")}
     return {}
+
+
+def score_body(trace_id: str, score: Score) -> dict[str, Any] | None:
+    """One score as Langfuse's `POST /api/public/scores` takes it: a number
+    for NUMERIC and BOOLEAN (1/0), a string for CATEGORICAL. None when the
+    score has no value."""
+    if score.value is None:
+        return None
+    value: float | str = (str(score.value) if score.data_type == "CATEGORICAL"
+                          else float(score.value))
+    return {"id": f"{trace_id}-{score.name}", "traceId": trace_id, "name": score.name,
+            "value": value, "dataType": score.data_type}
+
+
+ScoreSink = Callable[[str, Sequence[Score]], None]
+
+
+def score_sink(config: LangfuseConfig | None) -> ScoreSink | None:
+    """The run runtime's score push, or None when Langfuse is not
+    configured. It never raises: Langfuse down or slow costs the run nothing
+    beyond its 3 s timeout, and the failure is logged."""
+    if config is None:
+        return None
+
+    def push(trace_id: str, scores: Sequence[Score]) -> None:
+        api = LangfuseApi(config, timeout=SCORE_TIMEOUT_S)
+        try:
+            api.push_scores(trace_id, scores)
+        except Exception as exc:  # noqa: BLE001 -- observability never fails a run
+            log.warning("langfuse.scores_failed", trace_id=trace_id, error=repr(exc))
+        finally:
+            api.close()
+
+    return push

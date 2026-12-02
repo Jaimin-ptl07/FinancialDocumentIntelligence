@@ -431,6 +431,13 @@ def span_ids(s: trace.Span) -> tuple[str | None, str | None]:
     return trace.format_trace_id(ctx.trace_id), trace.format_span_id(ctx.span_id)
 
 
+def current_trace_id() -> str | None:
+    """The active span's trace id as 32 lowercase hex characters (what the
+    usage ledger and Langfuse key a trace by), or None outside a span."""
+    trace_id, _ = span_ids(trace.get_current_span())
+    return trace_id
+
+
 def set_attributes(s: trace.Span, attributes: Mapping[str, object]) -> None:
     """Add allow-listed attributes to a span already started."""
     for key, value in _clean(attributes).items():

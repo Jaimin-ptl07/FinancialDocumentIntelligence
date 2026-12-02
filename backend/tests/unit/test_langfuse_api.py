@@ -120,3 +120,44 @@ def test_purge_finds_old_traces_through_paged_observations() -> None:
     assert "fresh" not in fake.deleted
     deletes = [c for c in fake.calls if c == "DELETE /api/public/traces"]
     assert len(deletes) == 1  # 84 ids fit one request of up to 100
+
+
+def test_scores_are_pushed_to_the_trace_idempotently() -> None:
+    from fdi.core.run_quality import Score
+
+    pushed: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST" and request.url.path == "/api/public/scores"
+        pushed.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "x"})
+
+    api = LangfuseApi(CONFIG, client=httpx.Client(base_url=CONFIG.host,
+                                                  transport=httpx.MockTransport(handle)))
+    sent = api.push_scores("t" * 32, [
+        Score("verified_ratio", 0.5, "NUMERIC"), Score("verified_ratio", None, "NUMERIC"),
+        Score("policy_replaced", 1.0, "BOOLEAN"), Score("stop_reason", "none", "CATEGORICAL")])
+    assert sent == 3
+    assert pushed == [
+        {"id": f"{'t' * 32}-verified_ratio", "traceId": "t" * 32, "name": "verified_ratio",
+         "value": 0.5, "dataType": "NUMERIC"},
+        {"id": f"{'t' * 32}-policy_replaced", "traceId": "t" * 32, "name": "policy_replaced",
+         "value": 1.0, "dataType": "BOOLEAN"},
+        {"id": f"{'t' * 32}-stop_reason", "traceId": "t" * 32, "name": "stop_reason",
+         "value": "none", "dataType": "CATEGORICAL"}]
+
+
+def test_the_score_sink_never_raises_and_is_off_without_langfuse() -> None:
+    import socket
+
+    from fdi.core.run_quality import Score
+    from fdi.platform.obs.langfuse_api import score_sink
+
+    assert score_sink(None) is None
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    sink = score_sink(LangfuseConfig(host=f"http://127.0.0.1:{port}", public_key="p",
+                                     secret_key="s"))
+    assert sink is not None
+    sink("a" * 32, [Score("claims_total", 1.0, "NUMERIC")])  # refused: logged, not raised
