@@ -10,10 +10,9 @@ rows do.
 The caller owns the transaction: this module flushes, never commits, so a
 version and the Audit event that records it commit together.
 
-Version numbers only grow past any version that was ever live or retired: a
-new draft takes max(version)+1 across ALL statuses of its name. A discarded
-draft is deleted, so its number may be taken again (it never served a call).
-Seeding is the one
+Version numbers are monotonic per name: a new draft takes max(version)+1 over
+ALL rows of its name. A discarded draft is kept (status `discarded`), so its
+number is never reused. Seeding is the one
 exception -- it inserts a `live` row at the code's own version (v0 included).
 """
 
@@ -38,6 +37,11 @@ ModelPrices = tuple[Decimal | None, Decimal | None]
 class DraftConflict(Exception):
     """A draft of a different origin already holds the name's one draft slot.
     The caller decides: discard it, or surface it to the owner (spec sec 5.9)."""
+
+
+class InvalidTransition(ValueError):
+    """The row's status does not allow the requested change (for example
+    approving a retired version, or discarding one that is live)."""
 
 
 class LlmRegistryRepository:
@@ -116,7 +120,9 @@ class LlmRegistryRepository:
             existing.note = note
             existing.code_revision = code_revision
             existing.created_by = user_id
+            existing.updated_at = func.clock_timestamp()
             await self._s.flush()
+            await self._s.refresh(existing)
             return existing
         version = await self._s.scalar(
             select(func.coalesce(func.max(PromptVersionRow.version), 0) + 1).where(
@@ -156,7 +162,9 @@ class LlmRegistryRepository:
             existing.input_usd_per_mtok, existing.output_usd_per_mtok = prices
             existing.note = note
             existing.created_by = user_id
+            existing.updated_at = func.clock_timestamp()
             await self._s.flush()
+            await self._s.refresh(existing)
             return existing
         version = await self._s.scalar(
             select(func.coalesce(func.max(ModelConfigRow.version), 0) + 1).where(
@@ -175,11 +183,12 @@ class LlmRegistryRepository:
         return row
 
     async def discard_draft(self, kind: RegistryKind, row_id: str) -> None:
-        """Delete a draft. A live or retired row is history and is left alone."""
-        row = await self._row(kind, row_id)
-        if row is not None and row.status == "draft":
-            await self._s.delete(row)
-            await self._s.flush()
+        """Mark a draft `discarded` (kept, so its number is never reused)."""
+        row = await self._require(kind, row_id)
+        if row.status != "draft":
+            raise InvalidTransition(f"only a draft can be discarded, not {row.status}")
+        row.status = "discarded"
+        await self._s.flush()
 
     # --- promotion -------------------------------------------------------
 
@@ -191,15 +200,36 @@ class LlmRegistryRepository:
         user_id: str | None,
         eval_run_id: str | None,
     ) -> None:
-        """Retire the name's live row and make `row_id` live, recording who
-        approved it and the eval that gated it (None for a review-only
-        approval). The old row is retired first so the one-live index never
-        sees two."""
-        row = await self._row(kind, row_id)
-        if row is None:
-            raise LookupError(f"no {kind} version {row_id}")
-        if kind == "prompt":
-            assert isinstance(row, PromptVersionRow)
+        """Approve a DRAFT: retire the name's live row and make `row_id` live,
+        recording who approved it and the eval that gated it (None for a
+        review-only approval)."""
+        row = await self._require(kind, row_id)
+        if row.status != "draft":
+            raise InvalidTransition(f"only a draft can be approved, not {row.status}")
+        await self._swap_live(row)
+        row.approved_by = user_id
+        row.approved_at = func.now()
+        row.eval_run_id = eval_run_id
+        await self._s.flush()
+        await self._s.refresh(row)
+
+    async def rollback(self, kind: RegistryKind, row_id: str, *, user_id: str | None) -> None:
+        """Make a RETIRED version live again (spec sec 5.5: no eval). Its
+        original approver, approval time and eval stay as they were;
+        `user_id` is for the caller's Audit event."""
+        row = await self._require(kind, row_id)
+        if row.status != "retired":
+            raise InvalidTransition(
+                f"only a retired version can be rolled back to, not {row.status}"
+            )
+        await self._swap_live(row)
+        await self._s.flush()
+        await self._s.refresh(row)
+
+    async def _swap_live(self, row: PromptVersionRow | ModelConfigRow) -> None:
+        """Retire the current live row of `row`'s name, then make `row` live
+        (retire first, so the one-live index never sees two)."""
+        if isinstance(row, PromptVersionRow):
             await self._s.execute(
                 update(PromptVersionRow)
                 .where(PromptVersionRow.prompt_name == row.prompt_name,
@@ -207,7 +237,6 @@ class LlmRegistryRepository:
                 .values(status="retired")
             )
         else:
-            assert isinstance(row, ModelConfigRow)
             await self._s.execute(
                 update(ModelConfigRow)
                 .where(ModelConfigRow.operation == row.operation,
@@ -215,11 +244,6 @@ class LlmRegistryRepository:
                 .values(status="retired")
             )
         row.status = "live"
-        row.approved_by = user_id
-        row.approved_at = func.now()
-        row.eval_run_id = eval_run_id
-        await self._s.flush()
-        await self._s.refresh(row)
 
     # --- seeding ---------------------------------------------------------
 
@@ -258,9 +282,14 @@ class LlmRegistryRepository:
 
     # --- internals -------------------------------------------------------
 
-    async def _row(
+    async def _require(
         self, kind: RegistryKind, row_id: str
-    ) -> PromptVersionRow | ModelConfigRow | None:
+    ) -> PromptVersionRow | ModelConfigRow:
+        row: PromptVersionRow | ModelConfigRow | None
         if kind == "prompt":
-            return await self._s.get(PromptVersionRow, row_id)
-        return await self._s.get(ModelConfigRow, row_id)
+            row = await self._s.get(PromptVersionRow, row_id)
+        else:
+            row = await self._s.get(ModelConfigRow, row_id)
+        if row is None:
+            raise LookupError(f"no {kind} version {row_id}")
+        return row

@@ -1494,6 +1494,11 @@ class _RegistryLifecycle:
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # Set on create and on every in-place edit of a draft, so eval evidence
+    # can be told stale when the draft changed after its eval.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     eval_run_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
 
@@ -1504,7 +1509,7 @@ class PromptVersionRow(_RegistryLifecycle, Base):
     __tablename__ = "llm_prompt_version"
     __table_args__ = (
         UniqueConstraint("prompt_name", "version", name="uq_llm_prompt_version_name_version"),
-        CheckConstraint("status IN ('draft','live','retired')",
+        CheckConstraint("status IN ('draft','live','retired','discarded')",
                         name="ck_llm_prompt_version_status"),
         CheckConstraint("origin IN ('seed','screen','code','import')",
                         name="ck_llm_prompt_version_origin"),
@@ -1525,7 +1530,7 @@ class ModelConfigRow(_RegistryLifecycle, Base):
     __tablename__ = "llm_model_config"
     __table_args__ = (
         UniqueConstraint("operation", "version", name="uq_llm_model_config_op_version"),
-        CheckConstraint("status IN ('draft','live','retired')",
+        CheckConstraint("status IN ('draft','live','retired','discarded')",
                         name="ck_llm_model_config_status"),
         CheckConstraint("origin IN ('seed','screen','code','import')",
                         name="ck_llm_model_config_origin"),

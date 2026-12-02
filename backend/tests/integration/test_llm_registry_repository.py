@@ -11,7 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.llm_call import prompt_hash
 from fdi.platform.db.engine import make_session_factory
-from fdi.platform.db.llm_registry_repository import DraftConflict, LlmRegistryRepository
+from fdi.platform.db.llm_registry_repository import (
+    DraftConflict,
+    InvalidTransition,
+    LlmRegistryRepository,
+)
 from fdi.platform.db.models import PromptVersionRow
 from fdi.platform.db.repository import UserRepository
 
@@ -96,9 +100,11 @@ async def test_draft_same_origin_replaces_in_place_other_origin_conflicts(
         user = await _user(s)
         await repo.seed_live_prompt(name, 2, "live", code_revision=None)
         d1 = await repo.create_prompt_draft(name, "a", origin="screen", user_id=user, note=None)
+        d1_updated = d1.updated_at
         d2 = await repo.create_prompt_draft(name, "b", origin="screen", user_id=user, note="n")
         assert d2.id == d1.id and d2.version == 3 and d2.text == "b"
         assert d2.hash == prompt_hash("b") and d2.note == "n"
+        assert d2.updated_at > d1_updated
         with pytest.raises(DraftConflict):
             await repo.create_prompt_draft(
                 name, "c", origin="code", user_id=None, note=None, code_revision="r1"
@@ -108,7 +114,11 @@ async def test_draft_same_origin_replaces_in_place_other_origin_conflicts(
         d3 = await repo.create_prompt_draft(
             name, "c", origin="code", user_id=None, note=None, code_revision="r1"
         )
-        assert d3.version == 3 and d3.code_revision == "r1"  # a discarded draft never went live
+        assert d3.version == 4 and d3.code_revision == "r1"  # v3 is never reused
+        history = await repo.prompt_history(name)
+        assert [(r.version, r.status) for r in history] == [
+            (4, "draft"), (3, "discarded"), (2, "live")]
+        assert (await repo.live_prompts())[name].version == 2
 
 
 async def test_model_config_lifecycle(
@@ -138,3 +148,35 @@ async def test_model_config_lifecycle(
         assert [(r.version, r.status) for r in await repo.model_history(op)] == [
             (2, "live"), (1, "retired")]
         assert await repo.draft_model(op) is None
+
+
+async def test_transitions_are_guarded_and_rollback_keeps_approval(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    name = f"p-{uuid.uuid4().hex[:8]}"
+    eval_run = str(uuid.uuid4())
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        user = await _user(s)
+        other = await _user(s)
+        v0 = await repo.seed_live_prompt(name, 0, "zero", code_revision=None)
+        d = await repo.create_prompt_draft(name, "one", origin="screen", user_id=user, note=None)
+        await repo.make_live("prompt", d.id, user_id=user, eval_run_id=eval_run)
+        assert v0.status == "retired" and v0.approved_by is None
+        for bad in (d.id, v0.id):  # make_live only takes drafts
+            with pytest.raises(InvalidTransition):
+                await repo.make_live("prompt", bad, user_id=other, eval_run_id=None)
+        with pytest.raises(LookupError):
+            await repo.make_live("prompt", str(uuid.uuid4()), user_id=other, eval_run_id=None)
+        with pytest.raises(InvalidTransition):  # discard only takes drafts
+            await repo.discard_draft("prompt", d.id)
+        with pytest.raises(LookupError):
+            await repo.discard_draft("prompt", str(uuid.uuid4()))
+        with pytest.raises(InvalidTransition):  # rollback only takes retired rows
+            await repo.rollback("prompt", d.id, user_id=other)
+        v2 = await repo.create_prompt_draft(name, "two", origin="screen", user_id=user, note=None)
+        await repo.make_live("prompt", v2.id, user_id=user, eval_run_id=None)
+        await repo.rollback("prompt", d.id, user_id=other)  # back to v1
+        live = (await repo.live_prompts())[name]
+        assert live.id == d.id and live.approved_by == user and live.eval_run_id == eval_run
+        assert v2.status == "retired"

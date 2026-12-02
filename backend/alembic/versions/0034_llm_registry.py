@@ -5,7 +5,7 @@ Two independent registries, each a version history per name:
 
 * `llm_prompt_version` -- one row per (prompt_name, version): the template
   text, its `prompt_hash`, and a lifecycle `status` (`draft` | `live` |
-  `retired`) with its `origin` (`seed` | `screen` | `code` | `import`).
+  `retired` | `discarded`; a discarded draft is kept so its number is never reused) with its `origin` (`seed` | `screen` | `code` | `import`).
 * `llm_model_config` -- the same lifecycle per `operation`, carrying the
   Azure `deployment`, the `model` family, `temperature` and the USD / M-token
   prices (NULL when unknown; approval refuses that, a later task).
@@ -34,7 +34,7 @@ down_revision = "0033"
 branch_labels = None
 depends_on = None
 
-_STATUS = "status IN ('draft','live','retired')"
+_STATUS = "status IN ('draft','live','retired','discarded')"
 _ORIGIN = "origin IN ('seed','screen','code','import')"
 
 
@@ -51,6 +51,8 @@ def _lifecycle_columns(table: str) -> list[sa.Column]:
             "app_user.id", name=f"fk_{table}_approved_by", ondelete="SET NULL"),
             nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True),
+                  server_default=sa.func.now(), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True),
                   server_default=sa.func.now(), nullable=False),
         sa.Column("approved_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("eval_run_id", UUID(as_uuid=False), nullable=True),
