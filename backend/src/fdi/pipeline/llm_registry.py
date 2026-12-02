@@ -23,11 +23,13 @@ model when the registry is unreadable -- never to a draft.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from decimal import Decimal
+from types import MappingProxyType
 from typing import Any, Protocol
 
 import asyncpg
@@ -154,6 +156,10 @@ class PinnedVersions:
     prompts: Mapping[str, Prompt]
     models: Mapping[str, ModelChoice]
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "prompts", MappingProxyType(dict(self.prompts)))
+        object.__setattr__(self, "models", MappingProxyType(dict(self.models)))
+
     def prompt(self, name: str) -> Prompt:
         return self.prompts[name]
 
@@ -222,7 +228,11 @@ def _price(value: Any, fallback: float | None, side: str, op: str) -> float:
 class LlmRegistry:
     """Resolves the versions a run pins. `pin()` serves live versions from a
     cache (refresh_seconds, or until a NOTIFY); `pin_with_overrides` is the
-    eval job's way to pin named drafts and never touches the cache."""
+    eval job's way to pin named drafts and never touches the cache.
+
+    The LISTEN connection starts in the background (at most one start at a
+    time, a retry at most once per refresh window) so `pin()` never waits on
+    it; a failed registry read is remembered for one refresh window."""
 
     def __init__(
         self,
@@ -244,24 +254,42 @@ class LlmRegistry:
         self._generation = 0
         self._lock = asyncio.Lock()
         self._listener: Any = None
+        self._listen_task: asyncio.Task[None] | None = None
+        self._next_listen_at = 0.0
+        self._closed = False
+        self._warned_polling_only = False
         self._warned_code_drafts = False
+        self._retry_after = 0.0
+        self._outage = False
 
     # --- public ----------------------------------------------------------
 
     async def pin(self) -> PinnedVersions:
-        await self._ensure_listening()
+        self._kick_listener()
         if self._fresh():
             assert self._cache is not None
             return self._cache
+        if self._outage and time.monotonic() < self._retry_after:
+            return self._degraded()
         async with self._lock:
             if self._fresh():
                 assert self._cache is not None
                 return self._cache
+            if self._outage and time.monotonic() < self._retry_after:
+                return self._degraded()
             generation = self._generation
             try:
                 pinned = await self._load_live(first_pin_checks=True)
             except Exception as exc:  # noqa: BLE001 - any registry failure falls back
-                return self._on_failure(exc)
+                self._retry_after = time.monotonic() + self._refresh
+                result = self._degraded()
+                if not self._outage:  # one warning per failure episode
+                    self._outage = True
+                    self._warn_unreadable(exc, result)
+                return result
+            if self._outage:
+                self._outage = False
+                log.info("llm_registry.recovered")
             self._cache, self._cached_at = pinned, time.monotonic()
             self._valid = generation == self._generation  # a NOTIFY raced the read
             return pinned
@@ -289,6 +317,11 @@ class LlmRegistry:
         self._valid = False
 
     async def close(self) -> None:
+        self._closed = True  # the termination callback stays quiet, no reconnect
+        task, self._listen_task = self._listen_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
         listener, self._listener = self._listener, None
         if listener is not None:
             try:
@@ -325,9 +358,17 @@ class LlmRegistry:
                 code_drafts = await source.code_draft_prompt_names()
         prompts = dict(self._fallback.prompts)
         for name, prow in prows.items():
+            if prow.status != "live":
+                log.warning("llm_registry.non_live_row_skipped", prompt=name,
+                            status=prow.status)
+                continue
             prompts[name] = Prompt(name, prow.version, prow.text)
         models = dict(self._fallback.models)
         for op, mrow in mrows.items():
+            if mrow.status != "live":
+                log.warning("llm_registry.non_live_row_skipped", operation=op,
+                            status=mrow.status)
+                continue
             models[op] = self._choice(mrow)
         if first_pin_checks:
             self._warned_code_drafts = True
@@ -335,38 +376,76 @@ class LlmRegistry:
                 log.warning("llm_registry.pending_code_drafts", prompts=code_drafts)
         return PinnedVersions(prompts, models)
 
-    def _on_failure(self, exc: Exception) -> PinnedVersions:
+    def _degraded(self) -> PinnedVersions:
+        """The stale cache (<= 10x refresh old) or else the code fallback."""
         cache = self._cache
-        age = time.monotonic() - self._cached_at
+        if cache is not None and (
+            time.monotonic() - self._cached_at <= STALE_CACHE_FACTOR * self._refresh
+        ):
+            return cache
+        return self._fallback
+
+    def _warn_unreadable(self, exc: Exception, served: PinnedVersions) -> None:
+        cache = self._cache
         hashes = {
             name: {"code": p.hash,
                    "live": cache.prompts[name].hash if cache and name in cache.prompts else None}
             for name, p in self._fallback.prompts.items()
         }
-        if cache is not None and age <= STALE_CACHE_FACTOR * self._refresh:
-            log.warning("llm_registry.unreadable_serving_cache", error=repr(exc),
-                        age_seconds=age, hashes=hashes)
-            return cache
-        log.warning("llm_registry.unreadable_using_code_fallback", error=repr(exc),
-                    hashes=hashes)
-        return self._fallback
+        log.warning(
+            "llm_registry.unreadable_serving_cache" if served is cache
+            else "llm_registry.unreadable_using_code_fallback",
+            error=repr(exc), hashes=hashes)
 
-    async def _ensure_listening(self) -> None:
-        if self._listen_dsn is None or self._listener is not None:
+    def _kick_listener(self) -> None:
+        """Start the LISTEN connection in the background, never awaited here."""
+        if self._listen_dsn is None:
+            if not self._warned_polling_only:
+                self._warned_polling_only = True
+                log.info("llm_registry.polling_only")
             return
+        if self._closed or self._listener is not None:
+            return
+        if self._listen_task is not None and not self._listen_task.done():
+            return
+        now = time.monotonic()
+        if now < self._next_listen_at:
+            return
+        self._next_listen_at = now + self._refresh
+        self._listen_task = asyncio.get_running_loop().create_task(self._start_listener())
+
+    async def _start_listener(self) -> None:
+        assert self._listen_dsn is not None
+        conn: Any = None
         try:
             conn = await asyncio.wait_for(
                 asyncpg.connect(self._listen_dsn), LISTEN_CONNECT_TIMEOUT)
             await conn.add_listener(NOTIFY_CHANNEL, self._on_listen)
+            if self._closed or self._listener is not None:
+                await conn.close()  # lost a race with close() or another start
+                return
             conn.add_termination_listener(self._on_listener_lost)
             self._listener = conn
+            conn = None
             self.on_notify()  # anything changed before LISTEN began is not cached
+        except asyncio.CancelledError:
+            if conn is not None:
+                await asyncio.shield(self._close_quietly(conn))
+            raise
         except Exception as exc:  # noqa: BLE001 - polling still bounds staleness
             log.warning("llm_registry.listen_failed", error=repr(exc))
+            if conn is not None:
+                await self._close_quietly(conn)
+
+    @staticmethod
+    async def _close_quietly(conn: Any) -> None:
+        with contextlib.suppress(Exception):
+            await conn.close()
 
     def _on_listen(self, *_args: object) -> None:
         self.on_notify()
 
     def _on_listener_lost(self, *_args: object) -> None:
         self._listener = None
-        log.warning("llm_registry.listen_dropped")
+        if not self._closed:
+            log.warning("llm_registry.listen_dropped")

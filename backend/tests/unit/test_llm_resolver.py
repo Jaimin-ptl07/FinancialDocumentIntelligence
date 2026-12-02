@@ -1,6 +1,7 @@
 """The registry resolver (registry R2, #118; spec sec 5.2): cached live
 versions, a code fallback that is never a draft, overrides only on request."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -70,6 +71,9 @@ class FakeSource:
     async def code_draft_prompt_names(self) -> list[str]:
         return [r.prompt_name for r in self.s.prompts
                 if r.status == "draft" and r.origin == "code"]
+
+
+_ORIG_LIVE_PROMPTS = FakeSource.live_prompts
 
 
 def _make(refresh: float = 30.0) -> tuple[LlmRegistry, SimpleNamespace]:
@@ -151,14 +155,137 @@ async def test_failure_serves_a_recent_cache_then_falls_back(
     clock[0] += 31
     with capture_logs() as logs:
         assert await reg.pin() == good  # within 10x refresh: the cache
-    assert any(e["log_level"] == "warning" for e in logs)
-    clock[0] += 400  # older than 10x refresh
-    with capture_logs() as logs:
-        stale = await reg.pin()
     code = next(p for p in ALL_PROMPTS if p.name == NAME)
-    assert stale.prompt(NAME) == code
     warn = next(e for e in logs if e["log_level"] == "warning")
     assert warn["hashes"][NAME] == {"code": code.hash, "live": good.prompt(NAME).hash}
+    clock[0] += 400  # older than 10x refresh
+    stale = await reg.pin()
+    assert stale.prompt(NAME) == code
+
+
+async def test_outage_is_remembered_for_one_refresh_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    reg, state = _make(refresh=30.0)
+    state.fail = True
+    with capture_logs() as logs:
+        for _ in range(10):
+            await reg.pin()
+        assert state.reads == 1
+        clock[0] += 31
+        for _ in range(10):
+            await reg.pin()
+        assert state.reads == 2
+        state.fail = False
+        clock[0] += 31
+        assert (await reg.pin()).prompt(NAME).text == "live text"
+    assert len([e for e in logs if e["log_level"] == "warning"]) == 1  # one per episode
+    assert any(e["event"] == "llm_registry.recovered" for e in logs)
+
+
+async def test_only_draft_rows_never_served() -> None:
+    reg, state = _make()
+
+    async def drafts_as_live(self: FakeSource) -> dict[str, Any]:
+        return {r.prompt_name: r for r in self.s.prompts if r.status == "draft"}
+
+    FakeSource.live_prompts = drafts_as_live  # type: ignore[method-assign]
+    try:
+        pinned = await reg.pin()
+    finally:
+        FakeSource.live_prompts = _ORIG_LIVE_PROMPTS  # type: ignore[method-assign]
+    code = next(p for p in ALL_PROMPTS if p.name == NAME)
+    assert pinned.prompt(NAME) == code
+
+
+def test_pinned_versions_are_read_only() -> None:
+    fb = fallback_versions(_settings())
+    with pytest.raises(TypeError):
+        fb.prompts["x"] = ALL_PROMPTS[0]  # type: ignore[index]
+
+
+def _listening_registry(refresh: float = 30.0) -> LlmRegistry:
+    reg, _ = _make(refresh)
+    reg._listen_dsn = "postgresql://x/y"
+    return reg
+
+
+async def test_hanging_listen_connect_never_blocks_pin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = []
+
+    async def hang(*_a: object, **_k: object) -> None:
+        calls.append(1)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", hang)
+    reg = _listening_registry()
+    await asyncio.wait_for(reg.pin(), 1.0)
+    await asyncio.wait_for(asyncio.gather(*(reg.pin() for _ in range(5))), 1.0)
+    await asyncio.sleep(0)
+    assert len(calls) == 1  # one start at a time
+    await reg.close()
+
+
+async def test_failing_listen_connect_retries_once_per_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    calls = []
+
+    async def boom(*_a: object, **_k: object) -> None:
+        calls.append(1)
+        raise OSError("refused")
+
+    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", boom)
+    reg = _listening_registry(refresh=30.0)
+    for _ in range(5):
+        await reg.pin()
+        await asyncio.sleep(0)
+    assert len(calls) == 1
+    clock[0] += 31
+    await reg.pin()
+    await asyncio.sleep(0)
+    assert len(calls) == 2
+    await reg.close()
+
+
+async def test_close_stops_the_registry_quietly(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = []
+
+    class Conn:
+        async def add_listener(self, *_a: object) -> None: ...
+        def add_termination_listener(self, cb: Any) -> None:
+            self.cb = cb
+        async def close(self) -> None:
+            closed.append(1)
+            self.cb(self)
+
+    async def connect(*_a: object, **_k: object) -> Conn:
+        return Conn()
+
+    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", connect)
+    reg = _listening_registry()
+    await reg.pin()
+    await asyncio.sleep(0.01)
+    with capture_logs() as logs:
+        await reg.close()
+        await reg.pin()
+        await asyncio.sleep(0.01)
+    assert closed == [1]
+    assert not any(e["event"] == "llm_registry.listen_dropped" for e in logs)
+
+
+async def test_polling_only_is_logged_once() -> None:
+    reg, _ = _make()
+    with capture_logs() as logs:
+        await reg.pin()
+        await reg.pin()
+    assert len([e for e in logs if e["event"] == "llm_registry.polling_only"]) == 1
 
 
 async def test_overrides_only_via_pin_with_overrides() -> None:
