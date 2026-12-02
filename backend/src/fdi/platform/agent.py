@@ -14,9 +14,10 @@ import time
 from openai import AzureOpenAI
 
 from fdi.core.agent import AgentResponse, ToolCall
+from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
 from fdi.platform.config import Settings
-from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.model_policy import CallInfo, ModelCallPolicy
 
 
 class AzureOpenAIAgentClient:
@@ -35,8 +36,8 @@ class AzureOpenAIAgentClient:
         self._model = model
 
     def complete(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]],
-        *, require_tool: bool = False,
+        self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
+        meta: CallMeta, require_tool: bool = False,
     ) -> AgentResponse:
         start = time.perf_counter()
         # The generated overloads declare `messages`/`tools` against the SDK's
@@ -53,21 +54,16 @@ class AzureOpenAIAgentClient:
         # own knowledge, calling nothing, so no claim had any Evidence.
         choice = "required" if require_tool else "auto"
         tooling: dict[str, object] = {"tools": tools, "tool_choice": choice} if tools else {}
-        resp, attempts = self._policy.call(
+        resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
                 model=self._deployment, messages=messages, temperature=0, **tooling,
             ),
-            model=self._model, source="agent", tokens=chat_tokens,
-        )
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        usage_obj = resp.usage
-        usage = LlmCallUsage(
-            model=self._model,
-            input_tokens=usage_obj.prompt_tokens if usage_obj else 0,
-            output_tokens=usage_obj.completion_tokens if usage_obj else 0,
-            duration_ms=duration_ms, attempts=attempts,
+            meta=meta, model=self._model, deployment=self._deployment, source="agent",
+            tokens=chat_tokens,
         )
         msg = resp.choices[0].message
+        usage = call_usage(resp, model=self._model, deployment=self._deployment,
+                           start=start, info=info, tool_calls=len(msg.tool_calls or []))
         if msg.tool_calls:
             calls = []
             for tc in msg.tool_calls:
@@ -101,3 +97,25 @@ def chat_tokens(resp: object) -> tuple[int, int]:
     if usage is None:
         return 0, 0
     return int(usage.prompt_tokens or 0), int(usage.completion_tokens or 0)
+
+
+def call_usage(resp: object, *, model: str, deployment: str, start: float, info: CallInfo,
+               tool_calls: int = 0) -> LlmCallUsage:
+    """A chat completion's ledger facts: tokens, time since `start`, the
+    policy's attempts and span ids, and what Azure says it served (`model`
+    is the build, e.g. gpt-4.1-2025-04-14; read defensively -- a test's fake
+    SDK reply may not carry it)."""
+    usage = getattr(resp, "usage", None)
+    choices = getattr(resp, "choices", None) or []
+    served = getattr(resp, "model", None)
+    finish = getattr(choices[0], "finish_reason", None) if choices else None
+    return LlmCallUsage(
+        model=model,
+        input_tokens=int(usage.prompt_tokens or 0) if usage else 0,
+        output_tokens=int(usage.completion_tokens or 0) if usage else 0,
+        duration_ms=int((time.perf_counter() - start) * 1000), attempts=info.attempts,
+        deployment=deployment or None,
+        model_version=served if isinstance(served, str) and served else None,
+        finish_reason=finish if isinstance(finish, str) and finish else None,
+        tool_calls=tool_calls, trace_id=info.trace_id, span_id=info.span_id,
+    )

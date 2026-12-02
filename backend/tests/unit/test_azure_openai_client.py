@@ -3,7 +3,10 @@ Azure OpenAI call."""
 
 import pytest
 
+from fdi.core.llm_call import Operation, Prompt
 from tests.conftest import TEST_SIGNING_SECRET
+
+META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -43,7 +46,7 @@ def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch
     c = sem.AzureOpenAIClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    result = c.classify("Balance Sheet", "Assets 100")
+    result = c.classify("Balance Sheet", "Assets 100", meta=META)
     assert result.label == "BALANCE_SHEET"
     assert result.usage is not None
     assert result.usage.input_tokens == 12

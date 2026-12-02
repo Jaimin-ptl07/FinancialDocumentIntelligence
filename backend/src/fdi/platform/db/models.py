@@ -270,7 +270,15 @@ class LlmUsageEvent(Base):
 
     `eval_judge` (migration 0013) is the answer-quality eval's optional LLM
     judge: eval spend, recorded under its own source so it never reads as
-    product spend."""
+    product spend.
+
+    Migration 0033 (LLM observability O1) says what each call WAS: its
+    operation, prompt name/version/hash, Agent task and step (the
+    `CallMeta`), what Azure served (`deployment`, `model_version` =
+    `resp.model`, `finish_reason`, `tool_calls`) and its trace (`trace_id`,
+    `span_id`). And a call the model-call policy gave up on is a row too:
+    `status='failed'`, its `error_kind` and `attempts`, no tokens. All new
+    columns are nullable; rows before 0033 have them NULL and `status='ok'`."""
 
     __tablename__ = "llm_usage_event"
     __table_args__ = (
@@ -281,6 +289,9 @@ class LlmUsageEvent(Base):
             "'agent_reporting')",
             name="ck_llm_usage_event_source",
         ),
+        CheckConstraint("status IN ('ok','failed')", name="ck_llm_usage_event_status"),
+        Index("ix_llm_usage_event_trace", "trace_id"),
+        Index("ix_llm_usage_event_run_operation", "agent_run_id", "operation"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -317,6 +328,27 @@ class LlmUsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # Migration 0033: what the call was (CallMeta) ...
+    operation: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    prompt_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    prompt_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    prompt_hash: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    agent_task_id: Mapped[str | None] = mapped_column(
+        ForeignKey("agent_task.id", ondelete="SET NULL"), nullable=True
+    )
+    step: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ... what Azure served ...
+    deployment: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    finish_reason: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    tool_calls: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ... whether it returned at all ...
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="ok",
+                                        default="ok")
+    error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # ... and where it sits in its trace (hex).
+    trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class AppUser(Base):

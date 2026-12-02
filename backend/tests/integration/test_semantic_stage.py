@@ -121,7 +121,7 @@ class _UsageCarryingSemanticClient:
         self._labels = labels
         self.calls = 0
 
-    def classify(self, heading: str, text: str) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: object = None) -> ClassifyResult:
         self.calls += 1
         return ClassifyResult(
             label=self._labels.get(heading, SectionType.OTHER.value),
@@ -201,7 +201,7 @@ class _FlakySemanticClient:
         self._failing = failing_headings
         self.calls = 0
 
-    def classify(self, heading: str, text: str) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: object = None) -> ClassifyResult:
         self.calls += 1
         if heading in self._failing:
             raise RuntimeError("simulated Azure content-filter rejection")
@@ -298,7 +298,7 @@ class _DownSemanticClient:
     def __init__(self) -> None:
         self.calls = 0
 
-    def classify(self, heading: str, text: str) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: object = None) -> ClassifyResult:
         self.calls += 1
         raise RuntimeError("simulated provider outage")
 

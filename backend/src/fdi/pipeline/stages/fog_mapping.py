@@ -27,6 +27,7 @@ killing retrieval for every later unit in a document. Costing is bookkeeping
 and must never be able to take extraction down with it.
 """
 
+import contextlib
 from collections.abc import Mapping
 from typing import cast
 
@@ -39,6 +40,7 @@ from fdi.core.concepts import (
     build_concept_index,
 )
 from fdi.core.fog_mapping import (
+    MAP_PROMPT,
     MapUnit,
     Resolution,
     build_map_prompt,
@@ -51,11 +53,13 @@ from fdi.core.fog_mapping import (
     unmapped_labels,
 )
 from fdi.core.hashing import sha256_hex
+from fdi.core.llm_call import Operation
 from fdi.core.memory import MemoryStore
 from fdi.core.serialization import canonical_json_bytes
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.usage import UsageAccumulator
+from fdi.platform.model_policy import ModelCallFailed
 
 log = structlog.get_logger(__name__)
 
@@ -147,15 +151,21 @@ def _resolve_unit(
             dropped=dropped, cap=MAX_CANDIDATES,
         )
     raw: object = {}
+    meta = MAP_PROMPT.meta(Operation.FOG_MAPPING)
     try:
-        result = client.extract(system=system, user=user)  # type: ignore[attr-defined]
+        result = client.extract(  # type: ignore[attr-defined]
+            system=system, user=user, meta=meta)
         raw = result.data
         # Read INSIDE the same guard as the call itself (Decision 10): a
         # client returning a malformed result -- `.data` present, `.usage`
         # missing entirely -- must degrade this unit, not raise past it.
         result_usage = result.usage
-    except Exception:  # noqa: BLE001 - decision 10
+    except Exception as exc:  # noqa: BLE001 - decision 10
         log.info("fog_mapping.unit_failed", unit=unit.unit_id)
+        if isinstance(exc, ModelCallFailed) and usage is not None:
+            with contextlib.suppress(Exception):  # bookkeeping never fails the unit
+                usage.record_failed("fog_mapping", exc.usage(), meta=meta,
+                                    error_kind=exc.reason)
         return resolved, 1, 0, dropped, "model_call_failed"
 
     billed = 0
@@ -167,7 +177,7 @@ def _resolve_unit(
         # measured scar).
         if usage is not None:
             try:
-                usage.record_llm("fog_mapping", result_usage)
+                usage.record_llm("fog_mapping", result_usage, meta=meta)
             except Exception:  # noqa: BLE001 - decision 10
                 log.info("fog_mapping.usage_record_failed", unit=unit.unit_id)
 

@@ -24,7 +24,7 @@ extract-many"), and assembles one output_contract record per field.
 extract_document groups fields into Retrieval Units (group_fields_by_unit)
 and runs one retrieval + one LLM call per unit, then restores the caller's
 field order -- NOT one call per field, the pre-batching behaviour.
-ExtractorClient.extract(*, system, user) -> Mapping is SYNCHRONOUS,
+ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
 mirroring fdi.pipeline.agent.AgentClient.complete exactly.
 AzureOpenAIExtractorClient (fdi.platform.extractor, does I/O) structurally
 satisfies this protocol without importing it -- platform may not import
@@ -76,6 +76,8 @@ from fdi.core.extraction_plan import (
     summarize,
 )
 from fdi.core.extractor import (
+    EXTRACT_FIELD_PROMPT,
+    EXTRACT_UNIT_PROMPT,
     EXTRACTION_RECORD_VERSION,
     Candidate,
     ExtractResult,
@@ -93,6 +95,7 @@ from fdi.core.extractor import (
     unit_needs_tables,
     unit_top_k,
 )
+from fdi.core.llm_call import CallMeta, Operation
 from fdi.core.notes import (
     NoteMap,
     basis_bounds,
@@ -103,6 +106,7 @@ from fdi.core.pricing import LlmCallUsage
 from fdi.core.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.core.table_render import render_table_markdown, repair_headers
+from fdi.pipeline.agent import require_meta
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.keys import extraction_key, output_hash
 from fdi.pipeline.retrieval import read_chunks
@@ -111,6 +115,7 @@ from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import FieldRead
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.model_policy import ModelCallFailed
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
@@ -118,7 +123,7 @@ log = structlog.get_logger(__name__)
 
 @runtime_checkable
 class ExtractorClient(Protocol):
-    def extract(self, *, system: str, user: str) -> ExtractResult: ...
+    def extract(self, *, system: str, user: str, meta: CallMeta) -> ExtractResult: ...
 
 
 class FakeExtractorClient:
@@ -135,10 +140,13 @@ class FakeExtractorClient:
         self._results = results
         self._next = 0
         self.calls: list[tuple[str, str]] = []
+        self.metas: list[CallMeta] = []
 
     model_id = "fake"
 
-    def extract(self, *, system: str, user: str) -> ExtractResult:
+    def extract(self, *, system: str, user: str,
+                meta: CallMeta | None = None) -> ExtractResult:
+        self.metas.append(require_meta(meta))
         self.calls.append((system, user))
         if self._next >= len(self._results):
             raise AssertionError(
@@ -174,18 +182,47 @@ class ExtractContext:
 
 
 async def _record_llm_usage(
-    *, ctx: ExtractContext, source: str, usage: LlmCallUsage
+    *, ctx: ExtractContext, source: str, usage: LlmCallUsage, meta: CallMeta,
+    error_kind: str | None = None,
 ) -> None:
-    """Persist one real ExtractorClient.extract() call's usage. stage_run_id
-    is always None here -- extract_document runs outside run_stage entirely
-    (it is a synchronous route, not a Celery-dispatched stage)."""
-    await RegistryRepository(ctx.session).record_llm_usage(
-        str(uuid.uuid4()), doc_id=ctx.doc_id, stage_run_id=None,
-        source=source, correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id,
-        user_id=ctx.user_id, model=usage.model, input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens, duration_ms=usage.duration_ms,
-        attempts=usage.attempts,
+    """Persist one real ExtractorClient.extract() call's usage -- or, with
+    `error_kind`, a call the model-call policy gave up on (a `failed` row,
+    no tokens). stage_run_id is always None here -- extract_document runs
+    outside run_stage entirely (it is a synchronous route, not a
+    Celery-dispatched stage)."""
+    await RegistryRepository(ctx.session).record_llm_call(
+        str(uuid.uuid4()), usage=usage, meta=meta, source=source, doc_id=ctx.doc_id,
+        correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id, user_id=ctx.user_id,
+        error_kind=error_kind,
     )
+
+
+async def _bill_call(*, ctx: ExtractContext, meta: CallMeta, usage: LlmCallUsage | None,
+                     failure: ModelCallFailed | None) -> None:
+    """Record one extract() call -- spent, or failed -- in the usage ledger.
+
+    Usage bookkeeping gets its own guard AND its own rollback, deliberately.
+    A failed write here does not lose the call's result (the caller already
+    holds it) -- it poisons ctx.SESSION, and hybrid_search shares that
+    session. So one failed telemetry insert silently killed retrieval for
+    every LATER unit in the document. Measured with llm_usage_event absent:
+    TCS fell 125 -> 71 fields filled and 19 -> 9 correct, deterministically,
+    with the early units fine and the rest empty. Costing is bookkeeping; it
+    must never be able to take extraction down with it."""
+    if usage is None and failure is None:
+        return
+    try:
+        if usage is not None:
+            await _record_llm_usage(ctx=ctx, source="extract_document", usage=usage,
+                                    meta=meta)
+        elif failure is not None:
+            await _record_llm_usage(ctx=ctx, source="extract_document",
+                                    usage=failure.usage(), meta=meta,
+                                    error_kind=failure.reason)
+    except Exception:  # noqa: BLE001 - decision 10
+        log.info("extractor.usage_record_failed", doc_id=getattr(ctx, "doc_id", ""))
+        with contextlib.suppress(Exception):
+            await ctx.session.rollback()
 
 
 _POOL_K = 60
@@ -544,32 +581,21 @@ async def _read_unit(
         _render_table_candidate(c, structure=structure or {}) for c in ranked
     ]
     system, user = build_unit_messages(unit, prompt_candidates)
+    meta = EXTRACT_UNIT_PROMPT.meta(Operation.EXTRACT_FIELD)
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
+    failure: ModelCallFailed | None = None
     call_error: str | None = None
     try:  # never raise (decision 10)
-        result = client.extract(system=system, user=user)
+        result = client.extract(system=system, user=user, meta=meta)
         raw = result.data if isinstance(result.data, Mapping) else {}
         usage = result.usage
     except Exception as exc:  # noqa: BLE001 - decision 10
+        failure = exc if isinstance(exc, ModelCallFailed) else None
         call_error = f"extraction call failed: {type(exc).__name__}: {exc}"
         log.warning("extractor.call_failed", doc_id=ctx.doc_id, unit=unit.unit_id,
                     error=repr(exc))
-    # Usage bookkeeping gets its own guard AND its own rollback, deliberately.
-    # A failed write here does not lose `raw` (the assignment above already
-    # happened) -- it poisons ctx.SESSION, and hybrid_search shares that
-    # session. So one failed telemetry insert silently killed retrieval for
-    # every LATER unit in the document. Measured with llm_usage_event absent:
-    # TCS fell 125 -> 71 fields filled and 19 -> 9 correct, deterministically,
-    # with the early units fine and the rest empty. Costing is bookkeeping; it
-    # must never be able to take extraction down with it.
-    if usage is not None:
-        try:
-            await _record_llm_usage(ctx=ctx, source="extract_document", usage=usage)
-        except Exception:  # noqa: BLE001 - decision 10
-            log.info("extractor.usage_record_failed", doc_id=getattr(ctx, "doc_id", ""))
-            with contextlib.suppress(Exception):
-                await ctx.session.rollback()
+    await _bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
     return _UnitRead(assemble_unit_results(unit, raw, ranked), asked=True, error=call_error)
 
 
@@ -586,27 +612,17 @@ async def extract_field(
         return assemble_result(field, {}, ranked)
 
     system, user = build_extraction_messages(field, ranked)
+    meta = EXTRACT_FIELD_PROMPT.meta(Operation.EXTRACT_FIELD)
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
-    with contextlib.suppress(Exception):  # never raise (decision 10)
-        result = client.extract(system=system, user=user)
+    failure: ModelCallFailed | None = None
+    try:  # never raise (decision 10)
+        result = client.extract(system=system, user=user, meta=meta)
         raw = result.data
         usage = result.usage
-    # Usage bookkeeping gets its own guard AND its own rollback, deliberately.
-    # A failed write here does not lose `raw` (the assignment above already
-    # happened) -- it poisons ctx.SESSION, and hybrid_search shares that
-    # session. So one failed telemetry insert silently killed retrieval for
-    # every LATER unit in the document. Measured with llm_usage_event absent:
-    # TCS fell 125 -> 71 fields filled and 19 -> 9 correct, deterministically,
-    # with the early units fine and the rest empty. Costing is bookkeeping; it
-    # must never be able to take extraction down with it.
-    if usage is not None:
-        try:
-            await _record_llm_usage(ctx=ctx, source="extract_document", usage=usage)
-        except Exception:  # noqa: BLE001 - decision 10
-            log.info("extractor.usage_record_failed", doc_id=getattr(ctx, "doc_id", ""))
-            with contextlib.suppress(Exception):
-                await ctx.session.rollback()
+    except Exception as exc:  # noqa: BLE001 - decision 10
+        failure = exc if isinstance(exc, ModelCallFailed) else None
+    await _bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
     return assemble_result(field, raw, ranked)
 
 

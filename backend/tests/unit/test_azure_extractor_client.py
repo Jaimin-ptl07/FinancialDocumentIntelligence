@@ -6,7 +6,10 @@ import json
 
 import pytest
 
+from fdi.core.llm_call import Operation, Prompt
 from tests.conftest import TEST_SIGNING_SECRET
+
+META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def _client_returning(monkeypatch: pytest.MonkeyPatch, content: str | None) -> dict[str, object]:
@@ -65,7 +68,7 @@ def test_extract_parses_json_content(monkeypatch: pytest.MonkeyPatch) -> None:
     c = AzureOpenAIExtractorClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    result = c.extract(system="sys", user="usr")
+    result = c.extract(system="sys", user="usr", meta=META)
     assert result.data == payload
     assert result.usage is not None
     assert result.usage.input_tokens == 30
@@ -81,7 +84,7 @@ def test_extract_malformed_json_returns_empty_dict(monkeypatch: pytest.MonkeyPat
     c = AzureOpenAIExtractorClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    assert c.extract(system="sys", user="usr").data == {}
+    assert c.extract(system="sys", user="usr", meta=META).data == {}
 
 
 def test_extract_empty_content_returns_empty_dict(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -91,7 +94,7 @@ def test_extract_empty_content_returns_empty_dict(monkeypatch: pytest.MonkeyPatc
     c = AzureOpenAIExtractorClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    assert c.extract(system="sys", user="usr").data == {}
+    assert c.extract(system="sys", user="usr", meta=META).data == {}
 
 
 def test_extract_non_dict_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -101,7 +104,7 @@ def test_extract_non_dict_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatc
     c = AzureOpenAIExtractorClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    assert c.extract(system="sys", user="usr").data == {}
+    assert c.extract(system="sys", user="usr", meta=META).data == {}
 
 
 def test_from_settings_none_when_unconfigured() -> None:

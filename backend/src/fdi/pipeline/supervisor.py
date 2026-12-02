@@ -96,6 +96,7 @@ from fdi.core.claims import (
     verify_qualitative,
 )
 from fdi.core.issuer import fiscal_year_period
+from fdi.core.llm_call import REPAIR, SPECIALIST_TURNS, Operation
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
@@ -329,18 +330,22 @@ class SupervisorGraph:
 
     # ------------------------------------------------------------ model calls
 
-    async def _ask_json(self, ctx: RunContext, prompt: Prompt, user: str, *, step: int,
-                        source: str, agent: str, count_step: bool = True,
+    async def _ask_json(self, ctx: RunContext, prompt: Prompt, user: str, *,
+                        operation: Operation, step: int, source: str, agent: str,
+                        count_step: bool = True,
                         system: str | None = None) -> dict[str, object] | None:
         """One structured model call; one repair attempt if the reply is not
-        a JSON object. None when it still is not."""
+        a JSON object (its CallMeta says `attempt_of="repair"`). None when it
+        still is not."""
         messages: list[dict[str, object]] = [
             {"role": "system", "content": system or prompt.text},
             {"role": "user", "content": user},
         ]
         for attempt in range(2):
-            resp = await asyncio.to_thread(ctx.agent_client.complete, messages, [])
-            await ctx.record_model_step(resp.usage, step=step, source=source,
+            meta = prompt.meta(operation, agent=agent, task_id=ctx.task_id, step=step,
+                               attempt_of=REPAIR if attempt else None)
+            resp = await ctx.complete(messages, [], meta=meta, source=source)
+            await ctx.record_model_step(resp.usage, step=step, source=source, meta=meta,
                                         count_step=count_step and attempt == 0, agent=agent)
             body = json_object(resp.content)
             if body is not None:
@@ -370,7 +375,8 @@ class SupervisorGraph:
                                                if k in ("company_id", "company_ids",
                                                         "fiscal_years", "basis") and v}},
                               ensure_ascii=False)
-            body = await self._ask_json(ctx, prompts.UNDERSTAND, user, step=0,
+            body = await self._ask_json(ctx, prompts.UNDERSTAND, user,
+                                        operation=Operation.UNDERSTAND, step=0,
                                         source=SOURCE_SUPERVISOR, agent=SUPERVISOR)
             try:
                 u = Understanding.model_validate(body or {})
@@ -544,7 +550,8 @@ class SupervisorGraph:
                     ctx, prompts.PLAN, json.dumps({"question": question,
                                                    "scope": _scope_line(state)},
                                                   ensure_ascii=False),
-                    step=1, source=SOURCE_SUPERVISOR, agent=SUPERVISOR, system=system)
+                    operation=Operation.PLAN, step=1, source=SOURCE_SUPERVISOR,
+                    agent=SUPERVISOR, system=system)
                 try:
                     candidate = validate_plan(plan_from_body(body), specialists=SPECIALISTS,
                                               max_tasks=max_tasks)
@@ -711,10 +718,13 @@ class SupervisorGraph:
         # nothing, so every claim lacked Evidence and none was verified. After
         # the first round it may answer once it has looked.
         require = bool(schemas) and iteration == 0
-        resp = await asyncio.to_thread(ctx.agent_client.complete, messages, schemas,
-                                       require_tool=require)
-        await ctx.record_model_step(resp.usage, step=iteration,
-                                    source=SOURCES.get(specialist, SOURCE_RESEARCH),
+        source = SOURCES.get(specialist, SOURCE_RESEARCH)
+        meta = AGENT_PROMPTS.get(specialist, prompts.RESEARCH).meta(
+            SPECIALIST_TURNS.get(specialist, Operation.RESEARCH_TURN), agent=specialist,
+            task_id=str(t["task_id"]), step=iteration)
+        resp = await ctx.complete(messages, schemas, meta=meta, source=source,
+                                  require_tool=require)
+        await ctx.record_model_step(resp.usage, step=iteration, source=source, meta=meta,
                                     count_step=False, agent=specialist)
         if resp.tool_calls and not finishing:
             step_key = _int(t.get("ordinal")) * 1000 + iteration
@@ -958,7 +968,8 @@ class SupervisorGraph:
                         "evidence": [{"evidence_id": i, "text": views[i].content[:3_000]}
                                      for i in c.evidence_ids if i in views and views[i].exists]}
                        for c in qualitative]
-            body = await self._ask_json(ctx, prompts.VERIFY, as_data(payload), step=2,
+            body = await self._ask_json(ctx, prompts.VERIFY, as_data(payload),
+                                        operation=Operation.VERIFY_QUALITATIVE, step=2,
                                         source=SOURCE_VERIFICATION, agent=VERIFICATION)
             for v in _list(_map(body).get("verdicts")):
                 if isinstance(v, Mapping):
@@ -999,14 +1010,16 @@ class SupervisorGraph:
                 numbered = [{"n": i, "claim": c.text, "value": c.value, "unit": c.unit,
                              "fiscal_year": c.fiscal_year, "basis": c.basis}
                             for i, c in enumerate(verified, 1)]
-                resp = await asyncio.to_thread(ctx.agent_client.complete, [
+                meta = prompts.SYNTHESIZE.meta(Operation.SYNTHESIZE, agent=SUPERVISOR,
+                                               task_id=ctx.task_id, step=3)
+                resp = await ctx.complete([
                     {"role": "system", "content": prompts.SYNTHESIZE.text},
                     {"role": "user", "content": json.dumps(
                         {"question": state["question"], "scope": lead}, ensure_ascii=False)
                      + "\n" + as_data({"verified_claims": numbered})},
-                ], [])
+                ], [], meta=meta, source=SOURCE_SUPERVISOR)
                 await ctx.record_model_step(resp.usage, step=3, source=SOURCE_SUPERVISOR,
-                                            agent=SUPERVISOR)
+                                            meta=meta, agent=SUPERVISOR)
                 text = resp.content or ""
             else:
                 stop_reason = stop_reason or stop.value

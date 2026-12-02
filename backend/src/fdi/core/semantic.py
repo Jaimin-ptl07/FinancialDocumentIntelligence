@@ -2,12 +2,15 @@
 
 `SectionType` is the closed 8-way label set the semantic stage coerces an LLM's
 free-text response into. `build_snippet` truncates a section's paragraphs into
-the bounded text sent to the classifier.
+the bounded text sent to the classifier. `CLASSIFY_PROMPT` is the classifier's
+system prompt: here, not in the platform client, so the stage can name and hash
+it in the call's `CallMeta` without importing the client.
 """
 
 from dataclasses import dataclass
 from enum import StrEnum
 
+from fdi.core.llm_call import Prompt
 from fdi.core.pricing import LlmCallUsage
 
 
@@ -20,6 +23,15 @@ class SectionType(StrEnum):
     AUDITORS_REPORT = "AUDITORS_REPORT"
     DIRECTORS_REPORT = "DIRECTORS_REPORT"
     OTHER = "OTHER"
+
+
+# Unversioned (0): its hash tells its texts apart until Phase 2 versions it.
+CLASSIFY_PROMPT = Prompt("semantic_classify", 0, (
+    "You classify a section of a financial statement by its heading and text. "
+    "Respond with exactly one of these labels, uppercase, nothing else: "
+    "BALANCE_SHEET, INCOME_STATEMENT, CASH_FLOW, NOTES, MDNA, AUDITORS_REPORT, "
+    "DIRECTORS_REPORT, OTHER."
+))
 
 
 @dataclass(frozen=True)

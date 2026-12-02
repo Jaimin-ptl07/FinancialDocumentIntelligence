@@ -1,21 +1,27 @@
-"""The AgentClient seam: complete(messages, tools) -> AgentResponse.
+"""The AgentClient seam: complete(messages, tools, *, meta) -> AgentResponse.
 AzureOpenAIAgentClient (fdi.platform.agent, does I/O) structurally satisfies
 this without importing it -- platform may not import pipeline. FakeAgentClient
 lives here for tests: no live Azure OpenAI call anywhere in the default suite.
 complete() is SYNCHRONOUS, matching SemanticClient.classify /
 EmbeddingClient.embed -- the established convention for external-API client
-protocols in this codebase (design spec decision 4)."""
+protocols in this codebase (design spec decision 4).
+
+`meta` (a `CallMeta`, LLM observability O1) is REQUIRED: every call says what
+it is -- operation, prompt, agent, task, step -- so the usage ledger and the
+trace can break a run's calls down. The fake refuses a call without it, so a
+call site that forgets fails in the default suite, not in production."""
 
 from typing import Protocol, runtime_checkable
 
 from fdi.core.agent import AgentResponse
+from fdi.core.llm_call import CallMeta
 
 
 @runtime_checkable
 class AgentClient(Protocol):
     def complete(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]],
-        *, require_tool: bool = False,
+        self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
+        meta: CallMeta, require_tool: bool = False,
     ) -> AgentResponse:
         """One model turn. `require_tool` makes the model call one of `tools`
         rather than answer -- an agent's first turn, so it looks before it
@@ -33,13 +39,15 @@ class FakeAgentClient:
         self._responses = responses
         self._next = 0
         self.calls: list[tuple[list[dict[str, object]], list[dict[str, object]]]] = []
+        self.metas: list[CallMeta] = []
         # Per call: whether a tool call was required (`require_tool`).
         self.required: list[bool] = []
 
     def complete(
-        self, messages: list[dict[str, object]], tools: list[dict[str, object]],
-        *, require_tool: bool = False,
+        self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
+        meta: CallMeta | None = None, require_tool: bool = False,
     ) -> AgentResponse:
+        self.metas.append(require_meta(meta))
         self.calls.append((messages, tools))
         self.required.append(require_tool)
         if self._next >= len(self._responses):
@@ -50,3 +58,11 @@ class FakeAgentClient:
         resp = self._responses[self._next]
         self._next += 1
         return resp
+
+
+def require_meta(meta: object) -> CallMeta:
+    """A test double's check that its caller said what the call is."""
+    if not isinstance(meta, CallMeta):
+        raise AssertionError(f"model call without CallMeta (meta={meta!r}): every call "
+                             "site must pass meta=...")
+    return meta

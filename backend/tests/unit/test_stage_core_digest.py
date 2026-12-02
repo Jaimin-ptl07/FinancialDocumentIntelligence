@@ -49,7 +49,9 @@ from fdi.pipeline.registry import REGISTRY
 EXPECTED: dict[str, tuple[int, str]] = {
     # v11 (#66): a statement face is bounded by its statement -- the P&L's
     # "PROFIT BEFORE TAX" had resolved to the cash-flow CFPBT.
-    "fog_mapping": (11, "6db0c8365f4f077b"),
+    # #102 (LLM observability O1) named the unchanged system prompt as
+    # `MAP_PROMPT` and records failed calls; the body is unchanged.
+    "fog_mapping": (11, "059e2389df58f9a9"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

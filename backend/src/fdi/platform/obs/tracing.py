@@ -336,6 +336,16 @@ def span(name: str, attributes: Mapping[str, object] | None = None, *,
             raise
 
 
+def span_ids(s: trace.Span) -> tuple[str | None, str | None]:
+    """(trace_id, span_id) of a span, as lowercase hex (32 and 16 chars) --
+    what the usage ledger stores to join a call to its trace. (None, None)
+    when tracing is off and the span is the invalid no-op span."""
+    ctx = s.get_span_context()
+    if not ctx.is_valid:
+        return None, None
+    return trace.format_trace_id(ctx.trace_id), trace.format_span_id(ctx.span_id)
+
+
 def set_attributes(s: trace.Span, attributes: Mapping[str, object]) -> None:
     """Add allow-listed attributes to a span already started."""
     for key, value in _clean(attributes).items():

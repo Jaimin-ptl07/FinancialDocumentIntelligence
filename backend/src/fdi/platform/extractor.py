@@ -15,8 +15,8 @@ import time
 from openai import AzureOpenAI
 
 from fdi.core.extractor import ExtractResult
-from fdi.core.pricing import LlmCallUsage
-from fdi.platform.agent import chat_tokens
+from fdi.core.llm_call import CallMeta
+from fdi.platform.agent import call_usage, chat_tokens
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import ModelCallPolicy
 
@@ -43,9 +43,9 @@ class AzureOpenAIExtractorClient:
         so switching deployments makes every stored read stale (ADR-0004)."""
         return self._deployment
 
-    def extract(self, *, system: str, user: str) -> ExtractResult:
+    def extract(self, *, system: str, user: str, meta: CallMeta) -> ExtractResult:
         start = time.perf_counter()
-        resp, attempts = self._policy.call(
+        resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(
                 model=self._deployment,
                 messages=[
@@ -55,16 +55,11 @@ class AzureOpenAIExtractorClient:
                 response_format={"type": "json_object"},
                 temperature=0,
             ),
-            model=self._model, source="extractor", tokens=chat_tokens,
+            meta=meta, model=self._model, deployment=self._deployment, source="extractor",
+            tokens=chat_tokens,
         )
-        duration_ms = int((time.perf_counter() - start) * 1000)
-        usage_obj = resp.usage
-        usage = LlmCallUsage(
-            model=self._model,
-            input_tokens=usage_obj.prompt_tokens if usage_obj else 0,
-            output_tokens=usage_obj.completion_tokens if usage_obj else 0,
-            duration_ms=duration_ms, attempts=attempts,
-        )
+        usage = call_usage(resp, model=self._model, deployment=self._deployment,
+                           start=start, info=info)
         content = resp.choices[0].message.content
         if not content:
             return ExtractResult(data={}, usage=usage)

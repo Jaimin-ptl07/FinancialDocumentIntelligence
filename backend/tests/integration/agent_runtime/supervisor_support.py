@@ -16,7 +16,9 @@ from sqlalchemy import text as sa_text
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.evidence import ref_for_fog_node
+from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
+from fdi.pipeline.agent import require_meta
 from fdi.pipeline.agent_prompts import (
     ANALYTICS,
     COMPARISON,
@@ -141,6 +143,7 @@ class RoleAgent:
         self._script = {k: list(v) for k, v in script.items()}
         self._lock = threading.Lock()
         self.calls: list[tuple[str, list[dict[str, object]], list[dict[str, object]]]] = []
+        self.metas: list[tuple[str, CallMeta]] = []
         # (role, require_tool) per call: whether that turn had to call a tool.
         self.required: list[tuple[str, bool]] = []
 
@@ -157,9 +160,11 @@ class RoleAgent:
                 return role
         return "plan" if "plan an investigation" in system else "unknown"
 
-    def complete(self, messages, tools, *, require_tool=False):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
         role = self._role(messages)
+        checked = require_meta(meta)  # #102: every call says what it is
         with self._lock:
+            self.metas.append((role, checked))
             self.calls.append((role, copy.deepcopy(messages), list(tools)))
             self.required.append((role, require_tool))
             queue = self._script.get(role)

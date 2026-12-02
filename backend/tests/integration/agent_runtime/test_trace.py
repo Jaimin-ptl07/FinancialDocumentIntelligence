@@ -105,6 +105,17 @@ async def test_one_connected_trace_explains_a_run(session_factory, make_runtime,
                and (s.attributes or {}).get("fdi.model.attempts") == 2]
     assert retried and retried[0].attributes["fdi.model.retry_reason"] == "rate_limited"  # type: ignore[index]
 
+    # #102: every ledger row of the run joins this trace, at its own model.call span.
+    from sqlalchemy import text as sa_text
+
+    async with session_factory() as s:
+        ledger = (await s.execute(sa_text(
+            "SELECT trace_id, span_id FROM llm_usage_event WHERE agent_run_id = :r"),
+            {"r": submitted.run_id})).all()
+    calls = {f"{s.context.span_id:016x}" for s in trace if s.name == "model.call"}
+    assert ledger and {r.trace_id for r in ledger} == {f"{request.context.trace_id:032x}"}
+    assert {r.span_id for r in ledger} <= calls
+
     # No content: no prompt, answer, argument or Report text on any span.
     for s in trace:
         for key, value in (s.attributes or {}).items():

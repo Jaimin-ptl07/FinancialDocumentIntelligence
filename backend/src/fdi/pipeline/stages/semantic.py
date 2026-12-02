@@ -43,11 +43,13 @@ from typing import cast
 
 import structlog
 
-from fdi.core.semantic import ClassifyResult, SectionType, build_snippet
+from fdi.core.llm_call import Operation
+from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult, SectionType, build_snippet
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.semantic import SemanticClient
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.usage import UsageAccumulator
+from fdi.platform.model_policy import ModelCallFailed
 
 log = structlog.get_logger(__name__)
 
@@ -96,9 +98,13 @@ class SemanticStage:
                 else []
             )
             snippet = build_snippet(paragraphs)
+            meta = CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY)
             try:
-                result = client.classify(heading, snippet)
+                result = client.classify(heading, snippet, meta=meta)
             except Exception as exc:
+                if isinstance(exc, ModelCallFailed):
+                    usage.record_failed("semantic_classify", exc.usage(), meta=meta,
+                                        error_kind=exc.reason)
                 log.warning(
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
@@ -111,7 +117,7 @@ class SemanticStage:
                     ) from exc
                 result = ClassifyResult(label=SectionType.OTHER.value)
             if result.usage is not None:
-                usage.record_llm("semantic_classify", result.usage)
+                usage.record_llm("semantic_classify", result.usage, meta=meta)
             section_type = SectionType(result.label)
             sections_out.append(
                 {
