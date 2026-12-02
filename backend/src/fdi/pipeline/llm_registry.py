@@ -41,18 +41,22 @@ class SeedReport:
     code_drafts: list[str] = field(default_factory=list)
 
 
+def resolve_code_revision(option: str | None, settings: Settings) -> str | None:
+    """`--code-revision`, else the build's git sha (`FDI_RELEASE`)."""
+    return option or settings.release
+
+
 async def seed_registry(
     session: AsyncSession,
     settings: Settings,
     *,
     code_revision: str | None,
-    prompts: tuple[Prompt, ...] | None = None,
 ) -> SeedReport:
     """Seed the live versions from code and turn changed code prompts into
-    drafts. `prompts` defaults to every in-code Prompt (read at call time)."""
+    drafts (every in-code Prompt, read from `agent_prompts.ALL_PROMPTS` at call time)."""
     repo = LlmRegistryRepository(session)
     report = SeedReport()
-    for prompt in prompts if prompts is not None else agent_prompts.ALL_PROMPTS:
+    for prompt in agent_prompts.ALL_PROMPTS:
         history = await repo.prompt_history(prompt.name)
         if not history:
             await repo.seed_live_prompt(
@@ -78,6 +82,8 @@ async def _code_draft(
 ) -> None:
     note: str | None = None
     existing = await repo.draft_prompt(prompt.name)
+    if existing is not None and existing.origin == "code":
+        note = existing.note  # a replace in place keeps "replaces screen draft vN"
     if existing is not None and existing.origin != "code":
         await repo.discard_draft("prompt", existing.id)
         note = f"replaces {existing.origin} draft v{existing.version}"

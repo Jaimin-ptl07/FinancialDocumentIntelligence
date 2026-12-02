@@ -100,7 +100,9 @@ async def test_changed_code_prompt_becomes_code_draft(
     assert draft.version == live.version + 1 and live.origin == "seed"
     async with session_factory() as s:
         events = list(await s.scalars(
-            select(AuditEventRow).where(AuditEventRow.action == "llm_registry.code_draft")))
+            select(AuditEventRow).where(
+                AuditEventRow.action == "llm_registry.code_draft",
+                AuditEventRow.subject_id == draft.id)))
     assert [(e.actor_kind, e.subject_id) for e in events] == [("system", draft.id)]
     third = await _seed(session_factory)  # same text again: nothing new
     assert third.code_drafts == []
@@ -140,9 +142,12 @@ async def test_code_draft_discards_a_screen_draft(
     assert code.note == f"replaces screen draft v{screen_version}"
     async with session_factory() as s:
         actions = sorted(e.action for e in await s.scalars(
-            select(AuditEventRow).where(AuditEventRow.subject_id.in_(list(rows))
-                                        | AuditEventRow.subject_id.in_([code.id]))))
+            select(AuditEventRow).where(AuditEventRow.subject_id.in_(list(rows)))))
     assert actions == ["llm_registry.code_draft", "llm_registry.draft_discarded"]
+    _patch(monkeypatch, "plan", "code text, again")  # replaced in place: note carried
+    await _seed(session_factory)
+    again = next(r for r in await _rows(session_factory, "plan") if r.status == "draft")
+    assert again.id == code.id and again.note == code.note
 
 
 async def test_code_text_matching_a_retired_version_creates_no_draft(

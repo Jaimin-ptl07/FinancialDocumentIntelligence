@@ -68,7 +68,7 @@ from fdi.pipeline.agent_ops import (
     spend_report,
     summarise_activity,
 )
-from fdi.pipeline.llm_registry import seed_registry
+from fdi.pipeline.llm_registry import resolve_code_revision, seed_registry
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
@@ -222,7 +222,7 @@ async def amain(argv: list[str]) -> int:
         print("checkpoint tables ready")
         return 0
     if args.command == "seed-registry":
-        return await _seed_registry(settings, args.code_revision)
+        return await _seed_registry(settings, resolve_code_revision(args.code_revision, settings))
     if args.command == "relay":
         await _relay(settings, once=args.once)
         return 0

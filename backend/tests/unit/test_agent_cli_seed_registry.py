@@ -1,0 +1,21 @@
+"""`fdi-agent seed-registry` records the code revision (registry R1, #117):
+the option, else the build's git sha (FDI_RELEASE)."""
+
+from fdi.pipeline.llm_registry import resolve_code_revision
+from fdi.platform.config import Settings
+
+
+def _settings(release: str | None) -> Settings:
+    return Settings.model_construct(release=release)
+
+
+def test_option_wins_over_release() -> None:
+    assert resolve_code_revision("abc", _settings("sha1")) == "abc"
+
+
+def test_falls_back_to_release() -> None:
+    assert resolve_code_revision(None, _settings("sha1")) == "sha1"
+
+
+def test_none_without_either() -> None:
+    assert resolve_code_revision(None, _settings(None)) is None
