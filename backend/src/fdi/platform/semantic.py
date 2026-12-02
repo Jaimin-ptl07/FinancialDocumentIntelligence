@@ -15,7 +15,7 @@ import time
 from openai import AzureOpenAI
 
 from fdi.core.llm_call import CallMeta
-from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
+from fdi.core.semantic import ClassifyResult
 from fdi.platform.agent import call_usage, chat_reply, effective_model
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
@@ -36,10 +36,13 @@ class AzureOpenAIClient:
         self._deployment = deployment
         self._model = model
 
-    def classify(self, heading: str, text: str, *, meta: CallMeta) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: CallMeta,
+                 system: str) -> ClassifyResult:
+        """`system` is the classifier's system prompt text -- the caller's
+        pinned version of `semantic_classify` (registry R2), not a constant."""
         start = time.perf_counter()
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": CLASSIFY_PROMPT.text},
+            {"role": "system", "content": system},
             {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
         ]
         deployment, model, temperature = effective_model(

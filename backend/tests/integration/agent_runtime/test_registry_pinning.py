@@ -28,8 +28,11 @@ from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.agent_tool_registry import RegisteredTool, ToolEnv, ToolResult
 from fdi.pipeline.ask import ASK_PROMPT
+from fdi.pipeline.embeddings import FakeEmbeddingClient
+from fdi.pipeline.extraction_schemas import SchemaService
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.agent import effective_model
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
@@ -47,6 +50,7 @@ from tests.integration.agent_runtime.supervisor_support import (
     seed_acme,
 )
 from tests.integration.agent_runtime.supervisor_support import text as say
+from tests.integration.extraction_support import AnsweringClient, indexed_report
 
 pytestmark = pytest.mark.integration
 
@@ -288,3 +292,62 @@ async def test_overrides_ignored_outside_eval_jobs(
     assert run.versions["prompts"]["ask"] == live != draft.version
     assert any(e["event"] == "agent_run.llm_overrides_ignored" and e["job_kind"] == "ask"
                for e in logs.events), logs.events
+
+
+class _ExtractMetas(AnsweringClient):
+    """AnsweringClient that also keeps each call's CallMeta."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.metas: list[object] = []
+
+    def extract(self, *, system: str, user: str, meta: object = None):  # type: ignore[no-untyped-def]
+        self.metas.append(meta)
+        return super().extract(system=system, user=user, meta=meta)
+
+
+async def test_extraction_in_a_run_uses_the_runs_pinned_extract_model(
+    session_factory, make_runtime, user_id, store, registry
+) -> None:
+    """Spec sec 5.2: the Extraction specialist's `run_extraction` reads with
+    the run's own pin -- the `extract.field` model `agent_run.versions`
+    records -- not the client's settings deployment."""
+    embedder, vector_store = FakeEmbeddingClient(dim=8), FakeVectorStore()
+    doc_id = await indexed_report(session_factory, store, embedder=embedder,
+                                  vector_store=vector_store)
+    async with session_factory() as s:
+        schemas = SchemaService(s, user_id)
+        schema = await schemas.create(name="Pinned statements", description="")
+        draft = await schemas.draft(schema.id)
+        draft = await schemas.replace_draft(
+            schema.id, revision=draft.revision,
+            fields=[{"name": "Revenue", "tag": "REV", "group": "pl"}],
+            groups=[{"key": "pl", "title": "Profit and Loss", "retrieval_query": "Revenue"}])
+        await schemas.publish(schema.id, revision=draft.revision, notes="v1")
+        await s.commit()
+    model_version = await _new_live_model(session_factory, Operation.EXTRACT_FIELD)
+    agent = RoleAgent({
+        "understand": [reply({"intent": "investigation", "company_names": [],
+                              "fiscal_years": [], "basis": "consolidated"})],
+        "plan": [reply({"tasks": [{"key": "t1", "specialist": "extraction",
+                                   "description": "Extract revenue"}]})],
+        "extraction": [
+            call("run_extraction", call_id="c1", schema_id=schema.id, report_ids=[doc_id]),
+            reply({"summary": "Extracted revenue", "claims": [
+                {"text": "Revenue was extracted", "kind": "qualitative",
+                 "evidence_ids": []}]}),
+        ],
+        "verify": [reply({"verdicts": [{"claim_id": "t1.1", "verdict": "unsupported"}]})],
+    })
+    model = _ExtractMetas()
+    runtime = make_runtime(agent, registry=registry, extractor=model, embedder=embedder,
+                           vector_store=vector_store,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    run_id = await _submit(session_factory, user_id, "Extract revenue from this Report")
+    assert await runtime.execute(run_id, 1) == "completed"
+
+    assert model.metas, "the extraction called the model"
+    assert {(m.model.deployment, m.model.version) for m in model.metas} == {  # type: ignore[attr-defined]
+        (NEW_DEPLOYMENT, model_version)}
+    run = await run_row(session_factory, run_id)
+    assert run.versions["models"][Operation.EXTRACT_FIELD.value] == model_version

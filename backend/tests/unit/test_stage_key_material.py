@@ -6,9 +6,14 @@ import re
 
 import pytest
 
+from fdi.core.fog_mapping import MAP_PROMPT
+from fdi.core.llm_call import ModelChoice, Operation, Prompt
+from fdi.core.semantic import CLASSIFY_PROMPT
+from fdi.pipeline.llm_registry import PinnedVersions
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stages.fog_mapping import FogMappingStage
 from fdi.pipeline.stages.fog_reason import FogReasonStage
+from fdi.pipeline.stages.semantic import SemanticStage
 
 SCHEMA_READERS = (FogMappingStage, FogReasonStage)
 
@@ -98,3 +103,40 @@ def test_every_stage_reading_a_DATA_service_declares_key_material():
         if data_services and not callable(getattr(stage, "key_material", None)):
             offenders[stage.name] = sorted(data_services)
     assert offenders == {}
+
+
+# --- registry R2 (#118, spec sec 5.3): the pinned prompt and model --------
+#
+# A model-calling stage's key must move when its pinned prompt or model
+# config does -- but stay byte-identical for the seeded versions, so deploying
+# the registry re-pays nothing.
+
+LLM_STAGES = [(SemanticStage, CLASSIFY_PROMPT, Operation.SEMANTIC_CLASSIFY),
+              (FogMappingStage, MAP_PROMPT, Operation.FOG_MAPPING)]
+_SCHEMA = {"modules": [{"module_id": "pl"}]}
+
+
+def _pin(prompt: Prompt, op: Operation, model_version: int | None = 1) -> PinnedVersions:
+    models = {} if model_version is None else {op.value: ModelChoice(
+        model_version, "dep", "gpt", 0.0, 2.0, 8.0)}
+    return PinnedVersions(prompts={prompt.name: prompt}, models=models)
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_seeded_versions_leave_the_key_material_unchanged(cls, code, op):
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    for pinned in (_pin(code, op), _pin(code, op, model_version=None)):
+        assert stage.key_material({"schema": _SCHEMA, "llm_pinned": pinned}) == today
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_off_seed_prompt_or_model_changes_the_key_material(cls, code, op):
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    newer = Prompt(code.name, code.version + 1, code.text + "\nA newer rule.")
+    by_prompt = stage.key_material({"schema": _SCHEMA, "llm_pinned": _pin(newer, op)})
+    by_model = stage.key_material({"schema": _SCHEMA,
+                                   "llm_pinned": _pin(code, op, model_version=2)})
+    assert len({today, by_prompt, by_model}) == 3
+    assert f"{newer.hash}:1" in by_prompt and f"{code.hash}:2" in by_model

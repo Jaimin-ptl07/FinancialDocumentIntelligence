@@ -92,6 +92,10 @@ async def _run_stage_async(
         session_factory, store = rt.session_factory, rt.store
         resolver = DagResolver(REGISTRY.all())
         services = rt.clients.stage_services()
+        # Registry R2: the model-calling stages pin their versions from it
+        # (run_stage); it reads through THIS task's sessions.
+        _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
+        services["llm_registry"] = llm_registry(rt.settings)
         # Unlike the clients, this is I/O (a store read, maybe a file read)
         # rather than inert construction, and it runs on EVERY stage for EVERY
         # document -- including OCR, which has nothing to do with FOG mapping. A
@@ -223,6 +227,7 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
     so a job sees the same configuration its route validated against."""
     async with task_runtime(db_url=db_url) as rt:
         c = rt.clients
+        _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
         services = JobServices(
             session_factory=rt.session_factory,
             store=rt.store,
@@ -235,6 +240,8 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
             extraction_schema_path=rt.settings.extraction_schema_path,
             candidates=CANDIDATES,
             lease_seconds=rt.settings.agent_lease_seconds,
+            # Registry R2: an Extraction run pins its versions at start.
+            llm_registry=llm_registry(rt.settings),
         )
         await execute_job(job_id, services)
 
@@ -255,11 +262,16 @@ def run_job_task(job_id: str, correlation_id: str = "") -> None:
 
 # --------------------------------------------------------------------------
 # Registry R2 (#118): ONE prompt and model registry resolver per worker
-# process, so its 30 s cache outlives a task. Built lazily (unit tests import
-# this module without Settings), polling only (`listen_dsn=None`): every task
-# runs on its own short `asyncio.run` loop, so a LISTEN connection could never
-# outlive one. Rule 4 still holds -- the resolver holds no engine; it reads
-# through the session factory of the task that is running (bound per task).
+# process. Built lazily (unit tests import this module without Settings),
+# polling only (`listen_dsn=None`): every task runs on its own short
+# `asyncio.run` loop, so a LISTEN connection could never outlive one. Its cache
+# does NOT save a read per task: a new loop invalidates it (`_bind_loop`), so
+# each task's first pin reads the registry afresh, and what survives between
+# tasks is only the degraded data an outage may serve. Rule 4 still holds --
+# the resolver holds no engine; it reads through the session factory of the
+# task that is running, which EVERY task that may pin binds in
+# `_TASK_SESSIONS` (stage, job and agent tasks): an unbound pin would count as
+# an outage and serve degraded versions to later, correctly bound tasks.
 # --------------------------------------------------------------------------
 
 _TASK_SESSIONS: ContextVar["async_sessionmaker[AsyncSession] | None"] = ContextVar(

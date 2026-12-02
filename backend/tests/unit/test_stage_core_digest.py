@@ -55,7 +55,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # trace span; the body is unchanged.
     # registry R1 (#117) added ModelChoice / CallMeta.model; metadata only,
     # body unchanged.
-    "fog_mapping": (11, "0ed096ea0fd4b0d3"),
+    # registry R2 (#118) sends the pinned `fog_mapping` prompt and model and
+    # keys on them off-seed; the seeded prompt is MAP_PROMPT's own text, so
+    # the body is unchanged.
+    "fog_mapping": (11, "6dc1da4a900d1710"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

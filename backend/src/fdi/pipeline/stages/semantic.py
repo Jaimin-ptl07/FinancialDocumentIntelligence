@@ -10,7 +10,8 @@ a call-counting fake). Each real classify() call reports its LlmCallUsage to
 ctx.services["usage"] (costing feature, docs/superpowers/specs/2026-07-28-
 costing-feature-design.md) -- run_stage persists these as llm_usage_event
 rows after this stage returns, so a cache hit (this method never runs) does
-not bill again either.
+not bill again either. The pinned prompt and model config (registry R2,
+`services["llm_pinned"]`) join the key only once they differ from the seed.
 
 A single section's classify() call can fail against a real provider without
 the whole document being unclassifiable -- observed in production as Azure
@@ -39,7 +40,7 @@ remaining section. Within tolerance the artifact records `failed_sections` so
 the degradation stays visible."""
 
 from collections.abc import Mapping
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import structlog
 
@@ -50,6 +51,9 @@ from fdi.pipeline.semantic import SemanticClient
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.model_policy import ModelCallFailed
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -78,6 +82,11 @@ class SemanticStage:
         ast = cast(Mapping[str, object], await ctx.read("ast"))
         client = cast(SemanticClient, ctx.services["semantic"])
         usage = cast(UsageAccumulator, ctx.services["usage"])
+        # The versions run_stage pinned for this run (registry R2); none
+        # (no registry wired) is the in-code prompt and the client's own model.
+        pinned = cast("PinnedVersions | None", ctx.services.get("llm_pinned"))
+        prompt = pinned.prompt_or(CLASSIFY_PROMPT) if pinned is not None else CLASSIFY_PROMPT
+        model = pinned.model(Operation.SEMANTIC_CLASSIFY) if pinned is not None else None
 
         sections_out: list[dict[str, object]] = []
         sections_raw = ast.get("sections")
@@ -98,9 +107,9 @@ class SemanticStage:
                 else []
             )
             snippet = build_snippet(paragraphs)
-            meta = CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY)
+            meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
             try:
-                result = client.classify(heading, snippet, meta=meta)
+                result = client.classify(heading, snippet, meta=meta, system=prompt.text)
             except Exception as exc:
                 if isinstance(exc, ModelCallFailed):
                     usage.record_failed("semantic_classify", exc.usage(), meta=meta,
@@ -136,6 +145,15 @@ class SemanticStage:
             "sections": sections_out,
             "failed_sections": failed,
         }
+
+    def key_material(self, services: Mapping[str, object]) -> str:
+        """The pinned prompt and model, once they differ from the seed (spec
+        sec 5.3): a new live version re-keys the artifact, while the seeded
+        versions keep today's key byte-identical ("" adds nothing)."""
+        pinned = cast("PinnedVersions | None", services.get("llm_pinned"))
+        if pinned is None:
+            return ""
+        return pinned.off_seed_material(CLASSIFY_PROMPT, Operation.SEMANTIC_CLASSIFY)
 
 
 REGISTRY.register(SemanticStage())

@@ -169,6 +169,23 @@ class PinnedVersions:
     def model(self, op: Operation) -> ModelChoice | None:
         return self.models.get(op.value)
 
+    def prompt_or(self, code: Prompt) -> Prompt:
+        """The pinned version of `code`'s prompt, or `code` itself when the
+        pin does not name it."""
+        return self.prompts.get(code.name, code)
+
+    def off_seed_material(self, code: Prompt, op: Operation) -> str:
+        """Cache-key material for a stage calling `op` with `code`'s prompt
+        (spec sec 5.3): "" while the pin is the seed -- the code prompt's own
+        version and text, model config v1 (or none) -- so a seeded deploy keeps
+        every artifact key byte-identical; else `"<prompt hash>:<model version>"`."""
+        prompt = self.prompt_or(code)
+        model = self.model(op)
+        model_version = model.version if model is not None else 1
+        if (prompt.version, prompt.hash) == (code.version, code.hash) and model_version == 1:
+            return ""
+        return f"{prompt.hash}:{model_version}"
+
     def as_record(self) -> dict[str, object]:
         return {
             "prompts": {n: p.version for n, p in self.prompts.items()},

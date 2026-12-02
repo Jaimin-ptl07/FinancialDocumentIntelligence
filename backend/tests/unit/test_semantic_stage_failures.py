@@ -26,7 +26,7 @@ class _FailingClient:
         self.calls = 0
 
     def classify(self, heading: str, text: str, *,
-                 meta: object = None) -> ClassifyResult:
+                 meta: object = None, system: str = "") -> ClassifyResult:
         self.calls += 1
         if self._failing is None or heading in self._failing:
             raise RuntimeError("simulated provider failure")

@@ -138,3 +138,32 @@ def test_the_cache_key_covers_every_part_of_the_read() -> None:
         cache_key("f", "h", EngineVersions("p1", "r2", "m1")),
         cache_key("f", "h", EngineVersions("p1", "r1", "m2")),
     }) == 6
+
+
+def test_the_seeded_pin_keeps_the_engine_key_and_a_new_one_moves_it() -> None:
+    """Registry R2 (spec sec 5.3): the read-cache key carries the pinned
+    `extract_unit` prompt hash and `extract.field` deployment -- identical to
+    today's for the seed, different once either moves."""
+    from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.core.llm_call import ModelChoice, Operation, Prompt
+    from fdi.pipeline.extractor import FakeExtractorClient, engine_versions
+    from fdi.pipeline.llm_registry import PinnedVersions
+
+    class Client(FakeExtractorClient):
+        model_id = "gpt-4o"
+
+    client = Client([])
+    seed = ModelChoice(1, "gpt-4o", "gpt-4o", 0.0, 2.5, 10.0)
+    op = Operation.EXTRACT_FIELD.value
+    today = engine_versions(client)
+    assert engine_versions(client, PinnedVersions({}, {})) == today
+    assert engine_versions(client, PinnedVersions(
+        {EXTRACT_UNIT_PROMPT.name: EXTRACT_UNIT_PROMPT}, {op: seed})) == today
+
+    newer = Prompt(EXTRACT_UNIT_PROMPT.name, 1, EXTRACT_UNIT_PROMPT.text + "\nA newer rule.")
+    moved_prompt = engine_versions(client, PinnedVersions({newer.name: newer}, {op: seed}))
+    moved_model = engine_versions(client, PinnedVersions(
+        {}, {op: ModelChoice(2, "gpt-next", "gpt-next", 0.0, 1.0, 4.0)}))
+    assert moved_prompt.prompt_version != today.prompt_version
+    assert moved_prompt.model == today.model
+    assert (moved_model.prompt_version, moved_model.model) == (today.prompt_version, "gpt-next")

@@ -831,7 +831,8 @@ class SupervisorGraph:
             user_id=ctx.user_id, run_id=ctx.run_id, write_key=f"{step}:{call_id}",
             research_session_id=session_id if isinstance(session_id, str) else None,
             session_factory=ctx.deps.session_factory, extractor=ctx.deps.extractor,
-            extraction_approval_cells=ctx.deps.extraction_approval_cells)
+            extraction_approval_cells=ctx.deps.extraction_approval_cells,
+            pinned=ctx.pinned)
 
     async def _call_tool(self, ctx: RunContext, state: SupervisorState,
                          t: Mapping[str, object], step: int, ordinal: int,

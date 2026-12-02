@@ -395,7 +395,7 @@ def _invoke(name: str, client: object, meta: object) -> object:
         return client.complete([{"role": "user", "content": "q"}], [], meta=meta)  # type: ignore[attr-defined]
     if name == "extractor":
         return client.extract(system="s", user="u", meta=meta)  # type: ignore[attr-defined]
-    return client.classify("h", "t", meta=meta)  # type: ignore[attr-defined]
+    return client.classify("h", "t", meta=meta, system="s")  # type: ignore[attr-defined]
 
 
 def test_client_uses_the_pinned_deployment_and_temperature() -> None:

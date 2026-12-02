@@ -59,7 +59,7 @@ import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -95,7 +95,7 @@ from fdi.core.extractor import (
     unit_needs_tables,
     unit_top_k,
 )
-from fdi.core.llm_call import CallMeta, Operation
+from fdi.core.llm_call import CallMeta, Operation, Prompt
 from fdi.core.notes import (
     NoteMap,
     basis_bounds,
@@ -117,6 +117,9 @@ from fdi.platform.db.models import FieldRead
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.model_policy import ModelCallFailed
 from fdi.platform.storage.artifact_store import ArtifactStore
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -179,6 +182,20 @@ class ExtractContext:
     # The Invitee the calls are spent for (S10): what the daily spend cap
     # sums. None for work done for nobody.
     user_id: str | None = None
+    # The prompt and model versions the run pinned at start (registry R2,
+    # spec sec 5.2). None: the in-code prompts and the client's own model.
+    pinned: "PinnedVersions | None" = None
+
+
+def _pinned_call(ctx: ExtractContext, code: Prompt) -> tuple[Prompt, CallMeta]:
+    """The prompt an `extract.field` call sends and its CallMeta: the run's
+    pinned version of `code` and its pinned model config, else `code` as is."""
+    pinned = ctx.pinned
+    if pinned is None:
+        return code, code.meta(Operation.EXTRACT_FIELD)
+    prompt = pinned.prompt_or(code)
+    return prompt, prompt.meta(Operation.EXTRACT_FIELD,
+                               model=pinned.model(Operation.EXTRACT_FIELD))
 
 
 async def _record_llm_usage(
@@ -580,8 +597,9 @@ async def _read_unit(
     prompt_candidates = [
         _render_table_candidate(c, structure=structure or {}) for c in ranked
     ]
-    system, user = build_unit_messages(unit, prompt_candidates)
-    meta = EXTRACT_UNIT_PROMPT.meta(Operation.EXTRACT_FIELD)
+    _code_system, user = build_unit_messages(unit, prompt_candidates)
+    prompt, meta = _pinned_call(ctx, EXTRACT_UNIT_PROMPT)
+    system = prompt.text
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
     failure: ModelCallFailed | None = None
@@ -611,8 +629,9 @@ async def extract_field(
     if not ranked:
         return assemble_result(field, {}, ranked)
 
-    system, user = build_extraction_messages(field, ranked)
-    meta = EXTRACT_FIELD_PROMPT.meta(Operation.EXTRACT_FIELD)
+    _code_system, user = build_extraction_messages(field, ranked)
+    prompt, meta = _pinned_call(ctx, EXTRACT_FIELD_PROMPT)
+    system = prompt.text
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
     failure: ModelCallFailed | None = None
@@ -785,14 +804,29 @@ changes what context a group's call receives: every read becomes stale
 _NOT_ANSWERED = "the model returned no answer for this Field"
 
 
-def engine_versions(client: ExtractorClient) -> EngineVersions:
-    """The engine half of every read's cache key, for `client`."""
-    model = getattr(client, "model_id", None)
+def engine_versions(client: ExtractorClient,
+                    pinned: "PinnedVersions | None" = None) -> EngineVersions:
+    """The engine half of every read's cache key, for `client` -- or, when a
+    run pinned its versions (registry R2), for the pinned `extract_unit`
+    prompt and `extract.field` model: the same hash of the prompt's text and
+    the deployment the calls go to, so a new live version makes every read
+    stale while the seeded versions keep today's key."""
+    choice = pinned.model(Operation.EXTRACT_FIELD) if pinned is not None else None
+    if choice is not None:
+        model: object = choice.deployment
+    else:
+        model = getattr(client, "model_id", None)
     return EngineVersions(
-        prompt_version=prompt_version(),
+        prompt_version=prompt_version() if pinned is None
+        else _text_version(pinned.prompt_or(EXTRACT_UNIT_PROMPT).text),
         retrieval_version=RETRIEVAL_CONFIG_VERSION,
         model=model if isinstance(model, str) and model else type(client).__name__,
     )
+
+
+def _text_version(system: str) -> str:
+    """`fdi.core.extractor.prompt_version`'s hash, of a given system text."""
+    return hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -853,7 +887,7 @@ async def extract_fields(
     derived = [f.field_id for f in fields if f.spec.origin == "derived"]
     if derived:
         raise ValueError(f"extract_fields was given derived Fields: {derived[:5]}")
-    engine = engine_versions(client)
+    engine = engine_versions(client, ctx.pinned)
     unique: dict[str, EngineField] = {}
     for f in fields:
         unique.setdefault(f.field_id, f)

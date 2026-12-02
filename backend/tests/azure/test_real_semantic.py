@@ -29,6 +29,6 @@ def test_real_classification_coerces_to_section_type() -> None:
     assert client is not None
     label = client.classify(
         "Balance Sheet", "Total Assets 1,00,000\nTotal Liabilities 1,00,000",
-        meta=CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY),
+        meta=CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY), system=CLASSIFY_PROMPT.text,
     )
     assert SectionType(label) in set(SectionType)
