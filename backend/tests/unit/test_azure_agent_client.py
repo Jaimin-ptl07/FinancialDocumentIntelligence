@@ -5,7 +5,10 @@ import json
 
 import pytest
 
+from fdi.core.llm_call import Operation, Prompt
 from tests.conftest import TEST_SIGNING_SECRET
+
+META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def _client_returning(monkeypatch: pytest.MonkeyPatch, msg: object) -> dict[str, object]:
@@ -61,7 +64,7 @@ def test_agent_client_parses_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None
     c = AzureOpenAIAgentClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    resp = c.complete([{"role": "user", "content": "hi"}], [{"type": "function"}])
+    resp = c.complete([{"role": "user", "content": "hi"}], [{"type": "function"}], meta=META)
     assert resp.tool_calls == [
         __import__("fdi.core.agent", fromlist=["ToolCall"]).ToolCall(
             id="call_1", name="search", arguments={"query": "revenue"}
@@ -84,7 +87,7 @@ def test_agent_client_parses_final_content(monkeypatch: pytest.MonkeyPatch) -> N
     c = AzureOpenAIAgentClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    resp = c.complete([], [])
+    resp = c.complete([], [], meta=META)
     assert resp.content == "the answer" and resp.tool_calls is None
     assert resp.usage is not None
     assert resp.usage.input_tokens == 20
@@ -110,7 +113,7 @@ def test_agent_client_malformed_tool_json_does_not_raise(monkeypatch: pytest.Mon
     c = AzureOpenAIAgentClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    resp = c.complete([], [])
+    resp = c.complete([], [], meta=META)
     assert resp.tool_calls is not None
     assert "_malformed_json" in resp.tool_calls[0].arguments
 
@@ -143,7 +146,7 @@ def test_a_call_with_no_tools_sends_neither_tools_nor_tool_choice(
     c = AzureOpenAIAgentClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    resp = c.complete([{"role": "user", "content": "judge"}], [])
+    resp = c.complete([{"role": "user", "content": "judge"}], [], meta=META)
     assert resp.content == '{"claims": []}'
     kwargs = calls["kwargs"]
     assert isinstance(kwargs, dict)

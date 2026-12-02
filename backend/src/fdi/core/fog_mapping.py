@@ -27,6 +27,7 @@ from dataclasses import dataclass
 
 from fdi.core.concepts import MAX_CANDIDATES, ConceptCandidate, normalize
 from fdi.core.fog import Edge
+from fdi.core.llm_call import Prompt
 from fdi.core.mapping import lexical_match
 from fdi.core.memory import MemoryKey, MemoryStore, recall
 
@@ -109,6 +110,9 @@ are assigning concepts only.
 Answer with a JSON object mapping each row's NUMBER, as a string (e.g. "1"), \
 to a tag or to "unmapped".\
 """
+
+# The mapping call's identity in the usage ledger (unversioned until Phase 2).
+MAP_PROMPT = Prompt("fog_mapping", 0, _SYSTEM)
 
 
 def _ranked_candidates(unit: MapUnit) -> tuple[ConceptCandidate, ...]:

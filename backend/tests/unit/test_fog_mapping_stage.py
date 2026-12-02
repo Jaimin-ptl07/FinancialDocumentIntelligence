@@ -150,7 +150,7 @@ async def test_a_failing_llm_call_degrades_only_that_unit():
     class Boom:
         calls: list[tuple[str, str]] = []
 
-        def extract(self, *, system: str, user: str):
+        def extract(self, *, system: str, user: str, meta: object = None):
             raise RuntimeError("azure is down")
 
     body = await _run(Boom())
@@ -171,7 +171,7 @@ async def test_a_failing_call_is_attempted_but_not_billed():
     class Boom:
         calls: list[tuple[str, str]] = []
 
-        def extract(self, *, system: str, user: str):
+        def extract(self, *, system: str, user: str, meta: object = None):
             raise RuntimeError("azure is down")
 
     body = await _run(Boom())
@@ -190,7 +190,7 @@ async def test_a_result_without_usage_degrades_the_unit_not_raises():
         # deliberately no `.usage` attribute
 
     class NoUsageClient:
-        def extract(self, *, system: str, user: str):
+        def extract(self, *, system: str, user: str, meta: object = None):
             return NoUsageResult()
 
     body = await _run(NoUsageClient())
@@ -283,7 +283,7 @@ async def test_a_recorded_llm_call_appears_on_the_accumulator():
     from fdi.pipeline.usage import UsageAccumulator
 
     class UsageClient:
-        def extract(self, *, system: str, user: str) -> ExtractResult:
+        def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
             return ExtractResult(
                 data={"1": "FACEXP"},
                 usage=LlmCallUsage(
@@ -337,7 +337,7 @@ async def test_a_refusal_and_an_outage_are_distinguishable():
     class Boom:
         calls: list[tuple[str, str]] = []
 
-        def extract(self, *, system: str, user: str):
+        def extract(self, *, system: str, user: str, meta: object = None):
             raise RuntimeError("azure is down")
 
     refused = build_mapping(

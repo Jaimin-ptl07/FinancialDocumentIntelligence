@@ -6,8 +6,11 @@ scripted model. Never node order."""
 import uuid
 
 import pytest
+from sqlalchemy import text as sa_text
 
 from fdi.core.agent_runtime import Budget
+from fdi.core.llm_call import Operation
+from fdi.pipeline import agent_prompts as prompts
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import Company
@@ -120,9 +123,9 @@ async def test_a_hallucinated_figure_is_caught_researched_again_and_never_answer
     assert listed["status"] == "contradicted" and "49,454" in listed["reason"]
 
 
-async def test_an_investigation_plans_follows_a_note_and_verifies_an_explanation(
-    session_factory, make_runtime, user_id, acme
-) -> None:
+def _investigation(acme: Acme) -> RoleAgent:
+    """A two-task investigation: plan, two research tasks (one following a
+    note), a qualitative verdict, a synthesized answer."""
     explanation = {"text": "Other income rose mainly on higher interest income from treasury "
                            "investments", "kind": "qualitative", "evidence_ids": [acme.note]}
     figure = {"text": "Other income was ₹4,402 crore in FY2025-26", "kind": "figure",
@@ -147,6 +150,13 @@ async def test_an_investigation_plans_follows_a_note_and_verifies_an_explanation
         "synthesize": [text("Other income was ₹4,402 crore [1], mainly on higher treasury "
                             "interest income [2].")],
     })
+    return agent
+
+
+async def test_an_investigation_plans_follows_a_note_and_verifies_an_explanation(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    agent = _investigation(acme)
     run_id = await _submit(session_factory, user_id, "Why did ACME's other income rise?")
     assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
 
@@ -227,3 +237,50 @@ async def test_research_tools_are_refused_when_not_allowed_or_invalid(
     assert any("unknown tool 'delete_report'" in e for e in errors)
     assert any("invalid arguments" in e and "fiscal_year" in e for e in errors)
     assert all(i.write_class == "read_only" for i in made)
+
+
+async def test_every_model_call_says_what_it_is(session_factory, make_runtime, user_id,
+                                                acme) -> None:
+    """#102 (LLM observability O1): every model call of a run carries its
+    CallMeta -- operation, prompt name, version and hash; the Agent task and
+    step on a specialist's turns -- and the usage ledger records it."""
+    agent = _investigation(acme)
+    run_id = await _submit(session_factory, user_id, "Why did ACME's other income rise?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    expected = {
+        "understand": (Operation.UNDERSTAND, prompts.UNDERSTAND),
+        "plan": (Operation.PLAN, prompts.PLAN),
+        "research:Find other income": (Operation.RESEARCH_TURN, prompts.RESEARCH),
+        "research:Explain the change": (Operation.RESEARCH_TURN, prompts.RESEARCH),
+        "verify": (Operation.VERIFY_QUALITATIVE, prompts.VERIFY),
+        "synthesize": (Operation.SYNTHESIZE, prompts.SYNTHESIZE),
+    }
+    assert {role for role, _ in agent.metas} == set(expected)
+    for role, meta in agent.metas:
+        operation, prompt = expected[role]
+        assert (meta.operation, meta.prompt_name, meta.prompt_version, meta.prompt_hash) == (
+            operation, prompt.name, prompt.version, prompt.hash), role
+        assert meta.attempt_of is None, role
+    turns = [(role, m) for role, m in agent.metas if role.startswith("research:")]
+    assert len(turns) == 4  # two tasks x (a tool call, then the findings)
+    for role, meta in turns:
+        assert meta.agent == "research" and meta.task_id, role
+    by_task: dict[str, list[int | None]] = {}
+    for _, meta in turns:
+        by_task.setdefault(str(meta.task_id), []).append(meta.step)
+    assert sorted(by_task.values()) == [[0, 1], [0, 1]]  # each task's own iterations
+
+    async with session_factory() as s:
+        rows = (await s.execute(sa_text(
+            "SELECT e.operation, e.prompt_name, e.prompt_version, e.prompt_hash, e.step,"
+            " e.status, t.specialist FROM llm_usage_event e"
+            " LEFT JOIN agent_task t ON t.id = e.agent_task_id"
+            " WHERE e.agent_run_id = :r"), {"r": run_id})).all()
+    assert len(rows) == len(agent.metas)
+    assert all(r.status == "ok" and r.operation and r.prompt_hash for r in rows)
+    research = [r for r in rows if r.operation == "research.turn"]
+    assert len(research) == 4 and {r.specialist for r in research} == {"research"}
+    assert sorted(r.step for r in research) == [0, 0, 1, 1]
+    assert {(r.operation, r.prompt_name, r.prompt_version) for r in rows} == {
+        (op.value, p.name, p.version) for op, p in expected.values()}

@@ -59,7 +59,7 @@ class AnsweringClient:
     def fields_asked(self) -> list[str]:
         return [p for call in self.calls for p in call]
 
-    def extract(self, *, system: str, user: str) -> ExtractResult:
+    def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
         paths = _FIELD_PATH.findall(user)
         self.calls.append(paths)
         if self.fail is not None and self.fail(paths):

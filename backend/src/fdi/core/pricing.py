@@ -21,6 +21,14 @@ class LlmCallUsage:
     # 1 unless a transient failure was retried. Tokens are the successful
     # attempt's -- Azure does not bill a 429.
     attempts: int = 1
+    # What Azure actually served and where the call sits in its trace (LLM
+    # observability O1). None from a fake, or a reply that leaves one out.
+    deployment: str | None = None
+    model_version: str | None = None  # resp.model: the model build served
+    finish_reason: str | None = None
+    tool_calls: int | None = None  # how many the reply asked for
+    trace_id: str | None = None  # hex, of the call's `model.call` span
+    span_id: str | None = None
 
 
 def ocr_cost_inr(page_count: int, price_per_page_inr: float) -> float:

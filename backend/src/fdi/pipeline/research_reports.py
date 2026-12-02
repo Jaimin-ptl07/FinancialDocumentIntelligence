@@ -40,6 +40,7 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
+from fdi.core.llm_call import REPAIR, Operation
 from fdi.core.research_report import (
     KIND_GUIDANCE,
     KIND_LABELS,
@@ -293,9 +294,12 @@ class ReportWriter:
                     stop = await ctx.guard("tool", task_tool_calls=attempt)
                     if stop is not None:
                         break
-                    resp = await asyncio.to_thread(ctx.agent_client.complete, messages, [])
+                    meta = REPORT.meta(Operation.REPORT_WRITE, agent=REPORTING,
+                                       task_id=task_id, step=step,
+                                       attempt_of=REPAIR if attempt else None)
+                    resp = await ctx.complete(messages, [], meta=meta, source=SOURCE_REPORTING)
                     await ctx.record_model_step(resp.usage, step=step, source=SOURCE_REPORTING,
-                                                count_step=False, agent=REPORTING)
+                                                meta=meta, count_step=False, agent=REPORTING)
                     proposed = json_object(resp.content) or {}
                     row = await self._call(ctx, session_id, task_id, step, key,
                                            "save_research_report", proposed)

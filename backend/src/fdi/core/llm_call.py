@@ -1,0 +1,103 @@
+"""What a model call IS -- its operation, its prompt and where in a run it
+happened (LLM observability O1, spec docs/superpowers/specs/2026-12-02-llm-
+observability-design.md §5.1).
+
+Every Azure OpenAI call states a `CallMeta`: the clients require it, the
+model-call policy carries it onto the call's span, and the usage ledger
+records it. Cost, failures and latency can then be broken down by
+operation, prompt version and run step in plain SQL, and a change in a
+prompt's text is visible as a change of `prompt_hash` even before anyone
+bumps its version.
+
+`Prompt` lives here, not in `fdi.pipeline.agent_prompts`, because some
+prompts are `core`'s own (the extraction, FOG-mapping, semantic and judge
+system prompts): they need a hash too, and `core` cannot import upward.
+The agent prompts module re-exports it.
+
+Pure (`fdi.core` law): no I/O, no clock, no tracing import.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final
+
+
+class Operation(StrEnum):
+    """The kind of model call. A specialist's tool-loop turn is
+    `<specialist>.turn`; the rest name one fixed purpose."""
+
+    UNDERSTAND = "understand"
+    PLAN = "plan"
+    RESEARCH_TURN = "research.turn"
+    EXTRACTION_TURN = "extraction.turn"
+    ANALYTICS_TURN = "analytics.turn"
+    COMPARISON_TURN = "comparison.turn"
+    VERIFY_QUALITATIVE = "verify.qualitative"
+    SYNTHESIZE = "synthesize"
+    REPORT_WRITE = "report.write"
+    ASK_TURN = "ask.turn"
+    SEMANTIC_CLASSIFY = "semantic.classify"
+    FOG_MAPPING = "fog.mapping"
+    EXTRACT_FIELD = "extract.field"
+    EVAL_JUDGE = "eval.judge"
+
+
+# The specialist tool-loop turns, by specialist name.
+SPECIALIST_TURNS: Final[Mapping[str, Operation]] = {
+    "research": Operation.RESEARCH_TURN,
+    "extraction": Operation.EXTRACTION_TURN,
+    "analytics": Operation.ANALYTICS_TURN,
+    "comparison": Operation.COMPARISON_TURN,
+}
+
+# The JSON-repair second attempt of a structured call.
+REPAIR: Final = "repair"
+
+PROMPT_HASH_CHARS: Final = 12
+
+
+def prompt_hash(template: str) -> str:
+    """sha256 of a prompt's TEMPLATE text (before any formatting), first 12
+    hex characters. Changes exactly when the template's text changes."""
+    return hashlib.sha256(template.encode("utf-8")).hexdigest()[:PROMPT_HASH_CHARS]
+
+
+@dataclass(frozen=True)
+class CallMeta:
+    """One model call's identity. `prompt_version` 0 means an unversioned
+    prompt (pre-Phase-2): `prompt_hash` still tells its texts apart."""
+
+    operation: Operation
+    prompt_name: str
+    prompt_version: int
+    prompt_hash: str
+    agent: str | None = None
+    task_id: str | None = None
+    step: int | None = None
+    attempt_of: str | None = None
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """A versioned prompt template. Changing `text` means bumping `version`
+    (ADR-0011); `hash` catches the change either way."""
+
+    name: str
+    version: int
+    text: str
+
+    @property
+    def hash(self) -> str:
+        return prompt_hash(self.text)
+
+    def meta(self, operation: Operation, *, agent: str | None = None,
+             task_id: str | None = None, step: int | None = None,
+             attempt_of: str | None = None) -> CallMeta:
+        """The CallMeta of one call made with this prompt."""
+        return CallMeta(operation=operation, prompt_name=self.name,
+                        prompt_version=self.version, prompt_hash=self.hash, agent=agent,
+                        task_id=task_id, step=step, attempt_of=attempt_of)

@@ -58,7 +58,7 @@ class FlakyModel:
         self.policy = ModelCallPolicy(max_attempts=max_attempts, sleep=lambda _s: None,
                                       rand=lambda: 0.0)
 
-    def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
         with self._lock:
             index = self.calls
             self.calls += 1
@@ -69,12 +69,15 @@ class FlakyModel:
                 self.attempts += 1
             if pending:
                 raise pending.pop(0)
-            return self._inner.complete(messages, tools)  # type: ignore[attr-defined,no-any-return]
+            return self._inner.complete(  # type: ignore[attr-defined,no-any-return]
+                messages, tools, meta=meta)
 
-        resp, attempts = self.policy.call(attempt, model="gpt-test", source="agent")
+        resp, info = self.policy.call(attempt, meta=meta, model="gpt-test", source="agent")
         if resp.usage is not None:  # as the Azure client reports it
             resp = dataclasses.replace(
-                resp, usage=dataclasses.replace(resp.usage, attempts=attempts))
+                resp, usage=dataclasses.replace(resp.usage, attempts=info.attempts,
+                                                trace_id=info.trace_id,
+                                                span_id=info.span_id))
         return resp
 
 

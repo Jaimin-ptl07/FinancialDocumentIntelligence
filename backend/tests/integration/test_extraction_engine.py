@@ -127,8 +127,8 @@ async def test_a_field_the_model_skips_is_failed_not_cached_as_absent(
     session_factory, store, fakes, report
 ) -> None:
     class Skipping(AnsweringClient):
-        def extract(self, *, system: str, user: str):
-            result = super().extract(system=system, user=user)
+        def extract(self, *, system: str, user: str, meta=None):  # type: ignore[no-untyped-def]
+            result = super().extract(system=system, user=user, meta=meta)
             return type(result)(data={k: v for k, v in result.data.items() if k != "B"})
 
     client = Skipping()

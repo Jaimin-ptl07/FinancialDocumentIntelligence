@@ -14,18 +14,11 @@ import time
 
 from openai import AzureOpenAI
 
-from fdi.core.pricing import LlmCallUsage
-from fdi.core.semantic import ClassifyResult
-from fdi.platform.agent import chat_tokens
+from fdi.core.llm_call import CallMeta
+from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
+from fdi.platform.agent import call_usage, chat_tokens
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import ModelCallPolicy
-
-_SYSTEM_PROMPT = (
-    "You classify a section of a financial statement by its heading and text. "
-    "Respond with exactly one of these labels, uppercase, nothing else: "
-    "BALANCE_SHEET, INCOME_STATEMENT, CASH_FLOW, NOTES, MDNA, AUDITORS_REPORT, "
-    "DIRECTORS_REPORT, OTHER."
-)
 
 
 class AzureOpenAIClient:
@@ -43,31 +36,26 @@ class AzureOpenAIClient:
         self._deployment = deployment
         self._model = model
 
-    def classify(self, heading: str, text: str) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: CallMeta) -> ClassifyResult:
         start = time.perf_counter()
-        resp, attempts = self._policy.call(
+        resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(
                 model=self._deployment,
                 messages=[
-                    {"role": "system", "content": _SYSTEM_PROMPT},
+                    {"role": "system", "content": CLASSIFY_PROMPT.text},
                     {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
                 ],
                 temperature=0,
             ),
-            model=self._model, source="semantic_classify", tokens=chat_tokens,
+            meta=meta, model=self._model, deployment=self._deployment,
+            source="semantic_classify", tokens=chat_tokens,
         )
-        duration_ms = int((time.perf_counter() - start) * 1000)
         content = resp.choices[0].message.content
         label = (content or "").strip().upper()
-        usage = resp.usage
         return ClassifyResult(
             label=label,
-            usage=LlmCallUsage(
-                model=self._model,
-                input_tokens=usage.prompt_tokens if usage else 0,
-                output_tokens=usage.completion_tokens if usage else 0,
-                duration_ms=duration_ms, attempts=attempts,
-            ),
+            usage=call_usage(resp, model=self._model, deployment=self._deployment,
+                             start=start, info=info),
         )
 
     @staticmethod

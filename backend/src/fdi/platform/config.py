@@ -367,6 +367,15 @@ class Settings(BaseSettings):
     alert_error_window_minutes: int = Field(default=60, ge=1)
     alert_daily_spend_inr: float = Field(default=5_000.0, ge=0)
     alert_cooldown_seconds: int = Field(default=1_800, ge=0)
+    # LLM observability O1: model-call and run-quality alerts, over the same
+    # window. All optional (a new REQUIRED setting breaks every stub Settings).
+    alert_llm_failure_rate: float = Field(default=0.10, gt=0, le=1)
+    alert_llm_retry_rate: float = Field(default=0.25, gt=0, le=1)
+    alert_llm_min_calls: int = Field(default=20, ge=1)
+    alert_zero_tool_research_rate: float = Field(default=0.20, gt=0, le=1)
+    alert_zero_tool_research_min_runs: int = Field(default=5, ge=1)
+    alert_policy_replaced_rate: float = Field(default=0.30, gt=0, le=1)
+    alert_policy_replaced_min_runs: int = Field(default=5, ge=1)
     # Run events and the tool audit are kept this long after a run ends,
     # then summarised onto the run and deleted.
     agent_activity_retention_days: int = Field(default=180, ge=1)

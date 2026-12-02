@@ -23,6 +23,7 @@ consequential tool call pauses for an Approval; every write is conditional on
 the lease this worker holds, so a worker that lost its run stops cold.
 """
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -37,6 +38,7 @@ from langgraph.graph import StateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import (
     APPROVAL_NOTE_MAX_CHARS,
     APPROVAL_TEXT_MAX_CHARS,
@@ -58,6 +60,7 @@ from fdi.core.agent_runtime import (
     run_finished_event,
     task_title,
 )
+from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
@@ -73,6 +76,7 @@ from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.platform.model_policy import (
+    ModelCallFailed,
     RetryBudget,
     bind_retry_budget,
     current_retry_budget,
@@ -266,14 +270,46 @@ class RunContext:
                 await repo.append_event(self.run_id, ev)
             await s.commit()
 
+    async def complete(self, messages: list[dict[str, object]],
+                       tools: list[dict[str, object]], *, meta: CallMeta,
+                       source: str) -> AgentResponse:
+        """One model call for this run. The client is synchronous
+        (fdi.pipeline.agent); a thread keeps the lease keeper's heartbeat
+        running while the model thinks. A call the model-call policy gives up
+        on is written to the usage ledger as a `failed` row, then re-raised:
+        the run fails exactly as it did before the row existed."""
+        try:
+            return await asyncio.to_thread(self.agent_client.complete, messages, tools,
+                                           meta=meta)
+        except ModelCallFailed as exc:
+            await self.record_failed_call(meta, exc, source=source)
+            raise
+
+    async def record_failed_call(self, meta: CallMeta, error: ModelCallFailed, *,
+                                 source: str) -> None:
+        """A `failed` ledger row for a call that returned nothing: no tokens
+        (Azure bills no failed request), its attempts and `error_kind`. Best
+        effort, and outside the lease: the caller is about to re-raise
+        `error`, and a bookkeeping failure must not replace it."""
+        try:
+            async with self.session() as s:
+                await RegistryRepository(s).record_llm_call(
+                    str(uuid.uuid4()), usage=error.usage(), meta=meta, source=source,
+                    correlation_id=self.correlation_id, api_job_id=self.api_job_id,
+                    agent_run_id=self.run_id, user_id=self.user_id, error_kind=error.reason)
+                await s.commit()
+        except Exception as exc:  # noqa: BLE001 -- the model failure is what propagates
+            log.warning("agent.failed_call_record_failed", run_id=self.run_id,
+                        error=type(exc).__name__)
+
     async def record_model_step(self, usage: LlmCallUsage | None, *, step: int,
-                                source: str, count_step: bool = True,
+                                source: str, meta: CallMeta, count_step: bool = True,
                                 agent: str | None = None) -> None:
         """Record one model call's spend in the LLM usage ledger against this
-        run (and its API job), count it against the budget -- as a step when
-        `count_step` (a supervisor iteration); a specialist's calls are
-        bounded by its own tool budget instead -- and tell the Invitee. One
-        transaction."""
+        run (and its API job), described by `meta`; count it against the
+        budget -- as a step when `count_step` (a supervisor iteration); a
+        specialist's calls are bounded by its own tool budget instead -- and
+        tell the Invitee. One transaction."""
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(
@@ -282,12 +318,10 @@ class RunContext:
                 output_tokens=usage.output_tokens if usage else 0,
             )
             if usage is not None:
-                await RegistryRepository(s).record_llm_usage(
-                    str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=source,
+                await RegistryRepository(s).record_llm_call(
+                    str(uuid.uuid4()), usage=usage, meta=meta, source=source,
                     correlation_id=self.correlation_id, api_job_id=self.api_job_id,
-                    agent_run_id=self.run_id, user_id=self.user_id, model=usage.model,
-                    input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-                    duration_ms=usage.duration_ms, attempts=usage.attempts,
+                    agent_run_id=self.run_id, user_id=self.user_id,
                 )
             await repo.append_event(self.run_id, event(EventType.AGENT_STEP, step=step,
                                                        agent=agent))

@@ -736,7 +736,7 @@ class _UsageCarryingExtractorClient:
     def __init__(self, data: dict[str, object]) -> None:
         self._data = data
 
-    def extract(self, *, system: str, user: str) -> ExtractResult:
+    def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
         return ExtractResult(
             data=self._data,
             usage=LlmCallUsage(
