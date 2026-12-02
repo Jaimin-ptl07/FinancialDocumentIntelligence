@@ -53,7 +53,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # `MAP_PROMPT` and records failed calls; the body is unchanged.
     # #103 (O2) added `CallMeta.json_reply`, which only marks the call's
     # trace span; the body is unchanged.
-    "fog_mapping": (11, "2f748e6a1cbd52c9"),
+    "fog_mapping": (11, "0ed096ea0fd4b0d3"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
