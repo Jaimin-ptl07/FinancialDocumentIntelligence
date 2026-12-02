@@ -345,19 +345,24 @@ def test_pinned_versions_model_none_when_absent() -> None:
 
 
 def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The workers run `asyncio.run` per stage task: one registry, many loops."""
+    """The workers run `asyncio.run` per stage task: one registry, many loops,
+    and no LISTEN connection outlives its loop."""
     conns: list[Any] = []
 
     class Conn:
         def __init__(self) -> None:
             self.loop = asyncio.get_running_loop()
             self.closed = False
+            self.terminated = False
 
         async def add_listener(self, *_a: object) -> None: ...
         def add_termination_listener(self, _cb: Any) -> None: ...
         async def close(self) -> None:
             assert asyncio.get_running_loop() is self.loop
             self.closed = True
+
+        def terminate(self) -> None:
+            self.terminated = True
 
     async def connect(*_a: object, **_k: object) -> Conn:
         conn = Conn()
@@ -372,14 +377,16 @@ def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch)
         await asyncio.sleep(0.01)
 
     asyncio.run(one_loop())
+    assert len(conns) == 1 and conns[0].closed  # released when its loop ended
     asyncio.run(one_loop())  # no RuntimeError from a lock bound to loop 1
-    assert len(conns) == 2 and conns[0].loop is not conns[1].loop
+    assert len(conns) == 2 and conns[1].closed
+    assert conns[0].loop is not conns[1].loop
 
     async def shut() -> None:
         await reg.pin()
         await asyncio.sleep(0.01)
         await reg.close()
+        assert conns[2].closed
 
-    asyncio.run(shut())  # closes only its own loop's connection
-    assert len(conns) == 3 and conns[2].closed
-    assert not conns[0].closed and not conns[1].closed
+    asyncio.run(shut())
+    assert len(conns) == 3 and not any(c.terminated for c in conns)
