@@ -1,6 +1,7 @@
 """`fdi-agent` -- operate the agent runtime (S6, ADR-0008/0009/0010).
 
     fdi-agent setup-checkpoints
+    fdi-agent seed-registry [--code-revision REV]
     fdi-agent relay [--once]
     fdi-agent purge-checkpoints [--dry-run]
     fdi-agent purge-activity [--dry-run]
@@ -15,6 +16,11 @@
   (docker/compose.yml's `migrate` service runs both); idempotent. Never run
   at task start: its migrations build indexes CONCURRENTLY, which two
   workers starting at once must not race.
+* `seed-registry` (registry R1, #117) seeds the prompt and model registry from
+  code: every in-code prompt becomes `live` at its own version, every
+  Operation gets a v1 model config from settings, and a prompt whose code text
+  differs from every registry version becomes a `code` draft (live is never
+  changed). A DEPLOY STEP after `setup-checkpoints`; idempotent.
 * `relay` is the outbox relay -- a long-running service
   (docker/compose.yml `outbox-relay`). Each tick it publishes every unsent
   `outbox_event` row; every few ticks it re-owes work whose worker was lost
@@ -62,6 +68,7 @@ from fdi.pipeline.agent_ops import (
     spend_report,
     summarise_activity,
 )
+from fdi.pipeline.llm_registry import seed_registry
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
@@ -165,10 +172,28 @@ async def _relay(settings: Settings, *, once: bool) -> None:
         await engine.dispose()
 
 
+async def _seed_registry(settings: Settings, code_revision: str | None) -> int:
+    engine = make_engine(settings.database_url)
+    try:
+        async with make_session_factory(engine)() as s:
+            report = await seed_registry(s, settings, code_revision=code_revision)
+            await s.commit()
+    finally:
+        await engine.dispose()
+    print(f"seeded {len(report.seeded_prompts)} prompt(s), {len(report.seeded_models)} "
+          f"model config(s); {len(report.code_drafts)} code draft(s)")
+    for name in report.code_drafts:
+        print(f"  code draft: {name}")
+    return 0
+
+
 async def amain(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fdi-agent", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("setup-checkpoints", help="create the checkpoint schema and tables")
+    seed = sub.add_parser("seed-registry", help="seed the prompt/model registry from code")
+    seed.add_argument("--code-revision", default=None,
+                      help="the code revision recorded on seeded rows and code drafts")
     relay = sub.add_parser("relay", help="run the outbox relay")
     relay.add_argument("--once", action="store_true", help="one tick, then exit")
     purge = sub.add_parser("purge-checkpoints", help="purge checkpoints past retention")
@@ -196,6 +221,8 @@ async def amain(argv: list[str]) -> int:
         await setup_checkpoints(settings.database_url)
         print("checkpoint tables ready")
         return 0
+    if args.command == "seed-registry":
+        return await _seed_registry(settings, args.code_revision)
     if args.command == "relay":
         await _relay(settings, once=args.once)
         return 0

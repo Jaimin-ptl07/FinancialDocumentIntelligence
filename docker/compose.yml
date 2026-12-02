@@ -227,7 +227,7 @@ services:
     # Two schema steps, in order: the application's tables (Alembic), then
     # LangGraph's checkpoint tables in their own `langgraph` schema (S6,
     # ADR-0009) -- never created at task start. Both idempotent.
-    command: ["sh", "-c", "alembic upgrade head && fdi-agent setup-checkpoints"]
+    command: ["sh", "-c", "alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry"]
     restart: "no"
     depends_on:
       postgres: {condition: service_healthy}
