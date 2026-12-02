@@ -3,6 +3,7 @@ the answer, each Claim's status, the citations, a clarifying question or a
 refusal -- over a real two-year Company fixture and real tools, with a
 scripted model. Never node order."""
 
+import json
 import uuid
 
 import pytest
@@ -86,6 +87,33 @@ async def test_a_lookup_takes_the_fast_path_and_answers_with_a_verified_cited_fi
     async with session_factory() as s:
         tasks = await AgentRunRepository(s).tasks(run_id)
     assert sorted(t.specialist for t in tasks) == ["research", "supervisor", "verification"]
+
+
+async def test_a_specialist_must_call_a_tool_before_it_may_answer(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """Offered its tools on "auto", GPT-4.1 wrote research findings from its
+    own knowledge and called none, so no claim had Evidence and Research
+    answered "could not verify". A task's first turn now requires a tool;
+    later turns may answer. Only a specialist's turns: the supervisor's own
+    (understand, synthesize) are offered no tools at all."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"], "basis": "consolidated"})],
+        "research": [call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
+                     reply({"summary": "found", "claims": [_revenue_claim(acme)]})],
+        "synthesize": [text(f"{acme.name}'s FY2025-26 consolidated revenue from operations "
+                            "was ₹2,67,021 crore [1].")],
+    })
+    run_id = await _submit(session_factory, user_id, "What was ACME's revenue in FY2025-26?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    assert agent.required == [("understand", False), ("research", True),
+                              ("research", False), ("synthesize", False)]
+    # The specialist also sees the conversation, so a follow-up turn ("and
+    # consolidated?") is read with the question it answers.
+    research_intro = json.loads(str(agent.calls[1][1][1]["content"]))
+    assert research_intro["conversation"] == []  # a first question: nothing before it
 
 
 async def test_a_hallucinated_figure_is_caught_researched_again_and_never_answered(

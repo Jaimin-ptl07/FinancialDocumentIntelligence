@@ -272,7 +272,7 @@ class RunContext:
 
     async def complete(self, messages: list[dict[str, object]],
                        tools: list[dict[str, object]], *, meta: CallMeta,
-                       source: str) -> AgentResponse:
+                       source: str, require_tool: bool = False) -> AgentResponse:
         """One model call for this run. The client is synchronous
         (fdi.pipeline.agent); a thread keeps the lease keeper's heartbeat
         running while the model thinks. A call the model-call policy gives up
@@ -280,7 +280,7 @@ class RunContext:
         the run fails exactly as it did before the row existed."""
         try:
             return await asyncio.to_thread(self.agent_client.complete, messages, tools,
-                                           meta=meta)
+                                           meta=meta, require_tool=require_tool)
         except ModelCallFailed as exc:
             await self.record_failed_call(meta, exc, source=source)
             raise

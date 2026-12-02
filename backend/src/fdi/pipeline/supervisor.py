@@ -655,6 +655,10 @@ class SupervisorGraph:
         scope = state.get("scope") or {}
         intro = {
             "task": t["description"], "question": state["question"],
+            # The turns before this one (bounded by `assemble_memory`): a
+            # follow-up such as "consolidated, latest year" is only a task
+            # alongside the question it answers.
+            "conversation": memory.get("messages", []),
             "scope": _scope_line(state),
             "company_id": _single_company(state),
             "companies": _list(scope.get("companies")),
@@ -709,11 +713,17 @@ class SupervisorGraph:
                 "Your tool budget for this task is spent. Reply now with your findings "
                 "JSON, citing only Evidence you already have.")})
         schemas = [] if finishing else self._registry.schemas_for(specialist)
+        # A task's first turn must call a tool: offered tools on "auto",
+        # GPT-4.1 wrote research findings from its own knowledge and called
+        # nothing, so every claim lacked Evidence and none was verified. After
+        # the first round it may answer once it has looked.
+        require = bool(schemas) and iteration == 0
         source = SOURCES.get(specialist, SOURCE_RESEARCH)
         meta = AGENT_PROMPTS.get(specialist, prompts.RESEARCH).meta(
             SPECIALIST_TURNS.get(specialist, Operation.RESEARCH_TURN), agent=specialist,
             task_id=str(t["task_id"]), step=iteration)
-        resp = await ctx.complete(messages, schemas, meta=meta, source=source)
+        resp = await ctx.complete(messages, schemas, meta=meta, source=source,
+                                  require_tool=require)
         await ctx.record_model_step(resp.usage, step=iteration, source=source, meta=meta,
                                     count_step=False, agent=specialist)
         if resp.tool_calls and not finishing:

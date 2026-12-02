@@ -68,6 +68,51 @@ def matches_query(query: str, candidate: str) -> bool:
     return any(words[i : i + n] == wanted for i in range(len(words) - n + 1))
 
 
+# Words an abbreviation leaves out ("State Bank of India" -> SBI) and the
+# legal forms it may leave out or keep ("Tata Consultancy Services Limited"
+# -> TCS, "Reliance Industries Limited" -> RIL). Both after `_words`, so the
+# abbreviations already read as their long spelling.
+_CONNECTIVES = frozenset({"and", "of", "the", "for", "in"})
+_LEGAL_FORMS = frozenset({"limited", "private", "company", "corporation", "inc", "plc", "llp"})
+# An abbreviation is short: two letters at least (one names nothing), and no
+# longer than the longest initials a registered name plausibly has.
+_MIN_INITIALS, _MAX_INITIALS = 2, 8
+
+
+def _abbreviation(query: str) -> str | None:
+    """`query` as initials -- "tcs" from "TCS", "R.I.L." or "L & T" -> "lt"
+    -- or None when it is not written as an abbreviation: a word longer than
+    one letter beside others ("Tata Steel") is a name, and search's job."""
+    words = [w for w in _words(query) if w not in _CONNECTIVES]
+    if len(words) == 1:
+        letters = words[0]
+    elif words and all(len(w) == 1 for w in words):
+        letters = "".join(words)
+    else:
+        return None
+    ok = letters.isalpha() and _MIN_INITIALS <= len(letters) <= _MAX_INITIALS
+    return letters if ok else None
+
+
+def initialisms(name: str) -> frozenset[str]:
+    """The abbreviations a name is known by: the initials of its words with
+    connectives skipped, with and without its trailing legal form."""
+    words = [w for w in _words(name) if w not in _CONNECTIVES]
+    forms = {"".join(w[0] for w in words)}
+    while words and words[-1] in _LEGAL_FORMS:
+        words = words[:-1]
+        forms.add("".join(w[0] for w in words))
+    return frozenset(f for f in forms if len(f) >= _MIN_INITIALS)
+
+
+def matches_initialism(query: str, name: str) -> bool:
+    """Whether `query` is an abbreviation of `name` -- "TCS" of "Tata
+    Consultancy Services Limited". Never a prefix of the initials ("TC"),
+    and never a word of the name: those are `matches_query`'s."""
+    wanted = _abbreviation(query)
+    return wanted is not None and wanted in initialisms(name)
+
+
 def normalize_cin(value: str) -> str | None:
     """The CIN in canonical (upper-case, unspaced) form, or None if it is not
     a 21-character CIN."""

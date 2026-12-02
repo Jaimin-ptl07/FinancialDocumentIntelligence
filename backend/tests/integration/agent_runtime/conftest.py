@@ -87,9 +87,9 @@ class RecordingAgent(FakeAgentClient):
         super().__init__(list(responses))
         self.seen: list[list[dict[str, object]]] = []
 
-    def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
+    def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
         self.seen.append(copy.deepcopy(messages))
-        return super().complete(messages, tools, meta=meta)
+        return super().complete(messages, tools, meta=meta, require_tool=require_tool)
 
 
 BIG_BUDGET = Budget(max_steps=12, max_dispatches=10, max_tool_calls_per_task=8,

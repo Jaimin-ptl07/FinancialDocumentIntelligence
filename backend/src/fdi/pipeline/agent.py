@@ -21,8 +21,12 @@ from fdi.core.llm_call import CallMeta
 class AgentClient(Protocol):
     def complete(
         self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
-        meta: CallMeta,
-    ) -> AgentResponse: ...
+        meta: CallMeta, require_tool: bool = False,
+    ) -> AgentResponse:
+        """One model turn. `require_tool` makes the model call one of `tools`
+        rather than answer -- an agent's first turn, so it looks before it
+        speaks (without it GPT-4.1 answered research tasks from memory)."""
+        ...
 
 
 class FakeAgentClient:
@@ -36,13 +40,16 @@ class FakeAgentClient:
         self._next = 0
         self.calls: list[tuple[list[dict[str, object]], list[dict[str, object]]]] = []
         self.metas: list[CallMeta] = []
+        # Per call: whether a tool call was required (`require_tool`).
+        self.required: list[bool] = []
 
     def complete(
         self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
-        meta: CallMeta | None = None,
+        meta: CallMeta | None = None, require_tool: bool = False,
     ) -> AgentResponse:
         self.metas.append(require_meta(meta))
         self.calls.append((messages, tools))
+        self.required.append(require_tool)
         if self._next >= len(self._responses):
             raise AssertionError(
                 f"FakeAgentClient exhausted: {len(self._responses)} scripted "

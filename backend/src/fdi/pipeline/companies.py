@@ -53,6 +53,7 @@ from fdi.core.company_names import (
     IDENTIFIER_KINDS,
     identifier_key,
     is_same_name,
+    matches_initialism,
     matches_query,
     normalize_cin,
     normalize_identifier,
@@ -770,12 +771,17 @@ class CompanyRegistry:
 
     async def search(self, query: str) -> list[CompanyView]:
         """Companies whose name, CIN, alias or exchange identifier contains
-        `query` as whole words -- exact matches first, then by name."""
-        hits = [
-            (not any(is_same_name(query, n) for n in names), company)
-            for company, names in await self._names()
-            if any(matches_query(query, n) for n in names)
-        ]
+        `query` as whole words, or whose name `query` abbreviates ("TCS" for
+        Tata Consultancy Services) -- exact matches first, then whole words,
+        then abbreviations, by name within each."""
+        hits: list[tuple[int, Company]] = []
+        for company, names in await self._names():
+            if any(is_same_name(query, n) for n in names):
+                hits.append((0, company))
+            elif any(matches_query(query, n) for n in names):
+                hits.append((1, company))
+            elif any(matches_initialism(query, n) for n in names):
+                hits.append((2, company))
         hits.sort(key=lambda hit: hit[0])  # stable: name order within each group
         return [_company_view(company) for _, company in hits]
 
@@ -784,8 +790,9 @@ class CompanyRegistry:
         it names, with that Company's Reports by Fiscal year -- the call
         agents (S4-S8) scope a question with, so it never depends on a
         `doc_key`. Exact names only, spelling aside: "Reliance" alone is a
-        search, not a resolution. The Reports are `company_reports`' own, so
-        its ordering is the only one there is."""
+        search, not a resolution -- and so is an abbreviation ("TCS"), which
+        `search` answers with every Company whose initials it is. The Reports
+        are `company_reports`' own, so its ordering is the only one there is."""
         exact = [
             company for company, names in await self._names()
             if any(is_same_name(query, n) for n in names)

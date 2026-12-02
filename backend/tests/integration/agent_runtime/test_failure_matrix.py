@@ -280,11 +280,11 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
     cut = {"done": False}
 
     class CutAtSynthesis(RoleAgent):
-        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
             if self._role(messages) == "synthesize" and not cut["done"]:
                 cut["done"] = True
                 proxy.down_from_thread()  # Postgres "goes down" while the model thinks
-            return super().complete(messages, tools, meta=meta)
+            return super().complete(messages, tools, meta=meta, require_tool=require_tool)
 
     agent = CutAtSynthesis({**_lookup(acme), "synthesize": [say("Revenue was ₹2,67,021 "
                                                                 "crore [1].")] * 2})
@@ -383,11 +383,11 @@ async def test_a_node_exception_is_recorded_and_the_run_resumes(
     class ExplodesOnce(RecordingAgent):
         exploded = False
 
-        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
             if len(self.calls) == 1 and not ExplodesOnce.exploded:
                 ExplodesOnce.exploded = True
                 raise KeyError("a bug in a node")
-            return super().complete(messages, tools, meta=meta)
+            return super().complete(messages, tools, meta=meta, require_tool=require_tool)
 
     agent = ExplodesOnce([
         AgentResponse(tool_calls=[ToolCall(id="a", name="alpha", arguments={})]),
@@ -523,13 +523,13 @@ async def test_after_a_cancel_nothing_is_written(scenario, session_factory, make
     run_ids: list[str] = []
 
     class CancelWhileThinking(RecordingAgent):
-        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
             async def cancel() -> None:
                 async with session_factory() as s:
                     await AgentRunService.cancel(s, run_ids[0], user_id)
                     await s.commit()
             asyncio.run_coroutine_threadsafe(cancel(), loop).result(timeout=30)
-            return super().complete(messages, tools, meta=meta)
+            return super().complete(messages, tools, meta=meta, require_tool=require_tool)
 
     agent = CancelWhileThinking([AgentResponse(tool_calls=[
         ToolCall(id="w", name="write_note", arguments={})])])
