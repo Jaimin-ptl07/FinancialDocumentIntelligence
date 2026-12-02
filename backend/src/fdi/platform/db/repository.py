@@ -4,6 +4,7 @@ theirs, not ours."""
 import uuid
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Final, TypedDict
 
 import sqlalchemy
@@ -289,6 +290,8 @@ class RegistryRepository:
         error_kind: str | None = None,
         trace_id: str | None = None,
         span_id: str | None = None,
+        model_config_version: int | None = None,
+        cost_usd: float | None = None,
     ) -> None:
         """One ledger row. `meta` says what the call was (LLM observability
         O1); an Agent run's call must state it -- a row the per-operation
@@ -314,6 +317,8 @@ class RegistryRepository:
                 finish_reason=finish_reason, tool_calls=tool_calls, status=status,
                 error_kind=error_kind[:32] if error_kind else None,
                 trace_id=trace_id, span_id=span_id,
+                model_config_version=model_config_version,
+                cost_usd=None if cost_usd is None else Decimal(str(cost_usd)),
             )
         )
         await self._s.flush()
@@ -346,6 +351,11 @@ class RegistryRepository:
             finish_reason=usage.finish_reason, tool_calls=usage.tool_calls,
             status=CALL_FAILED if error_kind else CALL_OK, error_kind=error_kind,
             trace_id=usage.trace_id, span_id=usage.span_id,
+            # A failed call carries no usage version but its caller's meta
+            # knows the pin; its cost stays None (nothing was billed).
+            model_config_version=(usage.model_config_version if usage.model_config_version
+                                  is not None else meta.model.version if meta.model else None),
+            cost_usd=usage.cost_usd,
         )
 
     async def recent_llm_usage(self, source: str, *, limit: int) -> list[tuple[int, int]]:

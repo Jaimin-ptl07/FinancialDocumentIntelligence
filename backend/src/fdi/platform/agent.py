@@ -14,7 +14,7 @@ import time
 from openai import AzureOpenAI
 
 from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.llm_call import CallMeta
+from fdi.core.llm_call import CallMeta, ModelChoice
 from fdi.core.pricing import LlmCallUsage
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import CallInfo, ChatReply, ChatRequest, ModelCallPolicy
@@ -52,20 +52,23 @@ class AzureOpenAIAgentClient:
         # `require_tool`: "required" makes the model call a tool instead of
         # answering -- with "auto" GPT-4.1 answered research tasks from its
         # own knowledge, calling nothing, so no claim had any Evidence.
+        deployment, model, temperature = effective_model(
+            meta, deployment=self._deployment, model=self._model)
         choice = "required" if require_tool else "auto"
         tooling: dict[str, object] = {"tools": tools, "tool_choice": choice} if tools else {}
         resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
-                model=self._deployment, messages=messages, temperature=0, **tooling,
+                model=deployment, messages=messages, temperature=temperature, **tooling,
             ),
-            meta=meta, model=self._model, deployment=self._deployment, source="agent",
+            meta=meta, model=model, deployment=deployment, source="agent",
             request=ChatRequest(messages=messages, tools_offered=len(tools),
-                                tool_choice=choice if tools else "none"),
+                                tool_choice=choice if tools else "none",
+                                temperature=temperature),
             reply=chat_reply,
         )
         msg = resp.choices[0].message
-        usage = call_usage(resp, model=self._model, deployment=self._deployment,
-                           start=start, info=info, tool_calls=len(msg.tool_calls or []))
+        usage = call_usage(resp, model=model, deployment=deployment, start=start, info=info,
+                           tool_calls=len(msg.tool_calls or []), choice=meta.model)
         if msg.tool_calls:
             calls = []
             for tc in msg.tool_calls:
@@ -122,8 +125,17 @@ def chat_reply(resp: object) -> ChatReply:
         tool_calls_json=calls_json)
 
 
+def effective_model(meta: CallMeta, *, deployment: str, model: str) -> tuple[str, str, float]:
+    """(deployment, model, temperature) a call runs with: the pinned model
+    config's when `meta.model` is set (registry R2), else the client's own
+    settings at temperature 0, exactly as before."""
+    if meta.model is None:
+        return deployment, model, 0.0
+    return meta.model.deployment, meta.model.model, meta.model.temperature
+
+
 def call_usage(resp: object, *, model: str, deployment: str, start: float, info: CallInfo,
-               tool_calls: int = 0) -> LlmCallUsage:
+               tool_calls: int = 0, choice: ModelChoice | None = None) -> LlmCallUsage:
     """A chat completion's ledger facts: tokens, time since `start`, the
     policy's attempts and span ids, and what Azure says it served (`model`
     is the build, e.g. gpt-4.1-2025-04-14; read defensively -- a test's fake
@@ -132,13 +144,17 @@ def call_usage(resp: object, *, model: str, deployment: str, start: float, info:
     choices = getattr(resp, "choices", None) or []
     served = getattr(resp, "model", None)
     finish = getattr(choices[0], "finish_reason", None) if choices else None
+    input_tokens = int(usage.prompt_tokens or 0) if usage else 0
+    output_tokens = int(usage.completion_tokens or 0) if usage else 0
+    cost_usd = None if choice is None else (
+        input_tokens / 1e6 * choice.input_usd_per_mtok
+        + output_tokens / 1e6 * choice.output_usd_per_mtok)
     return LlmCallUsage(
-        model=model,
-        input_tokens=int(usage.prompt_tokens or 0) if usage else 0,
-        output_tokens=int(usage.completion_tokens or 0) if usage else 0,
+        model=model, input_tokens=input_tokens, output_tokens=output_tokens,
         duration_ms=int((time.perf_counter() - start) * 1000), attempts=info.attempts,
         deployment=deployment or None,
         model_version=served if isinstance(served, str) and served else None,
         finish_reason=finish if isinstance(finish, str) and finish else None,
         tool_calls=tool_calls, trace_id=info.trace_id, span_id=info.span_id,
+        model_config_version=choice.version if choice else None, cost_usd=cost_usd,
     )

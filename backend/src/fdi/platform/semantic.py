@@ -16,7 +16,7 @@ from openai import AzureOpenAI
 
 from fdi.core.llm_call import CallMeta
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
-from fdi.platform.agent import call_usage, chat_reply
+from fdi.platform.agent import call_usage, chat_reply, effective_model
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
 
@@ -42,22 +42,25 @@ class AzureOpenAIClient:
             {"role": "system", "content": CLASSIFY_PROMPT.text},
             {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
         ]
+        deployment, model, temperature = effective_model(
+            meta, deployment=self._deployment, model=self._model)
         resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(
-                model=self._deployment,
+                model=deployment,
                 messages=messages,  # type: ignore[arg-type]  # SDK's closed TypedDicts
-                temperature=0,
+                temperature=temperature,
             ),
-            meta=meta, model=self._model, deployment=self._deployment,
-            source="semantic_classify", request=ChatRequest(messages=messages),
+            meta=meta, model=model, deployment=deployment,
+            source="semantic_classify",
+            request=ChatRequest(messages=messages, temperature=temperature),
             reply=chat_reply,
         )
         content = resp.choices[0].message.content
         label = (content or "").strip().upper()
         return ClassifyResult(
             label=label,
-            usage=call_usage(resp, model=self._model, deployment=self._deployment,
-                             start=start, info=info),
+            usage=call_usage(resp, model=model, deployment=deployment, start=start,
+                             info=info, choice=meta.model),
         )
 
     @staticmethod

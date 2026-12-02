@@ -95,7 +95,7 @@ SPAN_KEYS: Final = frozenset({
     "fdi.prompt.name", "fdi.prompt.version", "fdi.prompt.hash", "fdi.agent", "fdi.step",
     "fdi.llm.tools_offered", "fdi.llm.tool_choice", "fdi.llm.tool_calls",
     "fdi.llm.reply_kind", "fdi.llm.json_ok", "fdi.error_kind",
-    "fdi.azure.system_fingerprint",
+    "fdi.azure.system_fingerprint", "fdi.model_config.version",
     # O2 (spec §5.3): context provenance -- which Evidence and Reports
     # entered a turn. Identifiers and counts only.
     "fdi.evidence_ids", "fdi.doc_ids", "fdi.result_chars", "fdi.result_truncated",

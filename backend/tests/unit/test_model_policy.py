@@ -337,3 +337,116 @@ def test_a_failed_call_says_why_on_its_span() -> None:
         assert (bad["fdi.status"], bad["fdi.error_kind"]) == ("failed", "bad_request")
     finally:
         tracing.reset_tracing()
+
+
+# ---------------------------------------------------------------------------
+# Registry R2 (#118): the clients honour CallMeta.model
+# ---------------------------------------------------------------------------
+
+
+def _choice() -> object:
+    from fdi.core.llm_call import ModelChoice
+
+    return ModelChoice(version=3, deployment="mini", model="gpt-4.1-mini", temperature=0.2,
+                       input_usd_per_mtok=2.0, output_usd_per_mtok=8.0)
+
+
+class _RecordingSDK:
+    """A fake Azure SDK that records the kwargs of every create()."""
+
+    def __init__(self, content: str = "ok") -> None:
+        from types import SimpleNamespace
+
+        self.kwargs: list[dict[str, object]] = []
+        self._content = content
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def _create(self, **kwargs: object) -> object:
+        from types import SimpleNamespace
+
+        self.kwargs.append(kwargs)
+        msg = SimpleNamespace(content=self._content, tool_calls=None)
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg)],
+                               usage=SimpleNamespace(prompt_tokens=1_000_000,
+                                                     completion_tokens=100_000))
+
+
+def _clients() -> list[tuple[str, object, object]]:
+    """(name, client, sdk) for the three Azure clients, SDK swapped for a fake."""
+    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.platform.extractor import AzureOpenAIExtractorClient
+    from fdi.platform.semantic import AzureOpenAIClient
+
+    out = []
+    for name, cls, content in (("agent", AzureOpenAIAgentClient, "hi"),
+                               ("extractor", AzureOpenAIExtractorClient, "{}"),
+                               ("semantic", AzureOpenAIClient, "OTHER")):
+        policy, _ = _policy()
+        client = cls(endpoint="https://x", key="k", deployment="d", model="m",
+                     api_version="v", policy=policy)
+        sdk = _RecordingSDK(content)
+        client._sdk = sdk  # type: ignore[attr-defined]
+        out.append((name, client, sdk))
+    return out
+
+
+def _invoke(name: str, client: object, meta: object) -> object:
+    if name == "agent":
+        return client.complete([{"role": "user", "content": "q"}], [], meta=meta)  # type: ignore[attr-defined]
+    if name == "extractor":
+        return client.extract(system="s", user="u", meta=meta)  # type: ignore[attr-defined]
+    return client.classify("h", "t", meta=meta)  # type: ignore[attr-defined]
+
+
+def test_client_uses_the_pinned_deployment_and_temperature() -> None:
+    pinned = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN, model=_choice())  # type: ignore[arg-type]
+    for name, client, sdk in _clients():
+        _invoke(name, client, META)
+        _invoke(name, client, pinned)
+        old, new = sdk.kwargs  # type: ignore[attr-defined]
+        assert (old["model"], old["temperature"]) == ("d", 0), name
+        assert (new["model"], new["temperature"]) == ("mini", 0.2), name
+
+
+def test_usage_carries_cost_from_model_choice() -> None:
+    pinned = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN, model=_choice())  # type: ignore[arg-type]
+    for name, client, _ in _clients():
+        usage = _invoke(name, client, pinned).usage  # type: ignore[attr-defined]
+        assert usage.cost_usd == pytest.approx(2.8), name
+        assert usage.model_config_version == 3, name
+        assert (usage.deployment, usage.model) == ("mini", "gpt-4.1-mini"), name
+        plain = _invoke(name, client, META).usage  # type: ignore[attr-defined]
+        assert (plain.cost_usd, plain.model_config_version) == (None, None), name
+        assert (plain.deployment, plain.model) == ("d", "m"), name
+
+
+def test_the_pinned_version_is_on_the_model_call_span() -> None:
+    from dataclasses import replace
+
+    from fdi.platform.model_policy import _request_attributes
+
+    pinned = replace(META, model=_choice())  # type: ignore[arg-type]
+    on = _request_attributes(pinned, None, model="m", source="agent", timeout_s=1.0)
+    off = _request_attributes(META, None, model="m", source="agent", timeout_s=1.0)
+    assert on["fdi.model_config.version"] == 3
+    assert "fdi.model_config.version" not in off
+
+
+def test_a_failed_pinned_call_reports_the_pinned_deployment() -> None:
+    pinned = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN, model=_choice())  # type: ignore[arg-type]
+    from types import SimpleNamespace
+
+    from fdi.platform.agent import AzureOpenAIAgentClient
+
+    policy, _ = _policy(max_attempts=1)
+    client = AzureOpenAIAgentClient(endpoint="https://x", key="k", deployment="d", model="m",
+                                    api_version="v", policy=policy)
+
+    def boom(**_: object) -> object:
+        raise _status(503)
+
+    client._sdk = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=boom)))  # type: ignore[assignment]
+    with pytest.raises(ModelCallFailed) as err:
+        client.complete([{"role": "user", "content": "q"}], [], meta=pinned)
+    usage = err.value.usage()
+    assert (usage.deployment, usage.model) == ("mini", "gpt-4.1-mini")
