@@ -10,7 +10,7 @@ import pytest
 from fdi.core.extractor import EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT, ExtractResult
 from fdi.core.fog_mapping import MAP_PROMPT
 from fdi.core.judge import JUDGE_PROMPT
-from fdi.core.llm_call import CallMeta, Operation, Prompt, prompt_hash
+from fdi.core.llm_call import CallMeta, ModelChoice, Operation, Prompt, prompt_hash
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.pipeline import agent_prompts
 from fdi.pipeline import extractor as ex
@@ -160,3 +160,11 @@ def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:
     assert row["error_kind"] == "timeout" and row["source"] == "extract_document"
     assert row["meta"] == EXTRACT_UNIT_PROMPT.meta(Operation.EXTRACT_FIELD)
     assert row["usage"].input_tokens == 0  # type: ignore[attr-defined]
+
+
+def test_call_meta_carries_model_choice() -> None:
+    choice = ModelChoice(2, "dep", "gpt-4.1", 0.0, 2.0, 8.0)
+    meta = Prompt("p", 1, "t").meta(Operation.PLAN, model=choice)
+    assert meta.model is not None
+    assert meta.model.deployment == "dep"
+    assert Prompt("p", 1, "t").meta(Operation.PLAN).model is None

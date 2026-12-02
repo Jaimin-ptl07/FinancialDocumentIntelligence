@@ -67,6 +67,19 @@ def prompt_hash(template: str) -> str:
 
 
 @dataclass(frozen=True)
+class ModelChoice:
+    """One version of an operation's model config (registry R1): which Azure
+    deployment serves it, at what temperature and list price."""
+
+    version: int
+    deployment: str
+    model: str
+    temperature: float
+    input_usd_per_mtok: float
+    output_usd_per_mtok: float
+
+
+@dataclass(frozen=True)
 class CallMeta:
     """One model call's identity. `prompt_version` 0 means an unversioned
     prompt (pre-Phase-2): `prompt_hash` still tells its texts apart."""
@@ -83,6 +96,8 @@ class CallMeta:
     # instead, the call's span says `fdi.llm.json_ok = False` -- the detector
     # for findings that were silently dropped.
     json_reply: bool = False
+    # None means the client's own settings, as before the registry.
+    model: ModelChoice | None = None
 
 
 @dataclass(frozen=True)
@@ -100,9 +115,10 @@ class Prompt:
 
     def meta(self, operation: Operation, *, agent: str | None = None,
              task_id: str | None = None, step: int | None = None,
-             attempt_of: str | None = None, json_reply: bool = False) -> CallMeta:
+             attempt_of: str | None = None, json_reply: bool = False,
+             model: ModelChoice | None = None) -> CallMeta:
         """The CallMeta of one call made with this prompt."""
         return CallMeta(operation=operation, prompt_name=self.name,
                         prompt_version=self.version, prompt_hash=self.hash, agent=agent,
                         task_id=task_id, step=step, attempt_of=attempt_of,
-                        json_reply=json_reply)
+                        json_reply=json_reply, model=model)
