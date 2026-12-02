@@ -154,14 +154,24 @@ LISTEN_CLOSE_TIMEOUT = 2.0
 class PinnedVersions:
     """One consistent set of prompt and model versions a run pins at start.
 
+    `off_seed_prompts` / `off_seed_models` name the prompts and operations
+    pinned to a registry row whose origin is NOT `seed` (an approved screen,
+    code or import version). Everything else -- a seed row, or no row at all
+    (the code fallback, a runtime without a registry) -- is the seed, which
+    keeps stage artifact keys byte-identical to the pre-registry ones.
+
     Not picklable (read-only maps); persist `as_record()` only."""
 
     prompts: Mapping[str, Prompt]
     models: Mapping[str, ModelChoice]
+    off_seed_prompts: frozenset[str] = frozenset()
+    off_seed_models: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "prompts", MappingProxyType(dict(self.prompts)))
         object.__setattr__(self, "models", MappingProxyType(dict(self.models)))
+        object.__setattr__(self, "off_seed_prompts", frozenset(self.off_seed_prompts))
+        object.__setattr__(self, "off_seed_models", frozenset(self.off_seed_models))
 
     def prompt(self, name: str) -> Prompt:
         return self.prompts[name]
@@ -176,15 +186,17 @@ class PinnedVersions:
 
     def off_seed_material(self, code: Prompt, op: Operation) -> str:
         """Cache-key material for a stage calling `op` with `code`'s prompt
-        (spec sec 5.3): "" while the pin is the seed -- the code prompt's own
-        version and text, model config v1 (or none) -- so a seeded deploy keeps
-        every artifact key byte-identical; else `"<prompt hash>:<model version>"`."""
-        prompt = self.prompt_or(code)
+        (spec sec 5.3): "" while BOTH the prompt and `op`'s model config are
+        pinned to seed rows (or to no row), so a seeded deploy -- and a
+        rollback to the seed -- keeps every artifact key byte-identical; else
+        `"<prompt hash>:<model version>"`. Seed-ness is the pinned ROW's
+        origin, never a comparison with the code: an approved version whose
+        text the code later catches up with must still re-key."""
+        if code.name not in self.off_seed_prompts and op.value not in self.off_seed_models:
+            return ""
         model = self.model(op)
         model_version = model.version if model is not None else 1
-        if (prompt.version, prompt.hash) == (code.version, code.hash) and model_version == 1:
-            return ""
-        return f"{prompt.hash}:{model_version}"
+        return f"{self.prompt_or(code).hash}:{model_version}"
 
     def as_record(self) -> dict[str, object]:
         return {
@@ -236,6 +248,15 @@ def _versions(value: object) -> dict[str, int]:
     if not isinstance(value, Mapping):
         return {}
     return {str(k): v for k, v in value.items() if isinstance(v, int) and not isinstance(v, bool)}
+
+
+def _mark(off_seed: set[str], key: str, row: Any) -> None:
+    """Record whether the row `key` is pinned to is a seed row (spec sec 5.3:
+    seed-ness is the row's origin; a row without one counts as the seed)."""
+    if getattr(row, "origin", "seed") == "seed":
+        off_seed.discard(key)
+    else:
+        off_seed.add(key)
 
 
 def raw_dsn(database_url: str) -> str:
@@ -340,6 +361,7 @@ class LlmRegistry:
         live = await self._load_live(first_pin_checks=False)
         prompts = dict(live.prompts)
         models = dict(live.models)
+        off_prompts, off_models = set(live.off_seed_prompts), set(live.off_seed_models)
         async with self._sessions() as session:
             source = self._source_factory(session)
             for name, row_id in overrides.prompt_ids.items():
@@ -347,12 +369,14 @@ class LlmRegistry:
                 if prow is None or prow.status != "draft" or prow.prompt_name != name:
                     raise ValueError(f"{row_id} is not a draft of prompt {name}")
                 prompts[name] = Prompt(prow.prompt_name, prow.version, prow.text)
+                _mark(off_prompts, name, prow)
             for op, row_id in overrides.model_ids.items():
                 mrow = await source.model_by_id(row_id)
                 if mrow is None or mrow.status != "draft" or mrow.operation != op:
                     raise ValueError(f"{row_id} is not a draft model config of {op}")
                 models[op] = self._choice(mrow)
-        return PinnedVersions(prompts, models)
+                _mark(off_models, op, mrow)
+        return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
     async def pin_from_record(self, record: Mapping[str, object]) -> PinnedVersions:
         """Re-pin a run from the `as_record()` it stored (spec sec 5.2: resumes
@@ -363,6 +387,8 @@ class LlmRegistry:
         self._bind_loop()
         prompts = dict(self._fallback.prompts)
         models = dict(self._fallback.models)
+        off_prompts: set[str] = set()
+        off_models: set[str] = set()
         missing: list[str] = []
         try:
             async with self._sessions() as session:
@@ -373,12 +399,14 @@ class LlmRegistry:
                         missing.append(f"prompt {name} v{version}")
                         continue
                     prompts[name] = Prompt(name, prow.version, prow.text)
+                    _mark(off_prompts, name, prow)
                 for op, version in _versions(record.get("models")).items():
                     mrow = await source.model_version(op, version)
                     if mrow is None:
                         missing.append(f"model {op} v{version}")
                         continue
                     models[op] = self._choice(mrow)
+                    _mark(off_models, op, mrow)
         except Exception as exc:  # noqa: BLE001 - an unreadable registry falls back
             log.warning("llm_registry.repin_unreadable_using_code_fallback", error=repr(exc))
             return self._fallback
@@ -390,7 +418,7 @@ class LlmRegistry:
                              if n in prompts and prompts[n].hash != h)
             if changed:
                 log.warning("llm_registry.repin_hash_mismatch", prompts=changed)
-        return PinnedVersions(prompts, models)
+        return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
     def on_notify(self) -> None:
         self._generation += 1
@@ -449,24 +477,28 @@ class LlmRegistry:
             if first_pin_checks and not self._warned_code_drafts:
                 code_drafts = await source.code_draft_prompt_names()
         prompts = dict(self._fallback.prompts)
+        off_prompts: set[str] = set()
         for name, prow in prows.items():
             if prow.status != "live":
                 log.warning("llm_registry.non_live_row_skipped", prompt=name,
                             status=prow.status)
                 continue
             prompts[name] = Prompt(name, prow.version, prow.text)
+            _mark(off_prompts, name, prow)
         models = dict(self._fallback.models)
+        off_models: set[str] = set()
         for op, mrow in mrows.items():
             if mrow.status != "live":
                 log.warning("llm_registry.non_live_row_skipped", operation=op,
                             status=mrow.status)
                 continue
             models[op] = self._choice(mrow)
+            _mark(off_models, op, mrow)
         if first_pin_checks:
             self._warned_code_drafts = True
             if code_drafts:
                 log.warning("llm_registry.pending_code_drafts", prompts=code_drafts)
-        return PinnedVersions(prompts, models)
+        return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
     def _degraded(self) -> PinnedVersions:
         """The stale cache (<= 10x refresh old) or else the code fallback."""

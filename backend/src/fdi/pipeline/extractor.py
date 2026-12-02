@@ -90,6 +90,7 @@ from fdi.core.extractor import (
     build_unit_messages,
     filter_candidates,
     group_fields_by_unit,
+    prompt_text_version,
     prompt_version,
     rerank_candidates,
     unit_needs_tables,
@@ -818,15 +819,10 @@ def engine_versions(client: ExtractorClient,
         model = getattr(client, "model_id", None)
     return EngineVersions(
         prompt_version=prompt_version() if pinned is None
-        else _text_version(pinned.prompt_or(EXTRACT_UNIT_PROMPT).text),
+        else prompt_text_version(pinned.prompt_or(EXTRACT_UNIT_PROMPT).text),
         retrieval_version=RETRIEVAL_CONFIG_VERSION,
         model=model if isinstance(model, str) and model else type(client).__name__,
     )
-
-
-def _text_version(system: str) -> str:
-    """`fdi.core.extractor.prompt_version`'s hash, of a given system text."""
-    return hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass(frozen=True)

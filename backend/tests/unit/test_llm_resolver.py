@@ -72,6 +72,14 @@ class FakeSource:
         return [r.prompt_name for r in self.s.prompts
                 if r.status == "draft" and r.origin == "code"]
 
+    async def prompt_version(self, name: str, version: int) -> Any:
+        return next((r for r in self.s.prompts
+                     if r.prompt_name == name and r.version == version), None)
+
+    async def model_version(self, op: str, version: int) -> Any:
+        return next((r for r in self.s.models
+                     if r.operation == op and r.version == version), None)
+
 
 _ORIG_LIVE_PROMPTS = FakeSource.live_prompts
 
@@ -390,3 +398,30 @@ def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch)
 
     asyncio.run(shut())
     assert len(conns) == 3 and not any(c.terminated for c in conns)
+
+
+async def test_seed_ness_is_the_pinned_rows_origin() -> None:
+    """Spec sec 5.3: which entries are off-seed comes from the pinned ROWS --
+    live, overrides and a resumed record alike; no row is the seed."""
+    reg, state = _make()
+    op = Operation.ASK_TURN.value
+    state.models.append(_model_row(Operation.PLAN.value, 1))
+    state.models[-1].origin = "seed"
+    live = await reg.pin()
+    assert NAME not in live.off_seed_prompts  # its live row is a seed row
+    assert op in live.off_seed_models  # a screen-approved config
+    assert Operation.PLAN.value not in live.off_seed_models
+    assert not live.off_seed_prompts & {p.name for p in ALL_PROMPTS if p.name != NAME}
+
+    state.prompts.append(_prompt_row(NAME, 5, "approved", status="retired", origin="screen"))
+    resumed = await reg.pin_from_record({"prompts": {NAME: 5}, "models": {op: 2}})
+    assert NAME in resumed.off_seed_prompts and op in resumed.off_seed_models
+    back = await reg.pin_from_record(live.as_record())
+    assert (back.off_seed_prompts, back.off_seed_models) == (
+        live.off_seed_prompts, live.off_seed_models)
+
+    state.prompts[1].origin = "screen"  # the draft "d-prompt"
+    drafted = await reg.pin_with_overrides(Overrides({NAME: "d-prompt"}, {}))
+    assert NAME in drafted.off_seed_prompts
+    assert not fallback_versions(_settings()).off_seed_prompts
+    assert not fallback_versions(_settings()).off_seed_models

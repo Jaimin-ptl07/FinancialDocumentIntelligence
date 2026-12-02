@@ -116,10 +116,16 @@ LLM_STAGES = [(SemanticStage, CLASSIFY_PROMPT, Operation.SEMANTIC_CLASSIFY),
 _SCHEMA = {"modules": [{"module_id": "pl"}]}
 
 
-def _pin(prompt: Prompt, op: Operation, model_version: int | None = 1) -> PinnedVersions:
+def _pin(prompt: Prompt, op: Operation, model_version: int | None = 1, *,
+         prompt_seed: bool = True, model_seed: bool = True) -> PinnedVersions:
+    """A pin as the resolver builds it: whether each entry's row is a seed
+    row is the row's origin, not a comparison with the code."""
     models = {} if model_version is None else {op.value: ModelChoice(
         model_version, "dep", "gpt", 0.0, 2.0, 8.0)}
-    return PinnedVersions(prompts={prompt.name: prompt}, models=models)
+    return PinnedVersions(
+        prompts={prompt.name: prompt}, models=models,
+        off_seed_prompts=frozenset() if prompt_seed else frozenset({prompt.name}),
+        off_seed_models=frozenset() if model_seed else frozenset({op.value}))
 
 
 @pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
@@ -135,8 +141,33 @@ def test_an_off_seed_prompt_or_model_changes_the_key_material(cls, code, op):
     stage = cls()
     today = stage.key_material({"schema": _SCHEMA})
     newer = Prompt(code.name, code.version + 1, code.text + "\nA newer rule.")
-    by_prompt = stage.key_material({"schema": _SCHEMA, "llm_pinned": _pin(newer, op)})
-    by_model = stage.key_material({"schema": _SCHEMA,
-                                   "llm_pinned": _pin(code, op, model_version=2)})
+    by_prompt = stage.key_material({"schema": _SCHEMA,
+                                    "llm_pinned": _pin(newer, op, prompt_seed=False)})
+    by_model = stage.key_material({"schema": _SCHEMA, "llm_pinned": _pin(
+        code, op, model_version=2, model_seed=False)})
     assert len({today, by_prompt, by_model}) == 3
     assert f"{newer.hash}:1" in by_prompt and f"{code.hash}:2" in by_model
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_approved_version_the_code_caught_up_with_still_rekeys(cls, code, op):
+    """The default code-change path: the code bumps to v1, its code draft is
+    approved. The pin now EQUALS the code, yet it is not the seed row -- the
+    v0 key must not serve it."""
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    caught_up = Prompt(code.name, code.version, code.text)  # identical to the code
+    material = stage.key_material({"schema": _SCHEMA,
+                                   "llm_pinned": _pin(caught_up, op, prompt_seed=False)})
+    assert material != today and f"{caught_up.hash}:1" in material
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(cls, code, op):
+    """Prod after a prompt-editing deploy: live is still the seed row, whose
+    text the code no longer has. Nothing re-pays."""
+    stage = cls()
+    old_seed = Prompt(code.name, code.version, code.text + "\nThe text before the deploy.")
+    pinned = _pin(old_seed, op)
+    assert stage.key_material({"schema": _SCHEMA, "llm_pinned": pinned}) == (
+        stage.key_material({"schema": _SCHEMA}))

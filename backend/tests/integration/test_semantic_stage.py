@@ -594,3 +594,83 @@ async def test_new_semantic_version_misses_the_cache(session_factory, store,
     assert fake.calls == 2, "the new version called the model once more, then cached"
     assert fake.systems == [CLASSIFY_PROMPT.text, newer]
     assert fake.metas[-1].prompt_version == draft.version
+
+
+async def test_an_approved_code_version_rekeys_and_a_rollback_restores_the_seed_key(
+    session_factory, store, stub_fdi_env, monkeypatch
+) -> None:
+    """Seed-ness is the pinned ROW's origin, not a comparison with the code.
+    The default code-change path -- the code moves to v1, its code draft is
+    approved -- pins text EQUAL to the code, and still must not hit the v0
+    key; rolling back to the seed row brings the seed key (and its cache)
+    back."""
+    from fdi.core.semantic import CLASSIFY_PROMPT
+    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+
+    registry = await _seeded_registry(session_factory)
+    doc, common = await _through_ast(session_factory, store)
+    fake = FakeSemanticClient({"Balance Sheet": SectionType.BALANCE_SHEET.value})
+    services = {"semantic": fake, "llm_registry": registry}
+    await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()), services=services,
+                    **common)
+
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        seed_row = (await repo.live_prompts())["semantic_classify"]
+        # The code caught up: its draft's text is exactly what the code now holds.
+        draft = await repo.create_prompt_draft("semantic_classify", CLASSIFY_PROMPT.text,
+                                               origin="code", user_id=None, note=None)
+        await repo.make_live("prompt", draft.id, user_id=None, eval_run_id=None)
+        await s.commit()
+    # ...and the code bumped its version to the approved one: the pin now
+    # equals the code prompt exactly (same version, same text).
+    from fdi.core.llm_call import Prompt
+    from fdi.pipeline.stages import semantic as semantic_stage_mod
+    monkeypatch.setattr(semantic_stage_mod, "CLASSIFY_PROMPT",
+                        Prompt("semantic_classify", draft.version, CLASSIFY_PROMPT.text))
+    await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()), services=services,
+                    **common)
+
+    async with session_factory() as s:
+        await LlmRegistryRepository(s).rollback("prompt", seed_row.id, user_id=None)
+        await s.commit()
+    await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()), services=services,
+                    **common)
+
+    seed_key, approved_key, rolled_back_key = await _semantic_runs(session_factory, doc.id)
+    assert approved_key != seed_key, "an approved version never serves the seed key"
+    assert rolled_back_key == seed_key
+    assert fake.calls == 2, "the rollback is a cache hit on the seed artifact"
+    assert fake.metas[-1].prompt_version == draft.version
+
+
+async def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(
+    session_factory, store, stub_fdi_env
+) -> None:
+    """Prod after a prompt-editing deploy: live is still the seed row, whose
+    text the code no longer has. The key stays the seed key (nothing re-pays)
+    and the call sends the live seed row's text."""
+    from sqlalchemy import update
+
+    from fdi.core.llm_call import prompt_hash
+    from fdi.platform.db.models import PromptVersionRow
+
+    registry = await _seeded_registry(session_factory)
+    before_deploy = "The classifier text before the deploy. Answer with one label."
+    async with session_factory() as s:
+        await s.execute(update(PromptVersionRow).where(
+            PromptVersionRow.prompt_name == "semantic_classify",
+            PromptVersionRow.status == "live").values(
+                text=before_deploy, hash=prompt_hash(before_deploy)))
+        await s.commit()
+    doc, common = await _through_ast(session_factory, store)
+    fake = FakeSemanticClient({"Balance Sheet": SectionType.BALANCE_SHEET.value})
+    await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()),
+                    services={"semantic": fake, "llm_registry": registry}, **common)
+
+    async with session_factory() as s:
+        facts = await RegistryRepository(s).runs_for_document(doc.id)
+    seed_key = artifact_key(doc.id, "semantic", SemanticStage.version,
+                            derived_input_hash([facts["ast"].output_hash]))
+    assert await _semantic_runs(session_factory, doc.id) == [seed_key]
+    assert fake.systems == [before_deploy]
