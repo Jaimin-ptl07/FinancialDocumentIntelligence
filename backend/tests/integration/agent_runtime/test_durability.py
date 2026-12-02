@@ -169,7 +169,9 @@ async def test_parallel_branches_resume_without_rerunning_finished_ones(
     assert await service.execute(run_id, version) == "completed"
     assert sorted(ran) == ["1", "2", "2", "3"]  # 1 and 3 once; 2 retried once
     run = await run_row(session_factory, run_id)
-    assert run.result == {"done": ["1", "2", "3"]}  # nothing lost
+    result = dict(run.result)
+    result.pop("quality")  # O5: the run's quality scores, beside its result
+    assert result == {"done": ["1", "2", "3"]}  # nothing lost
 
 
 async def _mark_stepped(session_factory, run_id: str) -> None:

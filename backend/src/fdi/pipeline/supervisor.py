@@ -760,10 +760,15 @@ class SupervisorGraph:
         status = TaskStatus.COMPLETED
         if specialist == EXTRACTION and await self._left_for_review(ctx, str(t["task_id"])):
             status = TaskStatus.NEEDS_REVIEW
-        await ctx.finish_task(str(t["task_id"]), status)
+        # O5 (#106): a task the budget forced to finish was cut short, even
+        # when it ends `completed`; findings that were not one JSON object
+        # were dropped. Both are kept on the task for the run's quality
+        # scores, and `truncated` goes on `task.completed`.
+        await ctx.finish_task(str(t["task_id"]), status, truncated=finishing)
         summary = str(body.get("summary") or "") if body else (resp.content or "")[:500]
         return t | {"status": "done", "claims": claims, "summary": summary,
-                    "iteration": iteration + 1, "pending": None}
+                    "iteration": iteration + 1, "pending": None, "truncated": finishing,
+                    "json_dropped": body is None}
 
     async def _left_for_review(self, ctx: RunContext, task_id: str) -> bool:
         """Did this Extraction task leave values flagged for the Invitee's
@@ -1202,6 +1207,14 @@ class SupervisorGraph:
         scope.pop("reports", None)
         stop = final.get("stop_reason")
         stop_reason = StopReason(stop) if isinstance(stop, str) else None
+        task_flags = {str(t["task_id"]): {"truncated": bool(t.get("truncated")),
+                                          "json_dropped": bool(t.get("json_dropped"))}
+                      for t in _list(final.get("tasks"))
+                      if isinstance(t, Mapping) and t.get("task_id")}
+        if stop_reason is None and any(f["truncated"] for f in task_flags.values()):
+            # O5 (#106): research the per-task tool budget cut short is not a
+            # complete answer, whatever the writer made of it.
+            stop_reason = StopReason.MAX_TOOL_CALLS
         status = RunStatus.COMPLETED_PARTIAL if stop_reason else RunStatus.COMPLETED
         trace = [{"round": r.step, "tool": r.tool, "arguments": dict(r.arguments),
                   "result": r.result, "error": r.error} for r in await ctx.invocations()]
@@ -1225,6 +1238,7 @@ class SupervisorGraph:
                                     scope=scope),
             versions={"prompts": versions(), "models": await ctx.models_used(),
                       "graph": SUPERVISOR_GRAPH},
+            task_flags=task_flags,
         )
 
 

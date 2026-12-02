@@ -6966,7 +6966,7 @@
       },
       "TaskCompletedPayload": {
         "additionalProperties": false,
-        "description": "`task.completed`: how the task ended (`completed`, `failed`,\n`cancelled`, `needs_review`), with a bounded error when it stopped.",
+        "description": "`task.completed`: how the task ended (`completed`, `failed`,\n`cancelled`, `needs_review`), with a bounded error when it stopped.\n`truncated`: the per-task tool budget or iteration cap forced the task\nto finish before it was done (O5).",
         "properties": {
           "agent": {
             "anyOf": [
@@ -7023,6 +7023,11 @@
             ],
             "default": null,
             "title": "Title"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [

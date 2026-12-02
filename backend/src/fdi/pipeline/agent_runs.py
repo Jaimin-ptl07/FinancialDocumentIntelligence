@@ -38,6 +38,7 @@ from langgraph.graph import StateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core import run_quality
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import (
     APPROVAL_NOTE_MAX_CHARS,
@@ -62,6 +63,7 @@ from fdi.core.agent_runtime import (
 )
 from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
+from fdi.core.run_quality import Score
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
@@ -143,6 +145,10 @@ class RunOutcome:
     citations: int = 0
     reply: ConversationReply | None = None
     versions: Mapping[str, object] | None = None
+    # O5 (#106): per Agent task id, what its last turn did -- `truncated`
+    # (the budget forced it to finish) and `json_dropped` (its findings were
+    # not one JSON object). Read into the run's quality scores.
+    task_flags: Mapping[str, Mapping[str, bool]] | None = None
 
 
 class GraphSpec(Protocol):
@@ -181,6 +187,10 @@ class RuntimeDeps:
     # S8: the Extraction agent runs S3's engine in the run itself.
     extractor: ExtractorClient | None = None
     extraction_approval_cells: int = 20
+    # O5 (#106): pushes a finished run's quality scores to its Langfuse trace
+    # (`fdi.platform.obs.langfuse_api.score_sink`); None when Langfuse is off.
+    # Called after the run's commit, off the event loop; it never raises.
+    score_sink: Callable[[str, Sequence[Score]], None] | None = None
 
 
 # --------------------------------------------------------------------------
@@ -347,7 +357,7 @@ class RunContext:
             return task.id
 
     async def finish_task(self, task_id: str, status: TaskStatus, *,
-                          error: str | None = None) -> None:
+                          error: str | None = None, truncated: bool = False) -> None:
         async with self.session() as s:
             repo = AgentRunRepository(s)
             await repo.renew(self.run_id, self._token)
@@ -356,7 +366,8 @@ class RunContext:
             task = await repo.get_task(task_id)
             await repo.append_event(self.run_id, task_completed_event(
                 task_id, status.value, specialist=task.specialist if task else None,
-                description=task.description if task else None, error=error))
+                description=task.description if task else None, error=error,
+                truncated=truncated))
             await s.commit()
 
     async def models_used(self) -> list[str]:
@@ -431,12 +442,15 @@ def task_started_event(task_id: str, specialist: str, description: str, *,
 
 
 def task_completed_event(task_id: str, status: str, *, specialist: str | None,
-                         description: str | None, error: str | None = None) -> RunEvent:
-    """`task.completed`: as `task.started`, plus how it ended."""
+                         description: str | None, error: str | None = None,
+                         truncated: bool = False) -> RunEvent:
+    """`task.completed`: as `task.started`, plus how it ended -- and, O5,
+    `truncated`: the budget forced it to finish."""
     return event(EventType.TASK_COMPLETED, task_id=task_id, status=status,
                  specialist=specialist, agent=specialist,
                  title=task_title(description) if description is not None else None,
-                 error=bounded(error, ERROR_SUMMARY_MAX_CHARS))
+                 error=bounded(error, ERROR_SUMMARY_MAX_CHARS),
+                 truncated=truncated)
 
 
 # --------------------------------------------------------------------------
@@ -763,8 +777,10 @@ class AgentRunService:
                     await s.rollback()
                     await self._finish_cancelled(run, token, task_id)
                     return "cancelled"
+                quality = await _quality(repo, run.id, task_id, outcome)
                 await repo.finish(run.id, token, status=outcome.status,
-                                  result=dict(outcome.result),
+                                  result={**outcome.result,
+                                          "quality": run_quality.as_record(quality)},
                                   stop_reason=outcome.stop_reason.value if outcome.stop_reason
                                   else None,
                                   versions=dict(outcome.versions) if outcome.versions
@@ -801,7 +817,20 @@ class AgentRunService:
             return "lease_lost"
         log.info("agent_run.finished", run_id=run.id, status=outcome.status.value,
                  stop_reason=outcome.stop_reason)
+        await self._push_scores(quality)
         return outcome.status.value
+
+    async def _push_scores(self, quality: Sequence[Score]) -> None:
+        """The run's scores onto its trace (the `agent.run` span this
+        delivery runs under), after the commit. Never fails the run."""
+        sink = self._deps.score_sink
+        trace_id = tracing.current_trace_id()
+        if sink is None or trace_id is None:
+            return
+        try:
+            await asyncio.to_thread(sink, trace_id, list(quality))
+        except Exception as exc:  # noqa: BLE001 -- the sink should not raise; never fail
+            log.warning("agent_run.scores_failed", error=repr(exc))
 
     async def _park(self, run: AgentRunRow, token: str) -> None:
         """Release the run while it waits on a person."""
@@ -889,3 +918,22 @@ async def _conversation_notice(session: AsyncSession, run: AgentRunRow, why: str
         return
     await repo.add_message(run.conversation_id, role="assistant", kind="failure",
                            text=f"This question was not answered: {why}.", run_id=run.id)
+
+
+async def _quality(repo: AgentRunRepository, run_id: str, task_id: str | None,
+                   outcome: RunOutcome) -> list[Score]:
+    """The run's quality scores (O5, `fdi.core.run_quality`), from its result,
+    its tasks (with the flags its graph kept) and its tool calls. The run's
+    own task (`task_id`) is finishing with it, so it counts as completed."""
+    flags = outcome.task_flags or {}
+    tasks = [run_quality.TaskFacts(
+        specialist=t.specialist,
+        status=TaskStatus.COMPLETED.value if t.id == task_id else t.status,
+        tool_calls=t.tool_calls,
+        truncated=bool(flags.get(t.id, {}).get("truncated")),
+        json_dropped=bool(flags.get(t.id, {}).get("json_dropped")))
+        for t in await repo.tasks(run_id)]
+    calls = [i.status for i in await repo.invocations(run_id)]
+    return run_quality.scores(
+        outcome.result, tasks, calls,
+        stop_reason=outcome.stop_reason.value if outcome.stop_reason else None)

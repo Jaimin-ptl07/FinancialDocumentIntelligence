@@ -102,7 +102,7 @@ One piece of an Agent run handed to one specialist agent, with its own status an
 _Avoid_: "step", "subtask"
 
 **Execution budget**:
-The limits an Agent run is held to by the runtime, never by the model — model steps, specialist dispatches, tool calls per Agent task, tokens and wall-clock time. Fixed when the run is submitted. A run that reaches one stops with what it has found (`completed_partial`) and says which limit stopped it.
+The limits an Agent run is held to by the runtime, never by the model — model steps, specialist dispatches, tool calls per Agent task, tokens and wall-clock time. Fixed when the run is submitted. A run that reaches one stops with what it has found (`completed_partial`) and says which limit stopped it. That includes the per-task tool-call limit. An Agent task forced to finish by its tool calls or turns is *truncated*, and its run ends `completed_partial` with `max_tool_calls`, even when the rest of the run went to plan. A run the Invitee's rejection or a hard limit stopped keeps that reason.
 _Avoid_: "max rounds" (that is `/ask`'s name for its step limit), "quota" (a quota is the per-Invitee rate limit)
 
 **Daily spend cap**:

@@ -53,7 +53,9 @@ class TaskStartedPayload(_Payload):
 
 class TaskCompletedPayload(_Payload):
     """`task.completed`: how the task ended (`completed`, `failed`,
-    `cancelled`, `needs_review`), with a bounded error when it stopped."""
+    `cancelled`, `needs_review`), with a bounded error when it stopped.
+    `truncated`: the per-task tool budget or iteration cap forced the task
+    to finish before it was done (O5)."""
 
     task_id: str
     status: str
@@ -61,6 +63,7 @@ class TaskCompletedPayload(_Payload):
     agent: str | None = None
     title: str | None = None
     error: str | None = None
+    truncated: bool = False
 
 
 class ToolStartedPayload(_Payload):

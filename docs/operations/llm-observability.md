@@ -116,7 +116,19 @@ In Langfuse go to **Dashboards → New dashboard** and add widgets over observat
    - the run-quality scores over time (`verified_ratio`, `zero_tool_tasks`, `json_dropped`, `budget_truncated`, `policy_replaced`);
    - a trace table filtered by `zero_tool_tasks > 0`, `json_dropped > 0` or `budget_truncated = true`.
 
-   The scores come from slice O5. Until then this dashboard is empty.
+   Every finished Agent run gets these scores (O5). They are written to its trace after the run commits, and to
+   `agent_run.result["quality"]` for SQL and the eval harness. They are deterministic; no model computes them:
+   - `verified_ratio`: verified claims / all claims, unset when the run made none;
+   - `claims_total`;
+   - `policy_replaced`: the answer policy replaced the model's prose;
+   - `zero_tool_tasks`: lookup tasks that finished without a tool call;
+   - `json_dropped`: findings replies that were prose, not JSON;
+   - `budget_truncated`: a task its tool or turn budget forced to finish. Such a run also ends `completed_partial`
+     with `max_tool_calls`;
+   - `stop_reason`;
+   - `outcome_kind`;
+   - `tool_failures`.
+   A failed push is logged as `langfuse.scores_failed` and never affects the run.
 3. **Prompt version comparison.** One operation, split by `metadata.prompt.version` or `metadata.prompt.hash`: tokens, latency, and the share of `WARNING` (JSON-parse failures).
 
 ## Retention: 180 days
