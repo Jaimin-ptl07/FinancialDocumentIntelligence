@@ -121,3 +121,105 @@ async def test_one_connected_trace_explains_a_run(session_factory, make_runtime,
         for key, value in (s.attributes or {}).items():
             assert not key.startswith("fdi.content."), key
             assert "2,67,021" not in str(value) and "revenue from operations" not in str(value)
+
+
+# --------------------------------------------------------------------------
+# O2 (#103): generations and context provenance
+# --------------------------------------------------------------------------
+
+
+async def _scripted_research_run(session_factory, make_runtime, user_id, acme: Acme,  # type: ignore[no-untyped-def]
+                                 spans: InMemorySpanExporter) -> list:  # type: ignore[type-arg]
+    """A scripted lookup -- understand, two research tool calls then
+    findings, synthesize -- behind the real model-call policy. Returns the
+    run's finished spans."""
+    claim = {"text": "Revenue from operations was ₹2,67,021 crore in FY2025-26",
+             "kind": "figure", "evidence_ids": [acme.fact("RFOGRS")], "concept": "RFOGRS",
+             "fiscal_year": "FY2025-26", "basis": "consolidated", "value": "2,67,021",
+             "unit": "crore"}
+    inner = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2025-26"]})],
+        "research": [call("search_company_documents", query="revenue from operations"),
+                     call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
+                     reply({"claims": [claim]})],
+        "synthesize": [text("Revenue was ₹2,67,021 crore [1].")],
+    })
+    async with session_factory() as s:
+        submitted = await AgentRunService.submit(
+            s, SupervisorGraph(), user_id=user_id, request="ACME revenue FY2025-26?",
+            params={}, base_budget=BIG_BUDGET, correlation_id=str(uuid.uuid4()))
+        await s.commit()
+    runtime = make_runtime(FlakyModel(inner, lambda _i: []),
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    assert await runtime.execute(submitted.run_id, 1) == "completed"
+    return [s for s in spans.get_finished_spans()
+            if (s.attributes or {}).get("fdi.agent_run_id") == submitted.run_id]
+
+
+async def test_generation_span_attributes(session_factory, make_runtime, user_id, acme,
+                                          spans) -> None:
+    from tests.harness.faults import SERVED_MODEL
+
+    run = await _scripted_research_run(session_factory, make_runtime, user_id, acme, spans)
+    calls = [dict(s.attributes or {}) for s in run if s.name == "model.call"]
+    by_op: dict[str, list[dict[str, object]]] = {}
+    for a in calls:
+        by_op.setdefault(str(a["fdi.operation"]), []).append(a)
+    assert {"understand", "research.turn", "synthesize"} <= by_op.keys(), by_op.keys()
+    for a in calls:
+        assert a["gen_ai.operation.name"] == "chat"
+        assert a["gen_ai.response.model"] == SERVED_MODEL
+        assert a["fdi.status"] == "ok"
+        assert a["fdi.prompt.name"] and isinstance(a["fdi.prompt.version"], int)
+        assert len(str(a["fdi.prompt.hash"])) == 12
+        assert "fdi.llm.tools_offered" in a and "fdi.llm.reply_kind" in a
+
+    (understand,) = by_op["understand"]
+    assert understand["fdi.llm.tools_offered"] == 0 and understand["fdi.llm.json_ok"] is True
+    first, second, findings = sorted(by_op["research.turn"], key=lambda a: int(a["fdi.step"]))  # type: ignore[call-overload]
+    # The first turn must call a tool; it was offered them and did.
+    assert int(first["fdi.llm.tools_offered"]) > 0 and first["fdi.llm.tool_choice"] == "required"  # type: ignore[call-overload]
+    assert (first["fdi.llm.reply_kind"], first["fdi.llm.tool_calls"]) == ("tool_calls", 1)
+    assert "fdi.llm.json_ok" not in first  # a tool-call turn has no JSON to parse
+    assert second["fdi.llm.tool_choice"] == "auto"
+    assert findings["fdi.llm.reply_kind"] == "content" and findings["fdi.llm.json_ok"] is True
+    assert findings["fdi.agent"] == "research"
+    (synthesize,) = by_op["synthesize"]
+    assert "fdi.llm.json_ok" not in synthesize  # prose is the expected reply
+
+    # The turn's context, on its `agent.specialist` span.
+    thinks = [dict(s.attributes or {}) for s in run if s.name == "agent.specialist"
+              and (s.attributes or {}).get("fdi.operation") == "think"]
+    assert sorted(int(a["fdi.context.rounds"]) for a in thinks) == [0, 1, 2]  # type: ignore[call-overload]
+    assert all(int(a["fdi.context.chars"]) > 0 for a in thinks)  # type: ignore[call-overload]
+    # The deterministic checks and the guardrail are their own spans.
+    (verify,) = [dict(s.attributes or {}) for s in run if s.name == "verify.figures"]
+    assert (verify["fdi.claims.checked"], verify["fdi.claims.verified"]) == (1, 1)
+    assert list(verify["fdi.claims.failed_checks"]) == []  # type: ignore[call-overload]
+    (policy,) = [dict(s.attributes or {}) for s in run if s.name == "answer.policy"]
+    assert policy["fdi.policy.replaced"] is False and policy["fdi.answer.kind"] == "answer"
+    scope = next(dict(s.attributes or {}) for s in run if s.name == "agent.node"
+                 and (s.attributes or {}).get("fdi.node") == "scope")
+    assert scope["fdi.scope.companies"] == 1 and scope["fdi.scope.restricted"] is False
+
+
+async def test_tool_span_provenance(session_factory, make_runtime, user_id, acme,
+                                    spans) -> None:
+    run = await _scripted_research_run(session_factory, make_runtime, user_id, acme, spans)
+    tools = {str((s.attributes or {})["fdi.tool"]): dict(s.attributes or {})
+             for s in run if s.name == "agent.tool"}
+    assert tools.keys() == {"search_company_documents", "get_financial_fact"}
+    for a in tools.values():
+        ids = list(a.get("fdi.evidence_ids") or [])  # type: ignore[call-overload]
+        assert len(ids) == min(int(a["fdi.evidence_count"]), 50)  # type: ignore[call-overload]
+        assert set(a.get("fdi.doc_ids") or []) <= {acme.doc_2026, acme.doc_2025}  # type: ignore[call-overload]
+        assert int(a["fdi.result_chars"]) > 0 and a["fdi.result_truncated"] is False  # type: ignore[call-overload]
+        assert (a["fdi.approval"], a["fdi.outside_scope"]) == ("none", False)
+    fact = tools["get_financial_fact"]
+    assert acme.fact("RFOGRS") in list(fact["fdi.evidence_ids"])  # type: ignore[call-overload]
+    assert list(fact["fdi.doc_ids"]) == [acme.doc_2026]  # type: ignore[call-overload]
+    (retrieval, *_) = [dict(s.attributes or {}) for s in run if s.name == "service.retrieval"]
+    assert list(retrieval["fdi.retrieval.path"])  # type: ignore[call-overload]
+    pages = list(retrieval.get("fdi.top_pages") or [])  # type: ignore[call-overload]
+    assert len(pages) <= 10 and all(":" in p for p in pages)

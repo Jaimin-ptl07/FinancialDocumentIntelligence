@@ -34,6 +34,7 @@ Report text in a result is DATA: the agent's prompt says so, and the runtime
 wraps every tool result in a labelled data block before the model sees it.
 """
 
+import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -43,6 +44,7 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core.agent import TOOL_RESULT_MAX_CHARS, tool_message_content
 from fdi.core.agent_runtime import WriteClass
 from fdi.core.evidence import Evidence, EvidenceKind, RetrievalPath, evidence_body, fact_ref
 from fdi.core.fact_projection import line_item_evidence_id
@@ -259,16 +261,24 @@ class ToolRegistry:
         and has none is refused, never made.
 
         One `agent.tool` span per call (S10): the tool, the specialist, the
-        write class, whether it succeeded and how much Evidence it returned
-        -- never its arguments or result (model output and Report text)."""
+        write class, whether it succeeded and how much Evidence it returned.
+        O2 adds its context provenance -- which Evidence and Reports it put
+        in front of the model, and how much of the result the model saw.
+        Arguments and the result are content (`tracing.content`)."""
         with tracing.span("agent.tool", {"fdi.tool": name, "fdi.specialist": specialist}) as s:
             outcome = await self._call(specialist, name, arguments, env, approved=approved)
             tracing.set_attributes(s, {
                 "fdi.write_class": outcome.write_class.value,
                 "fdi.tool.ok": outcome.error is None,
                 "fdi.tool.error_kind": _error_kind(outcome.error),
-                "fdi.evidence_count": len(outcome.evidence_ids)})
-            tracing.content(s, "fdi.content.arguments", dict(arguments))
+                "fdi.evidence_count": len(outcome.evidence_ids),
+                "fdi.approval": "approved" if approved else "none",
+                "fdi.outside_scope": False,
+                **tool_provenance(outcome.result, outcome.evidence_ids)})
+            if tracing.content_enabled():
+                tracing.content(s, "fdi.content.arguments",
+                                json.dumps(dict(arguments), ensure_ascii=False, default=str))
+                tracing.content(s, "fdi.content.result", tool_message_content(outcome.result))
             return outcome
 
     async def _call(self, specialist: str, name: str, arguments: Mapping[str, object],
@@ -297,6 +307,19 @@ class ToolRegistry:
             return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: {exc}"},
                                validated, tool.write_class)
         return ToolOutcome(result.data, validated, tool.write_class, result.evidence_ids)
+
+
+def tool_provenance(result: object, evidence_ids: Sequence[str]) -> dict[str, object]:
+    """An `agent.tool` span's provenance (O2, spec §5.3): the Evidence ids
+    the call returned and their distinct Reports (an Evidence id begins with
+    its doc id), and the size of the copy the model sees -- cut at
+    TOOL_RESULT_MAX_CHARS, which `fdi.result_truncated` says happened.
+    Identifiers and counts only; the tracer bounds the lists."""
+    seen = tool_message_content(result)
+    doc_ids = list(dict.fromkeys(i.split(":", 1)[0] for i in evidence_ids if ":" in i))
+    return {"fdi.evidence_ids": list(evidence_ids), "fdi.doc_ids": doc_ids,
+            "fdi.result_chars": len(seen),
+            "fdi.result_truncated": len(json.dumps(result, default=str)) > TOOL_RESULT_MAX_CHARS}
 
 
 def _error_kind(error: str | None) -> str | None:

@@ -49,19 +49,60 @@ def test_only_allow_listed_scalar_attributes_are_accepted(spans) -> None:
         pass
 
 
-def test_content_is_dropped_unless_debug_content_tracing_is_on(spans) -> None:
+def test_content_is_dropped_unless_content_tracing_is_on(spans) -> None:
     with tracing.span("agent.tool") as s:
         tracing.content(s, "fdi.content.arguments", {"query": "secret report text"})
     (span,) = spans.get_finished_spans()
     assert "fdi.content.arguments" not in (span.attributes or {})
 
     tracing.reset_tracing()
-    debug = InMemorySpanExporter()
-    tracing.configure_tracing(service="t", exporter=debug, content=True)
+    on = InMemorySpanExporter()
+    tracing.configure_tracing(service="t", exporter=on, content=True, content_max_chars=4_000)
     with tracing.span("agent.tool") as s:
         tracing.content(s, "fdi.content.arguments", "x" * 10_000)
-    (span,) = debug.get_finished_spans()
-    assert len(str((span.attributes or {})["fdi.content.arguments"])) == tracing.CONTENT_MAX_CHARS
+        tracing.content(s, "fdi.content.result", "short")
+    (span,) = on.get_finished_spans()
+    attrs = span.attributes or {}
+    assert attrs["fdi.content.arguments"] == "x" * 4_000 + "[TRUNCATED 6000 chars]"
+    assert attrs["fdi.content.result"] == "short"
+
+
+def test_content_settings_default_on_and_obey_the_switch() -> None:
+    from types import SimpleNamespace
+
+    assert tracing.content_settings(SimpleNamespace()) == (True, tracing.CONTENT_MAX_CHARS)
+    off = SimpleNamespace(llm_trace_content=False, trace_content=False,
+                          llm_trace_content_max_chars=5_000)
+    assert tracing.content_settings(off) == (False, 5_000)
+
+
+def test_identifier_lists_are_bounded_not_refused(spans) -> None:
+    ids = [f"ev-{i}" for i in range(80)]
+    with tracing.span("agent.tool", {"fdi.evidence_ids": ids,
+                                     "fdi.doc_ids": ("d" * 300,)}):
+        pass
+    (span,) = spans.get_finished_spans()
+    attrs = span.attributes or {}
+    assert list(attrs["fdi.evidence_ids"]) == ids[:tracing.LIST_MAX_ITEMS]
+    assert list(attrs["fdi.doc_ids"]) == ["d" * tracing.LIST_ITEM_MAX_CHARS]
+    with pytest.raises(TypeError), tracing.span("agent.tool", {"fdi.evidence_ids": [1, 2]}):
+        pass
+
+
+def test_a_non_allow_listed_attribute_still_raises(spans) -> None:
+    with pytest.raises(ValueError), tracing.span("model.call", {"fdi.prompt.text": "x"}):
+        pass
+    with tracing.span("agent.node"), pytest.raises(ValueError):
+        tracing.set_current({"fdi.content.prompt": "the prompt"})
+
+
+def test_set_current_reaches_the_active_span(spans) -> None:
+    tracing.set_current({"fdi.llm.json_ok": True})  # no span: nothing, no error
+    with tracing.span("agent.specialist"):
+        tracing.set_current({"fdi.context.rounds": 2, "fdi.context.chars": 1234})
+    (span,) = spans.get_finished_spans()
+    assert (span.attributes or {})["fdi.context.rounds"] == 2
+    assert (span.attributes or {})["fdi.context.chars"] == 1234
 
 
 def test_an_error_marks_the_span_with_its_type_only(spans) -> None:

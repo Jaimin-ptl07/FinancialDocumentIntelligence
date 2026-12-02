@@ -16,9 +16,9 @@ from openai import AzureOpenAI
 
 from fdi.core.llm_call import CallMeta
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
-from fdi.platform.agent import call_usage, chat_tokens
+from fdi.platform.agent import call_usage, chat_reply
 from fdi.platform.config import Settings
-from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
 
 
 class AzureOpenAIClient:
@@ -38,17 +38,19 @@ class AzureOpenAIClient:
 
     def classify(self, heading: str, text: str, *, meta: CallMeta) -> ClassifyResult:
         start = time.perf_counter()
+        messages: list[dict[str, object]] = [
+            {"role": "system", "content": CLASSIFY_PROMPT.text},
+            {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
+        ]
         resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(
                 model=self._deployment,
-                messages=[
-                    {"role": "system", "content": CLASSIFY_PROMPT.text},
-                    {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
-                ],
+                messages=messages,  # type: ignore[arg-type]  # SDK's closed TypedDicts
                 temperature=0,
             ),
             meta=meta, model=self._model, deployment=self._deployment,
-            source="semantic_classify", tokens=chat_tokens,
+            source="semantic_classify", request=ChatRequest(messages=messages),
+            reply=chat_reply,
         )
         content = resp.choices[0].message.content
         label = (content or "").strip().upper()

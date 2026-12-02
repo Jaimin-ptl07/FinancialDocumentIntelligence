@@ -79,6 +79,10 @@ class CallMeta:
     task_id: str | None = None
     step: int | None = None
     attempt_of: str | None = None
+    # The caller parses the reply as a JSON object (O2): when it is prose
+    # instead, the call's span says `fdi.llm.json_ok = False` -- the detector
+    # for findings that were silently dropped.
+    json_reply: bool = False
 
 
 @dataclass(frozen=True)
@@ -96,8 +100,9 @@ class Prompt:
 
     def meta(self, operation: Operation, *, agent: str | None = None,
              task_id: str | None = None, step: int | None = None,
-             attempt_of: str | None = None) -> CallMeta:
+             attempt_of: str | None = None, json_reply: bool = False) -> CallMeta:
         """The CallMeta of one call made with this prompt."""
         return CallMeta(operation=operation, prompt_name=self.name,
                         prompt_version=self.version, prompt_hash=self.hash, agent=agent,
-                        task_id=task_id, step=step, attempt_of=attempt_of)
+                        task_id=task_id, step=step, attempt_of=attempt_of,
+                        json_reply=json_reply)

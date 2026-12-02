@@ -356,6 +356,13 @@ class Settings(BaseSettings):
     # Debug only: put prompts, answers and tool arguments on spans. Never on
     # in a deployment that serves Invitees (design §13.5).
     trace_content: bool = False
+    # LLM observability O2 (ADR-0024): model prompts and replies, and tool
+    # arguments, on the spans meant for the self-hosted Langfuse. Sentry
+    # never receives them (its before_send_transaction scrubber removes
+    # every content key). Each content attribute is capped at this many
+    # characters and marked `[TRUNCATED n chars]` when cut.
+    llm_trace_content: bool = True
+    llm_trace_content_max_chars: int = Field(default=200_000, ge=1_000)
 
     # S10: operator alerts (stuck runs, outbox backlog, error rate, spend),
     # checked by the outbox relay and `fdi-agent health`.

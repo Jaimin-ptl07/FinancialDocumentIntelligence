@@ -51,7 +51,9 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # "PROFIT BEFORE TAX" had resolved to the cash-flow CFPBT.
     # #102 (LLM observability O1) named the unchanged system prompt as
     # `MAP_PROMPT` and records failed calls; the body is unchanged.
-    "fog_mapping": (11, "059e2389df58f9a9"),
+    # #103 (O2) added `CallMeta.json_reply`, which only marks the call's
+    # trace span; the body is unchanged.
+    "fog_mapping": (11, "2f748e6a1cbd52c9"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

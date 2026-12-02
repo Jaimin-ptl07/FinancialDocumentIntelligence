@@ -30,6 +30,8 @@ import sentry_sdk
 import structlog
 from sentry_sdk.transport import Transport
 
+from fdi.platform.obs.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
+
 log = structlog.get_logger(__name__)
 
 # Same name as the log key and the problem+json `instance` id it carries, so
@@ -85,12 +87,38 @@ def init_sentry(
             dsn=dsn,
             integrations=list(integrations),
             transport=transport,
+            # ADR-0024: model and Report content is for the self-hosted
+            # Langfuse only. Whatever the spans carry, Sentry gets none.
+            before_send_transaction=scrub_content,
             **extra,
         )
     except Exception as exc:  # noqa: BLE001 -- degrade, never block boot
         log.warning("sentry.init_failed", error=repr(exc))
         return False
     return True
+
+
+def scrub_content(event: Any, hint: Any = None) -> Any:
+    """`before_send_transaction`: delete every content key from a
+    transaction before it leaves for Sentry (ADR-0024, spec §5.5).
+
+    Sentry's OpenTelemetry span processor copies a span's attributes into
+    three places -- each child span's `data`, the transaction's
+    `contexts.trace.data`, and `contexts.otel.attributes` -- so all three
+    are cleaned. Content tracing is on by default for Langfuse; this hook is
+    what keeps Invitee questions, model replies and Report text out of
+    Sentry regardless."""
+    blocked = CONTENT_KEYS | LANGFUSE_CONTENT_KEYS
+    stores: list[Any] = [span.get("data") for span in event.get("spans") or []
+                         if isinstance(span, dict)]
+    contexts = event.get("contexts") or {}
+    stores.append((contexts.get("trace") or {}).get("data"))
+    stores.append((contexts.get("otel") or {}).get("attributes"))
+    for data in stores:
+        if isinstance(data, dict):
+            for key in blocked & data.keys():
+                del data[key]
+    return event
 
 
 def tag_correlation_id(value: str) -> None:

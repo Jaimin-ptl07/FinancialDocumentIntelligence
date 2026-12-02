@@ -627,8 +627,12 @@ class AgentRunService:
         async with self._deps.session_factory() as s:
             meta = await AgentRunRepository(s).get(run_id)
             if meta is not None:
+                # O2: a Conversation's or Research session's runs are one
+                # session of traces (spec §5.6).
                 ids |= {"user_id": meta.user_id, "company_id": meta.company_id,
-                        "correlation_id": meta.correlation_id}
+                        "correlation_id": meta.correlation_id,
+                        "conversation_id": meta.conversation_id,
+                        "research_session_id": meta.research_session_id}
                 graph, trace_parent = meta.graph, meta.trace_parent
             await s.rollback()
         with tracing.bind(**ids), tracing.span(

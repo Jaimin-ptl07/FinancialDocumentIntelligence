@@ -17,7 +17,7 @@ from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
 from fdi.platform.config import Settings
-from fdi.platform.model_policy import CallInfo, ModelCallPolicy
+from fdi.platform.model_policy import CallInfo, ChatReply, ChatRequest, ModelCallPolicy
 
 
 class AzureOpenAIAgentClient:
@@ -59,7 +59,9 @@ class AzureOpenAIAgentClient:
                 model=self._deployment, messages=messages, temperature=0, **tooling,
             ),
             meta=meta, model=self._model, deployment=self._deployment, source="agent",
-            tokens=chat_tokens,
+            request=ChatRequest(messages=messages, tools_offered=len(tools),
+                                tool_choice=choice if tools else "none"),
+            reply=chat_reply,
         )
         msg = resp.choices[0].message
         usage = call_usage(resp, model=self._model, deployment=self._deployment,
@@ -91,12 +93,33 @@ class AzureOpenAIAgentClient:
         )
 
 
-def chat_tokens(resp: object) -> tuple[int, int]:
-    """(input, output) tokens of a chat completion, for its call's span."""
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def chat_reply(resp: object) -> ChatReply:
+    """A chat completion as its `model.call` span describes it (O2): tokens,
+    what Azure says it served, and the reply. Read defensively -- a test's
+    fake SDK reply may carry only some of it."""
     usage = getattr(resp, "usage", None)
-    if usage is None:
-        return 0, 0
-    return int(usage.prompt_tokens or 0), int(usage.completion_tokens or 0)
+    choices = getattr(resp, "choices", None) or []
+    first = choices[0] if choices else None
+    msg = getattr(first, "message", None)
+    calls = list(getattr(msg, "tool_calls", None) or [])
+    calls_json = json.dumps([
+        {"id": getattr(c, "id", None), "name": getattr(c.function, "name", None),
+         "arguments": getattr(c.function, "arguments", None)}
+        for c in calls if getattr(c, "function", None) is not None],
+        ensure_ascii=False) if calls else None
+    return ChatReply(
+        input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+        output_tokens=int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+        response_model=_text(getattr(resp, "model", None)),
+        response_id=_text(getattr(resp, "id", None)),
+        finish_reason=_text(getattr(first, "finish_reason", None)),
+        system_fingerprint=_text(getattr(resp, "system_fingerprint", None)),
+        tool_calls=len(calls), content=_text(getattr(msg, "content", None)),
+        tool_calls_json=calls_json)
 
 
 def call_usage(resp: object, *, model: str, deployment: str, start: float, info: CallInfo,

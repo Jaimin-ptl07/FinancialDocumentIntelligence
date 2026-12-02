@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
+import json
 import threading
 from collections.abc import Callable, Sequence
 
@@ -22,7 +23,7 @@ import httpx
 import openai
 
 from fdi.core.agent import AgentResponse
-from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.model_policy import ChatReply, ChatRequest, ModelCallPolicy
 
 _REQ = httpx.Request("POST", "https://fake.openai.azure.com/openai/deployments/x/chat")
 
@@ -72,13 +73,37 @@ class FlakyModel:
             return self._inner.complete(  # type: ignore[attr-defined,no-any-return]
                 messages, tools, meta=meta, require_tool=require_tool)
 
-        resp, info = self.policy.call(attempt, meta=meta, model="gpt-test", source="agent")
+        # Described as the Azure client describes a chat completion (O2), so
+        # a run under the harness traces full generations.
+        request = ChatRequest(messages=list(messages), tools_offered=len(tools),
+                              tool_choice=("required" if require_tool else "auto")
+                              if tools else "none")
+        resp, info = self.policy.call(attempt, meta=meta, model="gpt-test", source="agent",
+                                      request=request, reply=served_reply)
         if resp.usage is not None:  # as the Azure client reports it
             resp = dataclasses.replace(
                 resp, usage=dataclasses.replace(resp.usage, attempts=info.attempts,
                                                 trace_id=info.trace_id,
                                                 span_id=info.span_id))
         return resp
+
+
+SERVED_MODEL = "gpt-test-2025-04-14"
+
+
+def served_reply(resp: AgentResponse) -> ChatReply:
+    """A scripted reply as Azure would report it: the served build, its
+    tokens, and the reply itself."""
+    usage = resp.usage
+    calls = list(resp.tool_calls or [])
+    return ChatReply(
+        input_tokens=usage.input_tokens if usage else 0,
+        output_tokens=usage.output_tokens if usage else 0,
+        response_model=SERVED_MODEL, response_id="chatcmpl-harness",
+        finish_reason="tool_calls" if calls else "stop", tool_calls=len(calls),
+        content=resp.content or None,
+        tool_calls_json=json.dumps([{"name": c.name, "arguments": dict(c.arguments)}
+                                    for c in calls], default=str) if calls else None)
 
 
 class TcpProxy:
