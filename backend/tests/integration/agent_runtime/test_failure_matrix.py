@@ -151,6 +151,14 @@ async def test_an_unrecoverable_model_fails_the_run_clearly_and_it_resumes(
     assert run.status == "failed" and "model call failed (timeout) after 3" in run.error
     assert run.result is None
     assert (await event_types(session_factory, run_id))[-1] == "run.failed"
+    # #102: the call that returned nothing is on the ledger, as a failed row.
+    async with session_factory() as s:
+        failed = (await s.execute(text(
+            "SELECT status, error_kind, attempts, input_tokens, output_tokens, operation,"
+            " prompt_name FROM llm_usage_event WHERE agent_run_id = :r"),
+            {"r": run_id})).all()
+    assert [tuple(r) for r in failed] == [("failed", "timeout", 3, 0, 0, "understand",
+                                            "understand")]
 
     down["on"] = False
     with scenario.recovering():
@@ -272,11 +280,11 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
     cut = {"done": False}
 
     class CutAtSynthesis(RoleAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
             if self._role(messages) == "synthesize" and not cut["done"]:
                 cut["done"] = True
                 proxy.down_from_thread()  # Postgres "goes down" while the model thinks
-            return super().complete(messages, tools)
+            return super().complete(messages, tools, meta=meta)
 
     agent = CutAtSynthesis({**_lookup(acme), "synthesize": [say("Revenue was ₹2,67,021 "
                                                                 "crore [1].")] * 2})
@@ -375,11 +383,11 @@ async def test_a_node_exception_is_recorded_and_the_run_resumes(
     class ExplodesOnce(RecordingAgent):
         exploded = False
 
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
             if len(self.calls) == 1 and not ExplodesOnce.exploded:
                 ExplodesOnce.exploded = True
                 raise KeyError("a bug in a node")
-            return super().complete(messages, tools)
+            return super().complete(messages, tools, meta=meta)
 
     agent = ExplodesOnce([
         AgentResponse(tool_calls=[ToolCall(id="a", name="alpha", arguments={})]),
@@ -515,13 +523,13 @@ async def test_after_a_cancel_nothing_is_written(scenario, session_factory, make
     run_ids: list[str] = []
 
     class CancelWhileThinking(RecordingAgent):
-        def complete(self, messages, tools):  # type: ignore[no-untyped-def]
+        def complete(self, messages, tools, *, meta=None):  # type: ignore[no-untyped-def]
             async def cancel() -> None:
                 async with session_factory() as s:
                     await AgentRunService.cancel(s, run_ids[0], user_id)
                     await s.commit()
             asyncio.run_coroutine_threadsafe(cancel(), loop).result(timeout=30)
-            return super().complete(messages, tools)
+            return super().complete(messages, tools, meta=meta)
 
     agent = CancelWhileThinking([AgentResponse(tool_calls=[
         ToolCall(id="w", name="write_note", arguments={})])])

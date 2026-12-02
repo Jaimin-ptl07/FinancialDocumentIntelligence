@@ -62,6 +62,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from fdi.core.llm_call import Prompt
 from fdi.core.pricing import LlmCallUsage
 
 _NUMERIC_DATA_TYPES = frozenset({"decimal", "integer"})
@@ -433,6 +434,41 @@ _SHARED_EXTRACTION_RULES = (
 )
 
 
+# The two extraction system prompts, field-independent (the fields and the
+# context go in the user message). Unversioned (0) until Phase 2: the hash
+# names their text in the usage ledger. `prompt_version()` below is the
+# separate cache key of the batched one (ADR-0004).
+EXTRACT_FIELD_PROMPT = Prompt("extract_field", 0, (
+    "You extract ONE field's value from financial-document context. "
+    + _SHARED_EXTRACTION_RULES
+    + "Respond with a single JSON object, nothing else, "
+    "shaped exactly like this: "
+    '{"value": <the extracted value, or null if not present in the '
+    'context>, "source": {"page": <int or null>, "snippet": <verbatim '
+    'supporting text or null>, "evidence_ids": [<the evidence_id(s) you '
+    'used>]}, "confidence": <float 0.0-1.0>}. '
+    "If the context does not contain the answer, set value to null and "
+    "confidence to 0.0 -- never guess."
+))
+
+EXTRACT_UNIT_PROMPT = Prompt("extract_unit", 0, (
+    "You extract MULTIPLE fields from ONE shared block of "
+    "financial-document context, all belonging to the SAME Retrieval Unit "
+    "(e.g. one statement or one note). "
+    + _SHARED_EXTRACTION_RULES
+    + "Respond with a single JSON object, nothing else, whose KEYS are "
+    "exactly the field_path values listed below and whose values are "
+    'shaped like: {"value": <extracted value -- for a dual-period field '
+    'this MUST be {"current": <num or null>, "prior": <num or null>}, '
+    'otherwise a scalar or null>, "source": {"page": <int or null>, '
+    '"snippet": <verbatim supporting text or null>, "evidence_ids": '
+    '[<ids you used>]}, "confidence": <float 0.0-1.0>}. '
+    "Include EVERY field_path as a key. If a field is not present in the "
+    "context, set its value to null (or {\"current\": null, \"prior\": "
+    "null} if dual-period) and confidence to 0.0 -- never guess."
+))
+
+
 def build_extraction_messages(field: FieldSpec, candidates: Sequence[Candidate]) -> tuple[str, str]:
     """(system, user) messages for ExtractorClient.extract. system states
     the JSON output_contract and the "only the given context" constraint,
@@ -447,18 +483,7 @@ def build_extraction_messages(field: FieldSpec, candidates: Sequence[Candidate])
     satisfiable here -- unlike build_unit_messages, this single-field prompt
     has no other place to state it; plus every candidate labeled with its
     evidence_id/page/text, so the LLM can cite one back."""
-    system = (
-        "You extract ONE field's value from financial-document context. "
-        + _SHARED_EXTRACTION_RULES
-        + "Respond with a single JSON object, nothing else, "
-        "shaped exactly like this: "
-        '{"value": <the extracted value, or null if not present in the '
-        'context>, "source": {"page": <int or null>, "snippet": <verbatim '
-        'supporting text or null>, "evidence_ids": [<the evidence_id(s) you '
-        'used>]}, "confidence": <float 0.0-1.0>}. '
-        "If the context does not contain the answer, set value to null and "
-        "confidence to 0.0 -- never guess."
-    )
+    system = EXTRACT_FIELD_PROMPT.text
     dual = (
         " (dual-period: return {current, prior})"
         if field.periods
@@ -476,22 +501,7 @@ def build_unit_messages(
     """(system, user) for ONE batched call covering every field in `unit`.
     The response is a JSON object keyed by `field_path` -- globally unique,
     unlike field_name."""
-    system = (
-        "You extract MULTIPLE fields from ONE shared block of "
-        "financial-document context, all belonging to the SAME Retrieval Unit "
-        "(e.g. one statement or one note). "
-        + _SHARED_EXTRACTION_RULES
-        + "Respond with a single JSON object, nothing else, whose KEYS are "
-        "exactly the field_path values listed below and whose values are "
-        'shaped like: {"value": <extracted value -- for a dual-period field '
-        'this MUST be {"current": <num or null>, "prior": <num or null>}, '
-        'otherwise a scalar or null>, "source": {"page": <int or null>, '
-        '"snippet": <verbatim supporting text or null>, "evidence_ids": '
-        '[<ids you used>]}, "confidence": <float 0.0-1.0>}. '
-        "Include EVERY field_path as a key. If a field is not present in the "
-        "context, set its value to null (or {\"current\": null, \"prior\": "
-        "null} if dual-period) and confidence to 0.0 -- never guess."
-    )
+    system = EXTRACT_UNIT_PROMPT.text
 
     lines = [f"Retrieval Unit: {unit.unit_title}", "", "Fields to extract:"]
     for f in unit.fields:

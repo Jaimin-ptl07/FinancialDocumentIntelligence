@@ -13,9 +13,11 @@ from collections.abc import Mapping
 import structlog
 
 from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
+from fdi.core.llm_call import Operation, Prompt
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.model_policy import ModelCallFailed
 
 log = structlog.get_logger(__name__)
 
@@ -28,6 +30,8 @@ ASK_SYSTEM_PROMPT = (
     "fact came from, and (3) says plainly if the tools could not find an "
     "answer rather than guessing."
 )
+# The /ask loop's identity in the usage ledger (unversioned until Phase 2).
+ASK_PROMPT = Prompt("ask", 0, ASK_SYSTEM_PROMPT)
 
 
 def exhausted_answer(max_rounds: int) -> str:
@@ -47,16 +51,20 @@ async def answer_question(
     raw_citations: list[dict[str, object]] = []
 
     for round_num in range(max_rounds):
-        resp = agent_client.complete(messages, TOOL_SCHEMAS)
+        meta = ASK_PROMPT.meta(Operation.ASK_TURN, step=round_num)
+        try:
+            resp = agent_client.complete(messages, TOOL_SCHEMAS, meta=meta)
+        except ModelCallFailed as exc:
+            # A `failed` ledger row, then the same failure as before.
+            await RegistryRepository(ctx.session).record_llm_call(
+                str(uuid.uuid4()), usage=exc.usage(), meta=meta, source="ask_agent",
+                correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id,
+                error_kind=exc.reason)
+            raise
         if resp.usage is not None:
-            await RegistryRepository(ctx.session).record_llm_usage(
-                str(uuid.uuid4()), doc_id=None, stage_run_id=None,
-                source="ask_agent", correlation_id=ctx.correlation_id,
-                api_job_id=ctx.api_job_id,
-                model=resp.usage.model, input_tokens=resp.usage.input_tokens,
-                output_tokens=resp.usage.output_tokens,
-                duration_ms=resp.usage.duration_ms,
-            )
+            await RegistryRepository(ctx.session).record_llm_call(
+                str(uuid.uuid4()), usage=resp.usage, meta=meta, source="ask_agent",
+                correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id)
         if resp.tool_calls is None:
             return {
                 "answer": resp.content or "",

@@ -125,6 +125,7 @@ from fdi.core.eval_cost import (
     summarise_cost,
 )
 from fdi.core.judge import (
+    JUDGE_PROMPT,
     ItemJudgement,
     JudgeReport,
     JudgeSummary,
@@ -134,7 +135,8 @@ from fdi.core.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.core.pricing import llm_cost_inr
+from fdi.core.llm_call import CallMeta, Operation
+from fdi.core.pricing import LlmCallUsage, llm_cost_inr
 from fdi.core.report_diff import ReportDiff, diff_reports
 from fdi.core.retrieval_scoring import (
     RetrievalHit,
@@ -149,6 +151,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.model_policy import ModelCallFailed
 
 ROOT = Path(__file__).resolve().parents[1]
 GT_DIR = ROOT / "docs" / "groundtruth"
@@ -631,28 +634,35 @@ class AzureJudge:
             )
         return [self._price(i, o) for i, o in recent]
 
+    async def _record(self, usage: LlmCallUsage, meta: CallMeta,
+                      error_kind: str | None = None) -> None:
+        """One judge call in the usage ledger -- a `failed` row with
+        `error_kind` when the model-call policy gave up on it."""
+        async with self._sessions() as session:
+            await RegistryRepository(session).record_llm_call(
+                str(uuid.uuid4()), usage=usage, meta=meta, source=self.SOURCE,
+                correlation_id=self._run_id, error_kind=error_kind,
+            )
+            await session.commit()
+
     async def judge(
         self, item: BenchmarkItem, answer: str, evidence: Sequence[str]
     ) -> JudgedItem:
+        meta = JUDGE_PROMPT.meta(Operation.EVAL_JUDGE)
         try:
             response = await asyncio.to_thread(
-                self._client.complete, judge_messages(item, answer, evidence), []
+                self._client.complete, judge_messages(item, answer, evidence), [], meta=meta
             )
         except Exception as exc:  # noqa: BLE001 -- any judge failure is a judge error
+            if isinstance(exc, ModelCallFailed):
+                await self._record(exc.usage(), meta, error_kind=exc.reason)
             return JudgedItem(
                 judge_error(item, f"judge call failed: {type(exc).__name__}: {exc}"), usage=None
             )
         usage = response.usage
         priced = None
         if usage is not None:
-            async with self._sessions() as session:
-                await RegistryRepository(session).record_llm_usage(
-                    str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=self.SOURCE,
-                    correlation_id=self._run_id, model=usage.model,
-                    input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
-                    duration_ms=usage.duration_ms,
-                )
-                await session.commit()
+            await self._record(usage, meta)
             priced = ItemUsage(input_tokens=usage.input_tokens,
                                output_tokens=usage.output_tokens,
                                cost_inr=self._price(usage.input_tokens, usage.output_tokens))

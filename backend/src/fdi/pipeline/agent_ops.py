@@ -14,6 +14,19 @@ before Invitees do --
   enough have finished to mean anything;
 * `daily_spend`: today's total model spend above an operator threshold.
 
+And four on model calls and run quality (LLM observability O1, spec §8), over
+the same window as the error rate, read from the usage ledger and the runs --
+no tracing backend needed:
+
+* `llm_failure_rate`: model calls the policy gave up on (`status='failed'`
+  ledger rows) over all calls, once enough calls were made;
+* `llm_retry_rate`: calls that needed more than one request;
+* `zero_tool_research`: finished supervisor runs with a research task that
+  made no tool call -- an answer the model wrote without looking anything up
+  (the "0 tasks" failure);
+* `policy_replaced_rate`: answered runs whose prose the answer policy had to
+  replace (the model wrote figures it could not back).
+
 `AlertSink` sends each to Sentry as a warning event (one fingerprint per
 kind, so repeats group) and logs it, with a cooldown per kind so a condition
 that lasts an hour is one alert, not one per relay tick. The outbox relay
@@ -61,6 +74,14 @@ STUCK_RUN: Final = "stuck_run"
 OUTBOX_BACKLOG: Final = "outbox_backlog"
 ERROR_RATE: Final = "agent_error_rate"
 DAILY_SPEND: Final = "daily_spend"
+LLM_FAILURE_RATE: Final = "llm_failure_rate"
+LLM_RETRY_RATE: Final = "llm_retry_rate"
+ZERO_TOOL_RESEARCH: Final = "zero_tool_research"
+POLICY_REPLACED_RATE: Final = "policy_replaced_rate"
+# Graph and specialist names, as the runtime stores them (fdi.pipeline.supervisor);
+# literals here so operating the system does not import the agents.
+_SUPERVISOR_GRAPH: Final = "supervisor"
+_RESEARCH: Final = "research"
 
 _FINISHED: Final = (RunStatus.COMPLETED.value, RunStatus.COMPLETED_PARTIAL.value,
                     RunStatus.FAILED.value)
@@ -77,6 +98,13 @@ class AlertThresholds:
     error_rate_min_runs: int = 8
     error_window_minutes: int = 60
     daily_spend_inr: float = 5_000.0
+    llm_failure_rate: float = 0.10
+    llm_retry_rate: float = 0.25
+    llm_min_calls: int = 20
+    zero_tool_research_rate: float = 0.20
+    zero_tool_research_min_runs: int = 5
+    policy_replaced_rate: float = 0.30
+    policy_replaced_min_runs: int = 5
 
     @staticmethod
     def from_settings(settings: Settings) -> AlertThresholds:
@@ -89,6 +117,13 @@ class AlertThresholds:
             error_rate_min_runs=settings.alert_error_rate_min_runs,
             error_window_minutes=settings.alert_error_window_minutes,
             daily_spend_inr=settings.alert_daily_spend_inr,
+            llm_failure_rate=settings.alert_llm_failure_rate,
+            llm_retry_rate=settings.alert_llm_retry_rate,
+            llm_min_calls=settings.alert_llm_min_calls,
+            zero_tool_research_rate=settings.alert_zero_tool_research_rate,
+            zero_tool_research_min_runs=settings.alert_zero_tool_research_min_runs,
+            policy_replaced_rate=settings.alert_policy_replaced_rate,
+            policy_replaced_min_runs=settings.alert_policy_replaced_min_runs,
         )
 
 
@@ -163,7 +198,75 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
             alerts.append(Alert(
                 DAILY_SPEND, f"model spend today is INR {spent:.2f}", round(spent, 2),
                 thresholds.daily_spend_inr))
+
+    alerts += await _llm_call_alerts(session, thresholds, since)
+    alerts += await _run_quality_alerts(session, thresholds, since)
     return alerts
+
+
+async def _llm_call_alerts(session: AsyncSession, thresholds: AlertThresholds,
+                           since: datetime) -> list[Alert]:
+    """`llm_failure_rate` and `llm_retry_rate`, from the usage ledger."""
+    e = LlmUsageEvent
+    calls, failed, retried = (await session.execute(
+        select(func.count(e.id),
+               func.count(e.id).filter(e.status == "failed"),
+               func.count(e.id).filter(e.attempts > 1))
+        .where(e.created_at >= since))).one()
+    calls, failed, retried = int(calls or 0), int(failed or 0), int(retried or 0)
+    out: list[Alert] = []
+    if calls < thresholds.llm_min_calls:
+        return out
+    window = thresholds.error_window_minutes
+    if failed / calls >= thresholds.llm_failure_rate:
+        out.append(Alert(
+            LLM_FAILURE_RATE, f"{failed} of {calls} model calls failed in the last {window} min",
+            round(failed / calls, 3), thresholds.llm_failure_rate,
+            {"failed": failed, "calls": calls}))
+    if retried / calls >= thresholds.llm_retry_rate:
+        out.append(Alert(
+            LLM_RETRY_RATE, f"{retried} of {calls} model calls needed a retry in the last "
+                            f"{window} min", round(retried / calls, 3),
+            thresholds.llm_retry_rate, {"retried": retried, "calls": calls}))
+    return out
+
+
+async def _run_quality_alerts(session: AsyncSession, thresholds: AlertThresholds,
+                              since: datetime) -> list[Alert]:
+    """`zero_tool_research` and `policy_replaced_rate`, from finished
+    supervisor runs and their tasks."""
+    r, t = AgentRunRow, AgentTaskRow
+    window = thresholds.error_window_minutes
+    finished = (r.graph == _SUPERVISOR_GRAPH, r.status.in_(_FINISHED), r.finished_at >= since)
+    out: list[Alert] = []
+
+    zero_tool = (select(t.id).where(t.run_id == r.id, t.specialist == _RESEARCH,
+                                    t.tool_calls == 0).exists())
+    runs, empty = (await session.execute(
+        select(func.count(r.id), func.count(r.id).filter(zero_tool)).where(*finished))).one()
+    runs, empty = int(runs or 0), int(empty or 0)
+    if runs >= thresholds.zero_tool_research_min_runs and \
+            empty / runs >= thresholds.zero_tool_research_rate:
+        out.append(Alert(
+            ZERO_TOOL_RESEARCH, f"{empty} of {runs} supervisor runs in the last {window} min "
+                                "had a research task that made no tool call",
+            round(empty / runs, 3), thresholds.zero_tool_research_rate,
+            {"runs": runs, "zero_tool_runs": empty}))
+
+    answered = r.result["kind"].astext == "answer"
+    replaced = r.result["policy_replaced"].astext == "true"
+    answers, swapped = (await session.execute(
+        select(func.count(r.id), func.count(r.id).filter(replaced))
+        .where(*finished, answered))).one()
+    answers, swapped = int(answers or 0), int(swapped or 0)
+    if answers >= thresholds.policy_replaced_min_runs and \
+            swapped / answers >= thresholds.policy_replaced_rate:
+        out.append(Alert(
+            POLICY_REPLACED_RATE, f"the answer policy replaced {swapped} of {answers} answers "
+                                  f"in the last {window} min",
+            round(swapped / answers, 3), thresholds.policy_replaced_rate,
+            {"replaced": swapped, "answers": answers}))
+    return out
 
 
 class AlertSink:

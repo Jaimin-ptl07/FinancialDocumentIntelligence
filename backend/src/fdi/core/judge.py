@@ -41,6 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fdi.core.benchmark import Benchmark, BenchmarkItem
+from fdi.core.llm_call import Prompt
 
 # Enough for several notes' worth of tool results, well inside the judge
 # model's context; beyond it the evidence is cut, and the judge is told so.
@@ -55,6 +56,9 @@ _SYSTEM_PROMPT = (
     '{"claims": [{"index": <claim number>, "supported": true|false, '
     '"reason": "<one sentence>"}]}, one entry per claim.'
 )
+
+# The judge call's identity in the usage ledger (unversioned until Phase 2).
+JUDGE_PROMPT = Prompt("eval_judge", 0, _SYSTEM_PROMPT)
 
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*$", re.DOTALL)
 

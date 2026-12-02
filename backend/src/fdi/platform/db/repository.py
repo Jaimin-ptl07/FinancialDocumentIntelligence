@@ -4,7 +4,7 @@ theirs, not ours."""
 import uuid
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
-from typing import TypedDict
+from typing import Final, TypedDict
 
 import sqlalchemy
 from sqlalchemy import Float, case, distinct, func, select
@@ -14,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.eval_types import EvalOutcome
 from fdi.core.facts import RunFacts
+from fdi.core.llm_call import CallMeta
+from fdi.core.pricing import LlmCallUsage
 from fdi.platform.db.models import (
     ApiJob,
     AppUser,
@@ -30,6 +32,10 @@ from fdi.platform.db.models import (
     ReportLinkChange,
     StageRun,
 )
+
+# llm_usage_event.status (migration 0033).
+CALL_OK: Final = "ok"
+CALL_FAILED: Final = "failed"
 
 
 class CompanySummaryRow(TypedDict):
@@ -274,7 +280,23 @@ class RegistryRepository:
         agent_run_id: str | None = None,
         user_id: str | None = None,
         attempts: int = 1,
+        meta: CallMeta | None = None,
+        deployment: str | None = None,
+        model_version: str | None = None,
+        finish_reason: str | None = None,
+        tool_calls: int | None = None,
+        status: str = CALL_OK,
+        error_kind: str | None = None,
+        trace_id: str | None = None,
+        span_id: str | None = None,
     ) -> None:
+        """One ledger row. `meta` says what the call was (LLM observability
+        O1); an Agent run's call must state it -- a row the per-operation
+        views cannot place is refused here, not discovered in a dashboard."""
+        if meta is None and source.startswith("agent_"):
+            raise ValueError(f"an Agent run's model call ({source}) must record its CallMeta")
+        if status not in (CALL_OK, CALL_FAILED):
+            raise ValueError(f"not a call status: {status!r}")
         self._s.add(
             LlmUsageEvent(
                 id=id, doc_id=doc_id, stage_run_id=stage_run_id, source=source,
@@ -282,17 +304,58 @@ class RegistryRepository:
                 agent_run_id=agent_run_id, user_id=user_id, model=model,
                 input_tokens=input_tokens, output_tokens=output_tokens,
                 duration_ms=duration_ms, attempts=attempts,
+                operation=meta.operation.value if meta else None,
+                prompt_name=meta.prompt_name if meta else None,
+                prompt_version=meta.prompt_version if meta else None,
+                prompt_hash=meta.prompt_hash if meta else None,
+                agent_task_id=meta.task_id if meta else None,
+                step=meta.step if meta else None,
+                deployment=deployment, model_version=model_version,
+                finish_reason=finish_reason, tool_calls=tool_calls, status=status,
+                error_kind=error_kind[:32] if error_kind else None,
+                trace_id=trace_id, span_id=span_id,
             )
         )
         await self._s.flush()
 
+    async def record_llm_call(
+        self,
+        id: str,
+        *,
+        usage: LlmCallUsage,
+        meta: CallMeta,
+        source: str,
+        doc_id: str | None = None,
+        stage_run_id: str | None = None,
+        correlation_id: str | None = None,
+        api_job_id: str | None = None,
+        agent_run_id: str | None = None,
+        user_id: str | None = None,
+        error_kind: str | None = None,
+    ) -> None:
+        """One model call as a client reported it (`usage`) and its caller
+        described it (`meta`). With `error_kind` it is a `failed` row: the
+        policy gave up, `usage` is `ModelCallFailed.usage()` (no tokens)."""
+        await self.record_llm_usage(
+            id, doc_id=doc_id, stage_run_id=stage_run_id, source=source,
+            correlation_id=correlation_id, model=usage.model,
+            input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+            duration_ms=usage.duration_ms, api_job_id=api_job_id,
+            agent_run_id=agent_run_id, user_id=user_id, attempts=usage.attempts, meta=meta,
+            deployment=usage.deployment, model_version=usage.model_version,
+            finish_reason=usage.finish_reason, tool_calls=usage.tool_calls,
+            status=CALL_FAILED if error_kind else CALL_OK, error_kind=error_kind,
+            trace_id=usage.trace_id, span_id=usage.span_id,
+        )
+
     async def recent_llm_usage(self, source: str, *, limit: int) -> list[tuple[int, int]]:
         """(input_tokens, output_tokens) of the latest `limit` calls billed
-        under `source`, newest first. Tokens, not INR: the caller prices them
+        under `source`, newest first (failed calls, which bill nothing, are
+        not calls to estimate from). Tokens, not INR: the caller prices them
         at its configured rates."""
         rows = await self._s.execute(
             select(LlmUsageEvent.input_tokens, LlmUsageEvent.output_tokens)
-            .where(LlmUsageEvent.source == source)
+            .where(LlmUsageEvent.source == source, LlmUsageEvent.status == CALL_OK)
             .order_by(LlmUsageEvent.created_at.desc())
             .limit(limit)
         )

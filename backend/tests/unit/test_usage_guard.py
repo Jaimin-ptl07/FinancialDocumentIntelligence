@@ -8,7 +8,7 @@ from fdi.pipeline import extractor as ex
 
 
 class _Client:
-    def extract(self, *, system: str, user: str) -> ExtractResult:
+    def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
         return ExtractResult(
             data={"assets.CB": {"value": 1833, "confidence": 1.0,
                                 "source": {"page": 252}}},

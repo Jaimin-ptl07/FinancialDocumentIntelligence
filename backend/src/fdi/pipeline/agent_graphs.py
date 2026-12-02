@@ -22,7 +22,6 @@ the final answer; tool RESULTS are on `agent_tool_invocation` and are read
 back to rebuild the model's messages (design §5.1: large content out of state).
 """
 
-import asyncio
 import json
 import time
 import uuid
@@ -47,6 +46,7 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
+from fdi.core.llm_call import Operation
 from fdi.pipeline.agent_runs import (
     GraphSpec,
     RunCancelled,
@@ -56,7 +56,7 @@ from fdi.pipeline.agent_runs import (
 )
 from fdi.pipeline.agent_tool_registry import consequential_reason
 from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
-from fdi.pipeline.ask import ASK_SYSTEM_PROMPT, exhausted_answer
+from fdi.pipeline.ask import ASK_PROMPT, ASK_SYSTEM_PROMPT, exhausted_answer
 from fdi.platform.config import Settings
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 
@@ -172,11 +172,12 @@ class AskGraph:
                 return {"stop_reason": stop.value, "pending": None}
             invocations = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
             messages = build_messages(state["question"], rounds, invocations)
-            # The client is synchronous (fdi.pipeline.agent); a thread keeps
-            # the lease keeper's heartbeat running while the model thinks.
-            resp = await asyncio.to_thread(ctx.agent_client.complete, messages, toolbox.schemas)
             step = len(rounds)
-            await ctx.record_model_step(resp.usage, step=step, source=USAGE_SOURCE)
+            meta = ASK_PROMPT.meta(Operation.ASK_TURN, agent=ASK_GRAPH, task_id=ctx.task_id,
+                                   step=step)
+            resp = await ctx.complete(messages, toolbox.schemas, meta=meta,
+                                      source=USAGE_SOURCE)
+            await ctx.record_model_step(resp.usage, step=step, source=USAGE_SOURCE, meta=meta)
             if resp.tool_calls is None:
                 return {"answer": resp.content or "", "pending": None}
             return {"pending": {"step": step, "calls": [

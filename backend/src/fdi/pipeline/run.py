@@ -211,11 +211,9 @@ async def _flush_llm_usage(
     async with session_factory() as s:
         repo = RegistryRepository(s)
         for call in usage.llm_calls:
-            await repo.record_llm_usage(
-                str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
-                source=call.source, correlation_id=correlation_id,
-                model=call.usage.model, input_tokens=call.usage.input_tokens,
-                output_tokens=call.usage.output_tokens,
-                duration_ms=call.usage.duration_ms, attempts=call.usage.attempts,
+            await repo.record_llm_call(
+                str(uuid.uuid4()), usage=call.usage, meta=call.meta, source=call.source,
+                doc_id=doc_id, stage_run_id=run_id, correlation_id=correlation_id,
+                error_kind=call.error_kind,
             )
         await s.commit()

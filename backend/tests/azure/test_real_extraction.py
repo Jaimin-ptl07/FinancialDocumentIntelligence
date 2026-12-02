@@ -6,7 +6,13 @@ import os
 
 import pytest
 
-from fdi.core.extractor import Candidate, FieldSpec, build_extraction_messages
+from fdi.core.extractor import (
+    EXTRACT_FIELD_PROMPT,
+    Candidate,
+    FieldSpec,
+    build_extraction_messages,
+)
+from fdi.core.llm_call import Operation
 from fdi.platform.config import get_settings
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 
@@ -33,7 +39,8 @@ def test_real_extractor_client_returns_json_shaped_result() -> None:
         score=1.0, source_tool="hybrid",
     )
     system, user = build_extraction_messages(field, [candidate])
-    result = client.extract(system=system, user=user)
+    result = client.extract(system=system, user=user,
+                            meta=EXTRACT_FIELD_PROMPT.meta(Operation.EXTRACT_FIELD))
     assert isinstance(result, dict)
     # JSON-mode + this plan's assemble_result already tolerate a garbled or
     # empty dict -- this only needs to confirm the SDK round trip didn't raise.

@@ -23,6 +23,13 @@ same way everywhere.
 Giving up raises `ModelCallFailed` -- not an openai exception, so no outer
 layer (LangGraph's node retry policy) retries it again. Its message is one
 line an Invitee can read: what failed and after how many attempts.
+
+**What the call is** (LLM observability O1): every call states a
+`CallMeta` (`fdi.core.llm_call`); its operation goes on the span. The
+call's trace and span ids come back in `CallInfo` -- and on
+`ModelCallFailed`, with the model, deployment and time spent, so the
+caller can write a `failed` row to the usage ledger for a call that
+returned nothing.
 """
 
 from __future__ import annotations
@@ -39,6 +46,8 @@ import httpx
 import openai
 import structlog
 
+from fdi.core.llm_call import CallMeta
+from fdi.core.pricing import LlmCallUsage
 from fdi.platform.obs import tracing
 
 log = structlog.get_logger(__name__)
@@ -56,11 +65,36 @@ class ModelCallFailed(RuntimeError):
     rate_limited / timeout / connection / server_error / retry_after_too_long
     / retry_budget_exhausted; `attempts` how many were made."""
 
-    def __init__(self, reason: str, attempts: int, detail: str = "") -> None:
+    def __init__(self, reason: str, attempts: int, detail: str = "", *, model: str = "",
+                 deployment: str | None = None, duration_ms: int = 0,
+                 trace_id: str | None = None, span_id: str | None = None) -> None:
         self.reason = reason
         self.attempts = attempts
+        self.model = model
+        self.deployment = deployment
+        self.duration_ms = duration_ms
+        self.trace_id = trace_id
+        self.span_id = span_id
         message = f"model call failed ({reason}) after {attempts} attempt(s)"
         super().__init__(f"{message}: {detail}" if detail else message)
+
+    def usage(self) -> LlmCallUsage:
+        """The ledger's view of the failed call: no tokens (Azure does not
+        bill a request it failed), the attempts made and the time spent."""
+        return LlmCallUsage(model=self.model or "unknown", input_tokens=0, output_tokens=0,
+                            duration_ms=self.duration_ms, attempts=self.attempts,
+                            deployment=self.deployment, trace_id=self.trace_id,
+                            span_id=self.span_id)
+
+
+@dataclass(frozen=True)
+class CallInfo:
+    """What the policy knows about a call it completed: the requests it made
+    and the ids of the call's `model.call` span (None when tracing is off)."""
+
+    attempts: int
+    trace_id: str | None = None
+    span_id: str | None = None
 
 
 @dataclass
@@ -173,17 +207,28 @@ class ModelCallPolicy:
             wait = max(wait, retry_after)
         return wait
 
-    def call(self, fn: Callable[[], T], *, model: str = "", source: str = "",
-             tokens: Callable[[T], tuple[int, int]] | None = None) -> tuple[T, int]:
-        """Call `fn` under the policy; returns (its result, attempts made).
-        `tokens(result)` gives (input, output) tokens for the call's span.
-        Raises ModelCallFailed when it gives up, or the original exception
-        when it is not retryable."""
+    def call(self, fn: Callable[[], T], *, meta: CallMeta, model: str = "",
+             deployment: str | None = None, source: str = "",
+             tokens: Callable[[T], tuple[int, int]] | None = None) -> tuple[T, CallInfo]:
+        """Call `fn` under the policy; returns (its result, CallInfo).
+        `meta` says what the call is; `tokens(result)` gives (input, output)
+        tokens for the call's span. Raises ModelCallFailed when it gives up,
+        or the original exception when it is not retryable."""
         attempts = 0
+        start = time.perf_counter()
         with tracing.span("model.call", {"gen_ai.system": "azure_openai",
                                          "gen_ai.request.model": model or None,
                                          "fdi.usage_source": source or None,
+                                         "fdi.operation": meta.operation.value,
                                          "fdi.model.timeout_s": self.timeout_seconds}) as s:
+            trace_id, span_id = tracing.span_ids(s)
+
+            def failed(reason: str, detail: str) -> ModelCallFailed:
+                return ModelCallFailed(
+                    reason, attempts, detail, model=model, deployment=deployment,
+                    duration_ms=int((time.perf_counter() - start) * 1000),
+                    trace_id=trace_id, span_id=span_id)
+
             while True:
                 attempts += 1
                 try:
@@ -194,19 +239,19 @@ class ModelCallPolicy:
                         tracing.set_attributes(s, {"fdi.model.attempts": attempts})
                         raise
                     log.warning("model_call.attempt_failed", reason=reason, attempt=attempts,
-                                source=source or None, error=type(exc).__name__)
+                                source=source or None, operation=meta.operation.value,
+                                error=type(exc).__name__)
                     tracing.set_attributes(s, {"fdi.model.attempts": attempts,
                                                "fdi.model.retry_reason": reason})
                     wait_hint = retry_after_seconds(exc)
                     if attempts >= self.max_attempts:
-                        raise ModelCallFailed(reason, attempts, type(exc).__name__) from exc
+                        raise failed(reason, type(exc).__name__) from exc
                     if wait_hint is not None and wait_hint > self.retry_after_max_seconds:
-                        raise ModelCallFailed("retry_after_too_long", attempts,
-                                              f"server asked for {wait_hint:.0f}s") from exc
+                        raise failed("retry_after_too_long",
+                                     f"server asked for {wait_hint:.0f}s") from exc
                     budget = _run_budget.get()
                     if budget is not None and not budget.take():
-                        raise ModelCallFailed("retry_budget_exhausted", attempts,
-                                              reason) from exc
+                        raise failed("retry_budget_exhausted", reason) from exc
                     self.sleep(self.backoff(attempts, wait_hint))
                     continue
                 tracing.set_attributes(s, {"fdi.model.attempts": attempts})
@@ -214,4 +259,4 @@ class ModelCallPolicy:
                     used_in, used_out = tokens(result)
                     tracing.set_attributes(s, {"gen_ai.usage.input_tokens": used_in,
                                                "gen_ai.usage.output_tokens": used_out})
-                return result, attempts
+                return result, CallInfo(attempts, trace_id, span_id)

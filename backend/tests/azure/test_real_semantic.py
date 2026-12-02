@@ -10,7 +10,8 @@ import os
 
 import pytest
 
-from fdi.core.semantic import SectionType
+from fdi.core.llm_call import Operation
+from fdi.core.semantic import CLASSIFY_PROMPT, SectionType
 from fdi.platform.config import get_settings
 from fdi.platform.semantic import AzureOpenAIClient
 
@@ -27,6 +28,7 @@ def test_real_classification_coerces_to_section_type() -> None:
     client = AzureOpenAIClient.from_settings(get_settings())
     assert client is not None
     label = client.classify(
-        "Balance Sheet", "Total Assets 1,00,000\nTotal Liabilities 1,00,000"
+        "Balance Sheet", "Total Assets 1,00,000\nTotal Liabilities 1,00,000",
+        meta=CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY),
     )
     assert SectionType(label) in set(SectionType)
