@@ -274,7 +274,9 @@ History: v3 live since 2026-12-10 · v2 · v1          [Roll back to v2]
 - **Stale evals.** Eval evidence goes stale when live's versions or the draft change (§5.4).
 - **FOG-mapping eval isolation.** It stops at the `fog_mapping` artifact (§5.4).
 
-## 10. Open questions
+## 10. Resolved at approval (2026-12-02)
 
-1. **Regression tolerance.** Does "no regression" mean strictly no drop in any per-kind metric? A single flaky item at temperature 0 could then block a good change. Or is a tolerance of one item per kind acceptable? The proposal is strict, with the failing items listed so the owner can see whether it is noise.
-2. **Prices for a model with no Langfuse built-in price.** The owner enters them by hand on the config. Is that acceptable, or should known Azure models be pre-filled?
+1. **Regression tolerance: strict.** No drop in any per-kind metric (`accuracy`, `citation_validity`, `completion_rate` for S1; no lost ground-truth match for `score_pipeline`). Every item that regressed is listed, so the owner can see whether it is noise and change the subset or ground truth deliberately if so. There is no tolerance and no override (§5.5).
+2. **Prices: pre-filled for known models.** The model-config editor pre-fills the input and output USD prices for known Azure OpenAI models from a small table kept in code (e.g. `gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`), with the table's as-of date shown. The owner can override them, and must enter prices for a model the table does not know. Prices are part of the versioned config, so a price correction is a model-config change like any other.
+
+The owner approved this design on 2026-12-02.
