@@ -112,8 +112,11 @@ async def run_stage(
             input_hash = root_input_hash(checksum)
 
         material = ""
-        with contextlib.suppress(Exception):
+        try:
             material = stage.key_material(svcs)
+        except Exception as exc:  # noqa: BLE001 - a key is never worth failing a run
+            log.warning("stage.key_material_failed", doc_id=doc_id, stage=stage_name,
+                        error=repr(exc))
         if material:
             input_hash = derived_input_hash([input_hash, material])
 

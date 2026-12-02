@@ -5,6 +5,7 @@ so the fast loop never imports testcontainers.
 """
 
 import os
+import sys
 from collections.abc import Iterator
 
 import pytest
@@ -71,3 +72,20 @@ def _isolate_fdi_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     # monkeypatch restores the ENVIRONMENT, not the object built from it. Without
     # this, a Settings cached under a test's env is served to later test files.
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def reset_llm_registry() -> Iterator[None]:
+    """`fdi.workers.tasks` keeps ONE registry resolver per process
+    (`_LLM_REGISTRY`), built from the first test's Settings: drop it before and
+    after a test that reaches it, so no test inherits another's resolver (or
+    its cache). A no-op while the module has not been imported."""
+
+    def _reset() -> None:
+        tasks = sys.modules.get("fdi.workers.tasks")
+        if tasks is not None:
+            tasks._LLM_REGISTRY = None  # type: ignore[attr-defined]
+
+    _reset()
+    yield
+    _reset()

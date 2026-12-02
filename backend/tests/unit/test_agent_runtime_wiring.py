@@ -84,3 +84,33 @@ def test_messages_are_rebuilt_in_the_loops_order() -> None:
     assert [m["tool_call_id"] for m in msgs[3:]] == ["a", "b"]
     assert msgs[3]["content"] == '{"r": 1}'
     assert "not made" in str(msgs[4]["content"])  # a call the run stopped before
+
+
+
+async def test_invalid_llm_overrides_reject_an_eval_run(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Registry R2: an `llm_eval` run whose override ids are not matching
+    drafts is rejected (RunRejected -> the run fails), never run on live."""
+    from types import SimpleNamespace
+
+    import pytest
+
+    from fdi.pipeline import agent_runs
+    from fdi.pipeline.agent_runs import AgentRunService, RunRejected
+
+    class _Jobs:
+        def __init__(self, _s: object) -> None: ...
+
+        async def get(self, _job_id: str) -> object:
+            return SimpleNamespace(kind=agent_runs.LLM_EVAL_JOB)
+
+    class _Registry:
+        async def pin_with_overrides(self, _o: object) -> object:
+            raise ValueError("p1 is not a draft of prompt ask")
+
+    monkeypatch.setattr(agent_runs, "JobRepository", _Jobs)
+    service = AgentRunService.__new__(AgentRunService)
+    service._deps = SimpleNamespace(registry=_Registry())  # type: ignore[assignment]
+    run = SimpleNamespace(id="r1", versions=None, api_job_id="j1", graph="ask", params={
+        "llm_overrides": {"prompt_ids": {"ask": "p1"}, "model_ids": {}}})
+    with pytest.raises(RunRejected, match="invalid llm_overrides"):
+        await service._pin(object(), run)  # type: ignore[arg-type]

@@ -27,10 +27,10 @@ import contextlib
 import time
 from collections.abc import Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from types import MappingProxyType
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import asyncpg
 import structlog
@@ -149,6 +149,10 @@ STALE_CACHE_FACTOR = 10  # a failed refresh may serve a cache up to 10x refresh_
 LISTEN_CONNECT_TIMEOUT = 5.0
 LISTEN_CLOSE_TIMEOUT = 2.0
 
+# Where a pin's versions came from: the registry's rows, the resolver's stale
+# cache during an outage, or the in-code prompts and settings model.
+PinSource = Literal["registry", "stale_cache", "code_fallback"]
+
 
 @dataclass(frozen=True)
 class PinnedVersions:
@@ -158,7 +162,11 @@ class PinnedVersions:
     pinned to a registry row whose origin is NOT `seed` (an approved screen,
     code or import version). Everything else -- a seed row, or no row at all
     (the code fallback, a runtime without a registry) -- is the seed, which
-    keeps stage artifact keys byte-identical to the pre-registry ones.
+    keeps stage artifact keys byte-identical to the pre-registry ones. The
+    resolver's OUTAGE fallback marks everything off-seed (its code text may not
+    be what the seed row holds), so it never writes under a seed key.
+
+    `source` says where the versions came from (not part of equality).
 
     Not picklable (read-only maps); persist `as_record()` only."""
 
@@ -166,6 +174,7 @@ class PinnedVersions:
     models: Mapping[str, ModelChoice]
     off_seed_prompts: frozenset[str] = frozenset()
     off_seed_models: frozenset[str] = frozenset()
+    source: PinSource = field(default="registry", compare=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "prompts", MappingProxyType(dict(self.prompts)))
@@ -203,6 +212,7 @@ class PinnedVersions:
             "prompts": {n: p.version for n, p in self.prompts.items()},
             "models": {op: m.version for op, m in self.models.items()},
             "hashes": {n: p.hash for n, p in self.prompts.items()},
+            "source": self.source,
         }
 
 
@@ -239,7 +249,21 @@ def fallback_versions(settings: Settings) -> PinnedVersions:
     return PinnedVersions(
         prompts={p.name: p for p in agent_prompts.ALL_PROMPTS},
         models={op.value: choice for op in Operation},
+        source="code_fallback",
     )
+
+
+def degraded_versions(fallback: PinnedVersions) -> PinnedVersions:
+    """What an OUTAGE serves: `fallback`'s code prompts and settings model,
+    every entry marked off-seed (the code text may differ from the seed row
+    it stands in for, so it must never write under a seed key), and model
+    config version 0 so the ledger never claims a registry version."""
+    models = {op: replace(m, version=0) for op, m in fallback.models.items()}
+    return PinnedVersions(
+        fallback.prompts, models,
+        off_seed_prompts=frozenset(fallback.prompts),
+        off_seed_models=frozenset(models) | frozenset(op.value for op in Operation),
+        source="code_fallback")
 
 
 def _versions(value: object) -> dict[str, int]:
@@ -301,7 +325,8 @@ class LlmRegistry:
     ) -> None:
         self._sessions = session_factory
         self._refresh = refresh_seconds
-        self._fallback = fallback
+        self._fallback = fallback  # per-name fill-ins where the registry has no row
+        self._degraded_fallback = degraded_versions(fallback)  # an outage's answer
         self._listen_dsn = listen_dsn
         self._source_factory = source_factory
         self._cache: PinnedVersions | None = None
@@ -320,6 +345,7 @@ class LlmRegistry:
         self._outage = False
         self._last_error = ""
         self._warned_fallback = False
+        self._warned_settings_drift = False
 
     # --- public ----------------------------------------------------------
 
@@ -354,6 +380,7 @@ class LlmRegistry:
                 log.info("llm_registry.recovered")
             self._cache, self._cached_at = pinned, time.monotonic()
             self._valid = generation == self._generation  # a NOTIFY raced the read
+            self._warn_settings_drift(pinned)
             return pinned
 
     async def pin_with_overrides(self, overrides: Overrides) -> PinnedVersions:
@@ -381,43 +408,58 @@ class LlmRegistry:
     async def pin_from_record(self, record: Mapping[str, object]) -> PinnedVersions:
         """Re-pin a run from the `as_record()` it stored (spec sec 5.2: resumes
         keep the pin): the exact (name, version) and (operation, version) rows,
-        whatever their status now -- never what is live. A recorded version
-        the registry no longer has, or a registry that cannot be read, is
-        served from the code fallback with a warning. Never touches the cache."""
+        whatever their status now -- never what is live -- provided each
+        prompt row still has the recorded hash (a row whose text changed is
+        never served; the code prompt is, when it has that hash).
+
+        A prompt or model recorded from the code fill-in (no registry row; the
+        code hash or the settings model's version) is served from it again. One
+        the registry can no longer give as recorded is served from the code
+        fallback, marked off-seed, with a warning; a registry
+        that cannot be read gives the outage fallback. Never touches the cache;
+        a record without `source` (older runs) is fine."""
         self._bind_loop()
         prompts = dict(self._fallback.prompts)
         models = dict(self._fallback.models)
         off_prompts: set[str] = set()
         off_models: set[str] = set()
         missing: list[str] = []
+        raw_hashes = record.get("hashes")
+        hashes = ({str(k): v for k, v in raw_hashes.items() if isinstance(v, str)}
+                  if isinstance(raw_hashes, Mapping) else {})
         try:
             async with self._sessions() as session:
                 source = self._source_factory(session)
                 for name, version in _versions(record.get("prompts")).items():
+                    want = hashes.get(name)
                     prow = await source.prompt_version(name, version)
-                    if prow is None:
-                        missing.append(f"prompt {name} v{version}")
+                    if prow is not None and (want is None or prow.hash == want):
+                        prompts[name] = Prompt(name, prow.version, prow.text)
+                        _mark(off_prompts, name, prow)
                         continue
-                    prompts[name] = Prompt(name, prow.version, prow.text)
-                    _mark(off_prompts, name, prow)
+                    code = self._fallback.prompts.get(name)
+                    if code is not None and want is not None and code.hash == want:
+                        prompts[name] = code  # the recorded text, from the code
+                        continue
+                    missing.append(f"prompt {name} v{version}"
+                                   + (" (hash mismatch)" if prow is not None else ""))
+                    off_prompts.add(name)
                 for op, version in _versions(record.get("models")).items():
                     mrow = await source.model_version(op, version)
+                    base = self._fallback.models.get(op)
+                    if mrow is None and base is not None and base.version == version:
+                        continue  # recorded from the settings fill-in: serve it again
                     if mrow is None:
                         missing.append(f"model {op} v{version}")
+                        off_models.add(op)
                         continue
                     models[op] = self._choice(mrow)
                     _mark(off_models, op, mrow)
         except Exception as exc:  # noqa: BLE001 - an unreadable registry falls back
             log.warning("llm_registry.repin_unreadable_using_code_fallback", error=repr(exc))
-            return self._fallback
+            return self._degraded_fallback
         if missing:
             log.warning("llm_registry.repin_missing_using_code_fallback", missing=missing)
-        hashes = record.get("hashes")
-        if isinstance(hashes, Mapping):
-            changed = sorted(n for n, h in hashes.items()
-                             if n in prompts and prompts[n].hash != h)
-            if changed:
-                log.warning("llm_registry.repin_hash_mismatch", prompts=changed)
         return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
     def on_notify(self) -> None:
@@ -501,15 +543,16 @@ class LlmRegistry:
         return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
     def _degraded(self) -> PinnedVersions:
-        """The stale cache (<= 10x refresh old) or else the code fallback."""
+        """The stale cache (<= 10x refresh old) or else the outage fallback
+        (code prompts and settings model, all off-seed)."""
         cache = self._cache
         if cache is not None and (
             time.monotonic() - self._cached_at <= STALE_CACHE_FACTOR * self._refresh
         ):
-            return cache
+            return replace(cache, source="stale_cache")
         if cache is not None and self._outage and not self._warned_fallback:
-            self._warn_unreadable(self._fallback)  # the cache just went too old
-        return self._fallback
+            self._warn_unreadable(self._degraded_fallback)  # the cache just went too old
+        return self._degraded_fallback
 
     def _warn_unreadable(self, served: PinnedVersions) -> None:
         cache = self._cache
@@ -519,11 +562,31 @@ class LlmRegistry:
             for name, p in self._fallback.prompts.items()
         }
         log.warning(
-            "llm_registry.unreadable_serving_cache" if served is cache
+            "llm_registry.unreadable_serving_cache" if served.source == "stale_cache"
             else "llm_registry.unreadable_using_code_fallback",
             error=self._last_error, hashes=hashes)
-        if served is self._fallback:
+        if served.source == "code_fallback":
             self._warned_fallback = True
+
+    def _warn_settings_drift(self, pinned: PinnedVersions) -> None:
+        """Once per resolver (one per worker process): FDI_GPT_DEPLOYMENT /
+        FDI_GPT_MODEL no longer choose the model -- they seed new operations
+        and serve an outage -- so say which live configs they disagree with."""
+        if self._warned_settings_drift:
+            return
+        self._warned_settings_drift = True
+        drifted = sorted(
+            op for op, m in pinned.models.items()
+            if (fb := self._fallback.models.get(op)) is not None
+            and (m.deployment, m.model) != (fb.deployment, fb.model))
+        if drifted:
+            base = next(iter(self._fallback.models.values()), None)
+            log.warning(
+                "llm_registry.settings_drift", operations=drifted,
+                settings_deployment=base.deployment if base else None,
+                settings_model=base.model if base else None,
+                hint="FDI_GPT_DEPLOYMENT/FDI_GPT_MODEL only seed new operations and "
+                     "serve an outage; change the live model in the registry")
 
     def _kick_listener(self) -> None:
         """Start the LISTEN connection in the background, never awaited here."""

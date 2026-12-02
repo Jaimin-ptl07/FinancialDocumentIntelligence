@@ -126,7 +126,7 @@ def test_the_semantic_stage_records_a_failed_call_and_degrades_as_before() -> No
 def test_the_semantic_fake_requires_meta() -> None:
     fake = FakeSemanticClient({})
     with pytest.raises(AssertionError, match="CallMeta"):
-        fake.classify("h", "t")
+        fake.classify("h", "t", system="s")
 
 
 def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:

@@ -40,14 +40,22 @@ async def factory(
 async def test_notify_invalidates_cache(
     factory: async_sessionmaker[AsyncSession], postgres_url: str
 ) -> None:
+    """Only a NOTIFY can make `b` see the new version: its cache is filled
+    AFTER its LISTEN connection is up (connecting invalidates once on its
+    own), and lives 300 s."""
     name = ALL_PROMPTS[0].name
-    dsn = raw_dsn(postgres_url)
-    fb = fallback_versions(get_settings())
-    a = LlmRegistry(factory, refresh_seconds=300.0, fallback=fb, listen_dsn=dsn)
-    b = LlmRegistry(factory, refresh_seconds=300.0, fallback=fb, listen_dsn=dsn)
+    b = LlmRegistry(factory, refresh_seconds=300.0, fallback=fallback_versions(get_settings()),
+                    listen_dsn=raw_dsn(postgres_url))
     try:
-        before = (await b.pin()).prompt(name)
+        await b.pin()  # starts the listener in the background
+        deadline = time.monotonic() + 5.0
+        while b._listener is None:
+            assert time.monotonic() < deadline, "LISTEN connection never came up"
+            await asyncio.sleep(0.02)
+        before = (await b.pin()).prompt(name)  # fills the cache after LISTEN began
         assert before.text != "a brand new text"
+        assert b._fresh(), "the cache is valid: without a NOTIFY it would serve 300 s"
+
         async with factory() as s:
             repo = LlmRegistryRepository(s)
             draft = await repo.create_prompt_draft(
@@ -58,12 +66,10 @@ async def test_notify_invalidates_cache(
         deadline = time.monotonic() + 1.0
         seen = before
         while time.monotonic() < deadline:
-            seen = (await b.pin()).prompt(name)  # 300 s cache: only NOTIFY can change it
+            seen = (await b.pin()).prompt(name)
             if seen.text == "a brand new text":
                 break
             await asyncio.sleep(0.05)
         assert seen.text == "a brand new text"
-        assert (await a.pin()).prompt(name).text == "a brand new text"
     finally:
-        await a.close()
         await b.close()

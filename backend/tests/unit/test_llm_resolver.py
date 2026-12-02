@@ -197,7 +197,8 @@ async def test_outage_is_remembered_for_one_refresh_window(
         state.fail = False
         clock[0] += 31
         assert (await reg.pin()).prompt(NAME).text == "live text"
-    assert len([e for e in logs if e["log_level"] == "warning"]) == 1  # one per episode
+    assert len([e for e in logs if e["log_level"] == "warning"
+                and str(e["event"]).startswith("llm_registry.unreadable")]) == 1  # one per episode
     assert any(e["event"] == "llm_registry.recovered" for e in logs)
 
 
@@ -425,3 +426,98 @@ async def test_seed_ness_is_the_pinned_rows_origin() -> None:
     assert NAME in drafted.off_seed_prompts
     assert not fallback_versions(_settings()).off_seed_prompts
     assert not fallback_versions(_settings()).off_seed_models
+
+
+
+async def test_an_outage_serves_the_off_seed_code_fallback_at_model_version_0() -> None:
+    reg, state = _make()
+    state.fail = True
+    pinned = await reg.pin()
+    assert pinned.source == "code_fallback"
+    assert NAME in pinned.off_seed_prompts
+    assert set(pinned.off_seed_models) >= {op.value for op in Operation}
+    choice = pinned.model(Operation.ASK_TURN)
+    assert choice is not None and choice.version == 0
+    assert pinned.as_record()["source"] == "code_fallback"
+
+
+async def test_a_stale_cache_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    reg, state = _make(refresh=30.0)
+    good = await reg.pin()
+    assert good.source == "registry"
+    state.fail = True
+    clock[0] += 31
+    stale = await reg.pin()
+    assert stale == good and stale.source == "stale_cache"
+
+
+async def test_repin_of_a_missing_row_serves_code_off_seed() -> None:
+    reg, state = _make()
+    with capture_logs() as logs:
+        pinned = await reg.pin_from_record({"prompts": {NAME: 9}, "models": {}, "hashes": {
+            NAME: "0" * 12}})
+    code = next(p for p in ALL_PROMPTS if p.name == NAME)
+    assert pinned.prompt(NAME) == code and NAME in pinned.off_seed_prompts
+    assert any(e["event"] == "llm_registry.repin_missing_using_code_fallback" for e in logs)
+
+
+async def test_repin_with_an_unreadable_registry_serves_the_outage_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reg, _state = _make()
+
+    async def boom(_self: Any, _name: str, _version: int) -> Any:
+        raise ConnectionError("registry down")
+
+    monkeypatch.setattr(FakeSource, "prompt_version", boom)
+    with capture_logs() as logs:
+        pinned = await reg.pin_from_record({"prompts": {NAME: 3}, "models": {},
+                                            "hashes": {NAME: "x"}})
+    assert pinned.source == "code_fallback" and NAME in pinned.off_seed_prompts
+    assert any(e["event"] == "llm_registry.repin_unreadable_using_code_fallback"
+               for e in logs)
+
+
+async def test_repin_never_serves_a_row_whose_hash_changed() -> None:
+    """A recorded (name, version) whose row now holds other text -- never
+    served: the code prompt when IT has the recorded hash, else the code
+    fallback off-seed with a warning."""
+    reg, state = _make()
+    code = next(p for p in ALL_PROMPTS if p.name == NAME)
+    # v3's row text is "live text"; the record says v3 had the CODE's text.
+    by_code = await reg.pin_from_record({"prompts": {NAME: 3}, "models": {},
+                                         "hashes": {NAME: code.hash}})
+    assert by_code.prompt(NAME) == code and NAME not in by_code.off_seed_prompts
+    with capture_logs() as logs:
+        unknown = await reg.pin_from_record({"prompts": {NAME: 3}, "models": {},
+                                             "hashes": {NAME: "deadbeef0000"}})
+    assert unknown.prompt(NAME) == code and NAME in unknown.off_seed_prompts
+    assert unknown.prompt(NAME).text != "live text"
+    warn = next(e for e in logs if e["event"] == "llm_registry.repin_missing_using_code_fallback")
+    assert any("hash mismatch" in m for m in warn["missing"])  # type: ignore[union-attr]
+    # A record without `source` (an older run) still re-pins.
+    same = await reg.pin_from_record({"prompts": {NAME: 3}, "models": {},
+                                      "hashes": {NAME: Prompt(NAME, 3, "live text").hash}})
+    assert same.prompt(NAME).text == "live text"
+
+
+async def test_settings_drift_is_warned_once_with_the_operations() -> None:
+    reg, state = _make()  # ASK_TURN's live config is dep-x / m-x, not the settings'
+    with capture_logs() as logs:
+        await reg.pin()
+        reg.on_notify()
+        await reg.pin()
+    drift = [e for e in logs if e["event"] == "llm_registry.settings_drift"]
+    assert len(drift) == 1
+    assert drift[0]["operations"] == [Operation.ASK_TURN.value]
+    assert drift[0]["settings_deployment"] == _settings().gpt_deployment
+
+
+async def test_no_settings_drift_when_live_matches_settings() -> None:
+    reg, state = _make()
+    state.models = []
+    with capture_logs() as logs:
+        await reg.pin()
+    assert not [e for e in logs if e["event"] == "llm_registry.settings_drift"]

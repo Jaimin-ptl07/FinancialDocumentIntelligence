@@ -31,7 +31,7 @@ class FakeSemanticClient:
         self.systems: list[str] = []
 
     def classify(self, heading: str, text: str, *,
-                 meta: CallMeta | None = None, system: str = "") -> ClassifyResult:
+                 meta: CallMeta | None = None, system: str) -> ClassifyResult:
         self.metas.append(require_meta(meta))
         self.systems.append(system)
         self.calls += 1

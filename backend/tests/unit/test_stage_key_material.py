@@ -171,3 +171,26 @@ def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(cls, code, op):
     pinned = _pin(old_seed, op)
     assert stage.key_material({"schema": _SCHEMA, "llm_pinned": pinned}) == (
         stage.key_material({"schema": _SCHEMA}))
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
+    """The resolver's outage fallback serves the CODE text, which may not be
+    what the seed row holds (prod drift, a pending code draft): it is keyed
+    off-seed. A runtime with no registry at all keeps today's key."""
+    from fdi.pipeline.agent_runs import code_versions
+    from fdi.pipeline.llm_registry import degraded_versions, fallback_versions
+    from fdi.platform.config import Settings
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://u:p@h:5432/db",
+        broker_url="amqp://guest:guest@h:5672/%2F", result_backend="redis://h:6379/0",
+        s3_endpoint="h:9000", s3_access_key="ak", s3_secret_key="sk", auth_secret="x" * 40)
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    degraded = degraded_versions(fallback_versions(settings))
+    material = stage.key_material({"schema": _SCHEMA, "llm_pinned": degraded})
+    assert material != today and f"{code.hash}:0" in material
+    assert stage.key_material({"schema": _SCHEMA, "llm_pinned": code_versions()}) == today
+    assert stage.key_material({"schema": _SCHEMA,
+                               "llm_pinned": fallback_versions(settings)}) == today

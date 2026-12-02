@@ -101,7 +101,8 @@ def code_versions() -> PinnedVersions:
     """The pin of a runtime without a registry: the in-code prompts, and no
     model config, so every client calls its own deployment -- exactly as
     before the registry existed."""
-    return PinnedVersions(prompts={p.name: p for p in agent_prompts.ALL_PROMPTS}, models={})
+    return PinnedVersions(prompts={p.name: p for p in agent_prompts.ALL_PROMPTS}, models={},
+                          source="code_fallback")
 
 
 # Each step's checkpoint is written BEFORE the next step starts (LangGraph's
@@ -403,11 +404,6 @@ class RunContext:
                 description=task.description if task else None, error=error,
                 truncated=truncated))
             await s.commit()
-
-    async def models_used(self) -> list[str]:
-        """The model(s) this run's calls were billed to, from the usage ledger."""
-        async with self.session() as s:
-            return await RegistryRepository(s).run_models(self.run_id)
 
     async def invocation(self, step: int, tool_call_id: str) -> AgentToolInvocationRow | None:
         async with self.session() as s:

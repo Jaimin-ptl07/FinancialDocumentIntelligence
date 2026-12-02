@@ -34,6 +34,8 @@ x-backend-env: &backend-env
   FDI_AZURE_DI_POLLING_TIMEOUT_S: ${FDI_AZURE_DI_POLLING_TIMEOUT_S}
   FDI_GPT_ENDPOINT: ${FDI_GPT_ENDPOINT}
   FDI_GPT_KEY: ${FDI_GPT_KEY}
+  # FDI_GPT_DEPLOYMENT / FDI_GPT_MODEL only seed new operations' model configs
+  # and serve a registry outage; the live model is changed in the registry (#118).
   FDI_GPT_DEPLOYMENT: ${FDI_GPT_DEPLOYMENT}
   FDI_GPT_MODEL: ${FDI_GPT_MODEL}
   FDI_GPT_API_VERSION: ${FDI_GPT_API_VERSION}

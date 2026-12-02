@@ -8,6 +8,9 @@ from fdi.pipeline.stages.fog_mapping import build_mapping
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
+# Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
+pytestmark = pytest.mark.usefixtures("reset_llm_registry")
+
 _FOG = {
     "doc_id": "d",
     "bases": {"consolidated": {

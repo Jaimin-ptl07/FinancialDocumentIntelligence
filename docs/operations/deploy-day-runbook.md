@@ -143,7 +143,7 @@ One `.env`, on the host, read by Compose at runtime, never baked into an image, 
   | `FDI_NEO4J_PASSWORD` | new random value (bootstraps Neo4j on first boot — set it **before** the first `up`) |
   | `FDI_AUTH_SECRET` | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
   | `FDI_AZURE_DI_ENDPOINT` / `FDI_AZURE_DI_KEY` | from Azure |
-  | `FDI_GPT_ENDPOINT` / `FDI_GPT_KEY` / `FDI_GPT_DEPLOYMENT` / `FDI_GPT_MODEL` | from Azure |
+  | `FDI_GPT_ENDPOINT` / `FDI_GPT_KEY` / `FDI_GPT_DEPLOYMENT` / `FDI_GPT_MODEL` | from Azure. `FDI_GPT_DEPLOYMENT` / `FDI_GPT_MODEL` only seed the model config of an operation the registry does not have yet and serve a registry outage; once seeded, change the live model through the prompt & model registry, not here (workers log `llm_registry.settings_drift` when they disagree) |
   | `FDI_SENTRY_DSN` | the Sentry project DSN (optional; blank = off) |
   | `COMPOSE_DATA_ROOT` | leave as is — production uses plain named volumes and ignores it (deleting it only adds warnings) |
 

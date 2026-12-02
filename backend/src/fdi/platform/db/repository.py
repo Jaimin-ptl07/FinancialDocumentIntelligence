@@ -722,14 +722,6 @@ class RegistryRepository:
             for source, count, in_tok, out_tok, dur in rows
         ]
 
-    async def run_models(self, agent_run_id: str) -> list[str]:
-        """The distinct models one Agent run's calls were billed to (S7)."""
-        rows = await self._s.scalars(
-            select(LlmUsageEvent.model).distinct()
-            .where(LlmUsageEvent.agent_run_id == agent_run_id).order_by(LlmUsageEvent.model)
-        )
-        return [str(m) for m in rows]
-
     async def run_cost_by_source(self, agent_run_id: str) -> list[CostBySource]:
         """Every LLM usage source one Agent run spent on (S6) -- the same
         shape as `job_cost_by_source`, keyed by the run."""
