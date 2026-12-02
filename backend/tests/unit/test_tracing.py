@@ -152,3 +152,18 @@ def test_unconfigured_tracing_is_a_no_op() -> None:
         tracing.set_attributes(s, {"fdi.outcome": "completed"})
     assert not tracing.tracing_active()
     assert tracing.setup_process_tracing("x", sentry_active=False) is False
+
+
+def test_llm_roots_outside_the_runtime_are_always_sampled(spans) -> None:
+    """O4: a stage, extraction or eval-judge root is kept whole even under an
+    unsampled parent (a Celery task outside the request ratio) -- with its
+    model calls -- while plain work there still follows the ratio."""
+    with tracing.span("celery.task"):  # ratio 0.0: dropped
+        for root in ("stage.run", "extraction.run", "eval.judge"):
+            with tracing.span(root), tracing.span("model.call"):
+                pass
+        with tracing.span("SELECT 1"):
+            pass
+    names = [s.name for s in spans.get_finished_spans()]
+    assert sorted(names) == sorted(["stage.run", "extraction.run", "eval.judge",
+                                    "model.call", "model.call", "model.call"])

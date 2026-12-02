@@ -70,8 +70,9 @@ _CONTENT_PREFIX: Final = "fdi.content."
 
 # What a session is, in order of preference (spec §4.1): a Conversation, a
 # Research session, else the run, the Report or the Extraction run.
+# An eval run's judge calls group by the eval run's id (its correlation id).
 _SESSION_KEYS: Final = ("fdi.conversation_id", "fdi.research_session_id", "fdi.agent_run_id",
-                        "fdi.extraction_run_id", "fdi.doc_id")
+                        "fdi.extraction_run_id", "fdi.doc_id", "fdi.correlation_id")
 # Trace-wide dimensions worth filtering on in Langfuse.
 _TRACE_METADATA: Final = ("fdi.agent_run_id", "fdi.company_id", "fdi.correlation_id")
 

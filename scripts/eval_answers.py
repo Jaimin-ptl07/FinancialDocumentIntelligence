@@ -152,6 +152,8 @@ from fdi.platform.config import Settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.model_policy import ModelCallFailed
+from fdi.platform.obs import tracing
+from fdi.platform.obs.tracing import setup_process_tracing
 
 ROOT = Path(__file__).resolve().parents[1]
 GT_DIR = ROOT / "docs" / "groundtruth"
@@ -264,6 +266,8 @@ class MeasuredAnswer:
     cost: ItemCost
     job_id: str | None
     evidence: tuple[str, ...] = ()
+    # The judge call's trace (LLM observability O4): open it in Langfuse.
+    judge_trace_id: str | None = None
 
 
 class AskJobAdapter:
@@ -570,6 +574,7 @@ class JudgedItem:
 
     judgement: ItemJudgement
     usage: ItemUsage | None
+    trace_id: str | None = None
 
 
 class Judge(Protocol):
@@ -618,6 +623,9 @@ class AzureJudge:
         client = AzureOpenAIAgentClient.from_settings(settings)
         if client is None:
             return "FDI_GPT_ENDPOINT / FDI_GPT_KEY are not set"
+        # O4: with FDI_LANGFUSE_* (or Sentry) set, each judge call is an
+        # `eval.judge` trace; otherwise tracing stays off.
+        setup_process_tracing("fdi-eval", sentry_active=False)
         return AzureJudge(settings, client, run_id)
 
     def _price(self, input_tokens: int, output_tokens: int) -> float:
@@ -646,6 +654,17 @@ class AzureJudge:
             await session.commit()
 
     async def judge(
+        self, item: BenchmarkItem, answer: str, evidence: Sequence[str]
+    ) -> JudgedItem:
+        """One judge call, as its own `eval.judge` trace (O4): tagged `eval`,
+        its session the eval run, its id returned for report.json."""
+        with (tracing.bind(correlation_id=self._run_id),
+              tracing.span("eval.judge", {"fdi.eval_item": item.id}) as span):
+            trace_id, _ = tracing.span_ids(span)
+            judged = await self._judge(item, answer, evidence)
+            return replace(judged, trace_id=trace_id)
+
+    async def _judge(
         self, item: BenchmarkItem, answer: str, evidence: Sequence[str]
     ) -> JudgedItem:
         meta = JUDGE_PROMPT.meta(Operation.EVAL_JUDGE)
@@ -754,7 +773,8 @@ async def _judge_item(
     if m.answer.error is not None or m.answer.answer is None:
         return m, not_judged(item, m.answer.error or "no answer returned")
     judged = await judge.judge(item, m.answer.answer, m.evidence)
-    return replace(m, cost=replace(m.cost, judge_usage=judged.usage)), judged.judgement
+    return (replace(m, cost=replace(m.cost, judge_usage=judged.usage),
+                    judge_trace_id=judged.trace_id), judged.judgement)
 
 
 def write_reports(
@@ -818,7 +838,8 @@ def report_json(
             return {}
         m = measured.get(item_id)
         usage = m.cost.judge_usage if m else None
-        return {"judge": asdict(j), "judge_cost_inr": usage.cost_inr if usage else None}
+        return {"judge": asdict(j), "judge_cost_inr": usage.cost_inr if usage else None,
+                "judge_trace_id": m.judge_trace_id if m else None}
 
     body: dict[str, object] = {
         "stamp": dict(stamp),

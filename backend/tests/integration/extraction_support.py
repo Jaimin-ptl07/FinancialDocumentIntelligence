@@ -126,3 +126,42 @@ async def indexed_report(
             services=services.get(name, {}),
         )
     return doc.id
+
+
+class PolicyExtractor:
+    """An extractor behind the REAL model-call policy (LLM observability O4):
+    `inner` answers, and each call is a `model.call` span described as the
+    Azure client describes a chat completion -- so a run traced with it has
+    real `extract.field` generations."""
+
+    model_id = "fake-policy"
+    SERVED_MODEL = "gpt-4.1-2025-04-14"
+
+    def __init__(self, inner: AnsweringClient) -> None:
+        from fdi.platform.model_policy import ModelCallPolicy
+
+        self.inner = inner
+        self.policy = ModelCallPolicy(sleep=lambda _s: None)
+
+    def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
+        import dataclasses
+        import json
+
+        from fdi.core.llm_call import CallMeta
+        from fdi.platform.model_policy import ChatReply, ChatRequest
+
+        assert isinstance(meta, CallMeta)
+
+        def reply(r: ExtractResult) -> ChatReply:
+            return ChatReply(input_tokens=100, output_tokens=20,
+                             response_model=self.SERVED_MODEL, finish_reason="stop",
+                             content=json.dumps(r.data))
+
+        result, _ = self.policy.call(
+            lambda: self.inner.extract(system=system, user=user, meta=meta),
+            meta=dataclasses.replace(meta, json_reply=True), model="gpt-4.1",
+            source="extractor",
+            request=ChatRequest(messages=[{"role": "system", "content": system},
+                                          {"role": "user", "content": user}]),
+            reply=reply)
+        return result

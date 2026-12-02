@@ -372,3 +372,108 @@ async def test_a_semantic_outage_fails_the_run_stores_nothing_and_recomputes(
     body = await store.get_json(key)
     assert {s["type"] for s in body["sections"]} == {"BALANCE_SHEET", "INCOME_STATEMENT"}
     assert body["failed_sections"] == 0
+
+
+# --------------------------------------------------------------------------
+# O4 (#105): a model-calling stage is its own trace
+# --------------------------------------------------------------------------
+
+
+async def test_the_semantic_stage_is_one_stage_trace(session_factory, store,
+                                                     monkeypatch) -> None:
+    """The real Azure semantic client (its SDK faked) behind the real model
+    policy: the stage's run is a `stage.run` root, each classify call a
+    generation under it with operation, prompt hash, tokens and the model
+    build; the ledger rows join the same trace; a cache hit makes no trace.
+    The Langfuse view names the trace `stage.semantic`, session = the Report."""
+    from types import SimpleNamespace
+
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from sqlalchemy import text
+
+    import fdi.platform.semantic as semantic_mod
+    from fdi.core.semantic import CLASSIFY_PROMPT
+    from fdi.platform.model_policy import ModelCallPolicy
+    from fdi.platform.obs import tracing
+    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+
+    class FakeSDK:
+        def __init__(self, **_: object) -> None:
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+        def _create(self, **_: object) -> object:
+            msg = SimpleNamespace(content="BALANCE_SHEET", tool_calls=None)
+            return SimpleNamespace(
+                id="chatcmpl-s", model="gpt-4.1-2025-04-14", system_fingerprint=None,
+                choices=[SimpleNamespace(message=msg, finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=50, completion_tokens=3))
+
+    monkeypatch.setattr(semantic_mod, "AzureOpenAI", FakeSDK)
+    client = semantic_mod.AzureOpenAIClient(
+        endpoint="https://x", key="k", deployment="gpt41", model="gpt-4.1", api_version="v",
+        policy=ModelCallPolicy(sleep=lambda _s: None))
+
+    raw, mapped = InMemorySpanExporter(), InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(
+        service="test", sample_ratio=0.0, exporter=raw,
+        langfuse=LangfuseSpanProcessor(mapped, config=LangfuseConfig(
+            host="http://lf", public_key="p", secret_key="s"), batch=False))
+    try:
+        doc = await intake_document(
+            pdf=f"%PDF-1.7\n%trace-{uuid.uuid4()}\n".encode(), filename="t.pdf",
+            doc_key=str(uuid.uuid4()), content_type="application/pdf",
+            session_factory=session_factory, store=store)
+        reg = StageRegistry()
+        for stage in (OcrStage(), NormalizeStage(), AstStage(), SemanticStage()):
+            reg.register(stage)
+        common = {"doc_id": doc.id, "correlation_id": "corr-trace",
+                  "session_factory": session_factory, "store": store, "registry": reg,
+                  "resolver": DagResolver(reg.all())}
+        ocr = FakeOcrClient({"content": "ACME", "pages": [{"pageNumber": 1, "lines": [],
+                                                            "words": []}],
+                             "paragraphs": [{"role": "sectionHeading",
+                                             "content": "Balance Sheet"},
+                                            {"content": "Assets 100"}], "tables": []})
+        await run_stage(stage_name="ocr", run_id=str(uuid.uuid4()),
+                        services={"ocr": ocr}, **common)
+        await run_stage(stage_name="normalize", run_id=str(uuid.uuid4()), services={},
+                        **common)
+        await run_stage(stage_name="ast", run_id=str(uuid.uuid4()), services={}, **common)
+        stage_run_id = str(uuid.uuid4())
+        await run_stage(stage_name="semantic", run_id=stage_run_id,
+                        services={"semantic": client}, **common)
+        await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()),  # cache hit
+                        services={"semantic": client}, **common)
+    finally:
+        tracing.reset_tracing()
+
+    spans = raw.get_finished_spans()
+    (root,) = [s for s in spans if s.name == "stage.run"]  # one: the hit makes none
+    assert root.parent is None or not root.parent.is_remote
+    attrs = dict(root.attributes or {})
+    assert (attrs["fdi.stage"], attrs["fdi.doc_id"], attrs["fdi.stage_run_id"]) == (
+        "semantic", doc.id, stage_run_id)
+    assert attrs["fdi.correlation_id"] == "corr-trace"
+    calls = [s for s in spans if s.name == "model.call"]
+    assert calls and all(s.parent is not None and s.parent.span_id == root.context.span_id
+                         for s in calls)
+    for c in calls:
+        a = dict(c.attributes or {})
+        assert a["fdi.operation"] == "semantic.classify"
+        assert a["fdi.prompt.hash"] == CLASSIFY_PROMPT.hash
+        assert (a["gen_ai.usage.input_tokens"], a["gen_ai.usage.output_tokens"]) == (50, 3)
+        assert a["gen_ai.response.model"] == "gpt-4.1-2025-04-14"
+    async with session_factory() as s:
+        ledger = (await s.execute(text(
+            "SELECT trace_id FROM llm_usage_event WHERE stage_run_id = :r"),
+            {"r": stage_run_id})).scalars().all()
+    assert ledger and set(ledger) == {f"{root.context.trace_id:032x}"}
+
+    # As Langfuse sees it: one `stage.semantic` trace, sessioned by the Report.
+    view = [dict(s.attributes or {}) for s in mapped.get_finished_spans()]
+    assert {v["langfuse.trace.name"] for v in view} == {"stage.semantic"}
+    assert {v["langfuse.session.id"] for v in view} == {doc.id}
+    assert list(view[-1]["langfuse.trace.tags"]) == ["stage:semantic", "env:local"]  # type: ignore[call-overload]
+    assert sorted(str(v["langfuse.observation.type"]) for v in view) == sorted(
+        ["chain"] + ["generation"] * len(calls))

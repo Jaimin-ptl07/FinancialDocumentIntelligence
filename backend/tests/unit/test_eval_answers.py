@@ -699,7 +699,8 @@ class _FakeJudge:
         reply = json.dumps({"claims": [{"index": 0, "supported": True, "reason": "in note"},
                                        {"index": 1, "supported": False, "reason": "absent"}]})
         return JudgedItem(judgement=parse_judgement(item, reply),
-                          usage=ItemUsage(input_tokens=3_000, output_tokens=60, cost_inr=0.04))
+                          usage=ItemUsage(input_tokens=3_000, output_tokens=60, cost_inr=0.04),
+                          trace_id=f"trace-{item.id}")
 
 
 def _run_research(
@@ -750,7 +751,8 @@ def test_judge_columns_sit_beside_unchanged_deterministic_columns(
 
     def deterministic(body: dict[str, Any]) -> object:
         return (body["overall"], body["by_kind"],
-                [{k: v for k, v in i.items() if k not in ("latency_s", "judge", "judge_cost_inr")}
+                [{k: v for k, v in i.items()
+                  if k not in ("latency_s", "judge", "judge_cost_inr", "judge_trace_id")}
                  for i in body["items"]])
 
     assert deterministic(judged) == deterministic(plain)
@@ -763,6 +765,8 @@ def test_judge_columns_sit_beside_unchanged_deterministic_columns(
     assert set(judged["judge"]["by_kind"]) == {"research"}
     r0 = next(i for i in judged["items"] if i["item_id"] == "research:acme:r0")
     assert [v["supported"] for v in r0["judge"]["verdicts"]] == [True, False]
+    # O4: each judged item links to its `eval.judge` trace in Langfuse.
+    assert r0["judge_trace_id"] == "trace-research:acme:r0"
     f0 = next(i for i in judged["items"] if i["item_id"] == "fact_lookup:acme:f0")
     assert "judge" not in f0
     assert judged["stamp"]["judge"] == "fake-judge"

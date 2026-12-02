@@ -90,6 +90,7 @@ from fdi.platform.db.models import (
     ValueReview,
 )
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
+from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
@@ -1028,7 +1029,36 @@ async def execute_run(
     correlation_id: str | None = None,
 ) -> dict[str, object]:
     """Run `run_id` to a terminal status and return its summary (the job's
-    result). See the module docstring for the redelivery contract."""
+    result). See the module docstring for the redelivery contract.
+
+    One `extraction.run` span (LLM observability O4, spec §5.6): a trace root
+    when the worker runs it -- `extraction.run` in Langfuse, its session the
+    run -- and a child of the tool call when an agent's `run_extraction`
+    does. Its `extract.field` model calls hang under it."""
+    user_id: str | None = None
+    draft: bool | None = None
+    async with session_factory() as s:
+        found = await ExtractionRepository(s).get_run(run_id)
+        if found is not None:
+            user_id, draft = found.user_id, bool(found.is_draft)
+        await s.rollback()
+    with (tracing.bind(extraction_run_id=run_id, correlation_id=correlation_id,
+                       user_id=user_id),
+          tracing.span("extraction.run", {"fdi.draft": draft}) as span):
+        summary = await _execute_run(run_id, session_factory=session_factory, deps=deps,
+                                     api_job_id=api_job_id, correlation_id=correlation_id)
+        tracing.set_attributes(span, {"fdi.status": str(summary.get("status") or "")})
+        return summary
+
+
+async def _execute_run(
+    run_id: str,
+    *,
+    session_factory: async_sessionmaker[AsyncSession],
+    deps: EngineDeps,
+    api_job_id: str | None,
+    correlation_id: str | None,
+) -> dict[str, object]:
     async with session_factory() as s:
         repo = ExtractionRepository(s)
         run = await repo.get_run(run_id)
