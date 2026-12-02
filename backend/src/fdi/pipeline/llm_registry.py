@@ -151,7 +151,9 @@ LISTEN_CONNECT_TIMEOUT = 5.0
 
 @dataclass(frozen=True)
 class PinnedVersions:
-    """One consistent set of prompt and model versions a run pins at start."""
+    """One consistent set of prompt and model versions a run pins at start.
+
+    Not picklable (read-only maps); persist `as_record()` only."""
 
     prompts: Mapping[str, Prompt]
     models: Mapping[str, ModelChoice]
@@ -253,6 +255,7 @@ class LlmRegistry:
         self._valid = False
         self._generation = 0
         self._lock = asyncio.Lock()
+        self._loop: asyncio.AbstractEventLoop | None = None
         self._listener: Any = None
         self._listen_task: asyncio.Task[None] | None = None
         self._next_listen_at = 0.0
@@ -261,10 +264,13 @@ class LlmRegistry:
         self._warned_code_drafts = False
         self._retry_after = 0.0
         self._outage = False
+        self._last_error = ""
+        self._warned_fallback = False
 
     # --- public ----------------------------------------------------------
 
     async def pin(self) -> PinnedVersions:
+        self._bind_loop()
         self._kick_listener()
         if self._fresh():
             assert self._cache is not None
@@ -285,16 +291,19 @@ class LlmRegistry:
                 result = self._degraded()
                 if not self._outage:  # one warning per failure episode
                     self._outage = True
-                    self._warn_unreadable(exc, result)
+                    self._last_error = repr(exc)
+                    self._warn_unreadable(result)
                 return result
             if self._outage:
                 self._outage = False
+                self._warned_fallback = False
                 log.info("llm_registry.recovered")
             self._cache, self._cached_at = pinned, time.monotonic()
             self._valid = generation == self._generation  # a NOTIFY raced the read
             return pinned
 
     async def pin_with_overrides(self, overrides: Overrides) -> PinnedVersions:
+        self._bind_loop()
         live = await self._load_live(first_pin_checks=False)
         prompts = dict(live.prompts)
         models = dict(live.models)
@@ -317,6 +326,7 @@ class LlmRegistry:
         self._valid = False
 
     async def close(self) -> None:
+        self._bind_loop()
         self._closed = True  # the termination callback stays quiet, no reconnect
         task, self._listen_task = self._listen_task, None
         if task is not None and not task.done():
@@ -330,6 +340,22 @@ class LlmRegistry:
                 log.warning("llm_registry.listen_close_failed")
 
     # --- internals -------------------------------------------------------
+
+    def _bind_loop(self) -> None:
+        """The lock and the LISTEN connection belong to one event loop, and the
+        workers run `asyncio.run` per task: on a new loop drop them (the cache is
+        plain data and stays) so a listener starts on the loop that is running."""
+        loop = asyncio.get_running_loop()
+        if loop is self._loop:
+            return
+        if self._loop is not None:
+            if self._listener is not None:
+                log.debug("llm_registry.listener_dropped_with_its_loop")
+            self._lock = asyncio.Lock()
+            self._listener = None
+            self._listen_task = None
+            self._next_listen_at = 0.0
+        self._loop = loop
 
     def _fresh(self) -> bool:
         return (self._valid and self._cache is not None
@@ -383,9 +409,11 @@ class LlmRegistry:
             time.monotonic() - self._cached_at <= STALE_CACHE_FACTOR * self._refresh
         ):
             return cache
+        if cache is not None and self._outage and not self._warned_fallback:
+            self._warn_unreadable(self._fallback)  # the cache just went too old
         return self._fallback
 
-    def _warn_unreadable(self, exc: Exception, served: PinnedVersions) -> None:
+    def _warn_unreadable(self, served: PinnedVersions) -> None:
         cache = self._cache
         hashes = {
             name: {"code": p.hash,
@@ -395,7 +423,9 @@ class LlmRegistry:
         log.warning(
             "llm_registry.unreadable_serving_cache" if served is cache
             else "llm_registry.unreadable_using_code_fallback",
-            error=repr(exc), hashes=hashes)
+            error=self._last_error, hashes=hashes)
+        if served is self._fallback:
+            self._warned_fallback = True
 
     def _kick_listener(self) -> None:
         """Start the LISTEN connection in the background, never awaited here."""
@@ -424,7 +454,7 @@ class LlmRegistry:
             if self._closed or self._listener is not None:
                 await conn.close()  # lost a race with close() or another start
                 return
-            conn.add_termination_listener(self._on_listener_lost)
+            conn.add_termination_listener(lambda *_a, c=conn: self._on_listener_lost(c))
             self._listener = conn
             conn = None
             self.on_notify()  # anything changed before LISTEN began is not cached
@@ -445,7 +475,9 @@ class LlmRegistry:
     def _on_listen(self, *_args: object) -> None:
         self.on_notify()
 
-    def _on_listener_lost(self, *_args: object) -> None:
+    def _on_listener_lost(self, conn: Any) -> None:
+        if self._listener is not conn:  # an old loop's connection, already dropped
+            return
         self._listener = None
         if not self._closed:
             log.warning("llm_registry.listen_dropped")

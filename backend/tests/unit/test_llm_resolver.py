@@ -159,8 +159,16 @@ async def test_failure_serves_a_recent_cache_then_falls_back(
     warn = next(e for e in logs if e["log_level"] == "warning")
     assert warn["hashes"][NAME] == {"code": code.hash, "live": good.prompt(NAME).hash}
     clock[0] += 400  # older than 10x refresh
-    stale = await reg.pin()
+    with capture_logs() as logs:
+        stale = await reg.pin()
+        await reg.pin()
+        clock[0] += 31
+        await reg.pin()
     assert stale.prompt(NAME) == code
+    switch = [e for e in logs if e["log_level"] == "warning"]
+    assert len(switch) == 1  # once, on the cache -> fallback switch
+    assert switch[0]["event"] == "llm_registry.unreadable_using_code_fallback"
+    assert switch[0]["hashes"][NAME]["live"] == good.prompt(NAME).hash
 
 
 async def test_outage_is_remembered_for_one_refresh_window(
@@ -334,3 +342,44 @@ async def test_pending_code_draft_is_warned_once_per_instance() -> None:
 
 def test_pinned_versions_model_none_when_absent() -> None:
     assert PinnedVersions({}, {}).model(Operation.PLAN) is None
+
+
+def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The workers run `asyncio.run` per stage task: one registry, many loops."""
+    conns: list[Any] = []
+
+    class Conn:
+        def __init__(self) -> None:
+            self.loop = asyncio.get_running_loop()
+            self.closed = False
+
+        async def add_listener(self, *_a: object) -> None: ...
+        def add_termination_listener(self, _cb: Any) -> None: ...
+        async def close(self) -> None:
+            assert asyncio.get_running_loop() is self.loop
+            self.closed = True
+
+    async def connect(*_a: object, **_k: object) -> Conn:
+        conn = Conn()
+        conns.append(conn)
+        return conn
+
+    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", connect)
+    reg = _listening_registry(refresh=0.0)  # every pin reads: the lock is contended
+
+    async def one_loop() -> None:
+        await asyncio.gather(reg.pin(), reg.pin())
+        await asyncio.sleep(0.01)
+
+    asyncio.run(one_loop())
+    asyncio.run(one_loop())  # no RuntimeError from a lock bound to loop 1
+    assert len(conns) == 2 and conns[0].loop is not conns[1].loop
+
+    async def shut() -> None:
+        await reg.pin()
+        await asyncio.sleep(0.01)
+        await reg.close()
+
+    asyncio.run(shut())  # closes only its own loop's connection
+    assert len(conns) == 3 and conns[2].closed
+    assert not conns[0].closed and not conns[1].closed
