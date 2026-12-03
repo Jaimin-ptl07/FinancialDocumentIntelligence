@@ -5,7 +5,8 @@
  *  the theme toggle and the user menu. Collapsible to glyphs; on a tablet it
  *  starts collapsed, on a phone it is a scrolling top bar. The operator
  *  screens (filings ledger, add a filing, extraction schema, Quality,
- *  Costing) are gone from the navigation; their old addresses redirect. */
+ *  Costing) are gone from the navigation; their old addresses redirect.
+ *  An admin also sees "Prompts & models" (R6) after the four. */
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
@@ -15,7 +16,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/ui/Select";
 import { listWorkspaces } from "@/lib/api/v1client";
-import { SECTIONS, isActive } from "@/lib/navigation";
+import { useRegistryAccess } from "@/lib/llmRegistry";
+import { ADMIN_SECTIONS, SECTIONS, isActive } from "@/lib/navigation";
 import { useRailPreference, useTheme } from "@/lib/theme";
 
 /** `onSignOut` is supplied by the AuthGate; without it (tests, or a shell
@@ -24,6 +26,8 @@ export function Spine({ onSignOut }: { onSignOut?: () => void } = {}) {
   const pathname = usePathname();
   const [rail, collapsed, toggleRail] = useRailPreference();
   const navId = useId();
+  const { isAdmin } = useRegistryAccess();
+  const sections = isAdmin ? [...SECTIONS, ...ADMIN_SECTIONS] : SECTIONS;
 
   return (
     <aside className="spine" data-collapsed={rail === null ? undefined : String(rail === "collapsed")}>
@@ -50,7 +54,7 @@ export function Spine({ onSignOut }: { onSignOut?: () => void } = {}) {
 
       <nav aria-label="Sections" id={navId}>
         <ul className="spine-nav">
-          {SECTIONS.map((s) => {
+          {sections.map((s) => {
             const active = isActive(pathname, s.href);
             return (
               <li key={s.href}>

@@ -17,6 +17,13 @@ export const SECTIONS: readonly Section[] = [
   { href: "/audit", label: "Audit log", glyph: "☰" },
 ] as const;
 
+/** Sections only an admin sees, drawn after the four (the rail asks
+ *  lib/llmRegistry `useRegistryAccess`). Not counted among the four: an
+ *  analyst's navigation is unchanged. */
+export const ADMIN_SECTIONS: readonly Section[] = [
+  { href: "/prompts", label: "Prompts & models", glyph: "¶" },
+] as const;
+
 /** `/schemas` must not light up for a path that merely starts with the same
  *  letters (`/schemasx`), only for itself and what is under it. */
 export const isActive = (pathname: string, href: string) =>
@@ -26,7 +33,7 @@ export const isActive = (pathname: string, href: string) =>
  *  (`/documents/[docId]`) belongs to Companies. */
 export function sectionOf(pathname: string): Section | undefined {
   if (isActive(pathname, "/documents")) return SECTIONS[0];
-  return SECTIONS.find((s) => isActive(pathname, s.href));
+  return [...SECTIONS, ...ADMIN_SECTIONS].find((s) => isActive(pathname, s.href));
 }
 
 export interface Crumb {

@@ -1,0 +1,91 @@
+/** The prompt & model registry screen's shared half (R6, spec 2026-12-02
+ *  sec 5.6): who may see it, and how a draft's place at the gate reads.
+ *
+ *  There is no "me" endpoint that says whether the signed-in user is an
+ *  admin; the registry's own `GET /context` answers admins and 403s
+ *  everyone else. So that one request is the answer, for the navigation
+ *  and the page alike: a 403 is "not an admin" (data, not an error), and
+ *  it is asked once per session -- `staleTime: Infinity` keeps navigation
+ *  from re-asking, and signing out clears the cache (AuthGate), so the next
+ *  person is asked afresh. The server gates every registry route anyway;
+ *  hiding the section is presentation, not the access boundary. */
+
+import { useQuery } from "@tanstack/react-query";
+
+import type { RegistryContext, RegistryDraftSummary, RegistryOperation } from "@/lib/api/schema";
+import { getRegistryContext } from "@/lib/api/v1client";
+import { ApiError } from "@/lib/auth";
+
+export const REGISTRY_CONTEXT_KEY = ["llm-registry", "context"] as const;
+export const REGISTRY_OPERATIONS_KEY = ["llm-registry", "operations"] as const;
+
+/** The context, or null when the caller is not an admin (a 403). */
+export async function fetchRegistryContext(): Promise<RegistryContext | null> {
+  try {
+    return await getRegistryContext();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) return null;
+    throw error;
+  }
+}
+
+/** `isAdmin` is false until the answer is in, and false on any failure:
+ *  the section stays hidden rather than flashing in. */
+export function useRegistryAccess() {
+  const context = useQuery({
+    queryKey: REGISTRY_CONTEXT_KEY,
+    queryFn: fetchRegistryContext,
+    staleTime: Infinity,
+    retry: false,
+  });
+  return {
+    context: context.data ?? null,
+    isAdmin: context.data?.is_admin === true,
+    /** Settled: the user is known to be an admin or not (or the ask failed). */
+    known: !context.isPending,
+    error: context.error,
+  };
+}
+
+/** The design system's states (components/ui StatusMark's `UiState`). */
+export type GateState = "running" | "awaiting" | "failed" | "verified" | "neutral";
+
+/** Where a draft stands at the gate, in a word and one of the UI states.
+ *  A review-only operation's draft needs no eval, only the admin's review. */
+export function gateLabel(draft: RegistryDraftSummary): { state: GateState; label: string } {
+  const g = draft.gate;
+  if (!g.eval_needed) return { state: "awaiting", label: "No eval: review" };
+  if (g.latest_eval_id === null) return { state: "neutral", label: "Needs eval" };
+  if (g.latest_eval_status === "queued" || g.latest_eval_status === "running") {
+    return { state: "running", label: "Eval running" };
+  }
+  if (!g.passed) return { state: "failed", label: "Eval failed" };
+  if (g.fresh === false) return { state: "awaiting", label: "Eval stale" };
+  return { state: "verified", label: "Eval passed" };
+}
+
+/** "Prompt draft v4" / "Model draft v2". */
+export const draftTitle = (draft: RegistryDraftSummary) =>
+  `${draft.kind === "model" ? "Model" : "Prompt"} draft v${draft.version}`;
+
+/** A draft the startup sync made because the prompt changed in code. */
+export const isFromCode = (draft: RegistryDraftSummary) => draft.origin === "code";
+
+/** For each operation, the other operations that share each of its live
+ *  prompts: `shared.get("research.turn")?.get("research")` -> ["research.plan"]. */
+export function sharedPrompts(operations: RegistryOperation[]): Map<string, Map<string, string[]>> {
+  const users = new Map<string, string[]>();
+  for (const op of operations) {
+    for (const p of op.prompts) users.set(p.name, [...(users.get(p.name) ?? []), op.operation]);
+  }
+  const out = new Map<string, Map<string, string[]>>();
+  for (const op of operations) {
+    const mine = new Map<string, string[]>();
+    for (const p of op.prompts) {
+      const others = (users.get(p.name) ?? []).filter((o) => o !== op.operation);
+      if (others.length > 0) mine.set(p.name, others);
+    }
+    out.set(op.operation, mine);
+  }
+  return out;
+}

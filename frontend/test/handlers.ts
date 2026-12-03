@@ -55,4 +55,10 @@ export const handlers = [
   // The navigation's Workspace filter asks on every gated screen; none by
   // default, so it stays out of the way of tests about something else.
   http.get(`${API}/api/v1/workspaces`, () => HttpResponse.json({ workspaces: [] })),
+
+  // The navigation asks whether the user is an admin (the registry's
+  // context answers admins only); not by default, so the rail shows the four.
+  http.get(`${API}/api/v1/admin/llm-registry/context`, () =>
+    HttpResponse.json({ detail: "Admins only." }, { status: 403 }),
+  ),
 ];

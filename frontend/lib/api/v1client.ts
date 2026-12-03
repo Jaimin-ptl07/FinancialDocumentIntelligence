@@ -472,3 +472,16 @@ export const getSchemaVersionDiff = (schemaId: string, version: number, against:
   request<S.VersionDiff>(
     `${V1}/extraction-schemas/${enc(schemaId)}/versions/${version}/diff${qs({ against })}`,
   );
+
+// ------------------------------------------- Prompt & model registry (admin)
+
+/** What the registry screen needs to know about this deployment. Admins
+ *  only: anyone else gets a 403, which is how the app knows to hide the
+ *  section (see lib/llmRegistry `useRegistryAccess`). */
+export const getRegistryContext = () =>
+  request<S.RegistryContext>(`${V1}/admin/llm-registry/context`);
+
+/** Every Operation: its live prompt(s) and model config, its drafts with
+ *  where each stands at the gate, and whether it is review-only. */
+export const listRegistryOperations = () =>
+  request<S.RegistryOperation[]>(`${V1}/admin/llm-registry/operations`);
