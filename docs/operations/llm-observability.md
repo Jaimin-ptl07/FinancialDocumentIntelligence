@@ -43,7 +43,7 @@ Langfuse runs as its **own compose project, `fdi-obs`**, with its own Postgres, 
    ```
 
    It checks that Langfuse is reachable and accepts the keys, then:
-   - makes Langfuse price each model exactly as the usage ledger does. It creates one model definition, `fdi-azure-gpt/<model>`, per distinct model among the live model configs in the registry, at that config's prices. It deletes the definitions of models no longer live, and the single pre-registry `fdi-azure-gpt` one. If the registry cannot be read, it prices only the settings model (`FDI_GPT_MODEL` at `FDI_LLM_INPUT/OUTPUT_COST_PER_MTOK_USD`);
+   - makes Langfuse price each model as the usage ledger does. It creates one model definition, `fdi-azure-gpt/<model>`, per distinct model among the live model configs in the registry, at that model's prices. When two live configs share a model at different prices, it uses the dearer input and output price, so Langfuse can then differ from the ledger, which prices each call at its own config. It deletes the definitions of models no longer live, and the single pre-registry `fdi-azure-gpt` one. If the registry cannot be read, it prices only the settings model (`FDI_GPT_MODEL` at `FDI_LLM_INPUT/OUTPUT_COST_PER_MTOK_USD`);
    - creates the run-quality score configs;
    - prints the trace-link template.
 
@@ -211,13 +211,13 @@ Commands below use `dc`:
 ### Local flow: draft → eval → approve → verify
 
 **1. Draft.** Pick the operation on the screen.
-- **Prompt.** Edit the prompt and compare it with live in the line diff. Text that is empty, only whitespace or over 100,000 characters is refused (422). A draft starts from live, or you can load any earlier version. Each name has one draft; saving again replaces it, and any eval it had goes stale.
+- **Prompt.** Edit the prompt and compare it with live in the line diff. Text that is empty, only whitespace or over 100,000 characters is refused (422). A draft starts from live, or you can load any earlier version. Each name has one draft; saving again replaces it, and any eval it had goes stale. A code draft cannot be replaced from the screen: approve it as it is, or discard it first.
 - **Model.** Set the deployment, model family, temperature (0–2) and prices.
   - Prices are pre-filled for the models the code knows (`gpt-4.1`, `gpt-4.1-mini`, `gpt-4.1-nano`, `gpt-4o`, `gpt-4o-mini`), as of the date shown. A model the table does not know must be priced.
   - Prices are kept to 4 decimals; more is refused (422).
   - Run the [test call](#the-model-test-call) before paying for an eval.
 
-**2. Eval (where one covers the operation).** The map is `EVAL_FOR` in [`backend/src/fdi/core/llm_gate.py`](../../backend/src/fdi/core/llm_gate.py):
+**2. Eval (where one covers the operation).** The map is `EVAL_FOR` in [`backend/src/fdi/core/llm_gate.py`](../../backend/src/fdi/core/llm_gate.py). The builder set these subsets, and the owner may widen them there:
 
 | Operation | Eval | Items |
 |---|---|---|
@@ -243,7 +243,7 @@ Commands below use `dc`:
   - the spend cap ran out;
   - live moved during the eval;
   - the deadline passed.
-- **The verdict** is strict no-drop. It fails if any per-kind `accuracy`, `citation_validity` or `completion_rate` drops, or any item live got right goes wrong. Each drop and regressed item is listed, with links to their Langfuse traces. The LLM judge's scores are shown and never gate.
+- **The verdict** is strict no-drop. It fails if any per-kind `accuracy`, `citation_validity` or `completion_rate` drops, or any item live got right goes wrong. Each drop and each regressed item is listed. Regressed items link to their Langfuse traces; drops have no link. The LLM judge's scores are shown and never gate.
 
 **3. Approve.** Add a note, then approve.
 - **What approval refuses:**
@@ -254,7 +254,7 @@ Commands below use `dc`:
   - a model config without prices or with a bad deployment name.
 - **The re-pay warnings.** The screen says when the change makes future work pay again:
   - Any change to the `semantic.classify` or `fog.mapping` model config, even a price-only one, re-keys those stages' artifacts.
-  - An `extract.field` deployment change re-reads every Field.
+  - An `extract.field` **deployment** change. The extraction read cache is keyed by the deployment and the `extract_unit` prompt's hash, so a new deployment re-reads every Field read under the old deployment, the next time an Extraction run asks for it, and pays again. Fields never read before are not re-reads. Reads cached under a deployment you later roll back to match again. Changing only the model, temperature or price re-reads nothing.
 
   Existing Reports are never re-processed automatically.
 
@@ -344,24 +344,33 @@ This is expected after you change a model through the registry, and it needs no 
 
 - **Approval is not instant in workers.** The API LISTENs and sees an approval at once. Workers poll, so they pin the old version for up to about 30 s, and an extraction plan preview (API) can briefly disagree with the worker that runs it. An API whose LISTEN connection dropped falls back to the same 30 s refresh.
 - **Extraction runs do not store their pin.** A redelivered extraction run re-pins whatever is live then.
-- **The extraction read cache is keyed by deployment and prompt hash.** A change of temperature, model name or price alone does not re-read Fields. A deployment change re-reads all of them.
+- **The extraction read cache is keyed by the deployment and the `extract_unit` prompt's hash.** A change of only the temperature, model name or price does not re-read Fields. A deployment change re-reads every Field read under the old deployment, the next time a run asks for it.
+- **A new live `extract_unit` prompt re-keys every cached Field read,** through the prompt hash in the cache key, but the prompt screen shows no re-read warning for it. A change to the `extract_field` prompt does not re-key: its text is not in the key, so reads cached under the old text stay valid.
 - **Stage caches re-key on any model-config change** for `semantic.classify` and `fog.mapping`, even a price-only one. Newly processed Reports then pay again.
 - **Five operations are approved on review alone:** `semantic.classify`, `extract.field`, `eval.judge`, `report.write` and `ask.turn`.
 - **Eval spend shares the admin's daily spend cap.** A separate eval cap on local is an open owner decision.
 - **Evals cannot measure write tools,** because eval runs are read-only. The exercised-draft guard is eval-wide, not per item. The FOG eval checks the spend cap once, before it starts.
 - **Reaping does not stop the worker.** An eval past its deadline is reaped (marked failed, "abandoned (deadline passed)") the next time an eval is started, but a worker still running it is not stopped: its child runs may keep spending until each finishes or times out. If that start is then refused, the reap and its Audit event roll back with it. The gate still reads the row as failed.
+- **An eval holds worker slots for hours.** It holds one job-worker slot on the default queue, plus agent-worker slots for its child runs, for up to its 4-hour deadline.
 - **Discarding a draft does not cancel its running eval.** The eval runs to the end and spends, though it can no longer approve anything.
 - **A code draft stays after its code change is reverted.** Discard it on the screen.
 - **Import edge cases.** Imported versions that were never live on prod still show as rollback targets there. A bundle edited by hand to mix entries with and without `status` is not supported.
-- **The view `v_llm_operation_daily` has no cost column.** It counts calls, tokens and latency per operation and prompt version. For cost, sum `llm_usage_event.cost_usd` (rows from before the registry have none) or use `fdi-agent costs`.
+- **The view `v_llm_operation_daily` has no cost column.** Per UTC day, operation, `prompt_version` and `model_version` (the served build), it counts calls, failures, tokens, latency and the retry rate. For cost, sum `llm_usage_event.cost_usd` (rows from before the registry have none) or use `fdi-agent costs`.
 - **Prod code drift** is only in the logs (`llm_registry.prod_code_drift`), not in `fdi-agent health`.
 - **Registry Audit events written before migration 0036** (on a database that ran an early registry build) are under the `research` path.
 - **The test call** is not checked against the spend cap, though its cost counts toward it.
 - **The screen:**
   - It learns that you are an admin from a 403 probe; the session has no `is_admin` flag.
-  - Unsaved edits are guarded on an operation switch and on page unload, but not on browser back/forward or the shell's navigation links.
+  - Unsaved edits are guarded only by the operation links and a page unload. Browser or in-app back/forward and the shell's navigation links drop them without asking.
+  - Approve can be disabled with no reason shown when the only cause is a just-started eval, or unsaved edits elsewhere on the page.
+  - While a model form has unsaved edits, its re-key note compares against the live version it opened on, not a version rolled back to since.
+  - The rollback buttons' visible text "Roll back to vN" is not contained in their accessible name, "Roll back <name> to vN". Voice-control users must say the full label.
+  - Some details differ from the spec's sketch. The editor heading shows "Draft vN", not "Draft (from vM)". The deployment is a free-text field, not a dropdown. The eval summary is a table of metrics per kind.
   - A silent session refresh in one tab is not passed to other open tabs. This affects display only.
 - **The API's URL scheme:** reads are plural (`/prompts/{name}`, `/models/{op}`), and actions take a singular `{kind}` (`/prompt/…`, `/model/…`).
+- **Langfuse model definitions:**
+  - If local and prod share one Langfuse project, `setup-langfuse` in one environment deletes the other's `fdi-azure-gpt/*` definitions. Give each environment its own project.
+  - Two live configs of one model at different prices are priced in Langfuse at the dearer of the two, so Langfuse's cost can differ from the ledger's.
 - **Not supported:** deployments in a second Azure resource, and mirroring prompts into Langfuse.
 
 ### Release check (to run)
