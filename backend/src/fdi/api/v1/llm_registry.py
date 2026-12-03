@@ -21,7 +21,9 @@ decide; a route maps their refusals to HTTP -- `NotAdmin` 403, `LookupError`
 Every change writes one Audit event on the `registry` path.
 """
 
+import asyncio
 import difflib
+import time
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -32,11 +34,12 @@ from fastapi import APIRouter, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field, field_validator
 
 from fdi.api.audit import audited
-from fdi.api.deps import AdminUserDep, JobDispatcherDep, SessionDep
+from fdi.api.deps import AdminUserDep, AgentClientDep, JobDispatcherDep, SessionDep
 from fdi.core.audit import ActorKind, AuditPath
-from fdi.core.llm_call import Operation
+from fdi.core.llm_call import CallMeta, ModelChoice, Operation
 from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, prompts_of
 from fdi.core.model_prices import PRICES_AS_OF, known_prices
+from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.llm_eval import EVAL_STARTED, EvalRejected, start_eval
 from fdi.pipeline.llm_registry import (
     APPROVED,
@@ -62,10 +65,15 @@ from fdi.platform.db.llm_registry_repository import (
     LlmRegistryRepository,
 )
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.model_policy import ModelCallFailed, error_kind
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 
 DRAFT_SAVED = "llm_registry.draft_saved"
+TEST_CALLED = "llm_registry.test_call"
+TEST_CALL_SOURCE = "registry_test"
+TEST_PROMPT = "Reply with OK"
 MAX_PROMPT_CHARS = 100_000
 MAX_NOTE_CHARS = 2_000
 # llm_model_config's deployment and model are varchar(64); prices numeric(10, 4).
@@ -275,6 +283,24 @@ class RollbackIn(BaseModel):
     version: int = Field(ge=0)
 
 
+class TestCallIn(BaseModel):
+    __test__ = False  # not a pytest class
+
+    deployment: str = Field(min_length=1, max_length=MAX_NAME_CHARS)
+
+
+class TestCallOut(BaseModel):
+    """One tiny completion against the deployment: `ok`, the model build
+    Azure served (`model_build`), or the model-call policy's `error_kind`
+    (`http_404` for a deleted or renamed deployment, `bad_request`, ...)."""
+
+    __test__ = False
+
+    ok: bool
+    model_build: str | None
+    error_kind: str | None
+
+
 class RegistryChangeOut(BaseModel):
     """The version that is live now."""
 
@@ -468,6 +494,73 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
     )
     await session.commit()
     return ModelDraftSavedOut(draft=_model_out(row), prices_as_of=prices_as_of)
+
+
+@router.post("/models/{op}/test-call", response_model=TestCallOut)
+@audited(TEST_CALLED)
+async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: AdminUserDep,
+                    agent: AgentClientDep) -> TestCallOut:
+    """Send one tiny chat completion to `body.deployment`, on the operation's
+    draft config (live when there is no draft), so a deleted or renamed
+    deployment shows before approval. The call is a ledger row
+    (`registry_test`, `failed` with the error kind when it fails) and an
+    Audit event: it spends money. Allowed in prod: it changes nothing in the
+    registry, and checking a deployment there is the point."""
+    repo = LlmRegistryRepository(session)
+    history = await repo.model_history(op)
+    base = (next((r for r in history if r.status == "draft"), None)
+            or next((r for r in history if r.status == "live"), None))
+    if base is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no model config for {op!r}")
+    if agent is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
+                            "no Azure OpenAI client is configured")
+    deployment = body.deployment.strip()
+    choice = ModelChoice(
+        version=base.version, deployment=deployment, model=base.model,
+        temperature=base.temperature,
+        input_usd_per_mtok=float(base.input_usd_per_mtok or 0),
+        output_usd_per_mtok=float(base.output_usd_per_mtok or 0))
+    meta = CallMeta(operation=Operation(op), prompt_name=TEST_CALL_SOURCE, prompt_version=0,
+                    prompt_hash="", model=choice)
+    out: TestCallOut
+    start = time.perf_counter()
+    try:
+        resp = await asyncio.to_thread(
+            agent.complete, [{"role": "user", "content": TEST_PROMPT}], [], meta=meta)
+    except Exception as exc:  # noqa: BLE001 -- any failure is the answer here
+        # The policy gives up on transient errors as `ModelCallFailed`; a 4xx
+        # (404 for a missing deployment, 400) is not retried and propagates
+        # as the SDK's own error, which `error_kind` names ("http_404").
+        if isinstance(exc, ModelCallFailed):
+            usage, kind = exc.usage(), exc.reason
+        else:
+            kind = error_kind(exc)
+            usage = LlmCallUsage(
+                model=base.model, input_tokens=0, output_tokens=0,
+                duration_ms=int((time.perf_counter() - start) * 1000),
+                deployment=deployment)
+        await RegistryRepository(session).record_llm_call(
+            str(uuid.uuid4()), usage=usage, meta=meta, source=TEST_CALL_SOURCE,
+            user_id=user_id, error_kind=kind)
+        out = TestCallOut(ok=False, model_build=None, error_kind=kind)
+    else:
+        build = resp.usage.model_version if resp.usage is not None else None
+        if resp.usage is not None:
+            await RegistryRepository(session).record_llm_call(
+                str(uuid.uuid4()), usage=resp.usage, meta=meta, source=TEST_CALL_SOURCE,
+                user_id=user_id)
+        out = TestCallOut(ok=True, model_build=build, error_kind=None)
+    record_audit(
+        session, action=TEST_CALLED, path=AuditPath.REGISTRY, subject_type=MODEL_SUBJECT,
+        subject_id=base.id, user_id=user_id, actor_kind=ActorKind.USER,
+        summary=f"Test-called deployment {deployment} for the {op} model config: "
+                f"{'ok' if out.ok else out.error_kind}",
+        details={"name": op, "deployment": deployment, "ok": out.ok,
+                 "model_build": out.model_build, "error_kind": out.error_kind},
+    )
+    await session.commit()
+    return out
 
 
 @router.post("/{kind}/{name}/draft/eval", response_model=EvalAcceptedOut,

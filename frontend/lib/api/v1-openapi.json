@@ -8160,6 +8160,59 @@
         "title": "TaskStartedPayload",
         "type": "object"
       },
+      "TestCallIn": {
+        "properties": {
+          "deployment": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Deployment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment"
+        ],
+        "title": "TestCallIn",
+        "type": "object"
+      },
+      "TestCallOut": {
+        "description": "One tiny completion against the deployment: `ok`, the model build\nAzure served (`model_build`), or the model-call policy's `error_kind`\n(`http_404` for a deleted or renamed deployment, `bad_request`, ...).",
+        "properties": {
+          "error_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Kind"
+          },
+          "model_build": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Build"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "model_build",
+          "error_kind"
+        ],
+        "title": "TestCallOut",
+        "type": "object"
+      },
       "ToolCompletedPayload": {
         "additionalProperties": false,
         "description": "`tool.completed`: the same call, finished -- its duration, Evidence\ncount and a bounded structural preview of the result. `rejected` marks a\ncall the Invitee's rejection stopped (it never ran).",
@@ -9488,6 +9541,59 @@
           }
         },
         "summary": "Save Model Draft",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/models/{op}/test-call": {
+      "post": {
+        "description": "Send one tiny chat completion to `body.deployment`, on the operation's\ndraft config (live when there is no draft), so a deleted or renamed\ndeployment shows before approval. The call is a ledger row\n(`registry_test`, `failed` with the error kind when it fails) and an\nAudit event: it spends money. Allowed in prod: it changes nothing in the\nregistry, and checking a deployment there is the point.",
+        "operationId": "test_call_api_v1_admin_llm_registry_models__op__test_call_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "title": "Op",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestCallIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestCallOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Call",
         "tags": [
           "llm-registry"
         ]

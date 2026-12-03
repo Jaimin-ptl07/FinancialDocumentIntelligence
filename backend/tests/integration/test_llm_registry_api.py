@@ -31,7 +31,13 @@ from fdi.pipeline.llm_registry import (
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AuditEventRow, LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import (
+    AuditEventRow,
+    LlmEvalRun,
+    LlmUsageEvent,
+    ModelConfigRow,
+    PromptVersionRow,
+)
 from fdi.platform.db.repository import UserRepository
 
 pytestmark = pytest.mark.integration
@@ -117,6 +123,7 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("POST", "/{kind}/{name}/draft/approve", {"note": None}),
     ("DELETE", "/{kind}/{name}/draft", None),
     ("POST", "/{kind}/{name}/rollback", {"version": 1}),
+    ("POST", "/models/{op}/test-call", {"deployment": "d"}),
 ]
 
 
@@ -425,3 +432,103 @@ async def test_eval_start_that_reaps_an_abandoned_eval_writes_both_events(
                                           "llm_registry.eval_started"]
     by_action = {row[0]: row[1] for row in rows}
     assert by_action["llm_registry.eval_started"]["eval_run_id"] == fresh
+
+
+# --------------------------------------------------------------------------
+# Test call (R5 Task 5.2)
+# --------------------------------------------------------------------------
+
+
+def _test_call_client(client, monkeypatch, *, fail: Exception | None):
+    """Route the app's agent client to a real AzureOpenAIAgentClient over a
+    fake SDK (no Azure): it raises `fail`, or serves a build."""
+    from types import SimpleNamespace
+
+    import fdi.platform.agent as agent_mod
+    from fdi.api.deps import get_agent_client
+    from fdi.platform.model_policy import ModelCallPolicy
+
+    seen: list[dict[str, object]] = []
+
+    class FakeSDK:
+        def __init__(self, **_: object) -> None:
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+        def _create(self, **kwargs: object) -> object:
+            seen.append(kwargs)
+            if fail is not None:
+                raise fail
+            msg = SimpleNamespace(content="OK", tool_calls=None)
+            return SimpleNamespace(
+                model="gpt-4.1-2025-04-14", id="r1",
+                choices=[SimpleNamespace(message=msg, finish_reason="stop")],
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=1))
+
+    monkeypatch.setattr(agent_mod, "AzureOpenAI", FakeSDK)
+    fake_client = agent_mod.AzureOpenAIAgentClient(
+        endpoint="https://x", key="k", deployment="settings-dep", model="gpt-4.1",
+        api_version="v", policy=ModelCallPolicy(max_attempts=1, sleep=lambda _: None))
+    client._transport.app.dependency_overrides[get_agent_client] = lambda: fake_client
+    return seen
+
+
+async def _test_call_rows(factory: async_sessionmaker[AsyncSession]) -> list[LlmUsageEvent]:
+    async with factory() as s:
+        return list((await s.scalars(select(LlmUsageEvent).where(
+            LlmUsageEvent.source == "registry_test"))).all())
+
+
+async def test_test_call_reports_unreachable_deployment(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    """A deleted or renamed deployment: ok=false with the policy's error
+    kind, a `failed` ledger row, and an Audit event."""
+    import httpx
+    import openai
+
+    response = httpx.Response(404, request=httpx.Request("POST", "https://x"))
+    missing = openai.NotFoundError("DeploymentNotFound", response=response, body=None)
+    async with session_factory() as s:
+        await s.execute(delete(LlmUsageEvent).where(LlmUsageEvent.source == "registry_test"))
+        await s.commit()
+    async with make_client(admin) as client:
+        _test_call_client(client, monkeypatch, fail=missing)
+        r = await client.post(f"{BASE}/models/synthesize/test-call",
+                              json={"deployment": "gone-deployment"})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"ok": False, "model_build": None, "error_kind": "http_404"}
+    rows = await _test_call_rows(session_factory)
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].error_kind, rows[0].deployment) == (
+        "failed", "http_404", "gone-deployment")
+    assert [e.action for e in await _registry_events(session_factory, admin)] == [
+        "llm_registry.test_call"]
+
+
+async def test_test_call_returns_served_build(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    """The body's deployment overrides the config's; the reply names the
+    build Azure served; the ledger row is `ok`, billed to the admin."""
+    async with session_factory() as s:
+        await s.execute(delete(LlmUsageEvent).where(LlmUsageEvent.source == "registry_test"))
+        await s.commit()
+    async with make_client(admin) as client:
+        seen = _test_call_client(client, monkeypatch, fail=None)
+        r = await client.post(f"{BASE}/models/synthesize/test-call",
+                              json={"deployment": "candidate"})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"ok": True, "model_build": "gpt-4.1-2025-04-14",
+                            "error_kind": None}
+    assert len(seen) == 1 and seen[0]["model"] == "candidate"
+    rows = await _test_call_rows(session_factory)
+    assert len(rows) == 1
+    assert (rows[0].status, rows[0].error_kind, rows[0].model_version) == (
+        "ok", None, "gpt-4.1-2025-04-14")
+    assert rows[0].user_id is not None and rows[0].input_tokens == 12
+
+
+async def test_test_call_unknown_operation_is_404(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    async with make_client(admin) as client:
+        _test_call_client(client, monkeypatch, fail=None)
+        r = await client.post(f"{BASE}/models/nope/test-call", json={"deployment": "d"})
+        assert r.status_code == 404, r.text

@@ -289,7 +289,7 @@ class LlmUsageEvent(Base):
             "'agent_reporting','eval_fog_mapping','eval_extract_document','eval_ask_agent',"
             "'eval_agent_supervisor','eval_agent_research','eval_agent_verification',"
             "'eval_agent_extraction','eval_agent_analytics','eval_agent_comparison',"
-            "'eval_agent_reporting')",
+            "'eval_agent_reporting','registry_test')",
             name="ck_llm_usage_event_source",
         ),
         CheckConstraint("status IN ('ok','failed')", name="ck_llm_usage_event_status"),

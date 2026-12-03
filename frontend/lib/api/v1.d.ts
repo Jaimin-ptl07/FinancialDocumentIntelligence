@@ -62,6 +62,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/llm-registry/models/{op}/test-call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Call
+         * @description Send one tiny chat completion to `body.deployment`, on the operation's
+         *     draft config (live when there is no draft), so a deleted or renamed
+         *     deployment shows before approval. The call is a ledger row
+         *     (`registry_test`, `failed` with the error kind when it fails) and an
+         *     Audit event: it spends money. Allowed in prod: it changes nothing in the
+         *     registry, and checking a deployment there is the point.
+         */
+        post: operations["test_call_api_v1_admin_llm_registry_models__op__test_call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/llm-registry/operations": {
         parameters: {
             query?: never;
@@ -4451,6 +4476,25 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** TestCallIn */
+        TestCallIn: {
+            /** Deployment */
+            deployment: string;
+        };
+        /**
+         * TestCallOut
+         * @description One tiny completion against the deployment: `ok`, the model build
+         *     Azure served (`model_build`), or the model-call policy's `error_kind`
+         *     (`http_404` for a deleted or renamed deployment, `bad_request`, ...).
+         */
+        TestCallOut: {
+            /** Error Kind */
+            error_kind: string | null;
+            /** Model Build */
+            model_build: string | null;
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * ToolCompletedPayload
          * @description `tool.completed`: the same call, finished -- its duration, Evidence
@@ -4921,6 +4965,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelDraftSavedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_call_api_v1_admin_llm_registry_models__op__test_call_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestCallIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestCallOut"];
                 };
             };
             /** @description Validation Error */
