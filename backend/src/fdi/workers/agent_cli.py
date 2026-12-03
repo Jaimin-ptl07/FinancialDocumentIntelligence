@@ -301,8 +301,9 @@ async def _langfuse_model_prices(settings: Settings) -> dict[str, tuple[float, f
     cannot be read -- the settings model at the settings prices, as before."""
     fallback = {settings.gpt_model: (settings.llm_input_cost_per_mtok_usd,
                                      settings.llm_output_cost_per_mtok_usd)}
-    engine = make_engine(settings.database_url)
+    engine = None
     try:
+        engine = make_engine(settings.database_url)
         async with make_session_factory(engine)() as s:
             live = await LlmRegistryRepository(s).live_models()
     except Exception as exc:  # noqa: BLE001 -- any registry failure: price as before
@@ -310,7 +311,8 @@ async def _langfuse_model_prices(settings: Settings) -> dict[str, tuple[float, f
         print(f"registry unreadable ({type(exc).__name__}); pricing the settings model only")
         return fallback
     finally:
-        await engine.dispose()
+        if engine is not None:
+            await engine.dispose()
     return live_model_prices(live, settings)
 
 

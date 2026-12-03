@@ -15,13 +15,22 @@ Two enforcement points:
   is refused with `DailySpendExceeded` (the API's 429, reason
   `daily_cost_cap`) before anything is queued.
 * **Mid-run**: what is left of the cap is converted to tokens at the DEAREST
-  price any Operation may be called at -- every live model config's input
-  and output price, and the settings prices for an Operation running on the
-  settings model -- so whatever model and input/output mix a run uses, it
-  cannot spend past the cap; it is snapshotted onto the run's budget
-  (`Budget.daily_allowance_tokens`). S6's budget check stops the run with
-  `daily_spend_cap` when it runs out; the run ends `completed_partial` with
-  its best answer, never mid-write.
+  rate a call may be billed at -- the settings prices and every live model
+  config's input and output price, whichever is highest -- and snapshotted
+  onto the run's budget (`Budget.daily_allowance_tokens`). S6's budget check
+  stops the run with `daily_spend_cap` when it runs out; the run ends
+  `completed_partial` with its best answer, never mid-write.
+
+  The bound: a run cannot spend past the cap at any price it can be billed
+  at when it is submitted. The settings prices are always in the max because
+  a registry outage serves the settings model (`fallback_versions`), billed
+  at the settings prices, however cheap the live configs are. One case is
+  NOT bounded (carried to registry R4): just after a model config approval,
+  workers may still pin the old config for up to the resolver's refresh
+  window, so a config that was live a moment ago and is dearer than both
+  the settings and the new live prices can overshoot by that ratio for runs
+  started in that window. Spend itself is always counted at the price
+  actually billed (`cost_usd_expr`); only the allowance is an estimate.
 
 Runs that overlap share what was left when each was submitted, so overlap
 can overshoot by at most one run's allowance; the concurrency limit (T7) is
@@ -40,16 +49,19 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Final
 
+import structlog
 from sqlalchemy import and_, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from fdi.core.llm_call import Operation
 from fdi.core.pricing import llm_cost_inr
 from fdi.platform.config import Settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
 from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
+
+log = structlog.get_logger(__name__)
 
 DAY_SECONDS: Final = 86_400
 
@@ -63,9 +75,9 @@ class SpendCap:
     output_usd_per_mtok: float
     usd_to_inr: float
     window_seconds: int = DAY_SECONDS
-    # Registry R3: the dearest price (USD per 1M tokens) any Operation may be
-    # called at, filled by `admit_spend` from the live model configs. None:
-    # the dearer of the settings prices above.
+    # Registry R3: the dearest rate (USD per 1M tokens) a call may be billed
+    # at, filled by `admit_spend` (`dearest_live_usd_per_mtok`). None: the
+    # dearer of the settings prices above.
     dearest_usd_per_mtok: float | None = None
 
     @staticmethod
@@ -95,8 +107,8 @@ class SpendCap:
                             usd_to_inr=self.usd_to_inr)
 
     def tokens_for(self, inr: float) -> int:
-        """How many tokens `inr` buys at the dearest price -- a floor that no
-        model or input/output mix can overspend."""
+        """How many tokens `inr` buys at the dearest rate -- see the module
+        docstring for what that bounds and what it does not."""
         usd = self.dearest_usd_per_mtok
         if usd is None:
             usd = max(self.input_usd_per_mtok, self.output_usd_per_mtok)
@@ -120,24 +132,18 @@ def cost_usd_expr(e: type[LlmUsageEvent], prices: SpendCap) -> ColumnElement[Dec
     return usage_cost_usd(e, prices.usage_prices)
 
 
-def dearest_live_usd_per_mtok(live: Mapping[str, Any], prices: SpendCap) -> float | None:
-    """The dearest price any Operation may be called at, from the live model
-    configs (`LlmRegistryRepository.live_models()`). An Operation without a
-    live config runs on the settings model, and a config missing a price is
-    priced at the settings one (as the resolver does), so the settings price
-    counts then. None when nothing is live: the caller uses settings."""
-    if not live:
-        return None
-    settings_price = max(prices.input_usd_per_mtok, prices.output_usd_per_mtok)
-    dearest = 0.0
-    for op in Operation:
-        row = live.get(op.value)
-        if row is None or row.input_usd_per_mtok is None or row.output_usd_per_mtok is None:
-            dearest = max(dearest, settings_price)
-        if row is not None:
-            for price in (row.input_usd_per_mtok, row.output_usd_per_mtok):
-                if price is not None:
-                    dearest = max(dearest, float(price))
+def dearest_live_usd_per_mtok(live: Mapping[str, Any], prices: SpendCap) -> float:
+    """The dearest rate (USD per 1M tokens) a call may be billed at: the
+    settings prices and every live model config's
+    (`LlmRegistryRepository.live_models()`) input and output price. The
+    settings prices always count: an Operation without a live config, a
+    config missing a price (the resolver prices it at settings) and a
+    registry outage (`fallback_versions`) all bill at them."""
+    dearest = max(prices.input_usd_per_mtok, prices.output_usd_per_mtok)
+    for row in live.values():
+        for price in (row.input_usd_per_mtok, row.output_usd_per_mtok):
+            if price is not None:
+                dearest = max(dearest, float(price))
     return dearest
 
 
@@ -206,7 +212,12 @@ async def admit_spend(session: AsyncSession, user_id: str, cap: SpendCap | None,
     work may spend (None when there is no cap), or `DailySpendExceeded`."""
     if cap is None or not cap.enabled:
         return None
-    live = await LlmRegistryRepository(session).live_models()
+    try:
+        async with session.begin_nested():  # a failed read must not abort the submit
+            live = await LlmRegistryRepository(session).live_models()
+    except SQLAlchemyError as exc:
+        log.warning("spend.registry_unreadable", error=repr(exc))
+        live = {}  # the settings prices
     cap = replace(cap, dearest_usd_per_mtok=dearest_live_usd_per_mtok(live, cap))
     today = await spend_today(session, user_id, cap, now=now)
     allowance = cap.tokens_for(today.remaining_inr)
