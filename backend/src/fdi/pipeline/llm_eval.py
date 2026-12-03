@@ -56,7 +56,6 @@ and no verdict: comparing a draft with a stand-in for live proves nothing.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import time
 import uuid
@@ -90,7 +89,6 @@ from fdi.core.judge import (
 from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
-    PROMPT_OPERATION,
     EvalPlan,
     EvalSide,
     KindScores,
@@ -108,7 +106,15 @@ from fdi.pipeline.agent_runs import (
 )
 from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.leases import LeaseKeeper
-from fdi.pipeline.llm_registry import PROMPT_SUBJECT, LlmRegistry, Overrides, PinnedVersions
+from fdi.pipeline.llm_registry import (
+    MODEL_SUBJECT,
+    PROMPT_SUBJECT,
+    LlmRegistry,
+    Overrides,
+    PinnedVersions,
+    draft_fingerprint,
+    operation_for,
+)
 from fdi.pipeline.outbox import TOPIC_API_JOB, api_job_message
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend
@@ -132,7 +138,6 @@ Side = Literal["live", "draft"]
 SIDES: Final[tuple[Side, Side]] = ("live", "draft")
 
 EVAL_KEY_PREFIX: Final = "eval/"
-MODEL_SUBJECT: Final = "llm_model_config"
 EVAL_STARTED: Final = "llm_registry.eval_started"
 EVAL_FINISHED: Final = "llm_registry.eval_finished"
 JUDGE_SOURCE: Final = "eval_judge"
@@ -206,27 +211,12 @@ class RecentCosts:
 
 
 def operation_of(kind: EvalKind, row: Any) -> Operation:
-    """The Operation a draft row serves: a model config's own; a prompt's by
-    `PROMPT_OPERATION`."""
-    if kind == "model":
-        return Operation(row.operation)
-    op = PROMPT_OPERATION.get(row.prompt_name)
+    """The Operation a draft row serves (`operation_for`): a model config's
+    own; a prompt's by `PROMPT_OPERATION`."""
+    op = operation_for(kind, row)
     if op is None:
         raise EvalRejected(f"prompt {row.prompt_name!r} serves no known operation")
     return op
-
-
-def draft_fingerprint(kind: EvalKind, row: Any) -> str:
-    """What makes eval evidence stale when it changes (spec sec 5.4): a
-    prompt draft's text hash; a model draft's (deployment, model,
-    temperature, prices), hashed -- model drafts are edited in place and have
-    no hash of their own."""
-    if kind == "prompt":
-        return str(row.hash)
-    fields = [row.deployment, row.model, float(row.temperature),
-              None if row.input_usd_per_mtok is None else str(row.input_usd_per_mtok),
-              None if row.output_usd_per_mtok is None else str(row.output_usd_per_mtok)]
-    return hashlib.sha256(json.dumps(fields).encode("utf-8")).hexdigest()[:12]
 
 
 def load_benchmark(directory: Path) -> Benchmark:

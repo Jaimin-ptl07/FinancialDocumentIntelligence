@@ -1499,7 +1499,8 @@ class _RegistryLifecycle:
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     # Set on create and on every in-place edit of a draft, so eval evidence
-    # can be told stale when the draft changed after its eval.
+    # can be told stale when the draft changed after its eval; and when a
+    # live row is retired (its retired-at, read by the spend cap).
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

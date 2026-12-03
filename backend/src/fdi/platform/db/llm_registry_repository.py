@@ -119,6 +119,18 @@ class LlmRegistryRepository:
         )
         return rows.first()
 
+    async def models_retired_since(self, seconds: float) -> list[ModelConfigRow]:
+        """Model configs retired within the last `seconds` (by the database
+        clock; a retired row's `updated_at` is when it was retired)."""
+        rows = await self._s.scalars(
+            select(ModelConfigRow).where(
+                ModelConfigRow.status == "retired",
+                ModelConfigRow.updated_at
+                >= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds),
+            )
+        )
+        return list(rows)
+
     async def code_draft_prompt_names(self) -> list[str]:
         """Names with a pending draft the code produced (deploy-window check)."""
         rows = await self._s.scalars(
@@ -261,20 +273,22 @@ class LlmRegistryRepository:
 
     async def _swap_live(self, row: PromptVersionRow | ModelConfigRow) -> None:
         """Retire the current live row of `row`'s name, then make `row` live
-        (retire first, so the one-live index never sees two)."""
+        (retire first, so the one-live index never sees two). The retired
+        row's `updated_at` becomes its retired-at time (the spend cap prices
+        a just-retired model config, `models_retired_since`)."""
         if isinstance(row, PromptVersionRow):
             await self._s.execute(
                 update(PromptVersionRow)
                 .where(PromptVersionRow.prompt_name == row.prompt_name,
                        PromptVersionRow.status == "live")
-                .values(status="retired")
+                .values(status="retired", updated_at=func.clock_timestamp())
             )
         else:
             await self._s.execute(
                 update(ModelConfigRow)
                 .where(ModelConfigRow.operation == row.operation,
                        ModelConfigRow.status == "live")
-                .values(status="retired")
+                .values(status="retired", updated_at=func.clock_timestamp())
             )
         row.status = "live"
 
