@@ -9615,6 +9615,58 @@
         ]
       }
     },
+    "/api/v1/admin/llm-registry/prompts/{name}/versions/{version}": {
+      "get": {
+        "description": "One version of a prompt, with its text, whatever its status (a\nretired or discarded version's text, to draft from, spec sec 5.5).",
+        "operationId": "get_prompt_version_api_v1_admin_llm_registry_prompts__name__versions__version__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Prompt Version",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
     "/api/v1/admin/llm-registry/{kind}/{name}/draft": {
       "delete": {
         "description": "Discard the draft (kept as `discarded`; its number is never reused).",

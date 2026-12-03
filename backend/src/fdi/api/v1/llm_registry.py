@@ -269,6 +269,9 @@ class ApproveIn(BaseModel):
 
 
 class RollbackIn(BaseModel):
+    # ge=0, not 1: seeding keeps the code's own numbering, and six prompts
+    # (semantic_classify, fog_mapping, extract_field, extract_unit, ask,
+    # eval_judge) are seeded at v0 -- a version that can be rolled back to.
     version: int = Field(ge=0)
 
 
@@ -341,6 +344,17 @@ async def get_prompt(name: str, session: SessionDep, user_id: AdminUserDep) -> P
         if draft is not None else None,
         history=[_prompt_out(r, text=False) for r in history],
     )
+
+
+@router.get("/prompts/{name}/versions/{version}", response_model=PromptVersionOut)
+async def get_prompt_version(name: str, version: int, session: SessionDep,
+                             user_id: AdminUserDep) -> PromptVersionOut:
+    """One version of a prompt, with its text, whatever its status (a
+    retired or discarded version's text, to draft from, spec sec 5.5)."""
+    row = await LlmRegistryRepository(session).prompt_version(name, version)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"no prompt {name!r} v{version}")
+    return _prompt_out(row, text=True)
 
 
 @router.get("/models/{op}", response_model=ModelDetailOut)

@@ -17,11 +17,17 @@ import uuid
 from collections.abc import AsyncIterator
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.api.middleware import HEADER
 from fdi.core.model_prices import PRICES_AS_OF
-from fdi.pipeline.llm_registry import PROD_REFUSAL, seed_registry
+from fdi.pipeline.llm_registry import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
+    PROD_REFUSAL,
+    seed_registry,
+)
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
@@ -102,6 +108,7 @@ def _operation(body: list[dict[str, object]], op: str) -> dict[str, object]:
 ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("GET", "/operations", None),
     ("GET", "/prompts/{name}", None),
+    ("GET", "/prompts/{name}/versions/{version}", None),
     ("PUT", "/prompts/{name}/draft", {"text": "x", "note": None}),
     ("GET", "/models/{op}", None),
     ("PUT", "/models/{op}/draft", {"deployment": "d", "model": "gpt-4.1", "temperature": 0}),
@@ -115,7 +122,8 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
 
 def _concrete(path: str) -> str:
     return (path.replace("{kind}", "prompt").replace("{name}", "synthesize")
-            .replace("{op}", "synthesize").replace("{eval_id}", str(uuid.uuid4())))
+            .replace("{op}", "synthesize").replace("{version}", "1")
+            .replace("{eval_id}", str(uuid.uuid4())))
 
 
 def test_every_registry_route_is_in_the_403_matrix() -> None:
@@ -204,6 +212,7 @@ async def test_model_draft_prefills_known_prices(make_client, session_factory, a
 async def test_full_flow_review_only_operation(make_client, session_factory, admin) -> None:
     name, op = "semantic_classify", "semantic.classify"
     seeded = await _live_prompt(session_factory, name)
+    assert seeded.version == 0  # seeded at the code's v0: rollback must reach it
     new_text = seeded.text + "\nBe terse."
     async with make_client(admin) as client:
         r = await client.put(f"{BASE}/prompts/{name}/draft",
@@ -251,6 +260,14 @@ async def test_full_flow_review_only_operation(make_client, session_factory, adm
         statuses = {h["version"]: h["status"] for h in r.json()["history"]}
         assert statuses == {draft["version"]: "retired", seeded.version: "live"}
         assert r.json()["draft"] is None and r.json()["diff"] is None
+
+        # A retired version's text stays readable, to draft from (sec 5.5).
+        r = await client.get(f"{BASE}/prompts/{name}/versions/{draft['version']}")
+        assert r.status_code == 200, r.text
+        assert r.json()["status"] == "retired" and r.json()["text"] == new_text
+        r = await client.get(f"{BASE}/prompts/{name}/versions/{seeded.version}")
+        assert r.json()["status"] == "live" and r.json()["text"] == seeded.text
+        assert (await client.get(f"{BASE}/prompts/{name}/versions/99")).status_code == 404
 
     events = await _registry_events(session_factory, admin)
     assert [e.action for e in events] == [
@@ -328,7 +345,7 @@ async def test_unknown_kind_names_and_versions(make_client, session_factory, adm
                              json={"deployment": "d", "model": "gpt-4.1", "temperature": 0})
         assert r.status_code == 404
         r = await client.post(f"{BASE}/widget/synthesize/rollback", json={"version": 1})
-        assert r.status_code in (404, 422)
+        assert r.status_code == 422  # `kind` is the literal "prompt" or "model"
         r = await client.post(f"{BASE}/prompt/synthesize/rollback", json={"version": 99})
         assert r.status_code == 404
         r = await client.post(f"{BASE}/model/synthesize/rollback", json={"version": 1})
@@ -369,3 +386,42 @@ async def test_prod_refuses_drafting_evals_approve_and_discard_but_rolls_back(
     draft = await _draft(session_factory, name)
     assert draft is not None and draft.text.endswith("\nv3")  # untouched by prod
     assert (await _live_prompt(session_factory, name)).version == seeded.version
+
+
+async def test_eval_start_that_reaps_an_abandoned_eval_writes_both_events(
+    make_client, session_factory, admin
+) -> None:
+    """`start_eval` first fails any eval left queued past the deadline (its
+    worker is gone), recording `llm_registry.eval_finished` for it, then
+    queues the new one (`llm_registry.eval_started`): two Audit events under
+    the one request -- the sentinel's declared exception (conftest
+    `_AUDIT_MAY_ALSO_WRITE`)."""
+    async with make_client(admin) as client:
+        await client.put(f"{BASE}/prompts/synthesize/draft",
+                         json={"text": "Synthesize, briefly.", "note": None})
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 202, r.text
+        stuck = r.json()["eval_id"]
+        async with session_factory() as s:
+            await s.execute(text("UPDATE llm_eval_run SET created_at = now() - make_interval("
+                                 "secs => :secs) WHERE id = :id"),
+                            {"id": stuck, "secs": EVAL_DEADLINE_SECONDS + 60})
+            await s.commit()
+
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 202, r.text
+        request_id = r.headers[HEADER]
+        fresh = r.json()["eval_id"]
+        r = await client.get(f"{BASE}/evals/{stuck}")
+        assert r.json()["status"] == "failed" and r.json()["error"] == ABANDONED
+
+    async with session_factory() as s:
+        rows = (await s.execute(
+            select(AuditEventRow.action, AuditEventRow.details)
+            .where(AuditEventRow.request_id == request_id))).all()
+    assert sorted(a for a, _ in rows) == ["llm_registry.eval_finished",
+                                          "llm_registry.eval_started"]
+    by_action = {row[0]: row[1] for row in rows}
+    assert by_action["llm_registry.eval_started"]["eval_run_id"] == fresh

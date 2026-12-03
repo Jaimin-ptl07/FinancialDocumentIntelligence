@@ -3,15 +3,15 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5)
 
 The prompt and model registry's Audit events (drafts, evals, approvals,
 rollbacks, discards, code drafts) get a path of their own instead of
-`research`: `ck_audit_event_path` gains `registry`, and the registry events
-already written (`llm_registry.*`) are re-labelled to it.
+`research`: `ck_audit_event_path` gains `registry`. Upgrade only widens the
+check. `audit_event` is append-only (a trigger refuses UPDATE, migration
+0027), so the `llm_registry.*` events written before this migration stay on
+`research` as they were recorded; only new events are written on `registry`.
 
-`audit_event` is append-only (a trigger refuses UPDATE, migration 0027). The
-re-label is the one rewrite: it moves only the `path` of `llm_registry.*`
-rows, and only here, with the row trigger disabled for that statement inside
-this migration's transaction and re-enabled before it commits. Downgrade
-re-labels them back to `research` the same way, before the narrower check
-returns.
+Downgrade must narrow the check again, which no `registry` row would pass:
+it re-labels every `registry` row to `research` first, with the row trigger
+disabled for that one statement inside the migration's transaction and
+re-enabled before it commits.
 
 Revision ID: 0036
 Revises: 0035
@@ -30,20 +30,14 @@ _NEW_PATHS = "path IN ('research','extraction','filings','schema','registry')"
 _ROW_TRIGGER = "audit_event_no_update_delete"
 
 
-def _relabel(old: str, new: str) -> None:
-    op.execute(f"ALTER TABLE audit_event DISABLE TRIGGER {_ROW_TRIGGER}")
-    op.execute(f"UPDATE audit_event SET path = '{new}' "
-               f"WHERE path = '{old}' AND action LIKE 'llm\\_registry.%'")
-    op.execute(f"ALTER TABLE audit_event ENABLE TRIGGER {_ROW_TRIGGER}")
-
-
 def upgrade() -> None:
     op.drop_constraint("ck_audit_event_path", "audit_event", type_="check")
     op.create_check_constraint("ck_audit_event_path", "audit_event", _NEW_PATHS)
-    _relabel("research", "registry")
 
 
 def downgrade() -> None:
-    _relabel("registry", "research")
+    op.execute(f"ALTER TABLE audit_event DISABLE TRIGGER {_ROW_TRIGGER}")
+    op.execute("UPDATE audit_event SET path = 'research' WHERE path = 'registry'")
+    op.execute(f"ALTER TABLE audit_event ENABLE TRIGGER {_ROW_TRIGGER}")
     op.drop_constraint("ck_audit_event_path", "audit_event", type_="check")
     op.create_check_constraint("ck_audit_event_path", "audit_event", _OLD_PATHS)

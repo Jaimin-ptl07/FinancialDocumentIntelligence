@@ -501,6 +501,15 @@ async def filed_report(session_factory, store) -> dict[str, str]:
 # holds returns the existing Report and changes nothing.
 _AUDIT_MAY_SKIP = frozenset({"report.uploaded"})
 
+# Declared action -> further actions the same 2xx request may also write.
+# Starting a registry eval first reaps any eval left queued or running past
+# its deadline (its worker is gone): each reaped run is recorded as
+# `llm_registry.eval_finished` in the same transaction, before the request's
+# own `llm_registry.eval_started` (`fdi.pipeline.llm_eval.start_eval`).
+_AUDIT_MAY_ALSO_WRITE: dict[str, frozenset[str]] = {
+    "llm_registry.eval_started": frozenset({"llm_registry.eval_finished"}),
+}
+
 
 @pytest.fixture(autouse=True)
 def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
@@ -564,7 +573,10 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
         actions = found.get(rid or "", [])
         ok_status = status is not None and 200 <= status < 300
         if ok_status:
-            if len(actions) == 1 and actions[0] in declared:
+            extra = frozenset().union(*(_AUDIT_MAY_ALSO_WRITE.get(a, frozenset())
+                                        for a in declared))
+            own = [a for a in actions if a in declared]
+            if len(own) == 1 and all(a in declared or a in extra for a in actions):
                 continue
             if not actions and declared <= _AUDIT_MAY_SKIP:
                 continue
