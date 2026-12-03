@@ -55,7 +55,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import ModelChoice, Operation, Prompt, prompt_hash
-from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, is_stale, prompts_of
+from fdi.core.llm_gate import (
+    EVAL_FOR,
+    MAX_PROMPT_CHARS,
+    PROMPT_OPERATION,
+    is_stale,
+    prompts_of,
+)
 from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
@@ -1131,6 +1137,11 @@ def _constraint_name(exc: IntegrityError) -> str | None:
 PROMOTED: Final = "llm_registry.promoted"
 BUNDLE_FORMAT: Final = 1
 _PRICE_PLACES: Final = Decimal("0.0001")  # llm_model_config's Numeric(10, 4)
+# The promoted Audit event's evidence summary lists at most this many drops
+# and regressed items (with their totals), so it always fits the event's
+# details bound (`fdi.core.audit.MAX_DETAILS_BYTES`); the full block is on
+# the row (`promotion_evidence`).
+MAX_SUMMARY_ITEMS: Final = 20
 
 
 class PromotionRefused(Exception):
@@ -1168,7 +1179,9 @@ async def export_approved(
 
     Live and retired versions of origin screen, code or import, oldest
     approval first; never a seed row (each environment seeds itself). `eval`
-    is the approving eval's evidence, null for a review-only approval."""
+    is the approving eval's evidence, null for a review-only approval; for
+    a version imported here it is the evidence it was imported with
+    (`promotion_evidence`), so the evidence survives a second hop."""
     rows = await LlmRegistryRepository(session).approved_versions(since)
     user_ids = {r.approved_by for r in rows if r.approved_by is not None}
     emails = {u.id: u.email for u in (await session.scalars(
@@ -1197,6 +1210,9 @@ async def export_approved(
                         "verdict": run.verdict if run else None,
                         "scores": run.scores if run else None,
                         "versions": run.versions if run else None}
+        elif row.promotion_evidence is not None:
+            # Imported here: its eval ran elsewhere, so pass its evidence on.
+            evidence = dict(row.promotion_evidence)
         entry |= {
             "hash": _version_hash(kind, row),
             "approved_by_email": emails.get(row.approved_by) if row.approved_by else None,
@@ -1240,6 +1256,12 @@ async def import_approved(
     * New: inserted with origin `import` -- live (retiring the current live
       row), or retired when a later entry of the same name supersedes it.
 
+    A version here with the same hash that never went live (a draft or a
+    discarded draft) is refused too: skipping it would report it promoted
+    while it is not live.
+
+    The full eval evidence goes on the row (`promotion_evidence`); the Audit
+    event carries `evidence_summary` of it, which always fits its bound.
     `approved_by` is the local account with `approved_by_email`, if any; the
     email is on the Audit event either way. A model config must pass
     `validate_model_config`. NOTIFYs once when anything was imported.
@@ -1264,6 +1286,10 @@ async def import_approved(
                 f"{item.label} conflicts: this environment's v{item.version} has hash {have}, "
                 f"the bundle's has {item.hash}. The environments have drifted; nothing was "
                 "imported. The importer never renumbers a version: resolve the drift by hand")
+        if existing.status not in ("live", "retired"):
+            raise PromotionRefused(
+                f"{item.label} is here with the same hash but as a {existing.status} version, "
+                "never approved here; nothing was imported. Discard or resolve it by hand")
         report.skipped.append(item.label)
 
     last = {(i.kind, i.name): i for i in incoming}
@@ -1277,6 +1303,8 @@ async def import_approved(
         row = item.row
         row.approved_by = approvers.get(email) if isinstance(email, str) else None
         row.created_by = user_id
+        evidence = item.entry.get("eval")
+        row.promotion_evidence = dict(evidence) if isinstance(evidence, Mapping) else None
         current = (await repo.live_prompts() if item.kind == "prompt"
                    else await repo.live_models()).get(item.name)
         previous = current.version if current is not None and live else None
@@ -1292,7 +1320,8 @@ async def import_approved(
                      "previous_live": previous, "approved_by_email": email,
                      "approved_at": item.entry.get("approved_at"),
                      "note": item.entry.get("note"), "source_env": source,
-                     "exported_at": bundle.get("exported_at"), "eval": item.entry.get("eval")},
+                     "exported_at": bundle.get("exported_at"),
+                     "eval": evidence_summary(evidence)},
         )
         report.imported.append(item.label)
     if report.imported:
@@ -1339,6 +1368,11 @@ def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
     if isinstance(version, bool) or not isinstance(version, int) or version < 0:
         raise PromotionRefused(f"bad version {version!r}")
     approved_at = datetime.fromisoformat(entry["approved_at"])
+    if approved_at.tzinfo is None:
+        raise PromotionRefused(f"approved_at {entry['approved_at']!r} has no UTC offset")
+    evidence = entry.get("eval")
+    if evidence is not None and not isinstance(evidence, Mapping):
+        raise PromotionRefused("eval must be an object or null")
     note = entry.get("note")
     if note is not None and not isinstance(note, str):
         raise PromotionRefused("note must be a string")
@@ -1348,6 +1382,9 @@ def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
         body = entry["text"]
         if not isinstance(body, str) or not body.strip():
             raise PromotionRefused(f"{label} has no text")
+        if len(body) > MAX_PROMPT_CHARS:
+            raise PromotionRefused(
+                f"{label}: the text is over {MAX_PROMPT_CHARS:,} characters")
         if prompt_hash(body) != digest:
             raise PromotionRefused(f"{label}: the hash does not match its text")
         row = PromptVersionRow(prompt_name=name, text=body, hash=digest)
@@ -1374,3 +1411,31 @@ def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
     row.status = "retired"
     row.origin = "import"
     return _Incoming(kind, name, version, digest, row, entry)
+
+
+def evidence_summary(evidence: object) -> dict[str, Any] | None:
+    """The part of an eval evidence block an Audit event can always hold:
+    the eval id, whether it passed, the drops and regressed items (at most
+    `MAX_SUMMARY_ITEMS` each, with their totals), the versions both sides
+    ran, and each side's per-kind scores -- never the per-item results or
+    reasons, which grow with the benchmark. None for no evidence."""
+    if not isinstance(evidence, Mapping):
+        return None
+    verdict = evidence.get("verdict")
+    verdict = verdict if isinstance(verdict, Mapping) else {}
+    scores = evidence.get("scores")
+    scores = scores if isinstance(scores, Mapping) else {}
+    drops = verdict.get("drops")
+    drops = drops if isinstance(drops, list) else []
+    regressed = verdict.get("regressed_items")
+    regressed = regressed if isinstance(regressed, list) else []
+    per_kind: dict[str, Any] = {}
+    for side in ("live", "draft"):
+        detail = scores.get(side)
+        if isinstance(detail, Mapping) and isinstance(detail.get("per_kind"), Mapping):
+            per_kind[side] = detail["per_kind"]
+    return {"eval_id": evidence.get("id"), "passed": verdict.get("passed"),
+            "drops": drops[:MAX_SUMMARY_ITEMS], "drops_total": len(drops),
+            "regressed_items": regressed[:MAX_SUMMARY_ITEMS],
+            "regressed_total": len(regressed),
+            "versions": evidence.get("versions"), "per_kind": per_kind}

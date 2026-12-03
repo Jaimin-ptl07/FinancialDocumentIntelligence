@@ -27,16 +27,20 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.llm_call import Operation
+from fdi.core.audit import MAX_DETAILS_BYTES
+from fdi.core.llm_call import Operation, prompt_hash
 from fdi.core.llm_gate import prompts_of
 from fdi.pipeline import llm_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.llm_registry import (
+    MAX_SUMMARY_ITEMS,
     PROD_REFUSAL,
     PROMOTED,
+    GateRefused,
     PromotionRefused,
     approve,
     draft_fingerprint,
+    evidence_summary,
     export_approved,
     import_approved,
     seed_registry,
@@ -116,13 +120,14 @@ def notified(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 
 async def _approve_prompt(factory: async_sessionmaker[AsyncSession], name: str, body: str,
-                          user: str, *, with_eval: bool = False) -> PromptVersionRow:
+                          user: str, *, with_eval: bool = False,
+                          scores: dict[str, Any] | None = None) -> PromptVersionRow:
     async with factory() as s:
         draft = await LlmRegistryRepository(s).create_prompt_draft(
             name, body, origin="screen", user_id=user, note=f"note for {body[:12]}")
         await s.commit()
     if with_eval:
-        await _passing_eval(factory, "prompt", draft, PROMPT_OP[name], user)
+        await _passing_eval(factory, "prompt", draft, PROMPT_OP[name], user, scores=scores)
     async with factory() as s:
         await approve(s, kind="prompt", row_id=draft.id, user_id=user, note="ship it")
         await s.commit()
@@ -151,7 +156,8 @@ PROMPT_OP = {"synthesize": Operation.SYNTHESIZE,
 
 
 async def _passing_eval(factory: async_sessionmaker[AsyncSession], kind: str, draft: Any,
-                        op: Operation, user: str) -> str:
+                        op: Operation, user: str,
+                        scores: dict[str, Any] | None = None) -> str:
     async with factory() as s:
         repo = LlmRegistryRepository(s)
         prompts, models = await repo.live_prompts(), await repo.live_models()
@@ -166,8 +172,8 @@ async def _passing_eval(factory: async_sessionmaker[AsyncSession], kind: str, dr
                       "draft_fingerprint": draft_fingerprint(kind, draft),  # type: ignore[arg-type]
                       "code_revision": "test"},
             verdict={"passed": True, "drops": [], "regressed_items": []},
-            scores={"live": {"fact_lookup": {"accuracy": 0.9}},
-                    "draft": {"fact_lookup": {"accuracy": 0.95}}},
+            scores=scores or {"live": {"fact_lookup": {"accuracy": 0.9}},
+                              "draft": {"fact_lookup": {"accuracy": 0.95}}},
             finished_at=datetime.now(UTC), created_by=user))
         await s.commit()
     return eval_id
@@ -283,7 +289,9 @@ async def test_export_import_round_trip_keeps_name_version_hash(
     assert all(e.actor_kind == "system" and e.user_id is None for e in events)
     synth_event = events[0]
     assert synth_event.details["approved_by_email"] == email
-    assert synth_event.details["eval"]["verdict"]["passed"] is True  # type: ignore[index]
+    assert synth_event.details["eval"]["passed"] is True  # type: ignore[index]
+    assert synth_event.details["eval"]["eval_id"] == s_entry["eval"]["id"]  # type: ignore[index]
+    assert got.promotion_evidence == s_entry["eval"]
     assert synth_event.details["hash"] == synth.hash
     assert synth_event.details["source_env"] == bundle["source_env"]
     assert events[1].details["eval"] is None
@@ -372,6 +380,11 @@ async def test_import_refuses_conflicting_hash(
     (lambda b: b["versions"][1]["config"].update(temperature=5), "temperature"),
     (lambda b: b["versions"][0].update(name_or_op="no_such_prompt"), "operation"),
     (lambda b: b["versions"].append(dict(b["versions"][0])), "twice"),
+    (lambda b: b["versions"][0].update(approved_at="2026-12-01T10:00:00"), "offset"),
+    (lambda b: b["versions"][0].update(text="x" * 100_001, hash=prompt_hash("x" * 100_001)),
+     "100,000"),
+    (lambda b: b["versions"][0].update(text=" \n ", hash=prompt_hash(" \n ")), "no text"),
+    (lambda b: b["versions"][0].update(eval=["not", "an", "object"]), "eval"),
 ])
 async def test_import_refuses_a_bad_bundle(
     session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
@@ -387,6 +400,91 @@ async def test_import_refuses_a_bad_bundle(
         with pytest.raises(PromotionRefused, match=why):
             await import_approved(s, bundle, user_id=None)
     assert await _prompt(session_factory, "semantic_classify", 1) is None
+    assert await _promoted(session_factory) == []
+
+
+S1_KINDS = ("fact_lookup", "calculation", "cross_company", "research", "unanswerable")
+
+
+def _s1_side(accuracy: float, items: int) -> dict[str, Any]:
+    """One side of an S1 eval's scores, shaped as `llm_eval._s1_side` writes it."""
+    ids = [f"s1-{i:03d}" for i in range(items)]
+    return {
+        "per_kind": {k: {"accuracy": accuracy, "citation_validity": 1.0, "completion_rate": 1.0,
+                         "run": items // len(S1_KINDS), "correct": 18, "failed": 0}
+                     for k in S1_KINDS},
+        "items": {i: n % 7 != 0 for n, i in enumerate(ids)},
+        "reasons": {i: "cited page 12 of the standalone report; the consolidated figure was "
+                       "expected" for n, i in enumerate(ids) if n % 3 == 0},
+    }
+
+
+async def test_promotion_keeps_a_full_s1_evidence_block_across_two_hops(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    user, _ = admin
+    scores = {"live": _s1_side(0.9, 100), "draft": _s1_side(0.95, 100)}
+    await _approve_prompt(session_factory, "synthesize", SYNTHESIZE.text + "\nCite pages.",
+                          user, with_eval=True, scores=scores)
+    bundle = await _export(session_factory)
+    [entry] = bundle["versions"]
+    full = entry["eval"]
+    assert len(json.dumps(full)) > MAX_DETAILS_BYTES  # a realistic block outgrows the bound
+
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        await import_approved(s, bundle, user_id=None)
+        await s.commit()
+    row = await _prompt(session_factory, "synthesize", entry["version"])
+    assert row is not None and row.eval_run_id is None
+    assert row.promotion_evidence == full  # the whole block, items and reasons included
+
+    [event] = await _promoted(session_factory)
+    assert "_truncated" not in event.details
+    summary = event.details["eval"]
+    assert summary == {
+        "eval_id": full["id"], "passed": True, "drops": [], "drops_total": 0,
+        "regressed_items": [], "regressed_total": 0, "versions": full["versions"],
+        "per_kind": {"live": scores["live"]["per_kind"], "draft": scores["draft"]["per_kind"]}}
+
+    # A second hop: prod re-exports the imported row with the same evidence.
+    again = await _export(session_factory)
+    assert again["versions"][0]["eval"] == full
+    assert again["versions"][0]["hash"] == entry["hash"]
+
+
+def test_evidence_summary_caps_drops_and_regressed_items() -> None:
+    many = [f"s1-{i:03d}" for i in range(500)]
+    summary = evidence_summary({
+        "id": "e1", "versions": {"code_revision": "abc"},
+        "verdict": {"passed": False, "drops": [f"kind{i}.accuracy 1.00 to 0.50" for i in range(40)],
+                    "regressed_items": many},
+        "scores": {"live": _s1_side(0.9, 500), "draft": _s1_side(0.5, 500)}})
+    assert summary is not None
+    assert len(summary["regressed_items"]) == len(summary["drops"]) == MAX_SUMMARY_ITEMS
+    assert (summary["regressed_total"], summary["drops_total"]) == (500, 40)
+    assert set(summary["per_kind"]["live"]) == set(S1_KINDS)
+    assert len(json.dumps(summary)) < MAX_DETAILS_BYTES
+    assert evidence_summary(None) is None
+
+
+async def test_import_refuses_a_same_hash_version_that_never_went_live_here(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    user, _ = admin
+    local = await _approve_prompt(session_factory, "semantic_classify", "Classify: same.", user)
+    bundle = await _export(session_factory)
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:  # the same text sits here as an unapproved draft
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "semantic_classify", local.text, origin="screen", user_id=user, note=None)
+        await s.commit()
+    assert (draft.version, draft.hash) == (local.version, local.hash)
+    async with session_factory() as s:
+        with pytest.raises(PromotionRefused, match="same hash but as a draft"):
+            await import_approved(s, bundle, user_id=None)
+    row = await _prompt(session_factory, "semantic_classify", local.version)
+    assert row is not None and row.status == "draft"
     assert await _promoted(session_factory) == []
 
 
@@ -471,3 +569,21 @@ async def test_cli_exports_and_imports_a_bundle(
     assert await cli(["registry-import", str(bad)]) == 1
     assert "format" in capsys.readouterr().out
     assert await cli(["registry-import", str(out), "--as-email", "ghost@example.test"]) == 1
+
+
+async def test_cli_import_reports_a_concurrent_change_of_live(
+    session_factory: async_sessionmaker[AsyncSession], cli: Any, tmp_path: Path,
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A prod rollback racing the import's change of live (`_swap` raises
+    `GateRefused`) is a clean exit 1 with the reason, not a traceback."""
+    from fdi.workers import agent_cli
+
+    async def racing(*_: object, **__: object) -> None:
+        raise GateRefused(llm_registry.CONCURRENT)
+
+    monkeypatch.setattr(agent_cli, "import_approved", racing)
+    out = tmp_path / "bundle.json"
+    out.write_text(json.dumps({"format": 1, "versions": []}), encoding="utf-8")
+    assert await cli(["registry-import", str(out)]) == 1
+    assert f"import refused: {llm_registry.CONCURRENT}" in capsys.readouterr().out

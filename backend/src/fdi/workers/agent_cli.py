@@ -87,6 +87,7 @@ from fdi.pipeline.agent_ops import (
     summarise_activity,
 )
 from fdi.pipeline.llm_registry import (
+    GateRefused,
     NotAdmin,
     PromotionRefused,
     export_approved,
@@ -262,7 +263,7 @@ async def _registry_import(settings: Settings, path: str, as_email: str | None) 
                 user_id = user.id
             try:
                 report = await import_approved(s, bundle, user_id=user_id)
-            except (PromotionRefused, NotAdmin) as exc:
+            except (PromotionRefused, GateRefused, NotAdmin) as exc:
                 await s.rollback()
                 print(f"import refused: {exc}")
                 return 1

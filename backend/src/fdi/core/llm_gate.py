@@ -10,6 +10,11 @@ from typing import Final, Literal
 
 from fdi.core.llm_call import Operation
 
+# The longest prompt text the registry stores (spec sec 5.1): a draft saved
+# through the admin API and a version imported from another environment are
+# both refused past it, and when empty or only whitespace.
+MAX_PROMPT_CHARS: Final = 100_000
+
 _S1_ALL: Final = ("fact_lookup", "calculation", "cross_company", "research", "unanswerable")
 
 # The metrics the gate compares, in report order.

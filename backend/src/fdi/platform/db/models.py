@@ -1506,6 +1506,10 @@ class _RegistryLifecycle:
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     eval_run_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    # Migration 0038: an IMPORTED version's full eval evidence ({id, verdict,
+    # scores, versions}) from the environment that approved it -- that eval
+    # run does not exist here, so `eval_run_id` stays NULL. NULL otherwise.
+    promotion_evidence: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
 
 
 class PromptVersionRow(_RegistryLifecycle, Base):

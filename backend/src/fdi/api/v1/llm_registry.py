@@ -40,7 +40,7 @@ from fdi.api.audit import audited
 from fdi.api.deps import AdminUserDep, AgentClientDep, JobDispatcherDep, SessionDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import CallMeta, ModelChoice, Operation
-from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, prompts_of
+from fdi.core.llm_gate import EVAL_FOR, MAX_PROMPT_CHARS, PROMPT_OPERATION, prompts_of
 from fdi.core.model_prices import PRICES_AS_OF, known_prices
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.llm_eval import EVAL_STARTED, EvalRejected, start_eval
@@ -77,7 +77,6 @@ DRAFT_SAVED = "llm_registry.draft_saved"
 TEST_CALLED = "llm_registry.test_call"
 TEST_CALL_SOURCE = "registry_test"
 TEST_PROMPT = "Reply with OK"
-MAX_PROMPT_CHARS = 100_000
 MAX_NOTE_CHARS = 2_000
 # llm_model_config's deployment and model are varchar(64); prices numeric(10, 4).
 MAX_NAME_CHARS = 64
