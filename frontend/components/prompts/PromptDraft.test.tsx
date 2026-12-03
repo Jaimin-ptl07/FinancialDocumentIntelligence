@@ -1,11 +1,13 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RegistryOperation, RegistryPromptDetail, RegistryPromptVersion } from "@/lib/api/schema";
+import { LEAVE_UNSAVED, confirmLeave } from "@/lib/llmRegistry";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
+import { OperationList } from "./OperationList";
 import { PromptDraft, PromptDrafts } from "./PromptDraft";
 
 const REGISTRY = `${V1}/admin/llm-registry`;
@@ -52,6 +54,18 @@ function serve(body: RegistryPromptDetail, env: "local" | "prod" = "local") {
 }
 
 const editor = () => screen.findByRole("textbox", { name: "Prompt text" });
+
+afterEach(() => vi.restoreAllMocks());
+
+/** Counts the prompt GETs, answering each with `body()`. */
+function countGets(body: () => RegistryPromptDetail) {
+  const seen = { gets: 0 };
+  server.use(http.get(`${REGISTRY}/prompts/research`, () => {
+    seen.gets += 1;
+    return HttpResponse.json(body());
+  }));
+  return seen;
+}
 
 describe("PromptDraft", () => {
   it("edits a draft and saves with a note", async () => {
@@ -204,5 +218,161 @@ describe("PromptDrafts", () => {
     expect(await editor()).toBeInTheDocument();
     expect(screen.getAllByRole("textbox", { name: "Prompt text" })).toHaveLength(1);
     expect(screen.getByText(/Shared with research\.plan/)).toBeInTheDocument();
+  });
+});
+
+describe("PromptDraft keeps unsaved edits", () => {
+  const op = (over: Partial<RegistryOperation>): RegistryOperation => ({
+    operation: "research.turn", eval_kind: "s1", review_only: false, drafts: [],
+    prompts: [{ name: "research", version: 3, hash: "h3" }], model: null, ...over,
+  });
+
+  it("marks a dirty editor and asks before switching operation", async () => {
+    serve(detail());
+    server.use(http.get(`${REGISTRY}/operations`, () => HttpResponse.json([
+      op({}), op({ operation: "synthesize", prompts: [{ name: "synthesize", version: 1, hash: "s" }] }),
+    ])));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    renderWithQuery(<><OperationList selected="research.turn" /><PromptDrafts operation="research.turn" /></>);
+
+    expect(await editor()).toBeInTheDocument();
+    expect(confirmLeave()).toBe(true); // clean: nothing to ask
+    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+
+    await user.type(await editor(), " Extra.");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "synthesize" }));
+    expect(confirm).toHaveBeenCalledWith(LEAVE_UNSAVED);
+    expect(screen.getByRole("textbox", { name: "Prompt text" })).toHaveValue(`${DRAFT.text} Extra.`);
+
+    // Leaving the page altogether asks the browser to warn as well.
+    const leave = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leave);
+    expect(leave.defaultPrevented).toBe(true);
+  });
+
+  it("survives a refetch that changes the draft, offering to reload", async () => {
+    serve(detail());
+    const user = userEvent.setup();
+    const { client } = renderWithQuery(<PromptDraft name="research" />);
+    await user.type(await editor(), " Mine.");
+
+    const theirs = { ...DRAFT, hash: "h4z", text: "Another admin's text." };
+    server.use(http.get(`${REGISTRY}/prompts/research`, () => HttpResponse.json(detail({ draft: theirs }))));
+    await client.invalidateQueries();
+
+    expect(await screen.findByText(/The draft changed on the server/)).toHaveTextContent(
+      "The draft changed on the server. Reload it? (your edits will be lost)");
+    expect(screen.getByRole("textbox", { name: "Prompt text" })).toHaveValue(`${DRAFT.text} Mine.`);
+
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() =>
+      expect(screen.getByRole("textbox", { name: "Prompt text" })).toHaveValue("Another admin's text."));
+    expect(screen.queryByText(/The draft changed on the server/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("refreshes the prompt when a save or discard is refused with 409", async () => {
+    serve(detail());
+    const seen = countGets(() => detail());
+    server.use(
+      http.put(`${REGISTRY}/prompts/research/draft`, () =>
+        HttpResponse.json({ detail: "the draft was approved meanwhile" }, { status: 409 })),
+      http.delete(`${REGISTRY}/prompt/research/draft`, () =>
+        HttpResponse.json({ detail: "no draft to discard" }, { status: 409 })),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<PromptDraft name="research" />);
+    await user.type(await editor(), "!");
+    const before = seen.gets;
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("the draft was approved meanwhile");
+    await waitFor(() => expect(seen.gets).toBeGreaterThan(before));
+
+    const again = seen.gets;
+    await user.click(screen.getByRole("button", { name: "Discard draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard draft v4" }));
+    expect(await screen.findByText("no draft to discard")).toBeInTheDocument();
+    await waitFor(() => expect(seen.gets).toBeGreaterThan(again));
+  });
+
+  it("clears a stale save error on the next edit", async () => {
+    serve(detail());
+    server.use(http.put(`${REGISTRY}/prompts/research/draft`, () =>
+      HttpResponse.json({ detail: "refused" }, { status: 409 })));
+    const user = userEvent.setup();
+    renderWithQuery(<PromptDraft name="research" />);
+    await user.type(await editor(), "!");
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("refused");
+    await user.type(screen.getByRole("textbox", { name: "Prompt text" }), "?");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("asks before loading a version over unsaved edits", async () => {
+    serve(detail());
+    let fetched = 0;
+    server.use(http.get(`${REGISTRY}/prompts/research/versions/2`, () => {
+      fetched += 1;
+      return HttpResponse.json(version({ id: "v2", version: 2, status: "retired", text: "The v2 prompt." }));
+    }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    renderWithQuery(<PromptDraft name="research" />);
+    await user.type(await editor(), " Mine.");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Start from version" }), "2");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(confirm).toHaveBeenCalled();
+    expect(fetched).toBe(0);
+    expect(screen.getByRole("textbox", { name: "Prompt text" })).toHaveValue(`${DRAFT.text} Mine.`);
+  });
+
+  it("clears the 'loaded' notice after a later save", async () => {
+    serve(detail({ draft: null, diff: null }));
+    server.use(
+      http.get(`${REGISTRY}/prompts/research/versions/2`, () =>
+        HttpResponse.json(version({ id: "v2", version: 2, status: "retired", text: "The v2 prompt." }))),
+      http.put(`${REGISTRY}/prompts/research/draft`, () => HttpResponse.json({ ...DRAFT, text: "The v2 prompt." })),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<PromptDraft name="research" />);
+    await editor();
+    await user.selectOptions(screen.getByRole("combobox", { name: "Start from version" }), "2");
+    await user.click(screen.getByRole("button", { name: "Load" }));
+    expect(await screen.findByText(/Loaded v2 into the editor/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Draft saved (v4)");
+    expect(screen.queryByText(/Loaded v2 into the editor/)).not.toBeInTheDocument();
+  });
+});
+
+describe("PromptDraft details", () => {
+  it("classifies the diff's file headers by position, not by prefix", async () => {
+    const diff = ["--- live v3", "+++ draft v4", "@@ -1,2 +1,2 @@", "----", "+++ added plus line"].join("\n");
+    serve(detail({ diff }));
+    renderWithQuery(<PromptDraft name="research" />);
+    const region = await screen.findByRole("region", { name: "Diff against live v3" });
+    expect(within(region).getByText("--- live v3")).toHaveAttribute("data-line", "file");
+    expect(within(region).getByText("+++ draft v4")).toHaveAttribute("data-line", "file");
+    expect(within(region).getByText("----")).toHaveAttribute("data-line", "del");
+    expect(within(region).getByText("+++ added plus line")).toHaveAttribute("data-line", "add");
+  });
+
+  it("says a draft from code must be discarded before editing, and does not offer Save", async () => {
+    serve(detail({ draft: { ...DRAFT, origin: "code", code_revision: "abc1234" } }));
+    const user = userEvent.setup();
+    renderWithQuery(<PromptDraft name="research" />);
+    await user.type(await editor(), "!");
+    expect(screen.getByText("This draft came from code; discard it before editing.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+  });
+
+  it("names the read-only text in prod", async () => {
+    serve(detail(), "prod");
+    renderWithQuery(<PromptDraft name="research" />);
+    expect(await screen.findByRole("region", { name: "Draft v4 text (read-only)" })).toHaveTextContent("careful");
+    expect(screen.getByRole("region", { name: "Diff against live v3" })).toBeInTheDocument();
   });
 });

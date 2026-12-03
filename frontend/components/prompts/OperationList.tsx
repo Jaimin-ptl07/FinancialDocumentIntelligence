@@ -15,6 +15,7 @@ import Link from "next/link";
 import type { RegistryOperation } from "@/lib/api/schema";
 import { listRegistryOperations } from "@/lib/api/v1client";
 import {
+  confirmLeave,
   draftTitle,
   gateLabel,
   isFromCode,
@@ -47,6 +48,7 @@ export function OperationList({ selected = null }: { selected?: string | null })
       cell: (o) => (
         <div>
           <Link href={operationHref(o.operation)} aria-current={o.operation === selected ? "location" : undefined}
+            onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}
             className="data" style={{ fontWeight: o.operation === selected ? 700 : 600 }}>
             {o.operation}
           </Link>{" "}

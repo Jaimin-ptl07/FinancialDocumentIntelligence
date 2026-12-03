@@ -130,3 +130,22 @@ export function sharedPrompts(operations: RegistryOperation[]): Map<string, Map<
   }
   return out;
 }
+
+// ------------------------------------------------- Unsaved edits (R6 editors)
+
+/** Editors holding text not yet saved, by an id each editor picks. Module
+ *  state, not React state: the operation list's links must ask before they
+ *  navigate away from an editor they do not render. */
+const unsaved = new Set<string>();
+
+export function setUnsavedEdits(id: string, dirty: boolean) {
+  if (dirty) unsaved.add(id);
+  else unsaved.delete(id);
+}
+
+export const hasUnsavedEdits = () => unsaved.size > 0;
+
+export const LEAVE_UNSAVED = "You have unsaved prompt edits. Leave them?";
+
+/** True when it is fine to leave: nothing unsaved, or the admin said so. */
+export const confirmLeave = () => !hasUnsavedEdits() || window.confirm(LEAVE_UNSAVED);
