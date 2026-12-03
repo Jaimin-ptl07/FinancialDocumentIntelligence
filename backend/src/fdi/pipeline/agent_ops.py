@@ -50,6 +50,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Final
 
 import structlog
@@ -57,7 +58,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent_runtime import RunStatus
-from fdi.pipeline.spend import SpendCap
+from fdi.pipeline.spend import SpendCap, cost_usd_expr
 from fdi.platform.config import Settings
 from fdi.platform.db.models import (
     AgentEventRow,
@@ -189,11 +190,10 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
     # Today's total spend.
     if thresholds.daily_spend_inr > 0:
         start, _ = prices.window(now)
-        tin, tout = (await session.execute(
-            select(func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
-                   func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0))
-            .where(LlmUsageEvent.created_at >= start))).one()
-        spent = prices.inr(int(tin), int(tout))
+        usd = (await session.execute(
+            select(func.coalesce(func.sum(cost_usd_expr(LlmUsageEvent, prices)), 0))
+            .where(LlmUsageEvent.created_at >= start))).scalar_one()
+        spent = float(usd) * prices.usd_to_inr
         if spent > thresholds.daily_spend_inr:
             alerts.append(Alert(
                 DAILY_SPEND, f"model spend today is INR {spent:.2f}", round(spent, 2),
@@ -397,14 +397,17 @@ async def spend_report(session: AsyncSession, prices: SpendCap, *, days: int = 7
     e = LlmUsageEvent
     day = func.to_char(func.date_trunc("day", e.created_at), "YYYY-MM-DD")
     owner = func.coalesce(e.user_id, AgentRunRow.user_id)
+    cost = cost_usd_expr(e, prices)
     rows = (await session.execute(
-        select(day, owner, func.count(e.id), func.sum(e.input_tokens), func.sum(e.output_tokens))
+        select(day, owner, func.count(e.id), func.sum(e.input_tokens), func.sum(e.output_tokens),
+               func.sum(cost))
         .select_from(e).outerjoin(AgentRunRow, AgentRunRow.id == e.agent_run_id)
         .where(e.created_at >= since).group_by(day, owner).order_by(day, owner))).all()
 
-    def row(d: object, u: object, n: int | None, i: int | None, o: int | None) -> SpendRow:
+    def row(d: object, u: object, n: int | None, i: int | None, o: int | None,
+            usd: Decimal | None) -> SpendRow:
         return SpendRow(str(d), str(u) if u is not None else None, int(n or 0), int(i or 0),
-                        int(o or 0), round(prices.inr(int(i or 0), int(o or 0)), 4))
+                        int(o or 0), round(float(usd or 0) * prices.usd_to_inr, 4))
 
     by_invitee = [row(*r) for r in rows]
     days_map: dict[str, list[SpendRow]] = {}
@@ -413,13 +416,12 @@ async def spend_report(session: AsyncSession, prices: SpendCap, *, days: int = 7
     by_day = [SpendRow(d, None, sum(x.calls for x in rs), sum(x.input_tokens for x in rs),
                        sum(x.output_tokens for x in rs), round(sum(x.inr for x in rs), 4))
               for d, rs in sorted(days_map.items())]
-    agent_in, agent_out = (await session.execute(
-        select(func.coalesce(func.sum(e.input_tokens), 0),
-               func.coalesce(func.sum(e.output_tokens), 0))
-        .where(e.created_at >= since, e.agent_run_id.is_not(None)))).one()
+    agent_usd = (await session.execute(
+        select(func.coalesce(func.sum(cost), 0))
+        .where(e.created_at >= since, e.agent_run_id.is_not(None)))).scalar_one()
     completed = int((await session.execute(
         select(func.count(AgentTaskRow.id))
         .where(AgentTaskRow.status == "completed", AgentTaskRow.finished_at >= since)
     )).scalar_one())
     return SpendReport(by_day=by_day, by_invitee=by_invitee, completed_tasks=completed,
-                       agent_inr=round(prices.inr(int(agent_in), int(agent_out)), 4))
+                       agent_inr=round(float(agent_usd) * prices.usd_to_inr, 4))

@@ -2,6 +2,8 @@
 how long it waits, when it gives up, and that every attempt is counted --
 with a fake transport and a fake clock, no Azure."""
 
+from decimal import Decimal
+
 import httpx
 import openai
 import pytest
@@ -412,7 +414,7 @@ def test_usage_carries_cost_from_model_choice() -> None:
     pinned = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN, model=_choice())  # type: ignore[arg-type]
     for name, client, _ in _clients():
         usage = _invoke(name, client, pinned).usage  # type: ignore[attr-defined]
-        assert usage.cost_usd == pytest.approx(2.8), name
+        assert usage.cost_usd == Decimal("2.80000000"), name  # exact, 8 places (R3)
         assert usage.model_config_version == 3, name
         assert (usage.deployment, usage.model) == ("mini", "gpt-4.1-mini"), name
         plain = _invoke(name, client, META).usage  # type: ignore[attr-defined]

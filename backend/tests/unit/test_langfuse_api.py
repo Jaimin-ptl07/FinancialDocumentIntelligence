@@ -68,17 +68,39 @@ def _api(fake: FakeLangfuse) -> LangfuseApi:
 def test_the_model_price_matches_the_ledger_and_is_kept_in_step() -> None:
     fake = FakeLangfuse()
     api = _api(fake)
-    assert api.ensure_model("gpt-4.1", input_usd_per_mtok=2.5,
-                            output_usd_per_mtok=10.0) == "created"
+    assert api.ensure_models({"gpt-4.1": (2.5, 10.0)}) == {"gpt-4.1": "created"}
     (model,) = fake.models
-    assert model["modelName"] == MODEL_NAME and model["unit"] == "TOKENS"
+    assert model["modelName"] == f"{MODEL_NAME}/gpt-4.1" and model["unit"] == "TOKENS"
+    assert model["matchPattern"] == model_match_pattern("gpt-4.1")
     assert (model["inputPrice"], model["outputPrice"]) == (2.5e-6, 1e-5)
-    assert api.ensure_model("gpt-4.1", input_usd_per_mtok=2.5,
-                            output_usd_per_mtok=10.0) == "unchanged"
-    assert api.ensure_model("gpt-4.1", input_usd_per_mtok=3.0,
-                            output_usd_per_mtok=10.0) == "replaced"
+    assert api.ensure_models({"gpt-4.1": (2.5, 10.0)}) == {"gpt-4.1": "unchanged"}
+    assert api.ensure_models({"gpt-4.1": (3.0, 10.0)}) == {"gpt-4.1": "replaced"}
     (model,) = fake.models
     assert model["inputPrice"] == 3e-6
+
+
+def test_one_model_definition_per_live_model_and_stale_ones_go() -> None:
+    """Registry R3: each distinct live model is priced at its own config's
+    prices; the pre-R3 single definition and a model no longer live are
+    deleted, Langfuse's own definitions are never touched."""
+    fake = FakeLangfuse()
+    fake.models = [
+        {"id": "old", "modelName": MODEL_NAME, "matchPattern": model_match_pattern("gpt-4o"),
+         "inputPrice": 2.5e-6, "outputPrice": 1e-5},
+        {"id": "lf", "modelName": "gpt-4o", "isLangfuseManaged": True,
+         "matchPattern": "(?i)^gpt-4o$", "inputPrice": 1e-6, "outputPrice": 1e-6},
+    ]
+    api = _api(fake)
+    state = api.ensure_models({"gpt-4.1": (2.0, 8.0), "gpt-4.1-nano": (0.1, 0.4)})
+    assert state == {"gpt-4.1": "created", "gpt-4.1-nano": "created"}
+    ours = {m["modelName"]: (m["inputPrice"], m["outputPrice"]) for m in fake.models
+            if not m.get("isLangfuseManaged")}
+    assert ours == {f"{MODEL_NAME}/gpt-4.1": (2e-6, 8e-6),
+                    f"{MODEL_NAME}/gpt-4.1-nano": (1e-7, 4e-7)}
+    assert any(m["id"] == "lf" for m in fake.models)
+    assert api.ensure_models({"gpt-4.1": (2.0, 8.0)}) == {"gpt-4.1": "unchanged"}
+    assert [m["modelName"] for m in fake.models if not m.get("isLangfuseManaged")] == [
+        f"{MODEL_NAME}/gpt-4.1"]
 
 
 def test_the_match_pattern_takes_the_name_with_or_without_the_build_date() -> None:

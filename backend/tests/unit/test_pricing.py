@@ -38,3 +38,17 @@ def test_llm_call_usage_is_frozen() -> None:
     usage = LlmCallUsage(model="gpt-4o", input_tokens=10, output_tokens=5, duration_ms=120)
     assert usage.model == "gpt-4o"
     assert usage.input_tokens == 10
+
+
+def test_llm_cost_usd_is_an_exact_decimal_at_eight_places() -> None:
+    from decimal import Decimal
+
+    from fdi.core.pricing import llm_cost_usd
+
+    # 1M input @ $2/M + 100k output @ $8/M = $2.80, exactly
+    assert llm_cost_usd(1_000_000, 100_000, 2.0, 8.0) == Decimal("2.80000000")
+    # 1 token @ $0.15/M = $0.00000015 -- kept, not rounded to 0
+    assert llm_cost_usd(1, 0, 0.15, 0.6) == Decimal("0.00000015")
+    assert llm_cost_usd(0, 0, 2.5, 10.0) == Decimal("0E-8")
+    # floats whose binary value is not their decimal one still price exactly
+    assert llm_cost_usd(3, 0, 0.1, 0.0) == Decimal("0.00000030")

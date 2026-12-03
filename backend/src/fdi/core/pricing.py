@@ -7,6 +7,10 @@ docs/superpowers/specs/2026-07-28-costing-feature-design.md sec 2 decision
 price, never persisted per event."""
 
 from dataclasses import dataclass
+from decimal import Decimal
+from typing import Final
+
+USD_PLACES: Final = Decimal("0.00000001")  # llm_usage_event.cost_usd is numeric(14,8)
 
 
 @dataclass(frozen=True)
@@ -33,11 +37,26 @@ class LlmCallUsage:
     # at that config's list prices (USD). None when the call used the client's
     # own settings -- no config, no price.
     model_config_version: int | None = None
-    cost_usd: float | None = None
+    cost_usd: Decimal | None = None
 
 
 def ocr_cost_inr(page_count: int, price_per_page_inr: float) -> float:
     return page_count * price_per_page_inr
+
+
+def llm_cost_usd(
+    input_tokens: int,
+    output_tokens: int,
+    input_usd_per_mtok: float | Decimal,
+    output_usd_per_mtok: float | Decimal,
+) -> Decimal:
+    """What one call cost in USD at a model config's list prices (registry
+    R3), exact to the ledger's 8 places. A float price is read as the decimal
+    it prints as (`Decimal(str(p))`), never its binary expansion."""
+    price_in = Decimal(str(input_usd_per_mtok))
+    price_out = Decimal(str(output_usd_per_mtok))
+    usd = (input_tokens * price_in + output_tokens * price_out) / 1_000_000
+    return usd.quantize(USD_PLACES)
 
 
 def llm_cost_inr(

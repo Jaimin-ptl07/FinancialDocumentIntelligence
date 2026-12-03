@@ -42,9 +42,12 @@
 * `fail-run` (S10, runbook) marks a stuck run failed with a reason, so its
   Invitee sees it ended and can resume it from its checkpoint.
 * `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
-  reachable with the project keys, makes it price the GPT deployment as the
-  usage ledger does (`FDI_LLM_*_COST_PER_MTOK_USD`), creates the run-quality
-  score configs, and prints the trace-link template. Idempotent.
+  reachable with the project keys, makes it price every model as the usage
+  ledger does -- one model definition per distinct model of the live model
+  configs, at that config's prices (registry R3), or the settings model at
+  `FDI_LLM_*_COST_PER_MTOK_USD` when the registry cannot be read -- creates
+  the run-quality score configs, and prints the trace-link template.
+  Idempotent.
 * `purge-langfuse` (O3) deletes Langfuse traces older than
   `FDI_LANGFUSE_RETENTION_DAYS` (180): the self-hosted edition has no
   retention setting. Run it daily (cron) beside the stack.
@@ -68,13 +71,18 @@ from fdi.pipeline.agent_ops import (
     spend_report,
     summarise_activity,
 )
-from fdi.pipeline.llm_registry import resolve_code_revision, seed_registry
+from fdi.pipeline.llm_registry import (
+    live_model_prices,
+    resolve_code_revision,
+    seed_registry,
+)
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
 from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.obs.logging import configure_logging
 from fdi.workers.tasks import run_agent_task, run_job_task
 
@@ -208,7 +216,7 @@ async def amain(argv: list[str]) -> int:
     fail.add_argument("run_id")
     fail.add_argument("--reason", default="marked failed by an operator")
     sub.add_parser("setup-langfuse",
-                   help="check Langfuse, set the model price, create score configs")
+                   help="check Langfuse, set the live models' prices, create score configs")
     lf_purge = sub.add_parser("purge-langfuse", help="delete Langfuse traces past retention")
     lf_purge.add_argument("--days", type=int, default=None,
                           help="override FDI_LANGFUSE_RETENTION_DAYS")
@@ -232,7 +240,9 @@ async def amain(argv: list[str]) -> int:
         return 0
     if args.command in ("purge-activity", "health", "costs", "fail-run"):
         return await _operate(settings, args)
-    if args.command in ("setup-langfuse", "purge-langfuse"):
+    if args.command == "setup-langfuse":
+        return _langfuse(settings, args, await _langfuse_model_prices(settings))
+    if args.command == "purge-langfuse":
         return _langfuse(settings, args)
     parser.error(f"unknown command {args.command!r}")
     return 2
@@ -285,7 +295,27 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
     return 2
 
 
-def _langfuse(settings: Settings, args: argparse.Namespace) -> int:
+async def _langfuse_model_prices(settings: Settings) -> dict[str, tuple[float, float]]:
+    """{model: (input, output) USD per 1M tokens} to give Langfuse: every
+    model the live registry may call (registry R3), or -- when the registry
+    cannot be read -- the settings model at the settings prices, as before."""
+    fallback = {settings.gpt_model: (settings.llm_input_cost_per_mtok_usd,
+                                     settings.llm_output_cost_per_mtok_usd)}
+    engine = make_engine(settings.database_url)
+    try:
+        async with make_session_factory(engine)() as s:
+            live = await LlmRegistryRepository(s).live_models()
+    except Exception as exc:  # noqa: BLE001 -- any registry failure: price as before
+        log.warning("setup_langfuse.registry_unreadable", error=repr(exc))
+        print(f"registry unreadable ({type(exc).__name__}); pricing the settings model only")
+        return fallback
+    finally:
+        await engine.dispose()
+    return live_model_prices(live, settings)
+
+
+def _langfuse(settings: Settings, args: argparse.Namespace,
+              model_prices: dict[str, tuple[float, float]] | None = None) -> int:
     """The Langfuse operator commands. Exit 1 when Langfuse is not
     configured or cannot be reached; nothing else depends on it."""
     from datetime import UTC, datetime, timedelta
@@ -312,10 +342,12 @@ def _langfuse(settings: Settings, args: argparse.Namespace) -> int:
                   f"older than {days} day(s)")
             return 0
         print(f"langfuse {version} at {config.host}: reachable, keys accepted")
-        state = api.ensure_model(settings.gpt_model,
-                                 input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-                                 output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd)
-        print(f"model price for {settings.gpt_model}: {state}")
+        if model_prices is None:
+            model_prices = {settings.gpt_model: (settings.llm_input_cost_per_mtok_usd,
+                                                 settings.llm_output_cost_per_mtok_usd)}
+        for model, state in api.ensure_models(model_prices).items():
+            i, o = model_prices[model]
+            print(f"model price for {model} (${i} / ${o} per M): {state}")
         made = api.ensure_score_configs()
         print(f"score configs created: {', '.join(made) if made else 'none (all present)'}")
         print(f"trace links: {settings.langfuse_ui_url.rstrip('/')}/trace/<trace_id> "

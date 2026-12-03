@@ -38,9 +38,13 @@ from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
+
+# The settings prices a ledger row without `cost_usd` is priced at.
+PRICES = UsagePrices(2.5, 10.0)
 
 
 @pytest.fixture
@@ -216,6 +220,6 @@ async def test_ask_records_one_llm_usage_event_per_round(
         await s.commit()
 
     async with session_factory() as s:
-        totals = await RegistryRepository(s).corpus_cost_totals()
+        totals = await RegistryRepository(s).corpus_cost_totals(prices=PRICES)
     assert totals["llm_input_tokens"] >= 250  # 100 + 150
     assert totals["llm_output_tokens"] >= 60   # 20 + 40

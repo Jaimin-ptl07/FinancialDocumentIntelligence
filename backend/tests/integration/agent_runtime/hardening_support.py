@@ -14,13 +14,16 @@ __all__ = ["FlakyModel", "rate_limited", "seed_spend", "server_error", "timed_ou
 
 
 async def seed_spend(session_factory, user_id: str, *, input_tokens: int,  # type: ignore[no-untyped-def]
-                     output_tokens: int, at: datetime | None = None) -> None:
-    """One usage row spent for `user_id` (today unless `at`)."""
+                     output_tokens: int, at: datetime | None = None,
+                     cost_usd: object = None) -> None:
+    """One usage row spent for `user_id` (today unless `at`). `cost_usd`:
+    the row was priced at its model config (registry R3); None, a legacy
+    row priced at the settings prices."""
     async with session_factory() as s:
         await s.execute(text(
             "INSERT INTO llm_usage_event (id, source, model, input_tokens, output_tokens, "
-            "duration_ms, user_id, attempts, created_at) VALUES (:id, 'agent_research', "
-            "'gpt-test', :i, :o, 1, :u, 1, :at)"),
+            "duration_ms, user_id, attempts, created_at, cost_usd) VALUES (:id, "
+            "'agent_research', 'gpt-test', :i, :o, 1, :u, 1, :at, :c)"),
             {"id": str(uuid.uuid4()), "i": input_tokens, "o": output_tokens, "u": user_id,
-             "at": at or datetime.now(UTC)})
+             "at": at or datetime.now(UTC), "c": cost_usd})
         await s.commit()

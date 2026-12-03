@@ -37,7 +37,6 @@ from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import JobDispatcherDep, RunEventNotifierDep, SessionDep, SessionFactoryDep
 from fdi.core.agent_runtime import APPROVAL_NOTE_MAX_CHARS, TERMINAL_RUN_STATUSES, RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
-from fdi.core.pricing import llm_cost_inr
 from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound, RunRejected
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
@@ -45,6 +44,7 @@ from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
 
@@ -179,14 +179,10 @@ async def _owned(session: SessionDep, run_id: str, user_id: str) -> AgentRunRow:
 
 async def _run_out(session: SessionDep, run: AgentRunRow) -> AgentRunOut:
     settings = get_settings()
-    spend = await RegistryRepository(session).run_cost_by_source(run.id)
-    cost = sum(
-        llm_cost_inr(r["input_tokens"], r["output_tokens"],
-                     input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-                     output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-                     usd_to_inr=settings.usd_to_inr_rate)
-        for r in spend
-    )
+    # Registry R3: each call at its model config's price (`usage_cost_usd`).
+    spend = await RegistryRepository(session).run_cost_by_source(
+        run.id, prices=UsagePrices.from_settings(settings))
+    cost = sum(r["cost_usd"] for r in spend) * settings.usd_to_inr_rate
     duration = None
     if run.started_at is not None:
         end = run.finished_at or run.updated_at

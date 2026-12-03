@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final
 
 import httpx
@@ -79,6 +80,21 @@ SCORE_CONFIGS: Final[tuple[ScoreConfig, ...]] = (
 )
 
 
+def model_definition_name(model: str) -> str:
+    """Our Langfuse model definition's name for `model`."""
+    return f"{MODEL_NAME}/{model}"
+
+
+def _per_token(usd_per_mtok: float) -> float:
+    """USD per token, as the decimal the price prints as (0.1/1e6 is 1e-07,
+    not 1.0000000000000001e-07), so an unchanged price compares equal."""
+    return float(Decimal(str(usd_per_mtok)) / 1_000_000)
+
+
+def _is_ours(name: str) -> bool:
+    return name == MODEL_NAME or name.startswith(f"{MODEL_NAME}/")
+
+
 def model_match_pattern(model: str) -> str:
     """`(?i)^(gpt-4\\.1)(-YYYY-MM-DD)?$` for `gpt-4.1`: the model name with or
     without the build date Azure appends."""
@@ -127,27 +143,42 @@ class LangfuseApi:
 
     # -- model price --------------------------------------------------------
 
-    def ensure_model(self, model: str, *, input_usd_per_mtok: float,
-                     output_usd_per_mtok: float) -> str:
-        """Make Langfuse price `model` as the usage ledger does. A project
-        model definition cannot be edited, so a changed price replaces it.
-        Returns "created", "replaced" or "unchanged"."""
-        pattern = model_match_pattern(model)
-        prices = {"input": input_usd_per_mtok / 1_000_000,
-                  "output": output_usd_per_mtok / 1_000_000}
-        replaced = False
+    def ensure_models(self, prices: Mapping[str, tuple[float, float]]) -> dict[str, str]:
+        """Make Langfuse price each model in `prices` ({model: (input,
+        output) USD per 1M tokens}) as the usage ledger does: one project
+        model definition per model, named `fdi-azure-gpt/<model>` (registry
+        R3: one per distinct live model config's model). A definition cannot
+        be edited, so a changed price replaces it; our definitions for a
+        model no longer listed (and the single pre-R3 `fdi-azure-gpt` one)
+        are deleted. Returns {model: "created" | "replaced" | "unchanged"}."""
+        want = {
+            model_definition_name(model): (
+                model, model_match_pattern(model),
+                {"input": _per_token(i), "output": _per_token(o)})
+            for model, (i, o) in prices.items()
+        }
+        state = dict.fromkeys(prices, "created")
+        kept: set[str] = set()
         for row in self._pages("/api/public/models"):
-            if row.get("modelName") != MODEL_NAME or row.get("isLangfuseManaged"):
+            name = str(row.get("modelName"))
+            if row.get("isLangfuseManaged") or not _is_ours(name):
                 continue
-            current = _prices(row)
-            if row.get("matchPattern") == pattern and current == prices:
-                return "unchanged"
+            wanted = want.get(name)
+            if (wanted is not None and name not in kept
+                    and row.get("matchPattern") == wanted[1] and _prices(row) == wanted[2]):
+                kept.add(name)
+                state[wanted[0]] = "unchanged"
+                continue
             self._json("DELETE", f"/api/public/models/{row['id']}")
-            replaced = True
-        self._json("POST", "/api/public/models", json={
-            "modelName": MODEL_NAME, "matchPattern": pattern, "unit": "TOKENS",
-            "inputPrice": prices["input"], "outputPrice": prices["output"]})
-        return "replaced" if replaced else "created"
+            if wanted is not None and name not in kept:
+                state[wanted[0]] = "replaced"
+        for name, (_, pattern, price) in want.items():
+            if name in kept:
+                continue
+            self._json("POST", "/api/public/models", json={
+                "modelName": name, "matchPattern": pattern, "unit": "TOKENS",
+                "inputPrice": price["input"], "outputPrice": price["output"]})
+        return state
 
     # -- score configs ------------------------------------------------------
 

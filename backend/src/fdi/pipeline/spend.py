@@ -2,9 +2,10 @@
 safeguard once the Gated demo becomes a Public demo).
 
 What is capped is money: the INR an Invitee's Agent runs and Extraction
-runs spend on Azure OpenAI today, priced from the LLM usage ledger at the
-configured token prices (the costing feature's read-time pricing -- nothing
-is priced at write time). The day is the same epoch-aligned UTC window the
+runs spend on Azure OpenAI today, priced from the LLM usage ledger by
+`cost_usd_expr` (registry R3): each call at its model config's price, as the
+ledger row records it; a row from before R2 at the configured token prices.
+A cheap model is counted cheaply. The day is the same epoch-aligned UTC window the
 rate limits use (fdi.platform.ratelimit), so every cap resets together at
 00:00 UTC.
 
@@ -13,9 +14,11 @@ Two enforcement points:
 * **At submit** (`admit_spend`): an Invitee whose spend has reached the cap
   is refused with `DailySpendExceeded` (the API's 429, reason
   `daily_cost_cap`) before anything is queued.
-* **Mid-run**: what is left of the cap is converted to tokens at the DEARER
-  of the two token prices -- so whatever a run's input/output mix, it cannot
-  spend past the cap -- and snapshotted onto the run's budget
+* **Mid-run**: what is left of the cap is converted to tokens at the DEAREST
+  price any Operation may be called at -- every live model config's input
+  and output price, and the settings prices for an Operation running on the
+  settings model -- so whatever model and input/output mix a run uses, it
+  cannot spend past the cap; it is snapshotted onto the run's budget
   (`Budget.daily_allowance_tokens`). S6's budget check stops the run with
   `daily_spend_cap` when it runs out; the run ends `completed_partial` with
   its best answer, never mid-write.
@@ -31,16 +34,22 @@ counted.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from typing import Final
+from decimal import Decimal
+from typing import Any, Final
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql.elements import ColumnElement
 
+from fdi.core.llm_call import Operation
 from fdi.core.pricing import llm_cost_inr
 from fdi.platform.config import Settings
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
+from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 
 DAY_SECONDS: Final = 86_400
 
@@ -54,6 +63,10 @@ class SpendCap:
     output_usd_per_mtok: float
     usd_to_inr: float
     window_seconds: int = DAY_SECONDS
+    # Registry R3: the dearest price (USD per 1M tokens) any Operation may be
+    # called at, filled by `admit_spend` from the live model configs. None:
+    # the dearer of the settings prices above.
+    dearest_usd_per_mtok: float | None = None
 
     @staticmethod
     def from_settings(settings: Settings) -> SpendCap:
@@ -69,16 +82,25 @@ class SpendCap:
     def enabled(self) -> bool:
         return self.cap_inr > 0
 
+    @property
+    def usage_prices(self) -> UsagePrices:
+        """The settings prices a ledger row without `cost_usd` is priced at."""
+        return UsagePrices(self.input_usd_per_mtok, self.output_usd_per_mtok)
+
     def inr(self, input_tokens: int, output_tokens: int) -> float:
+        """Tokens at the settings prices (a legacy ledger row's price)."""
         return llm_cost_inr(input_tokens, output_tokens,
                             input_usd_per_mtok=self.input_usd_per_mtok,
                             output_usd_per_mtok=self.output_usd_per_mtok,
                             usd_to_inr=self.usd_to_inr)
 
     def tokens_for(self, inr: float) -> int:
-        """How many tokens `inr` buys at the dearer price -- a floor that no
-        input/output mix can overspend."""
-        dearest = max(self.input_usd_per_mtok, self.output_usd_per_mtok) * self.usd_to_inr
+        """How many tokens `inr` buys at the dearest price -- a floor that no
+        model or input/output mix can overspend."""
+        usd = self.dearest_usd_per_mtok
+        if usd is None:
+            usd = max(self.input_usd_per_mtok, self.output_usd_per_mtok)
+        dearest = usd * self.usd_to_inr
         if dearest <= 0:
             return 2**31 - 1
         return max(math.floor(inr * 1_000_000 / dearest), 0)
@@ -89,6 +111,34 @@ class SpendCap:
         start = math.floor(epoch / self.window_seconds) * self.window_seconds
         reset = max(math.ceil(start + self.window_seconds - epoch), 1)
         return datetime.fromtimestamp(start, tz=UTC), reset
+
+
+def cost_usd_expr(e: type[LlmUsageEvent], prices: SpendCap) -> ColumnElement[Decimal]:
+    """A ledger row's USD cost: `coalesce(cost_usd, (input_tokens*in +
+    output_tokens*out) / 1e6)` at `prices`' settings prices. The one pricing
+    expression (`fdi.platform.db.usage_cost`): every reader sums it."""
+    return usage_cost_usd(e, prices.usage_prices)
+
+
+def dearest_live_usd_per_mtok(live: Mapping[str, Any], prices: SpendCap) -> float | None:
+    """The dearest price any Operation may be called at, from the live model
+    configs (`LlmRegistryRepository.live_models()`). An Operation without a
+    live config runs on the settings model, and a config missing a price is
+    priced at the settings one (as the resolver does), so the settings price
+    counts then. None when nothing is live: the caller uses settings."""
+    if not live:
+        return None
+    settings_price = max(prices.input_usd_per_mtok, prices.output_usd_per_mtok)
+    dearest = 0.0
+    for op in Operation:
+        row = live.get(op.value)
+        if row is None or row.input_usd_per_mtok is None or row.output_usd_per_mtok is None:
+            dearest = max(dearest, settings_price)
+        if row is not None:
+            for price in (row.input_usd_per_mtok, row.output_usd_per_mtok):
+                if price is not None:
+                    dearest = max(dearest, float(price))
+    return dearest
 
 
 @dataclass(frozen=True)
@@ -136,14 +186,16 @@ async def spend_today(session: AsyncSession, user_id: str, cap: SpendCap, *,
     )
     row = (await session.execute(
         select(func.coalesce(func.sum(e.input_tokens), 0),
-               func.coalesce(func.sum(e.output_tokens), 0), func.count(e.id))
+               func.coalesce(func.sum(e.output_tokens), 0), func.count(e.id),
+               func.coalesce(func.sum(cost_usd_expr(e, cap)), 0))
         .select_from(e)
         .outerjoin(AgentRunRow, AgentRunRow.id == e.agent_run_id)
         .outerjoin(ApiJob, ApiJob.id == e.api_job_id)
         .where(e.created_at >= start, owner)
     )).one()
     input_tokens, output_tokens, calls = int(row[0]), int(row[1]), int(row[2])
-    return SpendToday(cap_inr=cap.cap_inr, spent_inr=round(cap.inr(input_tokens, output_tokens), 4),
+    spent_inr = round(float(row[3]) * cap.usd_to_inr, 4)
+    return SpendToday(cap_inr=cap.cap_inr, spent_inr=spent_inr,
                       input_tokens=input_tokens, output_tokens=output_tokens, calls=calls,
                       window_start=start, reset_seconds=reset)
 
@@ -154,6 +206,8 @@ async def admit_spend(session: AsyncSession, user_id: str, cap: SpendCap | None,
     work may spend (None when there is no cap), or `DailySpendExceeded`."""
     if cap is None or not cap.enabled:
         return None
+    live = await LlmRegistryRepository(session).live_models()
+    cap = replace(cap, dearest_usd_per_mtok=dearest_live_usd_per_mtok(live, cap))
     today = await spend_today(session, user_id, cap, now=now)
     allowance = cap.tokens_for(today.remaining_inr)
     if today.exhausted or allowance < 1:
