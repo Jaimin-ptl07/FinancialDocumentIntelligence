@@ -33,6 +33,22 @@ export const registryOperationsKey = (generation: number) =>
 export const registryPromptKey = (generation: number, name?: string) =>
   (name === undefined ? ["llm-registry", "prompt", generation] : ["llm-registry", "prompt", generation, name]) as readonly unknown[];
 
+/** One operation's model config; `registryModelKey(generation)` alone is
+ *  the prefix of every operation's. */
+export const registryModelKey = (generation: number, op?: string) =>
+  (op === undefined ? ["llm-registry", "model", generation] : ["llm-registry", "model", generation, op]) as readonly unknown[];
+
+const BUILD_DATE = /-\d{4}-\d{2}-\d{2}$/;
+
+/** A model's known list prices, [input, output] USD per 1M tokens, or null
+ *  for an unknown model. The server's own lookup (core/model_prices): case
+ *  doesn't matter and a trailing `-YYYY-MM-DD` build date is ignored. */
+export function listPrices(known: Record<string, number[]>, model: string): [number, number] | null {
+  const key = model.trim().toLowerCase().replace(BUILD_DATE, "");
+  const hit = known[key];
+  return hit && hit.length === 2 ? [hit[0], hit[1]] : null;
+}
+
 /** The context, or null when the caller is not an admin (a 403). */
 export async function fetchRegistryContext(): Promise<RegistryContext | null> {
   try {

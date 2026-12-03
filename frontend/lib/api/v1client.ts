@@ -505,6 +505,11 @@ async function refusal(response: Response): Promise<ApiError> {
   try {
     const body = (await response.json()) as { detail?: unknown };
     if (typeof body.detail === "string") text = body.detail;
+    else if (body.detail && typeof body.detail === "object" && "message" in body.detail
+      && typeof (body.detail as { message: unknown }).message === "string") {
+      // A model config the server's own checks refused: {message, problems}.
+      text = (body.detail as { message: string }).message;
+    }
     else if (Array.isArray(body.detail)) {
       const messages = body.detail
         .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
@@ -522,6 +527,28 @@ export async function saveRegistryPromptDraft(name: string, body: S.RegistryProm
   const response = await authorizedFetch(`${V1}/admin/llm-registry/prompts/${enc(name)}/draft`, json("PUT", body));
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryPromptVersion;
+}
+
+/** An operation's model config: its history, live config and draft. */
+export const getRegistryModel = (op: string) =>
+  request<S.RegistryModelDetail>(`${V1}/admin/llm-registry/models/${enc(op)}`);
+
+/** Create the operation's model draft, or replace the one the screen holds.
+ *  Prices left out are filled by the server from the known list prices
+ *  (and `prices_as_of` says as of when); an unknown model must be priced. */
+export async function saveRegistryModelDraft(op: string, body: S.RegistryModelDraftIn): Promise<S.RegistryModelDraftSaved> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/models/${enc(op)}/draft`, json("PUT", body));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryModelDraftSaved;
+}
+
+/** One tiny call to `deployment` on the operation's draft (else live)
+ *  config: the model build Azure serves, or why the call failed. It spends
+ *  money and is allowed in prod. */
+export async function testRegistryModelCall(op: string, deployment: string): Promise<S.RegistryTestCall> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/models/${enc(op)}/test-call`, json("POST", { deployment }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryTestCall;
 }
 
 /** Discard a draft (kept as `discarded`; its number is never reused). The
