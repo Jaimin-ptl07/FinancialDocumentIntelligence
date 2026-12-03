@@ -446,7 +446,7 @@ When every box is ticked, send the invitations.
 - `agent-worker` runs Agent runs from queue `fdi.agent`; size it with `FDI_AGENT_WORKER_CONCURRENCY`.
 - `outbox-relay` (`fdi-agent relay`) publishes queued work, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
 
-**Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`. All are idempotent. `seed-registry` seeds the prompt/model registry from code; prod seeds no code drafts.
+**Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`. All are idempotent. `seed-registry` seeds the prompt/model registry from code; prod seeds no code drafts. Changing a prompt or model, promoting it from local and rolling it back: [LLM observability, Changing prompts and models](llm-observability.md#changing-prompts-and-models) (ADR-0025).
 
 | Task | Command |
 |---|---|
