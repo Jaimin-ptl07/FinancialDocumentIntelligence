@@ -53,6 +53,9 @@ export type RegistryDraftSummary = Schemas["DraftSummaryOut"];
 export type RegistryGate = Schemas["GateOut"];
 export type RegistryLivePrompt = Schemas["LivePromptOut"];
 export type RegistryLiveModel = Schemas["LiveModelOut"];
+export type RegistryPromptDetail = Schemas["PromptDetailOut"];
+export type RegistryPromptVersion = Schemas["PromptVersionOut"];
+export type RegistryPromptDraftIn = Schemas["PromptDraftIn"];
 
 export type Evidence = Schemas["EvidenceOut"];
 export type InspectedEvidence = Schemas["InspectedEvidenceOut"];

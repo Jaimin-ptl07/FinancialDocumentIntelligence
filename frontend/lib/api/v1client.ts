@@ -485,3 +485,48 @@ export const getRegistryContext = () =>
  *  where each stands at the gate, and whether it is review-only. */
 export const listRegistryOperations = () =>
   request<S.RegistryOperation[]>(`${V1}/admin/llm-registry/operations`);
+
+/** A prompt: its history, live and draft text, and the draft's unified
+ *  line diff against live (computed by the server). */
+export const getRegistryPrompt = (name: string) =>
+  request<S.RegistryPromptDetail>(`${V1}/admin/llm-registry/prompts/${enc(name)}`);
+
+/** Any one version of a prompt with its text: what "start a draft from an
+ *  earlier version" loads into the editor. */
+export const getRegistryPromptVersion = (name: string, version: number) =>
+  request<S.RegistryPromptVersion>(`${V1}/admin/llm-registry/prompts/${enc(name)}/versions/${version}`);
+
+/** The refusal a registry write can meet, in the server's own words: a 409's
+ *  `detail` string (prod, a draft from code holding the slot, a stale
+ *  transition), or a 422's validation messages. The ApiError's message is
+ *  just that text, so the screen can show it beside the control. */
+async function refusal(response: Response): Promise<ApiError> {
+  let text = response.statusText;
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") text = body.detail;
+    else if (Array.isArray(body.detail)) {
+      const messages = body.detail
+        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+        .filter((m): m is string => Boolean(m));
+      if (messages.length > 0) text = messages.join("; ");
+    }
+  } catch {
+    /* not JSON: the status text stands */
+  }
+  return new ApiError(text, response.status);
+}
+
+/** Create the prompt's draft, or replace the text of the one the screen holds. */
+export async function saveRegistryPromptDraft(name: string, body: S.RegistryPromptDraftIn): Promise<S.RegistryPromptVersion> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/prompts/${enc(name)}/draft`, json("PUT", body));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryPromptVersion;
+}
+
+/** Discard a draft (kept as `discarded`; its number is never reused). The
+ *  action routes name the kind in the singular: `/prompt/{name}/draft`. */
+export async function discardRegistryDraft(kind: "prompt" | "model", name: string): Promise<void> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/${kind}/${enc(name)}/draft`, { method: "DELETE" });
+  if (!response.ok) throw await refusal(response);
+}

@@ -28,6 +28,10 @@ export const registryContextKey = (generation: number) =>
   ["llm-registry", "context", generation] as const;
 export const registryOperationsKey = (generation: number) =>
   ["llm-registry", "operations", generation] as const;
+/** One prompt's detail; `registryPromptKey(generation)` alone is the prefix
+ *  of every prompt's, for invalidating them all. */
+export const registryPromptKey = (generation: number, name?: string) =>
+  (name === undefined ? ["llm-registry", "prompt", generation] : ["llm-registry", "prompt", generation, name]) as readonly unknown[];
 
 /** The context, or null when the caller is not an admin (a 403). */
 export async function fetchRegistryContext(): Promise<RegistryContext | null> {
