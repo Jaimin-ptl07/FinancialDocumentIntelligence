@@ -261,7 +261,14 @@ def _eval_services(settings: Settings, session_factory: "async_sessionmaker[Asyn
     """Registry R4: an `llm_eval` job's services. Its child Agent runs are
     published at once on the outbox fast path (the relay would also publish
     them). It waits for each S1 item at most twice the agent's wall clock
-    plus 5 minutes of queueing."""
+    plus 5 minutes of queueing, and for the whole eval at most
+    `EVAL_DEADLINE_SECONDS`.
+
+    Queue routing (carried, R4 final review I2): an `llm_eval` job runs on
+    the default job queue like every API job and holds that worker slot for
+    the whole eval, while its two child runs at a time hold agent slots.
+    `start_eval` lets one eval run at a time; a dedicated queue is later
+    work."""
 
     async def publish(outbox_ids: Sequence[str]) -> None:
         await publish_pending(session_factory, OutboxPublisher(

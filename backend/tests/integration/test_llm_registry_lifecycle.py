@@ -35,6 +35,7 @@ from fdi.pipeline.llm_registry import (
     approve,
     discard,
     draft_fingerprint,
+    gate_status,
     rollback,
     seed_registry,
 )
@@ -284,7 +285,7 @@ async def test_approve_refuses_when_live_moved_during_eval(
 async def test_a_model_draft_is_gated_by_its_eval_and_its_config(
     session_factory: async_sessionmaker[AsyncSession], admin: str,
 ) -> None:
-    op = Operation.ASK_TURN
+    op = Operation.SYNTHESIZE  # gated by an eval (ask.turn is review-only since C1)
     draft = await _model_draft(session_factory, op, admin, prices=(None, Decimal("8")))
     await _eval(session_factory, "model", draft, op, status="passed", user=admin)
     assert "prices are required" in await _refused(session_factory, "model", draft.id, admin)
@@ -547,6 +548,72 @@ async def test_discard_audits(
     async with session_factory() as s:
         with pytest.raises(GateRefused, match="draft"):
             await discard(s, kind="prompt", row_id=draft.id, user_id=admin)
+
+
+# --------------------------------------------------------------------------
+# The gate as data; prod (R4 final review M5, M6)
+# --------------------------------------------------------------------------
+
+
+async def _gate(factory: async_sessionmaker[AsyncSession], kind: str, row_id: str):  # type: ignore[no-untyped-def]
+    async with factory() as s:
+        repo = LlmRegistryRepository(s)
+        row = (await repo.prompt_by_id(row_id) if kind == "prompt"
+               else await repo.model_by_id(row_id))
+        status = await gate_status(s, kind, row)  # type: ignore[arg-type]
+        await s.rollback()
+    return status
+
+
+async def test_gate_status_reports_what_approve_decides(
+    session_factory: async_sessionmaker[AsyncSession], admin: str,
+) -> None:
+    review = await _prompt_draft(session_factory, "semantic_classify", "Classify: v2.", admin)
+    g = await _gate(session_factory, "prompt", review.id)
+    assert (g.eval_needed, g.approvable, g.problems) == (False, True, ())
+
+    op = Operation.SYNTHESIZE
+    draft = await _prompt_draft(session_factory, "synthesize", "Synthesize: gated.", admin)
+    g = await _gate(session_factory, "prompt", draft.id)
+    assert g.eval_needed and not g.approvable and g.latest_eval_id is None
+    assert g.problems == (f"no eval of this draft: {op.value} is gated by an eval; run one",)
+    assert g.problems[0] == await _refused(session_factory, "prompt", draft.id, admin)
+
+    failed = await _eval(session_factory, "prompt", draft, op, status="failed", user=admin)
+    g = await _gate(session_factory, "prompt", draft.id)
+    assert (g.latest_eval_id, g.latest_eval_status, g.passed, g.fresh) == (
+        failed, "failed", False, True)
+    assert g.problems[0] == await _refused(session_factory, "prompt", draft.id, admin)
+
+    passed = await _eval(session_factory, "prompt", draft, op, status="passed", user=admin)
+    g = await _gate(session_factory, "prompt", draft.id)
+    assert (g.latest_eval_id, g.passed, g.fresh, g.approvable) == (passed, True, True, True)
+
+    bad = await _model_draft(session_factory, Operation.EVAL_JUDGE, admin, prices=(None, None))
+    g = await _gate(session_factory, "model", bad.id)
+    assert not g.eval_needed and len(g.problems) == 1 and "prices are required" in g.problems[0]
+
+
+async def test_approve_and_discard_are_refused_in_prod_rollback_is_not(
+    session_factory: async_sessionmaker[AsyncSession], admin: str,
+) -> None:
+    prod = get_settings().model_copy(update={"env": "prod"})
+    draft = await _prompt_draft(session_factory, "semantic_classify", "Classify: prod.", admin)
+    async with session_factory() as s:
+        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+            await approve(s, kind="prompt", row_id=draft.id, user_id=admin, note=None,
+                          settings=prod)
+        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+            await discard(s, kind="prompt", row_id=draft.id, user_id=admin, settings=prod)
+        await s.rollback()
+    assert await _status(session_factory, "prompt", draft.id) == "draft"
+    # Rollback stays allowed in prod (spec sec 5.8): it takes no settings.
+    await _approve(session_factory, "prompt", draft.id, admin)
+    async with session_factory() as s:
+        await rollback(s, kind="prompt", name_or_op="semantic_classify", version=0,
+                       user_id=admin)
+        await s.commit()
+    assert await _status(session_factory, "prompt", draft.id) == "retired"
 
 
 # --------------------------------------------------------------------------

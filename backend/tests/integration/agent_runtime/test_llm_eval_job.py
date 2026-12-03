@@ -24,12 +24,27 @@ from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
 from fdi.core.llm_call import Operation
 from fdi.core.pricing import LlmCallUsage
+from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.agent_tool_registry import eval_refusal
 from fdi.pipeline.jobs import execute_job
-from fdi.pipeline.llm_eval import EvalServices, run_eval, start_eval
-from fdi.pipeline.llm_registry import LlmRegistry, Overrides, fallback_versions, seed_registry
+from fdi.pipeline.llm_eval import (
+    NEVER_EXERCISED,
+    SPEND_CAP_REACHED,
+    EvalRejected,
+    EvalServices,
+    RecentCosts,
+    run_eval,
+    start_eval,
+)
+from fdi.pipeline.llm_registry import (
+    LlmRegistry,
+    NotAdmin,
+    Overrides,
+    fallback_versions,
+    seed_registry,
+)
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
@@ -82,6 +97,16 @@ async def seeded(session_factory: async_sessionmaker[AsyncSession], stub_fdi_env
         await seed_registry(s, get_settings(), code_revision=None)
         await s.commit()
     yield
+
+
+@pytest.fixture(autouse=True)
+async def _no_eval_in_flight(session_factory) -> None:  # type: ignore[no-untyped-def]
+    """`start_eval` runs one eval at a time; an eval another test left
+    queued or running (on purpose, or by failing) must not block this one."""
+    async with session_factory() as s:
+        await s.execute(text("UPDATE llm_eval_run SET status = 'failed' "
+                             "WHERE status IN ('queued', 'running')"))
+        await s.commit()
 
 
 @pytest.fixture
@@ -210,10 +235,11 @@ async def _synthesize_draft(session_factory) -> str:  # type: ignore[no-untyped-
 async def _start(session_factory, draft_id: str, kind: str, admin: str,  # type: ignore[no-untyped-def]
                  benchmark_dir: Path) -> LlmEvalRun:
     async with session_factory() as s:
-        run = await start_eval(s, draft_row_id=draft_id, kind=kind, include_judge=False,
-                               user_id=admin, benchmark_dir=benchmark_dir)
+        started = await start_eval(s, draft_row_id=draft_id, kind=kind, include_judge=False,
+                                   user_id=admin, benchmark_dir=benchmark_dir)
         await s.commit()
-    return run
+    assert started.outbox_id  # the route publishes it after the commit
+    return started.run
 
 
 async def test_s1_eval_compares_live_and_draft_on_same_items(
@@ -305,8 +331,9 @@ async def test_the_judge_is_pinned_and_never_gates(
     runtime = make_runtime(_s1_agent(acme), registry=registry,
                            graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
     async with session_factory() as s:
-        started = await start_eval(s, draft_row_id=draft_id, kind="prompt", include_judge=True,
-                                   user_id=admin, benchmark_dir=directory)
+        started = (await start_eval(s, draft_row_id=draft_id, kind="prompt",
+                                    include_judge=True, user_id=admin,
+                                    benchmark_dir=directory)).run
         await s.commit()
     assert started.plan["judged_items"] == ["research:acme:revenue"]
     judge_client = SidedJudge()
@@ -659,6 +686,7 @@ async def test_a_child_that_never_finishes_is_cancelled_and_fails_the_eval(
     assert row.status == "failed" and row.verdict is None
     assert row.error == ("timed out after 0.3s waiting for the runs of item "
                          "fact_lookup:acme:revenue:1")
+    assert row.cost_inr is not None  # a failure records its spend too
     async with session_factory() as s:
         runs = list((await s.execute(text(
             "SELECT r.status FROM agent_run r JOIN api_job j ON j.id = r.api_job_id "
@@ -671,20 +699,22 @@ async def test_a_failed_draft_run_is_a_regression_not_a_crash(
     session_factory, store, make_runtime, admin, registry, tmp_path
 ) -> None:
     acme = await seed_acme(session_factory, store)
-    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme),
-                              items=1)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme))
+    draft_calls: list[int] = []
 
     def synthesize(messages: list[dict[str, object]]):  # type: ignore[no-untyped-def]
         if messages[0]["content"] == DRAFT_SYNTHESIZE:
-            raise RuntimeError("the draft broke the model call")
+            draft_calls.append(1)
+            if len(draft_calls) == 2:  # item 2's draft run crashes
+                raise RuntimeError("the draft broke the model call")
         return say("Revenue was ₹2,67,021 crore [1].")
 
     understand = reply({"intent": "lookup", "company_names": [acme.name],
                         "fiscal_years": ["FY2025-26"], "basis": "consolidated"})
     research = [call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
                 reply({"summary": "found", "claims": [_revenue(acme)]})]
-    agent = RoleAgent({"understand": [understand] * 2, "research": research * 2,
-                       "synthesize": [synthesize] * 2})
+    agent = RoleAgent({"understand": [understand] * 4, "research": research * 4,
+                       "synthesize": [synthesize] * 4})
     runtime = make_runtime(agent, registry=registry,
                            graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
     started = await _start(session_factory, await _synthesize_draft(session_factory),
@@ -694,10 +724,10 @@ async def test_a_failed_draft_run_is_a_regression_not_a_crash(
     row = await _eval_row(session_factory, started.id)
     assert row.status == "failed" and row.error is None
     assert row.verdict is not None
-    assert row.verdict["regressed_items"] == ["fact_lookup:acme:revenue:1"]
-    assert "failed" in row.scores["draft"]["reasons"]["fact_lookup:acme:revenue:1"] \
-        or row.scores["draft"]["per_kind"]["fact_lookup"]["failed"] == 1
-    assert row.scores["live"]["items"] == {"fact_lookup:acme:revenue:1": True}
+    assert row.verdict["regressed_items"] == ["fact_lookup:acme:revenue:2"]
+    assert row.scores["draft"]["per_kind"]["fact_lookup"]["failed"] == 1
+    assert row.scores["live"]["items"] == {"fact_lookup:acme:revenue:1": True,
+                                           "fact_lookup:acme:revenue:2": True}
 
 
 async def test_a_redelivered_eval_reuses_its_item_runs(
@@ -750,3 +780,137 @@ async def test_a_lost_lease_stops_the_eval_without_writing(
     row = await _eval_row(session_factory, started.id)
     assert row.status == "running" and row.verdict is None and row.error is None
     assert extractor.calls == []
+
+
+# --------------------------------------------------------------------------
+# R4 final review: the draft must be exercised; cap-aware; one at a time
+# --------------------------------------------------------------------------
+
+
+async def _plan_draft(session_factory) -> str:  # type: ignore[no-untyped-def]
+    from fdi.pipeline.agent_prompts import PLAN
+
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "plan", PLAN.text + "\nEval job test: a draft plan prompt.", origin="screen",
+            user_id=None, note=None)
+        await s.commit()
+        return draft.id
+
+
+async def test_a_draft_its_items_never_call_fails_the_eval(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    """A lookup never plans: an eval of a `plan` draft over lookups compares
+    live with live. It must fail, never "pass"."""
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme),
+                              items=1)
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    dispatcher = Dispatcher(session_factory, runtime)
+    started = await _start(session_factory, await _plan_draft(session_factory), "prompt",
+                           admin, benchmark)
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=dispatcher))
+    row = await _eval_row(session_factory, started.id)
+    assert len(dispatcher.runs) == 2  # both sides ran...
+    assert (row.status, row.verdict, row.error) == ("failed", None, NEVER_EXERCISED)
+
+
+async def test_an_eval_over_the_admins_remaining_cap_is_refused(
+    session_factory, store, admin, registry, tmp_path, monkeypatch
+) -> None:
+    benchmark, _doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+
+    async def dear(*_a: object, **_k: object) -> RecentCosts:
+        return RecentCosts([1_000.0])  # INR per Report mapped: 3 x 2 x 1000 = 6000
+
+    monkeypatch.setattr(llm_eval, "recent_costs", dear)
+    draft = await _fog_prompt_draft(session_factory)
+    async with session_factory() as s:
+        with pytest.raises(EvalRejected) as err:
+            await start_eval(s, draft_row_id=draft, kind="prompt", include_judge=False,
+                             user_id=admin, benchmark_dir=benchmark)
+        await s.rollback()
+    message = str(err.value)
+    assert "INR 6000.00" in message and "INR 500.00 left" in message, message
+
+
+async def test_a_run_the_spend_cap_cut_short_fails_the_eval_and_records_its_cost(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme),
+                              items=1)
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+
+    class CapDispatcher(Dispatcher):
+        """The worker, plus the cap: the draft's run is cut short by it."""
+
+        async def __call__(self, outbox_ids: Sequence[str]) -> None:
+            await super().__call__(outbox_ids)
+            async with self._sessions() as s:
+                await s.execute(text(
+                    "UPDATE agent_run SET stop_reason = 'daily_spend_cap', "
+                    "status = 'completed_partial' WHERE id = :id"), {"id": self.runs[-1]})
+                await s.commit()
+
+    started = await _start(session_factory, await _synthesize_draft(session_factory),
+                           "prompt", admin, benchmark)
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=CapDispatcher(session_factory, runtime)))
+    row = await _eval_row(session_factory, started.id)
+    assert (row.status, row.verdict, row.error) == ("failed", None, SPEND_CAP_REACHED)
+    assert row.cost_inr is not None and row.cost_inr > 0  # both runs billed
+
+
+async def test_evals_run_one_at_a_time(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    benchmark, _doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+    first = await _start(session_factory, await _fog_prompt_draft(session_factory), "prompt",
+                         admin, benchmark)
+    model_draft = await _fog_model_draft(session_factory)
+    async with session_factory() as s:
+        with pytest.raises(EvalRejected, match="another eval is still running"):
+            await start_eval(s, draft_row_id=model_draft, kind="model", include_judge=False,
+                             user_id=admin, benchmark_dir=benchmark)
+        await s.rollback()
+    # One older than the overall deadline is dead: it no longer blocks.
+    async with session_factory() as s:
+        await s.execute(text("UPDATE llm_eval_run SET created_at = now() - interval '5 hours' "
+                             "WHERE id = :id"), {"id": first.id})
+        await s.commit()
+    second = await _start(session_factory, model_draft, "model", admin, benchmark)
+    assert second.status == "queued"
+
+
+async def test_an_eval_past_its_deadline_fails(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    benchmark, doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+    started = await _start(session_factory, await _fog_prompt_draft(session_factory), "prompt",
+                           admin, benchmark)
+    async with session_factory() as s:
+        await s.execute(text("UPDATE llm_eval_run SET created_at = now() - interval '1 hour' "
+                             "WHERE id = :id"), {"id": started.id})
+        await s.commit()
+    extractor = SidedExtractor()
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         extractor=extractor, schema=_FOG_SCHEMA,
+                                         fog_reports=doc_keys, eval_deadline_seconds=60.0))
+    row = await _eval_row(session_factory, started.id)
+    assert (row.status, row.error) == ("failed", "the eval ran past its 60s deadline")
+    assert extractor.calls == []
+
+
+async def test_only_an_admin_may_start_an_eval(session_factory, user_id, registry,
+                                               tmp_path) -> None:
+    draft = await _synthesize_draft(session_factory)
+    async with session_factory() as s:
+        with pytest.raises(NotAdmin):
+            await start_eval(s, draft_row_id=draft, kind="prompt", include_judge=False,
+                             user_id=user_id, benchmark_dir=tmp_path)
+        await s.rollback()

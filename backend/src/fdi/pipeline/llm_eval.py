@@ -61,21 +61,22 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal, cast
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import Interval, and_, func, literal, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus
+from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
 from fdi.core.answer_scoring import EndpointAnswer, EvalReport, score_run
 from fdi.core.ask_result import answer_from_ask_result
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.benchmark import Benchmark, BenchmarkError, BenchmarkItem, combine_benchmarks
+from fdi.core.fog_mapping import MAP_PROMPT
 from fdi.core.judge import (
     JUDGE_PROMPT,
     ItemJudgement,
@@ -110,6 +111,7 @@ from fdi.pipeline.llm_registry import (
     MODEL_SUBJECT,
     PROMPT_SUBJECT,
     LlmRegistry,
+    NotAdmin,
     Overrides,
     PinnedVersions,
     draft_fingerprint,
@@ -117,7 +119,7 @@ from fdi.pipeline.llm_registry import (
 )
 from fdi.pipeline.outbox import TOPIC_API_JOB, api_job_message
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend
+from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend, spend_today
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
@@ -144,6 +146,16 @@ JUDGE_SOURCE: Final = "eval_judge"
 FOG_STAGE: Final = "fog_mapping"
 # How many recent runs (or Reports, or judge calls) the estimate averages.
 RECENT: Final = 20
+# The longest one eval may take, from its row's `created_at` (R4 final review
+# I2): items x the per-item wait could otherwise hold a job slot and both
+# agent slots for a day. A full S1 eval (about 100 items, two runs each,
+# minutes per run) fits in 4 hours; one that has not finished by then FAILS
+# with that reason. It is also how long an unfinished eval blocks the next
+# one (`start_eval` runs one at a time): a row older than this is dead.
+EVAL_DEADLINE_SECONDS: Final = 4 * 3_600.0
+NEVER_EXERCISED: Final = "the draft was never exercised by the eval's items"
+SPEND_CAP_REACHED: Final = "spend cap reached during eval"
+LIVE_MOVED: Final = "live moved during eval"
 # Ground-truth issuer -> the doc_key of its Report (docs/groundtruth/README.md:
 # REMC's Report is historically keyed `rites-2024-25`).
 ISSUER_DOC_KEYS: Final[Mapping[str, str]] = MappingProxyType(
@@ -193,6 +205,16 @@ class EvalServices:
     poll_interval: float = 5.0
     child_timeout_seconds: float = 1_800.0
     fog_reports: Mapping[str, str] = field(default_factory=lambda: dict(ISSUER_DOC_KEYS))
+    eval_deadline_seconds: float = EVAL_DEADLINE_SECONDS
+
+
+@dataclass(frozen=True)
+class EvalStarted:
+    """What `start_eval` queued: the run row, and its job's outbox row id
+    for the caller to publish after commit (`OutboxDispatcher.flush`)."""
+
+    run: LlmEvalRun
+    outbox_id: str
 
 
 @dataclass(frozen=True)
@@ -313,20 +335,26 @@ async def start_eval(
     user_id: str,
     benchmark_dir: Path | None = None,
     settings: Settings | None = None,
-) -> LlmEvalRun:
+) -> EvalStarted:
     """Queue the eval of a draft (admin only). Writes the run row (status
     `queued`), its `llm_eval` API job, the job's outbox row and an Audit
     event in the caller's transaction; the caller commits, then publishes the
-    outbox row (or the relay does). Raises `EvalRejected` when the user is
-    not an admin, the row is not a draft, no eval covers its operation (it is
-    approved on review alone), the benchmark cannot be read, or this is prod
-    (spec sec 5.8: no evals there)."""
+    outbox row (`EvalStarted.outbox_id`; else the relay does).
+
+    `NotAdmin` for a non-admin. `EvalRejected` when this is prod (spec sec
+    5.8: no evals there), the row is not a draft, no eval covers its
+    operation (it is approved on review alone), the benchmark cannot be
+    read, another eval is still in flight (evals run one at a time; one
+    older than `EVAL_DEADLINE_SECONDS` is dead and does not count), or the
+    estimate is more than what is left of the admin's daily spend cap (the
+    eval's spend counts against it, and a run the cap cuts short could hide
+    a regression)."""
     settings = settings or get_settings()
     if settings.env == "prod":
-        raise EvalRejected("evals do not run in prod: evaluate in dev, then promote")
+        raise EvalRejected("evals do not run in prod: evaluate in local, then promote")
     user = await session.get(AppUser, user_id)
     if user is None or not user.is_admin:
-        raise EvalRejected("only an admin may evaluate a registry draft")
+        raise NotAdmin("only an admin may evaluate a registry draft")
     row = await _draft_row(session, kind, draft_row_id)
     if row is None or row.status != "draft":
         raise EvalRejected(f"{draft_row_id} is not a {kind} draft")
@@ -340,6 +368,20 @@ async def start_eval(
     prices = UsagePrices.from_settings(settings)
     estimate = estimate_eval_inr(plan, await recent_costs(
         session, covering.kind, prices=prices, usd_to_inr=settings.usd_to_inr_rate))
+    in_flight = (await session.scalars(select(LlmEvalRun.id).where(
+        LlmEvalRun.status.in_(("queued", "running")),
+        LlmEvalRun.created_at > func.now() - literal(
+            timedelta(seconds=EVAL_DEADLINE_SECONDS), Interval)).limit(1))).first()
+    if in_flight is not None:
+        raise EvalRejected(f"another eval is still running ({in_flight}); evals run one "
+                           "at a time")
+    cap = SpendCap.from_settings(settings)
+    if cap.enabled:
+        today = await spend_today(session, user_id, cap)
+        if estimate > today.remaining_inr:
+            raise EvalRejected(
+                f"the eval is estimated at INR {estimate:.2f}, more than the INR "
+                f"{today.remaining_inr:.2f} left of your daily spend cap today")
 
     eval_id, job_id = str(uuid.uuid4()), str(uuid.uuid4())
     await JobRepository(session).create(job_id=job_id, user_id=user_id, kind=LLM_EVAL_JOB,
@@ -350,7 +392,8 @@ async def start_eval(
         estimate_inr=Decimal(str(round(estimate, 4))), api_job_id=job_id, created_by=user_id)
     session.add(run)
     await session.flush()
-    await OutboxRepository(session).add(TOPIC_API_JOB, api_job_message(job_id, eval_id))
+    outbox_id = await OutboxRepository(session).add(
+        TOPIC_API_JOB, api_job_message(job_id, eval_id))
     name = row.prompt_name if kind == "prompt" else row.operation
     record_audit(
         session, action=EVAL_STARTED, path=AuditPath.RESEARCH,
@@ -362,7 +405,7 @@ async def start_eval(
                  "include_judge": include_judge, "estimate_inr": round(estimate, 2)},
     )
     log.info("llm_eval.started", eval_id=eval_id, operation=op.value, kind=kind)
-    return run
+    return EvalStarted(run=run, outbox_id=outbox_id)
 
 
 # --------------------------------------------------------------------------
@@ -386,11 +429,17 @@ class _Eval:
     draft_pin: PinnedVersions
     overrides: Overrides
     lease: LeaseKeeper | None = None
+    deadline: datetime | None = None
+    deadline_seconds: float = EVAL_DEADLINE_SECONDS
     job_ids: list[str] = field(default_factory=list)
 
     def check_lease(self) -> None:
         if self.lease is not None and self.lease.lost:
             raise _LeaseGone(self.id)
+
+    def check_deadline(self) -> None:
+        if self.deadline is not None and datetime.now(UTC) >= self.deadline:
+            raise EvalFailed(f"the eval ran past its {self.deadline_seconds:g}s deadline")
 
 
 @dataclass
@@ -422,6 +471,7 @@ async def run_eval(eval_id: str, services: EvalServices, *,
         row.status = "running"
         facts = (cast(EvalKind, row.kind), row.draft_row_id, Operation(row.operation),
                  dict(row.plan), row.include_judge, row.created_by, row.api_job_id)
+        deadline = row.created_at + timedelta(seconds=services.eval_deadline_seconds)
         await s.commit()
     kind, draft_row_id, op, plan, include_judge, owner, api_job_id = facts
     try:
@@ -429,7 +479,8 @@ async def run_eval(eval_id: str, services: EvalServices, *,
             raise EvalFailed("the admin who started the eval no longer exists")
         ev = await _prepare(services, eval_id, kind, draft_row_id, op, plan, include_judge,
                             owner, api_job_id)
-        ev.lease = lease
+        ev.lease, ev.deadline = lease, deadline
+        ev.deadline_seconds = services.eval_deadline_seconds
         if plan.get("kind") == "s1":
             live, draft, extra = await _run_s1(services, ev)
         else:
@@ -440,9 +491,9 @@ async def run_eval(eval_id: str, services: EvalServices, *,
     except _LeaseGone:
         log.warning("llm_eval.lease_lost", eval_id=eval_id)
     except EvalFailed as exc:
-        await _fail(services, eval_id, str(exc))
+        await _fail(services, eval_id, str(exc), lease=lease)
     except Exception as exc:
-        await _fail(services, eval_id, f"{type(exc).__name__}: {exc}")
+        await _fail(services, eval_id, f"{type(exc).__name__}: {exc}", lease=lease)
         raise
 
 
@@ -457,6 +508,9 @@ async def _prepare(services: EvalServices, eval_id: str, kind: EvalKind, draft_r
         await s.rollback()
     if draft is None or draft.status != "draft":
         raise EvalFailed(f"the {kind} draft {draft_row_id} is no longer a draft")
+    # A fresh read, never the resolver's cache: an eval must not start on
+    # versions live already left (R4 final review M3).
+    services.registry.on_notify()
     live = await services.registry.pin()
     if live.source != "registry":
         log.warning("llm_eval.live_side_degraded", eval_id=eval_id, source=live.source)
@@ -524,6 +578,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
     run_ids: dict[str, dict[str, str]] = {}
     for item in (by_id[i] for i in ids):
         ev.check_lease()
+        ev.check_deadline()
         pair = await _answer_pair(services, ev, item)
         trace_ids[item.id] = {side: pair[side][2] for side in SIDES}
         run_ids[item.id] = {side: pair[side][3] for side in SIDES}
@@ -532,6 +587,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
             answers[side].append(answer)
             if ev.include_judge and item.gold.required_claims:
                 judged[side].append(await _judge(services, ev, item, answer, evidence))
+    await _require_exercised(services, ev, [r["draft"] for r in run_ids.values()])
     results = {side: _s1_side(score_run(Benchmark(benchmark.version, tuple(
         by_id[i] for i in ids)), answers[side])) for side in SIDES}
     extra: dict[str, object] = {"trace_ids": trace_ids, "runs": run_ids}
@@ -540,6 +596,26 @@ async def _run_s1(services: EvalServices, ev: _Eval
         extra["judge"] = {side: _judge_json(summarise_judgements(sub, judged[side]))
                           for side in SIDES}
     return results["live"], results["draft"], extra
+
+
+async def _require_exercised(services: EvalServices, ev: _Eval,
+                             draft_runs: Sequence[str]) -> None:
+    """R4 final review C1(b): an S1 eval passes only if its draft side
+    actually CALLED the draft -- at least one ledger row of a draft-side run
+    for the operation, made with the draft prompt's name and version (a
+    prompt draft) or the draft model config's version (a model draft).
+    Items that never reach the operation would otherwise compare live with
+    live and "pass"."""
+    e = LlmUsageEvent
+    which = (and_(e.prompt_name == ev.draft.prompt_name, e.prompt_version == ev.draft.version)
+             if ev.kind == "prompt" else e.model_config_version == ev.draft.version)
+    async with services.session_factory() as s:
+        hit = (await s.scalars(select(e.id).where(
+            e.agent_run_id.in_(list(draft_runs)), e.operation == ev.operation.value,
+            which).limit(1))).first()
+        await s.rollback()
+    if hit is None:
+        raise EvalFailed(NEVER_EXERCISED)
 
 
 def _s1_side(report: EvalReport) -> _SideResult:
@@ -629,6 +705,7 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
         await services.publish(outbox)
     await _wait(services, ev, item, [submitted[side][0] for side in SIDES])
     out: dict[Side, tuple[EndpointAnswer, tuple[str, ...], str | None, str]] = {}
+    pins: dict[Side, object] = {}
     async with services.session_factory() as s:
         for side in SIDES:
             run_id, job_id, trace_id = submitted[side]
@@ -636,11 +713,35 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
             job = await JobRepository(s).get(job_id)
             if run is None or job is None:
                 raise EvalFailed(f"the {side} run of item {item.id} no longer exists")
+            if run.stop_reason == StopReason.DAILY_SPEND_CAP.value:
+                # A run the cap cut short answers partially: it could hide a
+                # regression, so the eval has no verdict.
+                raise EvalFailed(SPEND_CAP_REACHED)
             _check_pin(ev, side, run)
+            pins[side] = run.versions
             answer, evidence = _answer(item, run, job.status, job.result, job.error)
             out[side] = (answer, evidence, trace_id, run_id)
         await s.rollback()
+    _check_same_pins(ev, pins["live"], pins["draft"])
     return out
+
+
+def _check_same_pins(ev: _Eval, live: object, draft: object) -> None:
+    """R4 final review M2: one item's two runs pinned the same prompt and
+    model versions everywhere except the draft's own key -- else live moved
+    between their claims, and the two sides did not run the same system."""
+    own = ("prompts", ev.draft.prompt_name) if ev.kind == "prompt" \
+        else ("models", ev.draft.operation)
+    if not isinstance(live, Mapping) or not isinstance(draft, Mapping):
+        raise EvalFailed(LIVE_MOVED)
+    for key in ("prompts", "models"):
+        lv, dv = live.get(key), draft.get(key)
+        if not isinstance(lv, Mapping) or not isinstance(dv, Mapping):
+            raise EvalFailed(LIVE_MOVED)
+        left = {k: v for k, v in lv.items() if (key, k) != own}
+        right = {k: v for k, v in dv.items() if (key, k) != own}
+        if left != right:
+            raise EvalFailed(LIVE_MOVED)
 
 
 def _check_pin(ev: _Eval, side: Side, run: AgentRunRow) -> None:
@@ -662,7 +763,7 @@ def _check_pin(ev: _Eval, side: Side, run: AgentRunRow) -> None:
             pinned = versions.get(key)
             for name, version in recorded[key].items():
                 if not isinstance(pinned, Mapping) or pinned.get(name) != version:
-                    raise EvalFailed("live moved during eval")
+                    raise EvalFailed(LIVE_MOVED)
         return
     key = "prompts" if ev.kind == "prompt" else "models"
     name = ev.draft.prompt_name if ev.kind == "prompt" else ev.draft.operation
@@ -702,16 +803,23 @@ async def _wait(services: EvalServices, ev: _Eval, item: BenchmarkItem,
         gone = [i for i in run_ids if i not in statuses]
         if gone:
             raise EvalFailed(f"the run(s) {gone} of item {item.id} no longer exist")
+        # Another worker holds the job: stop before touching anything (M1).
+        ev.check_lease()
+        if all(st in done for st in statuses.values()):
+            return
         parked = [r for r, st in statuses.items() if st == RunStatus.AWAITING_APPROVAL.value]
         if parked:
             await _cancel(services, ev, parked)
-        if all(st in done for st in statuses.values()):
-            return
+        unfinished = [r for r, st in statuses.items() if st not in done]
         if time.monotonic() >= deadline:
-            await _cancel(services, ev, [r for r, st in statuses.items() if st not in done])
+            await _cancel(services, ev, unfinished)
             raise EvalFailed(f"timed out after {services.child_timeout_seconds:g}s waiting "
                              f"for the runs of item {item.id}")
-        ev.check_lease()
+        try:
+            ev.check_deadline()
+        except EvalFailed:
+            await _cancel(services, ev, unfinished)
+            raise
         await asyncio.sleep(services.poll_interval)
 
 
@@ -796,8 +904,16 @@ async def _run_fog(services: EvalServices, ev: _Eval
     items: dict[Side, dict[str, bool]] = {"live": {}, "draft": {}}
     keys: dict[Side, dict[str, str]] = {"live": {}, "draft": {}}
     trace_ids: dict[str, dict[str, str | None]] = {}
+    # C1(b) for FOG: the stage body always calls the model for what the free
+    # tiers leave, on the pin it is given -- so the draft side is exercised
+    # exactly when its pin carries the draft.
+    pinned = (ev.draft_pin.prompt_or(MAP_PROMPT).version if ev.kind == "prompt"
+              else getattr(ev.draft_pin.model(Operation.FOG_MAPPING), "version", None))
+    if pinned != ev.draft.version:
+        raise EvalFailed(NEVER_EXERCISED)
     for issuer in (str(i) for i in cast(list[object], ev.plan.get("items") or [])):
         ev.check_lease()
+        ev.check_deadline()
         gts = [g for g in truths if g.issuer == issuer]
         if not gts:
             raise EvalFailed(f"no ground truth for {issuer}")
@@ -933,16 +1049,17 @@ def _merged(fog: Mapping[str, object], mapping: Mapping[str, object],
 # --- finishing -------------------------------------------------------------
 
 
-async def _cost_inr(services: EvalServices, ev: _Eval) -> Decimal:
-    """What the eval billed: every ledger row of its job and its child jobs."""
-    ids = [i for i in (ev.api_job_id, *ev.job_ids) if i]
-    if not ids:
-        return Decimal(0)
+async def _cost_inr(services: EvalServices, eval_id: str, api_job_id: str | None) -> Decimal:
+    """What the eval billed: every ledger row of its job and of every child
+    job any delivery of it made."""
     e = LlmUsageEvent
     async with services.session_factory() as s:
+        ids = list((await s.scalars(select(ApiJob.id).where(
+            ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == eval_id))).all())
+        ids += [api_job_id] if api_job_id else []
         usd = (await s.execute(select(func.coalesce(
             func.sum(usage_cost_usd(e, services.prices)), 0)).where(
-                e.api_job_id.in_(ids)))).scalar_one()
+                e.api_job_id.in_(ids)))).scalar_one() if ids else 0
         await s.rollback()
     return (Decimal(usd) * Decimal(str(services.usd_to_inr))).quantize(Decimal("0.0001"))
 
@@ -953,10 +1070,16 @@ async def _finish(services: EvalServices, ev: _Eval, *, verdict: Verdict,
     verdict_json = {"passed": verdict.passed, "drops": verdict.drops,
                     "regressed_items": verdict.regressed_items}
     scores: dict[str, object] = {"live": live.detail, "draft": draft.detail, **extra}
-    cost = await _cost_inr(services, ev)
+    cost = await _cost_inr(services, ev.id, ev.api_job_id)
     async with services.session_factory() as s:
-        row = await s.get(LlmEvalRun, ev.id)
-        assert row is not None
+        row = (await s.scalars(select(LlmEvalRun).where(LlmEvalRun.id == ev.id)
+                               .with_for_update())).first()
+        if row is None or row.status != "running":
+            # Finished (or failed) by another delivery meanwhile: its outcome stands.
+            log.warning("llm_eval.finish_skipped", eval_id=ev.id,
+                        status=row.status if row else None)
+            await s.rollback()
+            return
         report = render_report(row, verdict_json, scores, cost)
         key = f"{EVAL_KEY_PREFIX}{ev.id}/report.md"
         await services.store.put_bytes(key, report.encode("utf-8"), "text/markdown")
@@ -970,16 +1093,26 @@ async def _finish(services: EvalServices, ev: _Eval, *, verdict: Verdict,
              regressed=len(verdict.regressed_items))
 
 
-async def _fail(services: EvalServices, eval_id: str, error: str) -> None:
-    """Best effort: bookkeeping must never mask the cause."""
+async def _fail(services: EvalServices, eval_id: str, error: str, *,
+                lease: LeaseKeeper | None = None) -> None:
+    """Record a failure without a verdict, with what the eval billed so far.
+    Only while the row is `running` and the job's lease is still ours (a
+    worker that lost it must not overwrite the delivery that holds it). Best
+    effort: bookkeeping must never mask the cause."""
     log.warning("llm_eval.failed", eval_id=eval_id, error=error)
+    if lease is not None and lease.lost:
+        log.warning("llm_eval.fail_skipped_lease_lost", eval_id=eval_id)
+        return
     try:
         async with services.session_factory() as s:
-            row = await s.get(LlmEvalRun, eval_id)
-            if row is None:
+            row = (await s.scalars(select(LlmEvalRun).where(LlmEvalRun.id == eval_id)
+                                   .with_for_update())).first()
+            if row is None or row.status != "running":
+                await s.rollback()
                 return
+            cost = await _cost_inr(services, eval_id, row.api_job_id)
             row.status, row.verdict, row.error = "failed", None, error[:2_000]
-            row.finished_at = datetime.now(UTC)
+            row.cost_inr, row.finished_at = cost, datetime.now(UTC)
             _audit_finished(s, row, f"failed without a verdict: {error}")
             await s.commit()
     except Exception as exc:  # noqa: BLE001 -- must not mask the cause

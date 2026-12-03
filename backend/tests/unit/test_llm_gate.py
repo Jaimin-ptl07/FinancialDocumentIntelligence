@@ -106,7 +106,9 @@ def test_every_operation_has_an_entry() -> None:
 
 
 def test_review_only_operations_have_no_eval() -> None:
-    for op in (Operation.SEMANTIC_CLASSIFY, Operation.EXTRACT_FIELD, Operation.EVAL_JUDGE):
+    for op in (Operation.SEMANTIC_CLASSIFY, Operation.EXTRACT_FIELD, Operation.EVAL_JUDGE,
+               # R4 final review C1(a): no S1 item reaches them yet.
+               Operation.REPORT_WRITE, Operation.ASK_TURN):
         assert EVAL_FOR[op] is None
 
 
@@ -121,8 +123,6 @@ def test_eval_subsets() -> None:
         Operation.EXTRACTION_TURN: ("fact_lookup", "calculation"),
         Operation.ANALYTICS_TURN: ("calculation",),
         Operation.COMPARISON_TURN: ("cross_company",),
-        Operation.REPORT_WRITE: ("research",),
-        Operation.ASK_TURN: ("fact_lookup", "unanswerable"),
     }
     for op, subset in expected.items():
         plan = EVAL_FOR[op]

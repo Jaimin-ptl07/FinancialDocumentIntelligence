@@ -50,7 +50,7 @@ from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, is_stale, prompts_of
 from fdi.pipeline import agent_prompts
-from fdi.platform.config import Settings
+from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
 from fdi.platform.db.models import AppUser, LlmEvalRun, ModelConfigRow, PromptVersionRow
@@ -774,6 +774,16 @@ ONE_LIVE_INDEXES: Final = frozenset(
     {"uq_llm_prompt_version_one_live", "uq_llm_model_config_one_live"})
 
 
+PROD_REFUSAL: Final = "not allowed in prod; promote from local"
+
+
+def _refuse_in_prod(settings: Settings | None) -> None:
+    """Spec sec 5.8: prod takes rollbacks and promotions only; approving or
+    discarding a draft happens in local and is promoted."""
+    if (settings or get_settings()).env == "prod":
+        raise GateRefused(PROD_REFUSAL)
+
+
 async def approve(
     session: AsyncSession,
     *,
@@ -781,6 +791,7 @@ async def approve(
     row_id: str,
     user_id: str,
     note: str | None,
+    settings: Settings | None = None,
 ) -> None:
     """Make the draft `row_id` live (spec sec 5.5), retiring the previous live
     row, when the gate allows it; else `GateRefused`. `NotAdmin` when the
@@ -804,8 +815,9 @@ async def approve(
     Writes the `llm_registry.approved` Audit event and NOTIFYs the resolvers
     (delivered on commit). Flushes, never commits: the caller owns the
     transaction, so the new live row, its Audit event and the NOTIFY commit
-    together."""
+    together. Refused in prod (`PROD_REFUSAL`, spec sec 5.8)."""
     await _require_admin(session, user_id, "approve")
+    _refuse_in_prod(settings)
     row = await _locked_row(session, kind, row_id)
     if row is None:
         raise LookupError(f"no {kind} version {row_id}")
@@ -818,7 +830,10 @@ async def approve(
     live_now = await _live_versions(session, op)
     eval_run_id: str | None = None
     if EVAL_FOR.get(op) is not None:
-        eval_run_id = await _check_eval(session, kind, row, op, live_now)
+        gate = await _eval_gate(session, kind, row, op, live_now)
+        if gate.problem is not None:
+            raise GateRefused(gate.problem)
+        eval_run_id = gate.eval_id
     name = _name(kind, row)
     previous = live_now.get(f"{kind}:{name}")
     repo = LlmRegistryRepository(session)
@@ -897,6 +912,7 @@ async def discard(
     kind: RegistryKind,
     row_id: str,
     user_id: str,
+    settings: Settings | None = None,
 ) -> None:
     """Discard the draft `row_id` (kept as `discarded`, so its number is never
     reused). Keyed by row id, as `approve` is: a draft is one row. Refused
@@ -904,8 +920,10 @@ async def discard(
     non-admin;
     `LookupError` when there is no such row. Writes `llm_registry.discarded`.
     No NOTIFY: a draft is never served, so live did not change. Flushes,
-    never commits (the caller owns the transaction)."""
+    never commits (the caller owns the transaction). Refused in prod
+    (`PROD_REFUSAL`, spec sec 5.8)."""
     await _require_admin(session, user_id, "discard")
+    _refuse_in_prod(settings)
     row = await _locked_row(session, kind, row_id)
     if row is None:
         raise LookupError(f"no {kind} version {row_id}")
@@ -953,6 +971,61 @@ def _check_model_config(kind: RegistryKind, row: Any) -> None:
         raise GateRefused("the model config cannot go live: " + "; ".join(problems))
 
 
+@dataclass(frozen=True)
+class GateStatus:
+    """Where a draft stands at the gate, read without locks and without
+    raising (R5's `GET /operations`, R6's screen). `approve` decides with the
+    same logic (`_eval_gate`) under its locks.
+
+    `eval_needed`: the operation is gated by an eval (`EVAL_FOR`); False for
+    a review-only one. `latest_eval_*`: the draft's latest eval run, if any.
+    `passed`: that run passed. `fresh`: its evidence still matches live and
+    the draft (None when there is no finished run to judge). `problems`:
+    why `approve` would refuse now -- empty when it would approve."""
+
+    eval_needed: bool
+    latest_eval_id: str | None
+    latest_eval_status: str | None
+    passed: bool
+    fresh: bool | None
+    problems: tuple[str, ...]
+
+    @property
+    def approvable(self) -> bool:
+        return not self.problems
+
+
+@dataclass(frozen=True)
+class _EvalGate:
+    eval_id: str | None
+    status: str | None
+    passed: bool
+    fresh: bool | None
+    problem: str | None
+
+
+async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any) -> GateStatus:
+    """`approve`'s verdict on `row`, as data (see `GateStatus`). Reads only:
+    no locks, no NOTIFY, never raises for a refusal."""
+    problems: list[str] = []
+    if row.status != "draft":
+        problems.append(f"only a draft can be approved; this version is {row.status}")
+    if kind == "model" and (config := validate_model_config(row)):
+        problems.append("the model config cannot go live: " + "; ".join(config))
+    op = operation_for(kind, row)
+    if op is None:
+        problems.append(f"{kind} {_name(kind, row)!r} serves no known operation")
+        return GateStatus(False, None, None, False, None, tuple(problems))
+    if EVAL_FOR.get(op) is None:
+        return GateStatus(False, None, None, False, None, tuple(problems))
+    gate = await _eval_gate(session, kind, row, op,
+                            await _read_live_versions(session, op, lock=False))
+    if gate.problem is not None:
+        problems.append(gate.problem)
+    return GateStatus(True, gate.eval_id, gate.status, gate.passed, gate.fresh,
+                      tuple(problems))
+
+
 async def _live_versions(session: AsyncSession, op: Operation) -> dict[str, int]:
     """Live's versions for `op` now, flat (`prompt:<name>`, `model:<op>`), as
     the eval job records them (`llm_eval_run.versions["live_versions"]`).
@@ -969,49 +1042,58 @@ async def _live_versions(session: AsyncSession, op: Operation) -> dict[str, int]
     return now
 
 
-async def _read_live_versions(session: AsyncSession, op: Operation) -> dict[str, int]:
-    prompts = await session.scalars(
-        select(PromptVersionRow).where(
-            PromptVersionRow.prompt_name.in_(prompts_of(op)), PromptVersionRow.status == "live")
-        .order_by(PromptVersionRow.prompt_name).with_for_update())
+async def _read_live_versions(session: AsyncSession, op: Operation, *,
+                              lock: bool = True) -> dict[str, int]:
+    pstmt = select(PromptVersionRow).where(
+        PromptVersionRow.prompt_name.in_(prompts_of(op)), PromptVersionRow.status == "live"
+    ).order_by(PromptVersionRow.prompt_name)
+    prompts = await session.scalars(pstmt.with_for_update() if lock else pstmt)
     flat = {f"prompt:{r.prompt_name}": r.version for r in prompts}
-    models = await session.scalars(
-        select(ModelConfigRow).where(
-            ModelConfigRow.operation == op.value, ModelConfigRow.status == "live")
-        .with_for_update())
+    mstmt = select(ModelConfigRow).where(
+        ModelConfigRow.operation == op.value, ModelConfigRow.status == "live")
+    models = await session.scalars(mstmt.with_for_update() if lock else mstmt)
     flat |= {f"model:{r.operation}": r.version for r in models}
     return flat
 
 
-async def _check_eval(session: AsyncSession, kind: RegistryKind, row: Any, op: Operation,
-                      live_now: Mapping[str, int]) -> str:
-    """The id of the draft's latest eval run, when it passed on evidence that
-    is still fresh; else `GateRefused`."""
+async def _eval_gate(session: AsyncSession, kind: RegistryKind, row: Any, op: Operation,
+                     live_now: Mapping[str, int]) -> _EvalGate:
+    """The draft's latest eval run judged against `live_now`: `problem` is
+    why it does not let the draft through (None when it passed on evidence
+    that is still fresh). The one implementation of the eval half of the
+    gate -- `approve` raises the problem, `gate_status` reports it."""
     latest = (await session.scalars(
         select(LlmEvalRun)
         .where(LlmEvalRun.draft_row_id == row.id, LlmEvalRun.kind == kind)
         .order_by(LlmEvalRun.created_at.desc(), LlmEvalRun.id.desc()).limit(1))).first()
     if latest is None:
-        raise GateRefused(f"no eval of this draft: {op.value} is gated by an eval; run one")
+        return _EvalGate(None, None, False, None,
+                         f"no eval of this draft: {op.value} is gated by an eval; run one")
     if latest.status in ("queued", "running"):
-        raise GateRefused("eval still running")
+        return _EvalGate(latest.id, latest.status, False, None, "eval still running")
     verdict = latest.verdict or {}
-    if latest.status != "passed" or verdict.get("passed") is not True:
-        drops = verdict.get("drops")
-        why = latest.error or ("; ".join(str(d) for d in drops)
-                               if isinstance(drops, list) and drops else "regressed")
-        raise GateRefused(f"the latest eval did not pass ({why}); there is no override")
+    passed = latest.status == "passed" and verdict.get("passed") is True
     recorded = latest.versions or {}
     then = recorded.get("live_versions")
     fingerprint = recorded.get("draft_fingerprint")
     if not isinstance(then, Mapping) or not isinstance(fingerprint, str):
-        raise GateRefused("the eval evidence is stale: the eval recorded no versions; "
-                          "run a fresh eval")
-    eval_versions = {str(k): v for k, v in then.items() if isinstance(v, int)}
-    if is_stale(eval_versions, live_now, fingerprint, draft_fingerprint(kind, row)):
-        raise GateRefused("the eval evidence is stale: live or the draft changed since "
-                          "the eval; run a fresh eval")
-    return latest.id
+        fresh = False
+        stale_why = ("the eval evidence is stale: the eval recorded no versions; "
+                     "run a fresh eval")
+    else:
+        eval_versions = {str(k): v for k, v in then.items() if isinstance(v, int)}
+        fresh = not is_stale(eval_versions, live_now, fingerprint, draft_fingerprint(kind, row))
+        stale_why = ("the eval evidence is stale: live or the draft changed since "
+                     "the eval; run a fresh eval")
+    if not passed:
+        drops = verdict.get("drops")
+        why = latest.error or ("; ".join(str(d) for d in drops)
+                               if isinstance(drops, list) and drops else "regressed")
+        return _EvalGate(latest.id, latest.status, False, fresh,
+                         f"the latest eval did not pass ({why}); there is no override")
+    if not fresh:
+        return _EvalGate(latest.id, latest.status, True, False, stale_why)
+    return _EvalGate(latest.id, latest.status, True, True, None)
 
 
 async def _swap(session: AsyncSession, change: Callable[[], Awaitable[None]]) -> None:

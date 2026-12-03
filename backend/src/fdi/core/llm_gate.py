@@ -34,8 +34,13 @@ EVAL_FOR: Final[Mapping[Operation, EvalPlan | None]] = {
     Operation.EXTRACTION_TURN: EvalPlan("s1", ("fact_lookup", "calculation")),
     Operation.ANALYTICS_TURN: EvalPlan("s1", ("calculation",)),
     Operation.COMPARISON_TURN: EvalPlan("s1", ("cross_company",)),
-    Operation.REPORT_WRITE: EvalPlan("s1", ("research",)),
-    Operation.ASK_TURN: EvalPlan("s1", ("fact_lookup", "unanswerable")),
+    # R4 final review ruling C1(a): review-only until a harness exercises
+    # them. An S1 eval never reaches `report.write` (eval runs record no
+    # Research session, so no report is written) nor `ask.turn` (only the
+    # legacy AskGraph and ask.py use it; /ask runs the supervisor) -- an eval
+    # of either would "pass" without ever running the draft.
+    Operation.REPORT_WRITE: None,
+    Operation.ASK_TURN: None,
     Operation.FOG_MAPPING: EvalPlan("fog", ("TCS", "RIL", "REMC")),
     # Review only: no eval.
     Operation.SEMANTIC_CLASSIFY: None,
