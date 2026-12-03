@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,9 +16,11 @@ from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CandidateRegistry
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.llm_registry import LlmRegistry
 from fdi.pipeline.outbox import OutboxDispatcher
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.vectorstore import VectorStore
+from fdi.platform.db.models import AppUser
 from fdi.platform.obs.logging import get_correlation_id as _get_bound_correlation_id
 from fdi.platform.storage.artifact_store import ArtifactStore
 
@@ -104,6 +106,13 @@ def get_run_event_notifier(request: Request) -> object | None:
     return getattr(request.app.state, "run_event_notifier", None)
 
 
+def get_llm_registry(request: Request) -> LlmRegistry | None:
+    """The process's prompt and model resolver (registry R5), or None in an
+    app built without one (the in-code prompts and the client's model)."""
+    registry = getattr(request.app.state, "llm_registry", None)
+    return registry if isinstance(registry, LlmRegistry) else None
+
+
 def get_rate_limits(request: Request) -> RateLimits:
     """The per-Invitee limits (T7), built in lifespan around one Redis client."""
     limits: RateLimits = request.app.state.rate_limits
@@ -176,6 +185,32 @@ def get_extraction_schema_path(request: Request) -> str:
 
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _access_token_user(request: Request) -> str:
+    """`fdi.api.auth.require_access_token`, imported at call time: `auth`
+    imports this module (`SessionDep`), so a module-level import here would
+    be circular."""
+    from fdi.api.auth import require_access_token
+
+    return require_access_token(request)
+
+
+async def require_admin(
+    session: SessionDep, user_id: Annotated[str, Depends(_access_token_user)]
+) -> str:
+    """The caller's id when they are an admin (`app_user.is_admin`), else a
+    403. Read from the database on every request, not from the token: an
+    admin flag revoked, or the account deactivated, takes effect at once."""
+    user = await session.get(AppUser, user_id)
+    if user is None or not user.is_admin or not user.active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="This is for admins only.")
+    return user_id
+
+
+# The caller's id, for admin-only routes (the prompt and model registry).
+AdminUserDep = Annotated[str, Depends(require_admin)]
 StoreDep = Annotated[ArtifactStore, Depends(get_store)]
 CorrelationIdDep = Annotated[str, Depends(get_correlation_id)]
 DispatcherDep = Annotated[StageDispatcher, Depends(get_dispatcher)]
@@ -194,4 +229,5 @@ EntityThresholdDep = Annotated[float, Depends(get_entity_threshold)]
 GraphStoreDep = Annotated[GraphStore | None, Depends(get_graph_store)]
 AgentClientDep = Annotated[AgentClient | None, Depends(get_agent_client)]
 ExtractorClientDep = Annotated[ExtractorClient | None, Depends(get_extractor_client)]
+LlmRegistryDep = Annotated[LlmRegistry | None, Depends(get_llm_registry)]
 ExtractionSchemaPathDep = Annotated[str, Depends(get_extraction_schema_path)]

@@ -7,7 +7,12 @@ exists), changing nothing. A new route with a path parameter this suite does
 not know fails it until it is classified here.
 
 Public resources (Companies, Reports, Financial facts, Evidence, schemas to
-read) are shared by design (#16, ADR-0004) and are not probed. What an agent
+read) are shared by design (#16, ADR-0004) and are not probed. Admin-only
+routes (`ADMIN_ONLY`, by path prefix: the prompt and model registry) name no
+per-Invitee resource -- they answer 403 to every non-admin, which their own
+suite checks route by route -- so they are not probed either; each one
+skipped must really depend on `require_admin`, so a per-Invitee route
+misplaced under such a prefix cannot hide there. What an agent
 can reach through TOOL arguments is tests/integration/agent_runtime/
 test_tool_security.py."""
 
@@ -18,9 +23,12 @@ import uuid
 from contextlib import asynccontextmanager
 
 import pytest
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
+from fdi.api.deps import require_admin
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import JobRepository
 from fdi.platform.db.research_repository import ResearchRepository
@@ -41,6 +49,13 @@ COVERED_ELSEWHERE = {
         "tests/integration/agent_runtime/test_research_api.py",
     ("/api/v1/comparisons/results/", "result_id"):
         "tests/integration/agent_runtime/test_research_api.py",
+}
+# Admin-only path prefixes, with the suite that checks every route under them
+# answers 403 to a non-admin. Each route skipped here must depend on
+# `fdi.api.deps.require_admin` (asserted below).
+ADMIN_ONLY = {
+    "/api/v1/admin/llm-registry/":
+        "tests/integration/test_llm_registry_api.py::test_non_admin_gets_403_everywhere",
 }
 # A body each mutating route accepts, so the ownership check -- not request
 # validation -- is what answers.
@@ -123,13 +138,38 @@ async def _owned(session_factory, owner: str, client: AsyncClient) -> dict[str, 
             "approval_id": approval_id, "event_id": event_id}
 
 
+def _calls(dependant: Dependant) -> set[object]:
+    """Every dependency callable under `dependant`, transitively."""
+    out: set[object] = set()
+    for dep in dependant.dependencies:
+        out.add(dep.call)
+        out |= _calls(dep)
+    return out
+
+
+def _admin_gated(app: object) -> set[tuple[str, str]]:
+    """(METHOD, path) of every route that depends on `require_admin`."""
+    gated = set()
+    for route in iter_route_contexts(app.routes):  # type: ignore[attr-defined]
+        dependant = getattr(route, "dependant", None)
+        if dependant is not None and require_admin in _calls(dependant):
+            gated |= {(m, route.path) for m in (route.methods or set())}
+    return gated
+
+
 def _probes(app: object) -> list[tuple[str, str, list[str]]]:
     """(method, path template, per-Invitee params) of every route that names
     a per-Invitee resource, from the app's own route table (its OpenAPI
     document, built but never served); a param nobody has classified fails
     the test."""
     out = []
+    gated = _admin_gated(app)
     for path, operations in app.openapi()["paths"].items():  # type: ignore[attr-defined]
+        if any(path.startswith(prefix) for prefix in ADMIN_ONLY):
+            ungated = [m.upper() for m in operations if (m.upper(), path) not in gated]
+            assert not ungated, (f"{ungated} {path} is under an ADMIN_ONLY prefix but "
+                                 "does not depend on require_admin")
+            continue
         params = _PARAM.findall(path)
         private = [p for p in params if p not in PUBLIC_PARAMS]
         if not private:

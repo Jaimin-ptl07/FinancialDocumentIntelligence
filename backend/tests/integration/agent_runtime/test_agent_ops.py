@@ -13,6 +13,7 @@ from fdi.pipeline.agent_ops import (
     DAILY_SPEND,
     ERROR_RATE,
     LLM_FAILURE_RATE,
+    LLM_REGISTRY_CODE_DRAFTS,
     LLM_RETRY_RATE,
     OUTBOX_BACKLOG,
     POLICY_REPLACED_RATE,
@@ -26,6 +27,7 @@ from fdi.pipeline.agent_ops import (
 )
 from fdi.pipeline.agent_runs import fail_stuck_run
 from fdi.pipeline.spend import SpendCap
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentTaskRow
 from tests.integration.agent_runtime.conftest import event_types, new_user, run_row, submit_run
 from tests.integration.agent_runtime.hardening_support import seed_spend
@@ -244,3 +246,53 @@ async def test_the_daily_operation_view_breaks_calls_down(session_factory, user_
     assert not any("inr" in k for k in m)
     assert len(joined) == 3 and {j.run_graph for j in joined} == {"ask"}
     assert all(j.run_status for j in joined)
+
+
+async def test_health_lists_code_drafts(session_factory) -> None:
+    name = f"zz{uuid.uuid4().hex[:6]}"
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        await repo.create_prompt_draft(name, "t", origin="code", user_id=None, note=None,
+                                       code_revision="abc1234def")
+        await s.commit()
+    try:
+        alert = (await _alerts(session_factory, QUIET))[LLM_REGISTRY_CODE_DRAFTS]
+        assert f"{name} (from code abc1234)" in alert.message
+        assert alert.kind == "llm_registry_code_drafts"
+    finally:
+        await _sql(session_factory, "DELETE FROM llm_prompt_version WHERE prompt_name = :n",
+                   n=name)
+    after = await _alerts(session_factory, QUIET)
+    gone = after.get(LLM_REGISTRY_CODE_DRAFTS)
+    assert gone is None or name not in gone.message
+
+
+async def test_code_drafts_are_informational(session_factory, monkeypatch) -> None:
+    """A code draft is printed by `fdi-agent health` (marked info, the
+    no-revision branch reading "(from code)") but neither makes it exit 1
+    nor reaches Sentry."""
+    import sentry_sdk
+
+    from fdi.pipeline.agent_ops import INFO
+    from fdi.workers.agent_cli import health_report
+
+    name = f"zz{uuid.uuid4().hex[:6]}"
+    async with session_factory() as s:
+        await LlmRegistryRepository(s).create_prompt_draft(
+            name, "t", origin="code", user_id=None, note=None, code_revision=None)
+        await s.commit()
+    try:
+        alert = (await _alerts(session_factory, QUIET))[LLM_REGISTRY_CODE_DRAFTS]
+        assert f"{name} (from code)" in alert.message
+        assert alert.severity == INFO
+        sent: list[str] = []
+        monkeypatch.setattr(sentry_sdk, "capture_message",
+                            lambda message, **_: sent.append(message))
+        assert AlertSink(cooldown_seconds=0).emit([alert]) == []
+        assert sent == []
+        lines, code = health_report([alert])
+        assert code == 0 and lines[-1] == "healthy"
+        assert lines[0].startswith("info llm_registry_code_drafts: ")
+    finally:
+        await _sql(session_factory, "DELETE FROM llm_prompt_version WHERE prompt_name = :n",
+                   n=name)

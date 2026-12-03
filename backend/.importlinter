@@ -92,3 +92,16 @@ source_modules =
 forbidden_modules =
     opentelemetry
     sentry_sdk
+
+# Registry R5 (Task 5.1b): the Postgres LISTEN connection is platform I/O
+# (`fdi.platform.db.listener`); `pipeline` reaches the database through
+# platform, never through the asyncpg driver itself (indirect, via
+# platform, is the point: allowed).
+[importlinter:contract:pipeline-no-asyncpg]
+name = pipeline does not import asyncpg
+type = forbidden
+source_modules =
+    fdi.pipeline
+forbidden_modules =
+    asyncpg
+allow_indirect_imports = True

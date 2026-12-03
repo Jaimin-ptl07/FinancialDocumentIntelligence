@@ -40,6 +40,7 @@ from fdi.api.deps import (
     CorrelationIdDep,
     ExtractorClientDep,
     JobDispatcherDep,
+    LlmRegistryDep,
     RateLimitsDep,
     SessionDep,
 )
@@ -392,18 +393,21 @@ def _require_extractor(client: object) -> None:
 @router.post("/extractions/plan", response_model=PlanOut)
 async def plan_extraction(
     payload: ExtractionIn, request: Request, session: SessionDep,
-    extractor_client: ExtractorClientDep, user_id: CurrentUserDep,
+    extractor_client: ExtractorClientDep, registry: LlmRegistryDep, user_id: CurrentUserDep,
 ) -> PlanOut:
     """Which Field x Report pairs a run started now would read, and why
     (missing, definition_changed, prompt/retrieval/model changed, forced,
     previously_failed) -- the rest would be reused for free."""
     _require_extractor(extractor_client)
     service = _service(request, session, user_id)
+    # Registry R5: the live `extract_unit` prompt and `extract.field` model,
+    # as a run started now pins them -- once per request.
+    pinned = await registry.pin() if registry is not None else None
     plan = await _call(lambda: service.plan(
         schema_id=payload.schema_id, version=payload.version,
         report_ids=payload.report_ids, field_ids=payload.field_ids,
         forced_field_ids=payload.force_field_ids, client=extractor_client,
-        use_draft=payload.use_draft,
+        use_draft=payload.use_draft, pinned=pinned,
     ))
     return _plan_out(plan)
 
@@ -631,15 +635,20 @@ async def extraction_record(
 @router.get("/reports/{doc_id}/extracted-values", response_model=ResultTableOut)
 async def report_extracted_values(
     doc_id: str, request: Request, session: SessionDep, user_id: CurrentUserDep,
-    extractor_client: ExtractorClientDep,
+    extractor_client: ExtractorClientDep, registry: LlmRegistryDep,
     schema_id: str = Query(), version: int | None = Query(default=None, ge=1),
 ) -> ResultTableOut:
     """Every Field of a schema version for one Report: the latest value read
     with the Field's current definition (`stale` once the engine has moved
     on), `not_extracted` when none exists yet, derived Fields computed."""
     service = _service(request, session, user_id)
+    # Registry R5: stale against the live `extract_unit` prompt and
+    # `extract.field` model (what a run started now pins), never the
+    # client's own model id -- once per request.
+    pinned = await registry.pin() if registry is not None else None
     table = await _call(lambda: service.report_values(
-        doc_id, schema_id=schema_id, version=version, client=extractor_client
+        doc_id, schema_id=schema_id, version=version, client=extractor_client,
+        pinned=pinned,
     ))
     return _table_out(table)
 

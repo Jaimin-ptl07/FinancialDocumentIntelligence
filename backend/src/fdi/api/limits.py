@@ -31,6 +31,7 @@ import structlog
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.pipeline.agent_runs import LLM_EVAL_JOB
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.db.repository import JobRepository
 from fdi.platform.ratelimit import DailyQuota, QuotaState
@@ -38,6 +39,8 @@ from fdi.platform.ratelimit import DailyQuota, QuotaState
 log = structlog.get_logger(__name__)
 
 JOBS = "jobs"
+# Job kinds the in-flight cap does not count (see `admit_job`).
+UNMETERED_JOB_KINDS = (LLM_EVAL_JOB,)
 UPLOADS = "uploads"
 
 # Headers a cross-origin browser may read: CORSMiddleware's expose_headers.
@@ -94,10 +97,16 @@ async def admit_job(session: AsyncSession, limits: RateLimits, user_id: str) -> 
     Takes the user's submission lock in `session`'s transaction, so the
     caller must create the job row and commit in that SAME transaction: the
     commit is what releases the lock, after the new row is visible to the
-    next submission's count."""
+    next submission's count.
+
+    `llm_eval` jobs (a registry eval and its child runs' jobs) are not
+    counted: they are not the admin's submissions -- one eval at a time is
+    `start_eval`'s rule, and its spend is the admin's daily cap -- so an
+    admin's own `/ask` is not refused while an eval runs."""
     repo = JobRepository(session)
     await repo.lock_submissions(user_id)
-    active = await repo.in_flight_ids(user_id, stale_after_seconds=limits.stale_job_seconds)
+    active = await repo.in_flight_ids(user_id, stale_after_seconds=limits.stale_job_seconds,
+                                      exclude_kinds=UNMETERED_JOB_KINDS)
     if len(active) >= limits.max_concurrent_jobs:
         await session.rollback()
         raise HTTPException(

@@ -67,6 +67,7 @@ from fdi.platform.db.models import (
     AgentToolInvocationRow,
     LlmUsageEvent,
     OutboxEventRow,
+    PromptVersionRow,
 )
 
 log = structlog.get_logger(__name__)
@@ -79,6 +80,7 @@ LLM_FAILURE_RATE: Final = "llm_failure_rate"
 LLM_RETRY_RATE: Final = "llm_retry_rate"
 ZERO_TOOL_RESEARCH: Final = "zero_tool_research"
 POLICY_REPLACED_RATE: Final = "policy_replaced_rate"
+LLM_REGISTRY_CODE_DRAFTS: Final = "llm_registry_code_drafts"
 # Graph and specialist names, as the runtime stores them (fdi.pipeline.supervisor);
 # literals here so operating the system does not import the agents.
 _SUPERVISOR_GRAPH: Final = "supervisor"
@@ -128,13 +130,22 @@ class AlertThresholds:
         )
 
 
+ALERT: Final = "alert"
+INFO: Final = "info"
+
+
 @dataclass(frozen=True)
 class Alert:
+    """One condition that holds now. `severity` ALERT: something is wrong
+    (Sentry, and `fdi-agent health` exits 1). INFO: worth printing, not
+    paging -- `health` lists it but stays 0, and Sentry never sees it."""
+
     kind: str
     message: str
     value: float
     threshold: float
     details: Mapping[str, object] = field(default_factory=dict)
+    severity: str = ALERT
 
 
 async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, prices: SpendCap,
@@ -201,7 +212,25 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
 
     alerts += await _llm_call_alerts(session, thresholds, since)
     alerts += await _run_quality_alerts(session, thresholds, since)
+    alerts += await _code_draft_alerts(session)
     return alerts
+
+
+async def _code_draft_alerts(session: AsyncSession) -> list[Alert]:
+    """Prompts the code changed that no one has approved yet (spec 5.9).
+    Informational: a deploy routinely brings them (only local drafts them;
+    prod logs code drift instead), and the owner approves them on the
+    screen -- nothing is broken until then, live keeps serving."""
+    rows = (await session.execute(
+        select(PromptVersionRow.prompt_name, PromptVersionRow.code_revision)
+        .where(PromptVersionRow.status == "draft", PromptVersionRow.origin == "code")
+        .order_by(PromptVersionRow.prompt_name))).all()
+    if not rows:
+        return []
+    parts = [f"{name} (from code {rev[:7]})" if rev else f"{name} (from code)"
+             for name, rev in rows]
+    return [Alert(LLM_REGISTRY_CODE_DRAFTS, ", ".join(parts), len(rows), 0,
+                  {"prompts": ",".join(str(n) for n, _ in rows)}, severity=INFO)]
 
 
 async def _llm_call_alerts(session: AsyncSession, thresholds: AlertThresholds,
@@ -280,12 +309,16 @@ class AlertSink:
         self._last: dict[str, float] = {}
 
     def emit(self, alerts: Sequence[Alert]) -> list[Alert]:
-        """Send what is not in cooldown; returns what was sent."""
+        """Send what is not in cooldown; returns what was sent. An INFO
+        alert is logged at info level, never sent."""
         import sentry_sdk
 
         now = self._clock()  # type: ignore[operator]
         sent: list[Alert] = []
         for a in alerts:
+            if a.severity == INFO:
+                log.info("agent.alert_info", kind=a.kind, message=a.message)
+                continue
             last = self._last.get(a.kind)
             if last is not None and now - last < self._cooldown:
                 continue

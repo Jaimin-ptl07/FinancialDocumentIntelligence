@@ -80,14 +80,18 @@ def test_every_allowlist_entry_gives_a_reason() -> None:
 def test_every_audited_route_calls_record_audit() -> None:
     """A declaration with no write behind it would pass the enumeration and
     record nothing. The write may sit in a module-level helper the route
-    calls (`_audit`, `_run_audit`, `_draft_edited`)."""
+    calls (`_audit`, `_run_audit`, `_draft_edited`), or in the registry
+    gate the route calls (`fdi.pipeline.llm_registry.approve` / `discard` /
+    `rollback`, `fdi.pipeline.llm_eval.start_eval` each record their own)."""
     silent = []
     for route in _mutating_routes():
         if route.endpoint not in AUDITED:
             continue
         source = inspect.getsource(route.endpoint)
         if not any(call in source for call in ("record_audit(", "_audit(", "_audit_run(",
-                                                "_draft_edited(", "audit=_run_audit(")):
+                                                "_draft_edited(", "audit=_run_audit(",
+                                                "await approve(", "await discard(",
+                                                "await rollback(", "await start_eval(")):
             silent.append(f"{_key(route)[0]} {route.path}")
     assert not silent, silent
 

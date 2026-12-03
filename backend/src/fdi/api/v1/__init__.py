@@ -14,6 +14,7 @@ from fdi.api.v1.conversations import router as conversations_router
 from fdi.api.v1.extraction_schemas import router as extraction_schemas_router
 from fdi.api.v1.extractions import router as extractions_router
 from fdi.api.v1.financial import router as financial_router
+from fdi.api.v1.llm_registry import router as llm_registry_router
 from fdi.api.v1.reports import router as reports_router
 from fdi.api.v1.research import router as research_router
 from fdi.api.v1.retrieval import router as retrieval_router
@@ -33,3 +34,4 @@ v1_router.include_router(conversations_router)
 v1_router.include_router(research_router)
 v1_router.include_router(usage_router)
 v1_router.include_router(audit_events_router)
+v1_router.include_router(llm_registry_router)

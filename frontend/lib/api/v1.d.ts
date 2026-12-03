@@ -4,6 +4,300 @@
  */
 
 export interface paths {
+    "/api/v1/admin/llm-registry/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Context
+         * @description The environment, the known list prices (and as of when) and where
+         *     Langfuse's UI is (None when tracing to Langfuse is off).
+         */
+        get: operations["get_context_api_v1_admin_llm_registry_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/evals/{eval_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Eval */
+        get: operations["get_eval_api_v1_admin_llm_registry_evals__eval_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/models/{op}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Model
+         * @description An operation's model config history, live config and draft.
+         */
+        get: operations["get_model_api_v1_admin_llm_registry_models__op__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/models/{op}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Model Draft
+         * @description Create the operation's model draft, or replace the one the screen
+         *     holds. Prices omitted are pre-filled from the known list prices.
+         */
+        put: operations["save_model_draft_api_v1_admin_llm_registry_models__op__draft_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/models/{op}/test-call": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Call
+         * @description Send one tiny chat completion to `body.deployment`, on the operation's
+         *     draft config (live when there is no draft), so a deleted or renamed
+         *     deployment shows before approval. The call is a ledger row
+         *     (`registry_test`, `failed` with the error kind when it fails) and an
+         *     Audit event: it spends money. Allowed in prod: it changes nothing in the
+         *     registry, and checking a deployment there is the point.
+         */
+        post: operations["test_call_api_v1_admin_llm_registry_models__op__test_call_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/operations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Operations
+         * @description Every Operation: live prompt(s) and model config, each pending draft
+         *     with where it stands at the gate (read without locks), and whether the
+         *     operation is review-only.
+         */
+        get: operations["list_operations_api_v1_admin_llm_registry_operations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/prompts/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Prompt
+         * @description A prompt's history, its live text and draft text, and the draft's
+         *     unified line diff against live.
+         */
+        get: operations["get_prompt_api_v1_admin_llm_registry_prompts__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/prompts/{name}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Prompt Draft
+         * @description Create the prompt's draft, or replace the text of the one the screen
+         *     holds (409 when a draft from code holds the slot).
+         */
+        put: operations["save_prompt_draft_api_v1_admin_llm_registry_prompts__name__draft_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/prompts/{name}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Prompt Version
+         * @description One version of a prompt, with its text, whatever its status (a
+         *     retired or discarded version's text, to draft from, spec sec 5.5).
+         */
+        get: operations["get_prompt_version_api_v1_admin_llm_registry_prompts__name__versions__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard Draft
+         * @description Discard the draft (kept as `discarded`; its number is never reused).
+         */
+        delete: operations["discard_draft_api_v1_admin_llm_registry__kind___name__draft_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Draft
+         * @description Make the draft live: refused (409, with the reason) unless its latest
+         *     eval passed on fresh evidence, or the operation is review-only.
+         */
+        post: operations["approve_draft_api_v1_admin_llm_registry__kind___name__draft_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Draft Eval
+         * @description Queue the eval of the draft (one at a time; 409 for a review-only
+         *     operation, over the spend cap, or in prod). Follow it at
+         *     `/evals/{eval_id}`.
+         */
+        post: operations["start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Estimate Draft Eval
+         * @description The eval's cost estimate and the caller's remaining spend cap, as
+         *     `start_eval` computes them (no eval is started).
+         */
+        get: operations["estimate_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_estimate_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rollback Version
+         * @description Make a retired version live again, without an eval (it was live
+         *     before). Allowed in prod.
+         */
+        post: operations["rollback_version_api_v1_admin_llm_registry__kind___name__rollback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agent-runs": {
         parameters: {
             query?: never;
@@ -1852,6 +2146,11 @@ export interface components {
              */
             tool: string | null;
         };
+        /** ApproveIn */
+        ApproveIn: {
+            /** Note */
+            note?: string | null;
+        };
         /** AuditEventDetailOut */
         AuditEventDetailOut: {
             /** Action */
@@ -1944,7 +2243,7 @@ export interface components {
          *     top-level filter.
          * @enum {string}
          */
-        AuditPath: "research" | "extraction" | "filings" | "schema";
+        AuditPath: "research" | "extraction" | "filings" | "schema" | "registry";
         /** AuditSubjectOut */
         AuditSubjectOut: {
             /** Attributes */
@@ -2280,6 +2579,28 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /**
+         * ContextOut
+         * @description What the registry screen needs to know about this deployment. Only an
+         *     admin gets it (others 403, which is how the screen knows to hide).
+         */
+        ContextOut: {
+            /**
+             * Env
+             * @enum {string}
+             */
+            env: "local" | "prod";
+            /** Is Admin */
+            is_admin: boolean;
+            /** Known Prices */
+            known_prices: {
+                [key: string]: number[];
+            };
+            /** Langfuse Url */
+            langfuse_url: string | null;
+            /** Prices As Of */
+            prices_as_of: string;
+        };
         /** ConversationEventOut */
         ConversationEventOut: {
             /**
@@ -2456,6 +2777,32 @@ export interface components {
             /** Unpublished */
             unpublished: boolean;
         };
+        /** DraftSummaryOut */
+        DraftSummaryOut: {
+            /** Code Revision */
+            code_revision: string | null;
+            /** Created By */
+            created_by: string | null;
+            gate: components["schemas"]["GateOut"];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "prompt" | "model";
+            /** Name */
+            name: string;
+            /** Note */
+            note: string | null;
+            /** Origin */
+            origin: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
         /**
          * DraftValidateIn
          * @description Leave both out to validate the stored draft; send the Fields (and
@@ -2471,6 +2818,96 @@ export interface components {
             groups?: {
                 [key: string]: unknown;
             }[] | null;
+        };
+        /** EvalAcceptedOut */
+        EvalAcceptedOut: {
+            /** Estimate Inr */
+            estimate_inr: number;
+            /** Eval Id */
+            eval_id: string;
+        };
+        /**
+         * EvalEstimateOut
+         * @description What an eval of the draft would cost, before it is started:
+         *     `estimate_inr` (0 with no recent history to average -- unknown, not
+         *     free), what is left of the caller's daily spend cap (None: no cap), and
+         *     the plan's item count. `eval_needed` False: a review-only operation.
+         */
+        EvalEstimateOut: {
+            /** Estimate Inr */
+            estimate_inr: number;
+            /** Eval Needed */
+            eval_needed: boolean;
+            /** Items */
+            items: number;
+            /** Remaining Cap Inr */
+            remaining_cap_inr: number | null;
+        };
+        /** EvalIn */
+        EvalIn: {
+            /**
+             * Include Judge
+             * @default false
+             */
+            include_judge: boolean;
+        };
+        /**
+         * EvalRunOut
+         * @description One eval run of a draft: what it ran, its outcome and its spend.
+         */
+        EvalRunOut: {
+            /** Cost Inr */
+            cost_inr: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Draft Row Id */
+            draft_row_id: string;
+            /** Error */
+            error: string | null;
+            /** Estimate Inr */
+            estimate_inr: number | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** Include Judge */
+            include_judge: boolean;
+            /** Items Done */
+            items_done: number;
+            /** Items Total */
+            items_total: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "prompt" | "model";
+            /** Operation */
+            operation: string;
+            /** Plan */
+            plan: {
+                [key: string]: unknown;
+            };
+            /** Report Key */
+            report_key: string | null;
+            /** Scores */
+            scores: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status: string;
+            /** Verdict */
+            verdict: {
+                [key: string]: unknown;
+            } | null;
+            /** Versions */
+            versions: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * EvidenceKind
@@ -2854,6 +3291,27 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * GateOut
+         * @description Where a draft stands at the gate now (`gate_status`): `approvable`
+         *     when approve would let it through; `problems` say why not.
+         */
+        GateOut: {
+            /** Approvable */
+            approvable: boolean;
+            /** Eval Needed */
+            eval_needed: boolean;
+            /** Fresh */
+            fresh: boolean | null;
+            /** Latest Eval Id */
+            latest_eval_id: string | null;
+            /** Latest Eval Status */
+            latest_eval_status: string | null;
+            /** Passed */
+            passed: boolean;
+            /** Problems */
+            problems: string[];
+        };
         /** GroupIn */
         GroupIn: {
             /**
@@ -2973,6 +3431,30 @@ export interface components {
             schema_id: string | null;
             /** Version */
             version: number | null;
+        };
+        /** LiveModelOut */
+        LiveModelOut: {
+            /** Deployment */
+            deployment: string;
+            /** Input Usd Per Mtok */
+            input_usd_per_mtok: number | null;
+            /** Model */
+            model: string;
+            /** Output Usd Per Mtok */
+            output_usd_per_mtok: number | null;
+            /** Temperature */
+            temperature: number;
+            /** Version */
+            version: number;
+        };
+        /** LivePromptOut */
+        LivePromptOut: {
+            /** Hash */
+            hash: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
         };
         /** MessageContext */
         MessageContext: {
@@ -3097,6 +3579,98 @@ export interface components {
             /** Warnings */
             warnings: string[];
         };
+        /** ModelConfigOut */
+        ModelConfigOut: {
+            /** Approved At */
+            approved_at: string | null;
+            /** Approved By */
+            approved_by: string | null;
+            /** Approved By Email */
+            approved_by_email?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** Deployment */
+            deployment: string;
+            /** Eval Run Id */
+            eval_run_id: string | null;
+            /** Id */
+            id: string;
+            /** Input Usd Per Mtok */
+            input_usd_per_mtok: number | null;
+            /** Model */
+            model: string;
+            /** Note */
+            note: string | null;
+            /** Operation */
+            operation: string;
+            /** Origin */
+            origin: string;
+            /** Output Usd Per Mtok */
+            output_usd_per_mtok: number | null;
+            /** Promotion Evidence */
+            promotion_evidence?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status: string;
+            /** Temperature */
+            temperature: number;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /** ModelDetailOut */
+        ModelDetailOut: {
+            draft: components["schemas"]["ModelConfigOut"] | null;
+            gate: components["schemas"]["GateOut"] | null;
+            /** History */
+            history: components["schemas"]["ModelConfigOut"][];
+            live: components["schemas"]["ModelConfigOut"] | null;
+            /** Operation */
+            operation: string;
+            /** Review Only */
+            review_only: boolean;
+        };
+        /**
+         * ModelDraftIn
+         * @description Prices are USD per 1M tokens; omitted, the known list prices of
+         *     `model` are used (an unknown model must be priced).
+         */
+        ModelDraftIn: {
+            /** Deployment */
+            deployment: string;
+            /** Input Usd Per Mtok */
+            input_usd_per_mtok?: number | string | null;
+            /** Model */
+            model: string;
+            /** Note */
+            note?: string | null;
+            /** Output Usd Per Mtok */
+            output_usd_per_mtok?: number | string | null;
+            /** Temperature */
+            temperature: number;
+        };
+        /**
+         * ModelDraftSavedOut
+         * @description The saved model draft; `prices_as_of` is the date of the known list
+         *     prices it was given, None when the prices were the caller's.
+         */
+        ModelDraftSavedOut: {
+            draft: components["schemas"]["ModelConfigOut"];
+            /** Prices As Of */
+            prices_as_of: string | null;
+        };
         /** ObservationOut */
         ObservationOut: {
             /** Column */
@@ -3140,6 +3714,24 @@ export interface components {
             value: string | null;
             /** Version */
             version: number | null;
+        };
+        /**
+         * OperationOut
+         * @description One Operation: its live prompt(s) and model config, its drafts, and
+         *     whether an eval gates it (`review_only` False) or review alone does.
+         */
+        OperationOut: {
+            /** Drafts */
+            drafts: components["schemas"]["DraftSummaryOut"][];
+            /** Eval Kind */
+            eval_kind: ("s1" | "fog") | null;
+            model: components["schemas"]["LiveModelOut"] | null;
+            /** Operation */
+            operation: string;
+            /** Prompts */
+            prompts: components["schemas"]["LivePromptOut"][];
+            /** Review Only */
+            review_only: boolean;
         };
         /** PathOutcomeOut */
         PathOutcomeOut: {
@@ -3220,6 +3812,84 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /**
+         * PromptDetailOut
+         * @description A prompt's live version, draft and history, and the draft's line
+         *     diff against live (unified, None when there is no draft).
+         */
+        PromptDetailOut: {
+            /** Diff */
+            diff: string | null;
+            draft: components["schemas"]["PromptVersionOut"] | null;
+            gate: components["schemas"]["GateOut"] | null;
+            /** History */
+            history: components["schemas"]["PromptVersionOut"][];
+            live: components["schemas"]["PromptVersionOut"] | null;
+            /** Name */
+            name: string;
+            /** Operation */
+            operation: string | null;
+            /** Review Only */
+            review_only: boolean;
+        };
+        /** PromptDraftIn */
+        PromptDraftIn: {
+            /** Note */
+            note?: string | null;
+            /** Text */
+            text: string;
+        };
+        /**
+         * PromptVersionOut
+         * @description A prompt version. `text` is given for the live version and the draft;
+         *     history rows leave it out.
+         */
+        PromptVersionOut: {
+            /** Approved At */
+            approved_at: string | null;
+            /** Approved By */
+            approved_by: string | null;
+            /** Approved By Email */
+            approved_by_email?: string | null;
+            /** Code Revision */
+            code_revision: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** Eval Run Id */
+            eval_run_id: string | null;
+            /** Hash */
+            hash: string;
+            /** Id */
+            id: string;
+            /** Note */
+            note: string | null;
+            /** Origin */
+            origin: string;
+            /** Promotion Evidence */
+            promotion_evidence?: {
+                [key: string]: unknown;
+            } | null;
+            /** Prompt Name */
+            prompt_name: string;
+            /** Status */
+            status: string;
+            /** Text */
+            text?: string | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
         /** PublishIn */
         PublishIn: {
             /**
@@ -3229,6 +3899,23 @@ export interface components {
             notes: string;
             /** Revision */
             revision: number;
+        };
+        /**
+         * RegistryChangeOut
+         * @description The version that is live now.
+         */
+        RegistryChangeOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "prompt" | "model";
+            /** Name */
+            name: string;
+            /** Status */
+            status: string;
+            /** Version */
+            version: number;
         };
         /** ReportAccepted */
         ReportAccepted: {
@@ -3415,6 +4102,11 @@ export interface components {
         RevisionIn: {
             /** Revision */
             revision: number;
+        };
+        /** RollbackIn */
+        RollbackIn: {
+            /** Version */
+            version: number;
         };
         /** RunAccepted */
         RunAccepted: {
@@ -3885,6 +4577,25 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** TestCallIn */
+        TestCallIn: {
+            /** Deployment */
+            deployment: string;
+        };
+        /**
+         * TestCallOut
+         * @description One tiny completion against the deployment: `ok`, the model build
+         *     Azure served (`model_build`), or the model-call policy's `error_kind`
+         *     (`http_404` for a deleted or renamed deployment, `bad_request`, ...).
+         */
+        TestCallOut: {
+            /** Error Kind */
+            error_kind: string | null;
+            /** Model Build */
+            model_build: string | null;
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * ToolCompletedPayload
          * @description `tool.completed`: the same call, finished -- its duration, Evidence
@@ -4271,6 +4982,453 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_context_api_v1_admin_llm_registry_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextOut"];
+                };
+            };
+        };
+    };
+    get_eval_api_v1_admin_llm_registry_evals__eval_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                eval_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_model_api_v1_admin_llm_registry_models__op__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_model_draft_api_v1_admin_llm_registry_models__op__draft_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDraftSavedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_call_api_v1_admin_llm_registry_models__op__test_call_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                op: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestCallIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestCallOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_operations_api_v1_admin_llm_registry_operations_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationOut"][];
+                };
+            };
+        };
+    };
+    get_prompt_api_v1_admin_llm_registry_prompts__name__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_prompt_draft_api_v1_admin_llm_registry_prompts__name__draft_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PromptDraftIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_prompt_version_api_v1_admin_llm_registry_prompts__name__versions__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PromptVersionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_draft_api_v1_admin_llm_registry__kind___name__draft_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_draft_api_v1_admin_llm_registry__kind___name__draft_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalAcceptedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    estimate_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_estimate_get: {
+        parameters: {
+            query?: {
+                include_judge?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalEstimateOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_version_api_v1_admin_llm_registry__kind___name__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegistryChangeOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_runs_api_v1_agent_runs_get: {
         parameters: {
             query?: {

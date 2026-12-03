@@ -39,6 +39,8 @@ from fdi.pipeline.llm_eval import (
     start_eval,
 )
 from fdi.pipeline.llm_registry import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
     LlmRegistry,
     NotAdmin,
     Overrides,
@@ -374,16 +376,17 @@ _FOG_SCHEMA = {
 }
 
 
-def _fog_objects(doc_id: str) -> dict[str, object]:
+def _fog_objects(doc_id: str, labels: tuple[str, str] = ("Segment revenue",) * 2
+                 ) -> dict[str, object]:
     return {"schema_version": 6, "doc_id": doc_id, "bases": {"consolidated": {
         "statements": [{"id": "st:consolidated:profit_and_loss",
                         "statement": "profit_and_loss"}],
         "notes": [],
         "line_items": [
             {"id": "li:s0", "parent": "st:consolidated:profit_and_loss", "origin": "face",
-             "label": "Segment revenue", "current": 100.0},
+             "label": labels[0], "current": 100.0},
             {"id": "li:s1", "parent": "st:consolidated:profit_and_loss", "origin": "face",
-             "label": "Segment revenue", "current": 200.0},
+             "label": labels[1], "current": 200.0},
         ],
         "edges": [],
     }}, "diagnostics": {}}
@@ -406,8 +409,9 @@ class SidedExtractor:
                                duration_ms=1))
 
 
-async def _fog_reports(session_factory, store, root: Path) -> tuple[Path, dict[str, str],  # type: ignore[no-untyped-def]
-                                                                     dict[str, str]]:
+async def _fog_reports(session_factory, store, root: Path,  # type: ignore[no-untyped-def]
+                      labels: tuple[str, str] | None = None
+                      ) -> tuple[Path, dict[str, str], dict[str, str]]:
     """Three processed Reports (their `fog_objects` AND a live `fog_mapping`
     artifact), ground truth for each, and an empty benchmark beside it.
     Returns (benchmark dir, issuer -> doc_key, issuer -> doc_id)."""
@@ -421,7 +425,8 @@ async def _fog_reports(session_factory, store, root: Path) -> tuple[Path, dict[s
         async with session_factory() as s:
             s.add(Document(id=doc_id, doc_key=doc_key, version=1))
             await s.flush()
-            await put_artifact(s, store, doc_id, "fog_objects", _fog_objects(doc_id))
+            await put_artifact(s, store, doc_id, "fog_objects",
+                               _fog_objects(doc_id, labels) if labels else _fog_objects(doc_id))
             await put_artifact(s, store, doc_id, "fog_mapping", {"live": True})
             await s.commit()
         doc_keys[issuer], doc_ids[issuer] = doc_key, doc_id
@@ -818,6 +823,26 @@ async def test_a_draft_its_items_never_call_fails_the_eval(
     assert (row.status, row.verdict, row.error) == ("failed", None, NEVER_EXERCISED)
 
 
+async def test_a_fog_eval_whose_stage_never_calls_the_model_fails(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    """Task 5.0 (1): the free tiers map every row (the labels match the
+    schema's fields), so the stage body never calls the model on either side
+    and the draft prompt is never sent. A pin carrying the draft proves
+    nothing: the ledger must show a call made with it."""
+    benchmark, doc_keys, _doc_ids = await _fog_reports(
+        session_factory, store, tmp_path, labels=("Segment A revenue", "Segment B revenue"))
+    started = await _start(session_factory, await _fog_prompt_draft(session_factory), "prompt",
+                           admin, benchmark)
+    extractor = SidedExtractor()
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         extractor=extractor, schema=_FOG_SCHEMA,
+                                         fog_reports=doc_keys))
+    row = await _eval_row(session_factory, started.id)
+    assert extractor.calls == []
+    assert (row.status, row.verdict, row.error) == ("failed", None, NEVER_EXERCISED)
+
+
 async def test_an_eval_over_the_admins_remaining_cap_is_refused(
     session_factory, store, admin, registry, tmp_path, monkeypatch
 ) -> None:
@@ -885,6 +910,15 @@ async def test_evals_run_one_at_a_time(
         await s.commit()
     second = await _start(session_factory, model_draft, "model", admin, benchmark)
     assert second.status == "queued"
+    # ...and it is reaped: marked failed, never left looking queued (Task 5.0 (6)).
+    dead = await _eval_row(session_factory, first.id)
+    assert (dead.status, dead.error) == ("failed", ABANDONED)
+    assert dead.finished_at is not None
+    async with session_factory() as s:
+        audits = list((await s.scalars(select(AuditEventRow).where(
+            AuditEventRow.action == "llm_registry.eval_finished",
+            AuditEventRow.details["eval_run_id"].astext == first.id))).all())
+    assert len(audits) == 1
 
 
 async def test_an_eval_past_its_deadline_fails(
@@ -894,15 +928,17 @@ async def test_an_eval_past_its_deadline_fails(
     started = await _start(session_factory, await _fog_prompt_draft(session_factory), "prompt",
                            admin, benchmark)
     async with session_factory() as s:
-        await s.execute(text("UPDATE llm_eval_run SET created_at = now() - interval '1 hour' "
+        await s.execute(text("UPDATE llm_eval_run SET created_at = now() - interval '5 hours' "
                              "WHERE id = :id"), {"id": started.id})
         await s.commit()
     extractor = SidedExtractor()
+    # One deadline (Task 5.0 (4)): the worker's is `start_eval`'s, not a test knob.
     await run_eval(started.id, _services(session_factory, store, registry, benchmark,
                                          extractor=extractor, schema=_FOG_SCHEMA,
-                                         fog_reports=doc_keys, eval_deadline_seconds=60.0))
+                                         fog_reports=doc_keys))
     row = await _eval_row(session_factory, started.id)
-    assert (row.status, row.error) == ("failed", "the eval ran past its 60s deadline")
+    assert (row.status, row.error) == (
+        "failed", f"the eval ran past its {EVAL_DEADLINE_SECONDS:g}s deadline")
     assert extractor.calls == []
 
 

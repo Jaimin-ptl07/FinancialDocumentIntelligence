@@ -24,34 +24,49 @@ its latest eval having passed on fresh evidence, or on review alone for a
 review-only operation), `rollback` (a retired version, no eval) and
 `discard`. Each writes an Audit event; approve and rollback NOTIFY. They
 flush, never commit: the caller owns the transaction.
+
+R5 (#121, spec sec 5.8) adds promotion: `export_approved` writes the versions
+approved on `local` -- with their evidence -- as a JSON bundle, and
+`import_approved` makes them live on `prod` at the same name, number and
+hash (`fdi-agent registry-export` / `registry-import`).
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
+import re
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
-import asyncpg
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import ColumnElement, Interval, func, literal, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.audit import ActorKind, AuditPath
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
-from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, is_stale, prompts_of
+from fdi.core.audit import MAX_DETAILS_BYTES, ActorKind, AuditPath
+from fdi.core.llm_call import ModelChoice, Operation, Prompt, prompt_hash
+from fdi.core.llm_gate import (
+    EVAL_FOR,
+    MAX_PROMPT_CHARS,
+    PROMPT_OPERATION,
+    is_stale,
+    prompts_of,
+)
 from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.listener import PgListener
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
 from fdi.platform.db.models import AppUser, LlmEvalRun, ModelConfigRow, PromptVersionRow
 
@@ -131,7 +146,7 @@ async def _code_draft(
         await repo.discard_draft("prompt", existing.id)
         note = f"replaces {existing.origin} draft v{existing.version}"
         record_audit(
-            session, action=DRAFT_DISCARDED, path=AuditPath.RESEARCH,
+            session, action=DRAFT_DISCARDED, path=AuditPath.REGISTRY,
             subject_type=PROMPT_SUBJECT, subject_id=existing.id, user_id=None,
             actor_kind=ActorKind.SYSTEM,
             summary=f"Discarded the {existing.origin} draft v{existing.version} of "
@@ -144,7 +159,7 @@ async def _code_draft(
         prompt.name, prompt.text, origin="code", user_id=None, note=note,
         code_revision=code_revision)
     record_audit(
-        session, action=CODE_DRAFT, path=AuditPath.RESEARCH,
+        session, action=CODE_DRAFT, path=AuditPath.REGISTRY,
         subject_type=PROMPT_SUBJECT, subject_id=row.id, user_id=None,
         actor_kind=ActorKind.SYSTEM,
         summary=f"Prompt {prompt.name} changed in code: draft v{row.version} "
@@ -178,6 +193,13 @@ def draft_fingerprint(kind: RegistryKind, row: Any) -> str:
 # --- model-config rules and prices (R3) -----------------------------------
 
 MAX_TEMPERATURE = 2.0  # Azure OpenAI's chat-completions range is 0..2
+# An Azure OpenAI deployment name: letters, digits, `.`, `_`, `-`, at most 64
+# characters (llm_model_config.deployment is varchar(64)), starting with a
+# letter or digit. The API checks it at save (422); this module at approval,
+# rollback and import.
+DEPLOYMENT_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+DEPLOYMENT_PROBLEM: Final = ("deployment must be 1-64 letters, digits, '.', '_' or '-', "
+                             "starting with a letter or digit")
 
 
 def validate_model_config(row: Any) -> list[str]:
@@ -193,6 +215,8 @@ def validate_model_config(row: Any) -> list[str]:
         problems.append("prices must not be negative")
     if not (row.deployment or "").strip():
         problems.append("deployment is required")
+    elif re.fullmatch(DEPLOYMENT_PATTERN[1:-1], row.deployment) is None:
+        problems.append(DEPLOYMENT_PROBLEM)
     if not (row.model or "").strip():
         problems.append("model is required")
     temperature = row.temperature
@@ -379,8 +403,10 @@ def _mark(off_seed: set[str], key: str, row: Any) -> None:
 
 
 def raw_dsn(database_url: str) -> str:
-    """The asyncpg DSN of a SQLAlchemy URL (drop the `+asyncpg` driver)."""
-    return database_url.replace("+asyncpg", "", 1)
+    """The asyncpg DSN of a SQLAlchemy URL: the same URL with the plain
+    `postgresql` driver, rendered with its password."""
+    return make_url(database_url).set(drivername="postgresql").render_as_string(
+        hide_password=False)
 
 
 async def notify(session: AsyncSession) -> None:
@@ -406,8 +432,9 @@ class LlmRegistry:
 
     One running event loop at a time per instance; not thread-safe. Worker
     processes that run `asyncio.run` per task should pass `listen_dsn=None`
-    (polling only); the LISTEN connection belongs to a task of the loop that
-    started it and is closed when that task ends."""
+    (polling only); the LISTEN connection (`fdi.platform.db.listener`)
+    belongs to a task of the loop that started it and is closed when that
+    task ends. The API process, one long-lived loop, listens."""
 
     def __init__(
         self,
@@ -430,9 +457,7 @@ class LlmRegistry:
         self._generation = 0
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._listener: Any = None
-        self._listen_task: asyncio.Task[None] | None = None
-        self._next_listen_at = 0.0
+        self._listener: PgListener | None = None  # made on the loop it runs on
         self._closed = False
         self._warned_polling_only = False
         self._warned_code_drafts = False
@@ -557,6 +582,17 @@ class LlmRegistry:
             log.warning("llm_registry.repin_missing_using_code_fallback", missing=missing)
         return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
+    def start_listening(self) -> None:
+        """Start the LISTEN connection now (in the background) rather than at
+        the first `pin()`: the API process calls it at startup."""
+        self._bind_loop()
+        self._kick_listener()
+
+    @property
+    def listening(self) -> bool:
+        """True while the LISTEN connection is up (NOTIFYs are observed)."""
+        return self._listener is not None and self._listener.listening
+
     def on_notify(self) -> None:
         self._generation += 1
         self._valid = False
@@ -564,10 +600,9 @@ class LlmRegistry:
     async def close(self) -> None:
         self._bind_loop()
         self._closed = True  # no reconnect after close
-        task, self._listen_task = self._listen_task, None
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            await listener.close()
 
     # --- internals -------------------------------------------------------
 
@@ -584,8 +619,6 @@ class LlmRegistry:
             self._lock = asyncio.Lock()
             self._valid = False  # NOTIFYs between loops went unobserved
             self._listener = None
-            self._listen_task = None
-            self._next_listen_at = 0.0
         self._loop = loop
 
     def _fresh(self) -> bool:
@@ -684,67 +717,22 @@ class LlmRegistry:
                      "serve an outage; change the live model in the registry")
 
     def _kick_listener(self) -> None:
-        """Start the LISTEN connection in the background, never awaited here."""
+        """Start the LISTEN connection in the background, never awaited here
+        (at most one start at a time, a retry at most once per refresh
+        window; connecting invalidates the cache once)."""
         if self._listen_dsn is None:
             if not self._warned_polling_only:
                 self._warned_polling_only = True
                 log.info("llm_registry.polling_only")
             return
-        if self._closed or self._listener is not None:
+        if self._closed:
             return
-        if self._listen_task is not None and not self._listen_task.done():
-            return
-        now = time.monotonic()
-        if now < self._next_listen_at:
-            return
-        self._next_listen_at = now + self._refresh
-        self._listen_task = asyncio.get_running_loop().create_task(self._start_listener())
-
-    async def _start_listener(self) -> None:
-        """Own the LISTEN connection for its whole life: connect, then wait until
-        cancelled (close(), or asyncio.run's shutdown) or the connection drops,
-        and always release the socket in `finally`."""
-        assert self._listen_dsn is not None
-        conn: Any = None
-        try:
-            conn = await asyncio.wait_for(
-                asyncpg.connect(self._listen_dsn), LISTEN_CONNECT_TIMEOUT)
-            await conn.add_listener(NOTIFY_CHANNEL, self._on_listen)
-            if self._closed:
-                return
-            lost: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-
-            def on_lost(*_a: object) -> None:
-                if not lost.done():
-                    lost.set_result(None)
-
-            conn.add_termination_listener(on_lost)
-            self._listener = conn
-            self.on_notify()  # anything changed before LISTEN began is not cached
-            await lost
-            if not self._closed:
-                log.warning("llm_registry.listen_dropped")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - polling still bounds staleness
-            log.warning("llm_registry.listen_failed", error=repr(exc))
-        finally:
-            if self._listener is conn:
-                self._listener = None
-            if conn is not None:
-                await self._release(conn)
-
-    @staticmethod
-    async def _release(conn: Any) -> None:
-        """Close the connection, or terminate it when closing hangs or fails."""
-        try:
-            await asyncio.wait_for(asyncio.shield(conn.close()), LISTEN_CLOSE_TIMEOUT)
-        except BaseException:  # noqa: BLE001 - incl. a cancel while closing
-            with contextlib.suppress(Exception):
-                conn.terminate()
-
-    def _on_listen(self, *_args: object) -> None:
-        self.on_notify()
+        if self._listener is None:
+            self._listener = PgListener(
+                self._listen_dsn, NOTIFY_CHANNEL, self.on_notify,
+                retry_seconds=self._refresh, connect_timeout=LISTEN_CONNECT_TIMEOUT,
+                close_timeout=LISTEN_CLOSE_TIMEOUT, name="llm_registry")
+        self._listener.kick()
 
 
 # --- the gate: approve, roll back, discard (R4) ----------------------------
@@ -774,7 +762,28 @@ ONE_LIVE_INDEXES: Final = frozenset(
     {"uq_llm_prompt_version_one_live", "uq_llm_model_config_one_live"})
 
 
-PROD_REFUSAL: Final = "not allowed in prod; promote from local"
+# The ONE prod refusal (spec sec 5.8): the gate functions and the drafting
+# and eval routes all answer with it.
+PROD_REFUSAL: Final = "drafting is done on local; promote with registry-export/import"
+# The longest one eval may take, from its row's `created_at` (R4 final review
+# I2): items x the per-item wait could otherwise hold a job slot and both
+# agent slots for a day. A full S1 eval (about 100 items, two runs each,
+# minutes per run) fits in 4 hours. The ONE source of the deadline (Task
+# 5.0): the worker fails an eval that runs past it (`llm_eval.run_eval`),
+# `start_eval` reaps a row still queued or running past it -- and stops
+# counting it as the eval in flight -- and the gate reads such a row as
+# failed with `ABANDONED`, never as still running.
+EVAL_DEADLINE_SECONDS: Final = 4 * 3_600.0
+ABANDONED: Final = "abandoned (deadline passed)"
+# An eval run in one of these is not finished (yet).
+UNFINISHED: Final = ("queued", "running")
+
+
+def eval_past_deadline() -> ColumnElement[bool]:
+    """SQL: the `llm_eval_run` row was created more than
+    `EVAL_DEADLINE_SECONDS` ago (by the database clock)."""
+    return LlmEvalRun.created_at <= func.now() - literal(
+        timedelta(seconds=EVAL_DEADLINE_SECONDS), Interval)
 
 
 def _refuse_in_prod(settings: Settings | None) -> None:
@@ -840,7 +849,7 @@ async def approve(
     await _swap(session, lambda: repo.make_live(
         kind, row.id, user_id=user_id, eval_run_id=eval_run_id))
     record_audit(
-        session, action=APPROVED, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=APPROVED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Approved {kind} {name} v{row.version}"
                 + (f" (was v{previous})" if previous is not None else "")
@@ -896,7 +905,7 @@ async def rollback(
     target = row.id
     await _swap(session, lambda: repo.rollback(kind, target, user_id=user_id))
     record_audit(
-        session, action=ROLLED_BACK, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=ROLLED_BACK, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Rolled {kind} {name_or_op} back to v{version}"
                 + (f" (was v{previous})" if previous is not None else ""),
@@ -932,7 +941,7 @@ async def discard(
     await LlmRegistryRepository(session).discard_draft(kind, row.id)
     name = _name(kind, row)
     record_audit(
-        session, action=DISCARDED, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=DISCARDED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Discarded the {kind} {name} draft v{row.version}",
         details={"kind": kind, "name": name, "version": row.version, "origin": row.origin},
@@ -1004,10 +1013,15 @@ class _EvalGate:
     problem: str | None
 
 
-async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any) -> GateStatus:
+async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any, *,
+                      settings: Settings | None = None) -> GateStatus:
     """`approve`'s verdict on `row`, as data (see `GateStatus`). Reads only:
-    no locks, no NOTIFY, never raises for a refusal."""
+    no locks, no NOTIFY, never raises for a refusal. In prod `approve`
+    refuses every draft (`PROD_REFUSAL`, spec sec 5.8), so the problems
+    say so first -- the eval half is still reported, for the screen."""
     problems: list[str] = []
+    if (settings or get_settings()).env == "prod":
+        problems.append(PROD_REFUSAL)
     if row.status != "draft":
         problems.append(f"only a draft can be approved; this version is {row.status}")
     if kind == "model" and (config := validate_model_config(row)):
@@ -1061,16 +1075,24 @@ async def _eval_gate(session: AsyncSession, kind: RegistryKind, row: Any, op: Op
     """The draft's latest eval run judged against `live_now`: `problem` is
     why it does not let the draft through (None when it passed on evidence
     that is still fresh). The one implementation of the eval half of the
-    gate -- `approve` raises the problem, `gate_status` reports it."""
-    latest = (await session.scalars(
-        select(LlmEvalRun)
+    gate -- `approve` raises the problem, `gate_status` reports it.
+
+    A run still queued or running past `EVAL_DEADLINE_SECONDS` is dead (its
+    worker is gone; `start_eval` reaps it): it reads as failed with
+    `ABANDONED`, never as still running."""
+    found = (await session.execute(
+        select(LlmEvalRun, eval_past_deadline().label("dead"))
         .where(LlmEvalRun.draft_row_id == row.id, LlmEvalRun.kind == kind)
         .order_by(LlmEvalRun.created_at.desc(), LlmEvalRun.id.desc()).limit(1))).first()
-    if latest is None:
+    if found is None:
         return _EvalGate(None, None, False, None,
                          f"no eval of this draft: {op.value} is gated by an eval; run one")
-    if latest.status in ("queued", "running"):
-        return _EvalGate(latest.id, latest.status, False, None, "eval still running")
+    latest, dead = found
+    if latest.status in UNFINISHED:
+        if not dead:
+            return _EvalGate(latest.id, latest.status, False, None, "eval still running")
+        return _EvalGate(latest.id, "failed", False, None,
+                         f"the latest eval did not pass ({ABANDONED}); there is no override")
     verdict = latest.verdict or {}
     passed = latest.status == "passed" and verdict.get("passed") is True
     recorded = latest.versions or {}
@@ -1118,3 +1140,410 @@ def _constraint_name(exc: IntegrityError) -> str | None:
         if isinstance(name, str):
             return name
     return None
+
+
+# --- promotion: local -> prod (R5 Task 5.3, spec sec 5.8) -------------------
+
+PROMOTED: Final = "llm_registry.promoted"
+BUNDLE_FORMAT: Final = 1
+_PRICE_PLACES: Final = Decimal("0.0001")  # llm_model_config's Numeric(10, 4)
+# The promoted Audit event's evidence summary lists at most this many drops
+# and regressed items (with their totals), so it always fits the event's
+# details bound (`fdi.core.audit.MAX_DETAILS_BYTES`); the full block is on
+# the row (`promotion_evidence`).
+MAX_SUMMARY_ITEMS: Final = 20
+
+
+class PromotionRefused(Exception):
+    """A bundle that cannot be imported, and why. Raised before anything is
+    written, so an import is all or nothing."""
+
+
+@dataclass(slots=True)
+class ImportReport:
+    """What an import did, as labels like `prompt synthesize v3`, and
+    `notes`: where live here was deliberately left as it was (no live
+    version in the bundle for a name, or the source's live version already
+    here but not live), for the operator to read."""
+
+    imported: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+
+
+def _version_hash(kind: RegistryKind, row: Any) -> str:
+    """A version's identity across environments: a prompt's text hash; a
+    model config's `draft_fingerprint` (it has no hash column)."""
+    return str(row.hash) if kind == "prompt" else draft_fingerprint("model", row)
+
+
+def _price_text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+async def export_approved(
+    session: AsyncSession, since: datetime | None, *, settings: Settings | None = None
+) -> dict[str, Any]:
+    """The versions approved in this environment (`since`: an approval time,
+    inclusive) as a JSON-safe promotion bundle (spec sec 5.8):
+
+        {"format": 1, "exported_at", "source_env", "versions": [
+            {kind, name_or_op, version, status, text | config, hash,
+             approved_by_email, approved_at, note,
+             eval: {id, verdict, scores, versions} | null}]}
+
+    Live and retired versions of origin screen, code or import, oldest
+    approval first; never a seed row (each environment seeds itself).
+    `status` is the version's status HERE (`live` or `retired`): after a
+    local rollback the live version is not the last approved, and the
+    importer makes the `live` one live. `eval`
+    is the approving eval's evidence, null for a review-only approval; for
+    a version imported here it is the evidence it was imported with
+    (`promotion_evidence`), so the evidence survives a second hop."""
+    rows = await LlmRegistryRepository(session).approved_versions(since)
+    user_ids = {r.approved_by for r in rows if r.approved_by is not None}
+    emails = {u.id: u.email for u in (await session.scalars(
+        select(AppUser).where(AppUser.id.in_(user_ids)))).all()} if user_ids else {}
+    eval_ids = {r.eval_run_id for r in rows if r.eval_run_id is not None}
+    evals = {e.id: e for e in (await session.scalars(
+        select(LlmEvalRun).where(LlmEvalRun.id.in_(eval_ids)))).all()} if eval_ids else {}
+    versions: list[dict[str, Any]] = []
+    for row in rows:
+        assert row.approved_at is not None  # `approved_versions` selects approved rows
+        kind: RegistryKind = "prompt" if isinstance(row, PromptVersionRow) else "model"
+        entry: dict[str, Any] = {"kind": kind, "name_or_op": _name(kind, row),
+                                 "version": row.version, "status": row.status}
+        if isinstance(row, PromptVersionRow):
+            entry["text"] = row.text
+        else:
+            entry["config"] = {
+                "deployment": row.deployment, "model": row.model,
+                "temperature": float(row.temperature),
+                "input_usd_per_mtok": _price_text(row.input_usd_per_mtok),
+                "output_usd_per_mtok": _price_text(row.output_usd_per_mtok)}
+        evidence: dict[str, Any] | None = None
+        if row.eval_run_id is not None:
+            run = evals.get(row.eval_run_id)
+            evidence = {"id": row.eval_run_id,
+                        "verdict": run.verdict if run else None,
+                        "scores": run.scores if run else None,
+                        "versions": run.versions if run else None}
+        elif row.promotion_evidence is not None:
+            # Imported here: its eval ran elsewhere, so pass its evidence on.
+            evidence = dict(row.promotion_evidence)
+        entry |= {
+            "hash": _version_hash(kind, row),
+            "approved_by_email": emails.get(row.approved_by) if row.approved_by else None,
+            "approved_at": row.approved_at.isoformat(), "note": row.note, "eval": evidence}
+        versions.append(entry)
+    return {"format": BUNDLE_FORMAT, "exported_at": datetime.now(UTC).isoformat(),
+            "source_env": (settings or get_settings()).env, "versions": versions}
+
+
+@dataclass(frozen=True, slots=True)
+class _Incoming:
+    kind: RegistryKind
+    name: str
+    version: int
+    hash: str
+    row: PromptVersionRow | ModelConfigRow  # built from the entry, not yet in the session
+    entry: Mapping[str, Any]
+
+    @property
+    def label(self) -> str:
+        return f"{self.kind} {self.name} v{self.version}"
+
+
+async def import_approved(
+    session: AsyncSession, bundle: Mapping[str, Any], *, user_id: str | None
+) -> ImportReport:
+    """Make a bundle's versions live here, in bundle order (spec sec 5.8;
+    allowed in prod -- that is what it is for). Prod does not re-run the
+    eval: the bundle carries the evidence, recorded on the
+    `llm_registry.promoted` Audit event each new version writes (actor
+    `system`; `user_id` names the importer, who must be an admin, or None).
+
+    Each version keeps its name, NUMBER and hash. The importer never
+    renumbers: prod's rows are only ever seed or import, so the numbers
+    agree unless the environments drifted, and the hash check is the guard.
+
+    * Already here with the same hash (config fingerprint for a model):
+      skipped, so importing a bundle twice is a no-op.
+    * Here with a DIFFERENT hash: `PromotionRefused`, and nothing at all is
+      written (every check runs before the first write).
+    * New: inserted with origin `import` -- live (retiring the current live
+      row) when it is its name's TARGET, else retired.
+
+    Each name's target is the entry exported with `status` "live" (the
+    version live in the source environment -- after a local rollback, not
+    the last one approved). A bundle whose entries carry `status` and has
+    no live entry for a name (a `--since` export that left the live version
+    out) has NO target for it: its entries go in retired and live here is
+    unchanged (a note says so) -- never promote a version the source rolled
+    back from. Only an older bundle without any `status` falls back to the
+    name's last entry in bundle order. When the target is already here
+    (skipped), the new entries of that name are inserted retired and live
+    here is left as it is: an import never re-makes an existing version
+    live (that is a rollback, a separate act prod allows); when that
+    version is not live here, a note says to roll back to match.
+
+    A version here with the same hash that never went live (a draft or a
+    discarded draft) is refused too: skipping it would report it promoted
+    while it is not live.
+
+    The full eval evidence goes on the row (`promotion_evidence`); the Audit
+    event carries `evidence_summary` of it, which always fits its bound.
+    `approved_by` is the local account with `approved_by_email`, if any; the
+    email is on the Audit event either way. A model config must pass
+    `validate_model_config`. NOTIFYs once when anything was imported.
+    Flushes, never commits: the caller owns the transaction."""
+    if user_id is not None:
+        await _require_admin(session, user_id, "import")
+    # Serialise with seeding and with another import (each inserts rows).
+    await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
+    incoming = _parse_bundle(bundle)
+    repo = LlmRegistryRepository(session)
+    report = ImportReport()
+    new: list[_Incoming] = []
+    here: dict[str, str] = {}  # label -> status here, of the versions already here
+    for item in incoming:
+        existing = (await repo.prompt_version(item.name, item.version) if item.kind == "prompt"
+                    else await repo.model_version(item.name, item.version))
+        if existing is None:
+            new.append(item)
+            continue
+        have = _version_hash(item.kind, existing)
+        if have != item.hash:
+            raise PromotionRefused(
+                f"{item.label} conflicts: this environment's v{item.version} has hash {have}, "
+                f"the bundle's has {item.hash}. The environments have drifted; nothing was "
+                "imported. The importer never renumbers a version: resolve the drift by hand")
+        if existing.status not in ("live", "retired"):
+            raise PromotionRefused(
+                f"{item.label} is here with the same hash but as a {existing.status} version, "
+                "never approved here; nothing was imported. Discard or resolve it by hand")
+        report.skipped.append(item.label)
+        here[item.label] = existing.status
+
+    with_status = any("status" in i.entry for i in incoming)
+    target: dict[tuple[str, str], _Incoming | None] = {}
+    for i in incoming:
+        key = (i.kind, i.name)
+        if i.entry.get("status") == "live":
+            target[key] = i
+        elif not with_status:
+            target[key] = i  # an old bundle: the last entry of each name
+        else:
+            target.setdefault(key, None)
+    for (kind, name), chosen in target.items():
+        if chosen is None:
+            report.notes.append(f"{kind} {name}: no live version in the bundle; live here "
+                                "unchanged")
+        elif here.get(chosen.label, "live") != "live":
+            report.notes.append(
+                f"{chosen.label} is live on the source but {here[chosen.label]} here; live "
+                "here unchanged -- roll back here to match")
+    emails = {str(i.entry["approved_by_email"]) for i in new if i.entry.get("approved_by_email")}
+    approvers = {u.email: u.id for u in (await session.scalars(
+        select(AppUser).where(AppUser.email.in_(emails)))).all()} if emails else {}
+    source = bundle.get("source_env")
+    for item in new:
+        live = target[(item.kind, item.name)] is item
+        email = item.entry.get("approved_by_email")
+        row = item.row
+        row.approved_by = approvers.get(email) if isinstance(email, str) else None
+        row.created_by = user_id
+        evidence = item.entry.get("eval")
+        row.promotion_evidence = dict(evidence) if isinstance(evidence, Mapping) else None
+        current = (await repo.live_prompts() if item.kind == "prompt"
+                   else await repo.live_models()).get(item.name)
+        previous = current.version if current is not None and live else None
+        await _swap(session, partial(repo.insert_imported, row, live=live))
+        record_audit(
+            session, action=PROMOTED, path=AuditPath.REGISTRY, subject_type=_subject(item.kind),
+            subject_id=row.id, user_id=user_id, actor_kind=ActorKind.SYSTEM,
+            summary=f"Promoted {item.label} from {source or 'another environment'}"
+                    + ((f" (was v{previous})" if previous is not None else "") if live
+                       else ", retired: not the version live on the source"),
+            details={"kind": item.kind, "name": item.name, "version": item.version,
+                     "hash": item.hash, "status": "live" if live else "retired",
+                     "previous_live": previous,
+                     # Clipped so these and the evidence summary always fit
+                     # the details bound together (`SUMMARY_BUDGET_BYTES`).
+                     "approved_by_email": _clip_summary(email, 320),
+                     "approved_at": _clip_summary(item.entry.get("approved_at"), 40),
+                     "note": _clip_summary(item.entry.get("note"), 300),
+                     "source_env": _clip_summary(source, 40),
+                     "exported_at": _clip_summary(bundle.get("exported_at"), 40),
+                     "eval": evidence_summary(evidence)},
+        )
+        report.imported.append(item.label)
+    if report.imported:
+        await notify(session)
+    return report
+
+
+def _parse_bundle(bundle: Mapping[str, Any]) -> list[_Incoming]:
+    """Every entry of `bundle`, checked and built into an unsaved row;
+    `PromotionRefused` on the first problem."""
+    fmt = bundle.get("format") if isinstance(bundle, Mapping) else None
+    if fmt != BUNDLE_FORMAT:
+        raise PromotionRefused(
+            f"unknown bundle format {fmt!r}: this FDI reads format {BUNDLE_FORMAT}")
+    entries = bundle.get("versions")
+    if not isinstance(entries, list):
+        raise PromotionRefused("the bundle has no versions list")
+    out: list[_Incoming] = []
+    seen: set[tuple[str, str, int]] = set()
+    for index, entry in enumerate(entries):
+        try:
+            item = _parse_entry(entry)
+        except PromotionRefused as exc:
+            raise PromotionRefused(f"entry {index}: {exc}") from None
+        except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError) as exc:
+            raise PromotionRefused(f"entry {index}: malformed ({exc!r})") from None
+        key = (item.kind, item.name, item.version)
+        if key in seen:
+            raise PromotionRefused(f"{item.label} appears twice in the bundle")
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
+    kind = entry["kind"]
+    name = entry["name_or_op"]
+    version = entry["version"]
+    digest = entry["hash"]
+    if kind not in ("prompt", "model"):
+        raise PromotionRefused(f"unknown kind {kind!r}")
+    if not isinstance(name, str) or not isinstance(digest, str):
+        raise PromotionRefused("name_or_op and hash must be strings")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        raise PromotionRefused(f"bad version {version!r}")
+    approved_at = datetime.fromisoformat(entry["approved_at"])
+    if approved_at.tzinfo is None:
+        raise PromotionRefused(f"approved_at {entry['approved_at']!r} has no UTC offset")
+    evidence = entry.get("eval")
+    if evidence is not None and not isinstance(evidence, Mapping):
+        raise PromotionRefused("eval must be an object or null")
+    note = entry.get("note")
+    if note is not None and not isinstance(note, str):
+        raise PromotionRefused("note must be a string")
+    status = entry.get("status")
+    if status is not None and status not in ("live", "retired"):
+        raise PromotionRefused(f"bad status {status!r}: live or retired")
+    label = f"{kind} {name} v{version}"
+    row: PromptVersionRow | ModelConfigRow
+    if kind == "prompt":
+        body = entry["text"]
+        if not isinstance(body, str) or not body.strip():
+            raise PromotionRefused(f"{label} has no text")
+        if len(body) > MAX_PROMPT_CHARS:
+            raise PromotionRefused(
+                f"{label}: the text is over {MAX_PROMPT_CHARS:,} characters")
+        if prompt_hash(body) != digest:
+            raise PromotionRefused(f"{label}: the hash does not match its text")
+        row = PromptVersionRow(prompt_name=name, text=body, hash=digest)
+        if operation_for("prompt", row) is None:
+            raise PromotionRefused(f"{label} serves no known operation")
+    else:
+        if name not in {op.value for op in Operation}:
+            raise PromotionRefused(f"{label} serves no known operation")
+        config = entry["config"]
+        prices = [None if config[k] is None else Decimal(str(config[k])).quantize(_PRICE_PLACES)
+                  for k in ("input_usd_per_mtok", "output_usd_per_mtok")]
+        row = ModelConfigRow(operation=name, deployment=config["deployment"],
+                             model=config["model"], temperature=config["temperature"],
+                             input_usd_per_mtok=prices[0], output_usd_per_mtok=prices[1])
+        if problems := validate_model_config(row):
+            raise PromotionRefused(f"{label}: the model config cannot go live: "
+                                   + "; ".join(problems))
+        if draft_fingerprint("model", row) != digest:
+            raise PromotionRefused(f"{label}: the hash does not match its config")
+    row.id = str(uuid.uuid4())
+    row.version = version
+    row.note = note
+    row.approved_at = approved_at
+    row.status = "retired"
+    row.origin = "import"
+    return _Incoming(kind, name, version, digest, row, entry)
+
+
+def evidence_summary(evidence: object) -> dict[str, Any] | None:
+    """The part of an eval evidence block an Audit event can always hold
+    (the full block is on the row, `promotion_evidence`): the eval id,
+    whether it passed, the drops and regressed items (with their totals),
+    the versions both sides ran, and each side's per-kind scores -- never
+    the per-item results or reasons. None for no evidence.
+
+    Bounded BY CONSTRUCTION to `SUMMARY_BUDGET_BYTES`: at most
+    `MAX_SUMMARY_ITEMS` drops, regressed items and kinds (a FOG eval's kinds
+    are its issuers, unbounded) -- the kinds named by a drop first, then by
+    name, with `per_kind_truncated` counting the rest -- and fewer when
+    long names would still overflow; strings clipped to
+    `SUMMARY_STRING_CHARS`; `versions` dropped (`versions_truncated`) only
+    when it alone does not fit."""
+    if not isinstance(evidence, Mapping):
+        return None
+    verdict = evidence.get("verdict")
+    verdict = verdict if isinstance(verdict, Mapping) else {}
+    scores = evidence.get("scores")
+    scores = scores if isinstance(scores, Mapping) else {}
+    drops = [_clip_summary(d) for d in _as_list(verdict.get("drops"))]
+    regressed = [_clip_summary(r) for r in _as_list(verdict.get("regressed_items"))]
+    sides: dict[str, Mapping[str, Any]] = {}
+    for side in ("live", "draft"):
+        detail = scores.get(side)
+        if isinstance(detail, Mapping) and isinstance(detail.get("per_kind"), Mapping):
+            sides[side] = detail["per_kind"]
+    every = sorted({str(k) for per in sides.values() for k in per})
+    raw_drops = [str(d) for d in _as_list(verdict.get("drops"))]
+    flagged = {k for k in every if any(d.startswith((f"{k}.", f"{k} missing"))
+                                       for d in raw_drops)}
+    ordered = [k for k in every if k in flagged] + [k for k in every if k not in flagged]
+    versions = evidence.get("versions")
+    if _json_bytes(versions) > SUMMARY_BUDGET_BYTES // 4:
+        versions = None
+    summary: dict[str, Any] = {}
+    for limit in (MAX_SUMMARY_ITEMS, 10, 5, 2, 1, 0):
+        kept = ordered[:limit]
+        summary = {
+            "eval_id": _clip_summary(evidence.get("id"), 64),
+            "passed": _clip_summary(verdict.get("passed"), 16),
+            "drops": drops[:limit], "drops_total": len(drops),
+            "regressed_items": regressed[:limit], "regressed_total": len(regressed),
+            "versions": versions,
+            "per_kind": {side: {k: per[k] for k in kept if k in per}
+                         for side, per in sides.items()}}
+        if len(every) > len(kept):
+            summary["per_kind_truncated"] = len(every) - len(kept)
+        if versions is not evidence.get("versions"):
+            summary["versions_truncated"] = True
+        if _json_bytes(summary) <= SUMMARY_BUDGET_BYTES:
+            break
+    return summary
+
+
+# The summary's share of the Audit event's details bound: the event's other
+# details (note and strings clipped to 1,000 chars, an email, ids) take the rest.
+SUMMARY_BUDGET_BYTES: Final = MAX_DETAILS_BYTES - 2_560
+SUMMARY_STRING_CHARS: Final = 200
+
+
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _clip_summary(value: object, limit: int = SUMMARY_STRING_CHARS) -> object:
+    """`value` as a JSON scalar of at most `limit` characters."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _json_bytes(value: object) -> int:
+    """Serialised size, measured as the Audit bound measures it."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                          default=str).encode("utf-8"))

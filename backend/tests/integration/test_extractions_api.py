@@ -47,10 +47,19 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.deps import get_embedder, get_extractor_client, get_vector_store
+        from fdi.api.deps import (
+            get_embedder,
+            get_extractor_client,
+            get_llm_registry,
+            get_vector_store,
+        )
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor
+        # The worker is played without a registry (`_work`), so the routes
+        # judge reads without one too: the client's own model, the code prompt.
+        # test_extraction_registry_api.py plays both sides with the registry.
+        app.dependency_overrides[get_llm_registry] = lambda: None
         app.dependency_overrides[get_embedder] = lambda: embedder
         app.dependency_overrides[get_vector_store] = lambda: vector_store
         async with (

@@ -835,15 +835,17 @@ class ExtractionService:
 
     async def report_values(
         self, doc_id: str, *, schema_id: str, version: int | None,
-        client: ExtractorClient | None = None,
+        client: ExtractorClient | None = None, pinned: PinnedVersions | None = None,
     ) -> ResultTable:
         """What is known for one Report under one schema version: per Field
         its latest live read made with the CURRENT definition (`stale` when
-        the engine has moved on since), else `not_extracted`."""
+        the engine has moved on since), else `not_extracted`. The engine is
+        `client`'s -- with `pinned`, the pinned `extract_unit` prompt and
+        `extract.field` model (registry R5), as a run started now reads."""
         view = await self._schemas.version(schema_id, version)
         if await DocumentRepository(self._s).get(doc_id) is None:
             raise ReportNotFound(f"report {doc_id} not found")
-        engine = engine_versions(client) if client is not None else None
+        engine = engine_versions(client, pinned) if client is not None else None
         extracted = [f for f in view.fields if f.origin != "derived"]
         # Authoritative reads only: a value only a draft run read is a dry
         # run's, never what FDI shows for the Report (ADR-0023).

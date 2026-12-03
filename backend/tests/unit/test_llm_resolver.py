@@ -17,6 +17,7 @@ from fdi.pipeline.llm_registry import (
     Overrides,
     PinnedVersions,
     fallback_versions,
+    raw_dsn,
 )
 from fdi.platform.config import Settings
 
@@ -217,6 +218,13 @@ async def test_only_draft_rows_never_served() -> None:
     assert pinned.prompt(NAME) == code
 
 
+def test_raw_dsn_is_the_url_with_the_plain_driver() -> None:
+    """Rendered by SQLAlchemy with its password, not a string replace."""
+    assert (raw_dsn("postgresql+asyncpg://u:p%40ss@h:5432/db?ssl=require")
+            == "postgresql://u:p%40ss@h:5432/db?ssl=require")
+    assert raw_dsn("postgresql+psycopg://u:secret@h/db") == "postgresql://u:secret@h/db"
+
+
 def test_pinned_versions_are_read_only() -> None:
     fb = fallback_versions(_settings())
     with pytest.raises(TypeError):
@@ -238,7 +246,7 @@ async def test_hanging_listen_connect_never_blocks_pin(
         calls.append(1)
         await asyncio.Event().wait()
 
-    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", hang)
+    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", hang)
     reg = _listening_registry()
     await asyncio.wait_for(reg.pin(), 1.0)
     await asyncio.wait_for(asyncio.gather(*(reg.pin() for _ in range(5))), 1.0)
@@ -258,7 +266,7 @@ async def test_failing_listen_connect_retries_once_per_window(
         calls.append(1)
         raise OSError("refused")
 
-    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", boom)
+    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", boom)
     reg = _listening_registry(refresh=30.0)
     for _ in range(5):
         await reg.pin()
@@ -278,6 +286,8 @@ async def test_close_stops_the_registry_quietly(monkeypatch: pytest.MonkeyPatch)
         async def add_listener(self, *_a: object) -> None: ...
         def add_termination_listener(self, cb: Any) -> None:
             self.cb = cb
+        def is_closed(self) -> bool:
+            return False
         async def close(self) -> None:
             closed.append(1)
             self.cb(self)
@@ -285,7 +295,7 @@ async def test_close_stops_the_registry_quietly(monkeypatch: pytest.MonkeyPatch)
     async def connect(*_a: object, **_k: object) -> Conn:
         return Conn()
 
-    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", connect)
+    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", connect)
     reg = _listening_registry()
     await reg.pin()
     await asyncio.sleep(0.01)
@@ -366,6 +376,8 @@ def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch)
 
         async def add_listener(self, *_a: object) -> None: ...
         def add_termination_listener(self, _cb: Any) -> None: ...
+        def is_closed(self) -> bool:
+            return self.closed
         async def close(self) -> None:
             assert asyncio.get_running_loop() is self.loop
             self.closed = True
@@ -378,7 +390,7 @@ def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch)
         conns.append(conn)
         return conn
 
-    monkeypatch.setattr("fdi.pipeline.llm_registry.asyncpg.connect", connect)
+    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", connect)
     reg = _listening_registry(refresh=0.0)  # every pin reads: the lock is contended
 
     async def one_loop() -> None:

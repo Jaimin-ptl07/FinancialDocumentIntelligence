@@ -289,7 +289,7 @@ class LlmUsageEvent(Base):
             "'agent_reporting','eval_fog_mapping','eval_extract_document','eval_ask_agent',"
             "'eval_agent_supervisor','eval_agent_research','eval_agent_verification',"
             "'eval_agent_extraction','eval_agent_analytics','eval_agent_comparison',"
-            "'eval_agent_reporting')",
+            "'eval_agent_reporting','registry_test')",
             name="ck_llm_usage_event_source",
         ),
         CheckConstraint("status IN ('ok','failed')", name="ck_llm_usage_event_status"),
@@ -1447,7 +1447,7 @@ class AuditEventRow(Base):
     __table_args__ = (
         CheckConstraint("actor_kind IN ('user','agent','system')",
                         name="ck_audit_event_actor_kind"),
-        CheckConstraint("path IN ('research','extraction','filings','schema')",
+        CheckConstraint("path IN ('research','extraction','filings','schema','registry')",
                         name="ck_audit_event_path"),
         CheckConstraint("octet_length(details::text) <= 16384",
                         name="ck_audit_event_details_size"),
@@ -1506,6 +1506,10 @@ class _RegistryLifecycle:
     )
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     eval_run_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+    # Migration 0038: an IMPORTED version's full eval evidence ({id, verdict,
+    # scores, versions}) from the environment that approved it -- that eval
+    # run does not exist here, so `eval_run_id` stays NULL. NULL otherwise.
+    promotion_evidence: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
 
 
 class PromptVersionRow(_RegistryLifecycle, Base):

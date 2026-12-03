@@ -1750,10 +1750,12 @@ class JobRepository:
             select(func.pg_advisory_xact_lock(func.hashtextextended(f"api_job:{user_id}", 0)))
         )
 
-    async def in_flight_ids(self, user_id: str, *, stale_after_seconds: int) -> list[str]:
+    async def in_flight_ids(self, user_id: str, *, stale_after_seconds: int,
+                            exclude_kinds: Sequence[str] = ()) -> list[str]:
         """Ids of this user's jobs still queued or running, oldest first --
         ignoring any whose status has not moved for `stale_after_seconds`,
-        which a lost worker would otherwise hold forever."""
+        which a lost worker would otherwise hold forever, and any of
+        `exclude_kinds`."""
         cutoff = func.now() - sqlalchemy.literal(
             timedelta(seconds=stale_after_seconds), sqlalchemy.Interval
         )
@@ -1763,6 +1765,7 @@ class JobRepository:
                 ApiJob.user_id == user_id,
                 ApiJob.status.in_(("queued", "running")),
                 ApiJob.updated_at > cutoff,
+                ApiJob.kind.not_in(list(exclude_kinds)),
             )
             .order_by(ApiJob.created_at, ApiJob.id)
         )

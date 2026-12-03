@@ -121,6 +121,25 @@ async def test_draft_same_origin_replaces_in_place_other_origin_conflicts(
         assert (await repo.live_prompts())[name].version == 2
 
 
+async def test_only_seeding_writes_seed_rows(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Task 5.0 (7): `origin="seed"` is what `seed_live_*` write -- a draft
+    claiming it would pass for the deploy's own seeding."""
+    name, op = f"p-{uuid.uuid4().hex[:8]}", f"op-{uuid.uuid4().hex[:8]}"
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        with pytest.raises(ValueError, match="seed"):
+            await repo.create_prompt_draft(name, "t", origin="seed", user_id=None, note=None)
+        with pytest.raises(ValueError, match="seed"):
+            await repo.create_model_draft(
+                op, deployment="d", model="m", temperature=0.0,
+                prices=(Decimal("1"), Decimal("2")), user_id=None, note=None, origin="seed")
+        assert await repo.draft_prompt(name) is None
+        assert await repo.draft_model(op) is None
+        await s.rollback()
+
+
 async def test_model_config_lifecycle(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

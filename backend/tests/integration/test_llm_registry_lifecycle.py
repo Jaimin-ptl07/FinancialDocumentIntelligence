@@ -13,6 +13,7 @@ The registry tables are shared with other modules, so each test seeds them;
 eval runs are inserted directly (the `llm_eval` job has its own tests)."""
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
@@ -29,6 +30,9 @@ from fdi.core.llm_gate import prompts_of
 from fdi.pipeline import llm_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.llm_registry import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
+    PROD_REFUSAL,
     RETIRED_PRICE_WINDOW_SECONDS,
     GateRefused,
     NotAdmin,
@@ -40,7 +44,7 @@ from fdi.pipeline.llm_registry import (
     seed_registry,
 )
 from fdi.pipeline.spend import SpendCap, admit_spend, dearest_live_usd_per_mtok
-from fdi.platform.config import get_settings
+from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import InvalidTransition, LlmRegistryRepository
 from fdi.platform.db.models import (
@@ -555,12 +559,13 @@ async def test_discard_audits(
 # --------------------------------------------------------------------------
 
 
-async def _gate(factory: async_sessionmaker[AsyncSession], kind: str, row_id: str):  # type: ignore[no-untyped-def]
+async def _gate(factory: async_sessionmaker[AsyncSession], kind: str, row_id: str,  # type: ignore[no-untyped-def]
+                settings: Settings | None = None):
     async with factory() as s:
         repo = LlmRegistryRepository(s)
         row = (await repo.prompt_by_id(row_id) if kind == "prompt"
                else await repo.model_by_id(row_id))
-        status = await gate_status(s, kind, row)  # type: ignore[arg-type]
+        status = await gate_status(s, kind, row, settings=settings)  # type: ignore[arg-type]
         await s.rollback()
     return status
 
@@ -594,16 +599,55 @@ async def test_gate_status_reports_what_approve_decides(
     assert not g.eval_needed and len(g.problems) == 1 and "prices are required" in g.problems[0]
 
 
+async def test_gate_status_reports_the_prod_refusal(
+    session_factory: async_sessionmaker[AsyncSession], admin: str,
+) -> None:
+    """Task 5.0 (2): in prod `approve` refuses every draft, so the gate as
+    data must say so -- even of a draft that would approve in local."""
+    prod = get_settings().model_copy(update={"env": "prod"})
+    review = await _prompt_draft(session_factory, "semantic_classify", "Classify: v3.", admin)
+    assert (await _gate(session_factory, "prompt", review.id)).approvable
+    g = await _gate(session_factory, "prompt", review.id, settings=prod)
+    assert (g.approvable, g.problems) == (False, (PROD_REFUSAL,))
+
+    op = Operation.SYNTHESIZE
+    draft = await _prompt_draft(session_factory, "synthesize", "Synthesize: prod.", admin)
+    await _eval(session_factory, "prompt", draft, op, status="passed", user=admin)
+    g = await _gate(session_factory, "prompt", draft.id, settings=prod)
+    assert g.passed and g.fresh and not g.approvable and PROD_REFUSAL in g.problems
+
+
+async def test_an_abandoned_eval_reads_as_failed_at_the_gate(
+    session_factory: async_sessionmaker[AsyncSession], admin: str,
+) -> None:
+    """Task 5.0 (6): a run still `running` past the eval deadline is dead --
+    the gate reads it as failed ("abandoned"), never as still running."""
+    op = Operation.SYNTHESIZE
+    draft = await _prompt_draft(session_factory, "synthesize", "Synthesize: stuck.", admin)
+    stuck = await _eval(session_factory, "prompt", draft, op, status="running", user=admin)
+    g = await _gate(session_factory, "prompt", draft.id)
+    assert g.latest_eval_status == "running" and g.problems == ("eval still running",)
+    async with session_factory() as s:
+        await s.execute(text("UPDATE llm_eval_run SET created_at = now() - make_interval("
+                             "secs => :secs) WHERE id = :id"),
+                        {"id": stuck, "secs": EVAL_DEADLINE_SECONDS + 60})
+        await s.commit()
+    g = await _gate(session_factory, "prompt", draft.id)
+    assert (g.latest_eval_id, g.latest_eval_status, g.passed) == (stuck, "failed", False)
+    assert g.problems == (f"the latest eval did not pass ({ABANDONED}); there is no override",)
+    assert g.problems[0] == await _refused(session_factory, "prompt", draft.id, admin)
+
+
 async def test_approve_and_discard_are_refused_in_prod_rollback_is_not(
     session_factory: async_sessionmaker[AsyncSession], admin: str,
 ) -> None:
     prod = get_settings().model_copy(update={"env": "prod"})
     draft = await _prompt_draft(session_factory, "semantic_classify", "Classify: prod.", admin)
     async with session_factory() as s:
-        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+        with pytest.raises(GateRefused, match=re.escape(PROD_REFUSAL)):
             await approve(s, kind="prompt", row_id=draft.id, user_id=admin, note=None,
                           settings=prod)
-        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+        with pytest.raises(GateRefused, match=re.escape(PROD_REFUSAL)):
             await discard(s, kind="prompt", row_id=draft.id, user_id=admin, settings=prod)
         await s.rollback()
     assert await _status(session_factory, "prompt", draft.id) == "draft"

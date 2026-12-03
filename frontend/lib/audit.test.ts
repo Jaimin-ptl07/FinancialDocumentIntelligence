@@ -11,6 +11,7 @@ import {
   groupByDay,
   linkedRunId,
   localDay,
+  pathLabel,
   searchFromFilters,
   storedSubjectLabel,
   subjectHref,
@@ -45,6 +46,13 @@ describe("filters in the URL", () => {
     expect(filtersFromSearch(new URLSearchParams("path=nope&from=yesterday&to=2026-13&q=%20%20&company=c2"))).toEqual({
       company: "c2",
     });
+  });
+
+  it("offers the registry path (admin events about prompts and models)", () => {
+    expect(filtersFromSearch(new URLSearchParams("path=registry"))).toEqual({ path: "registry" });
+    expect(pathLabel("registry")).toBe("Prompts & models");
+    expect(actionLabel("llm_registry.approved")).toBe("Approved a prompt or model version");
+    expect(actionLabel("llm_registry.test_call")).toBe("Test-called a model deployment");
   });
 
   it("asks the API for whole local days: `to` is the start of the next day", () => {
