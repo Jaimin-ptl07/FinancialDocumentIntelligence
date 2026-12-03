@@ -4,6 +4,27 @@
  */
 
 export interface paths {
+    "/api/v1/admin/llm-registry/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Context
+         * @description The environment, the known list prices (and as of when) and where
+         *     Langfuse's UI is (None when tracing to Langfuse is off).
+         */
+        get: operations["get_context_api_v1_admin_llm_registry_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/llm-registry/evals/{eval_id}": {
         parameters: {
             query?: never;
@@ -229,6 +250,27 @@ export interface paths {
          *     `/evals/{eval_id}`.
          */
         post: operations["start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Estimate Draft Eval
+         * @description The eval's cost estimate and the caller's remaining spend cap, as
+         *     `start_eval` computes them (no eval is started).
+         */
+        get: operations["estimate_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_estimate_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2537,6 +2579,28 @@ export interface components {
                 [key: string]: unknown;
             }[];
         };
+        /**
+         * ContextOut
+         * @description What the registry screen needs to know about this deployment. Only an
+         *     admin gets it (others 403, which is how the screen knows to hide).
+         */
+        ContextOut: {
+            /**
+             * Env
+             * @enum {string}
+             */
+            env: "local" | "prod";
+            /** Is Admin */
+            is_admin: boolean;
+            /** Known Prices */
+            known_prices: {
+                [key: string]: number[];
+            };
+            /** Langfuse Url */
+            langfuse_url: string | null;
+            /** Prices As Of */
+            prices_as_of: string;
+        };
         /** ConversationEventOut */
         ConversationEventOut: {
             /**
@@ -2762,6 +2826,23 @@ export interface components {
             /** Eval Id */
             eval_id: string;
         };
+        /**
+         * EvalEstimateOut
+         * @description What an eval of the draft would cost, before it is started:
+         *     `estimate_inr` (0 with no recent history to average -- unknown, not
+         *     free), what is left of the caller's daily spend cap (None: no cap), and
+         *     the plan's item count. `eval_needed` False: a review-only operation.
+         */
+        EvalEstimateOut: {
+            /** Estimate Inr */
+            estimate_inr: number;
+            /** Eval Needed */
+            eval_needed: boolean;
+            /** Items */
+            items: number;
+            /** Remaining Cap Inr */
+            remaining_cap_inr: number | null;
+        };
         /** EvalIn */
         EvalIn: {
             /**
@@ -2796,6 +2877,10 @@ export interface components {
             id: string;
             /** Include Judge */
             include_judge: boolean;
+            /** Items Done */
+            items_done: number;
+            /** Items Total */
+            items_total: number;
             /**
              * Kind
              * @enum {string}
@@ -3500,6 +3585,8 @@ export interface components {
             approved_at: string | null;
             /** Approved By */
             approved_by: string | null;
+            /** Approved By Email */
+            approved_by_email?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -3507,6 +3594,8 @@ export interface components {
             created_at: string;
             /** Created By */
             created_by: string | null;
+            /** Created By Email */
+            created_by_email?: string | null;
             /** Deployment */
             deployment: string;
             /** Eval Run Id */
@@ -3525,6 +3614,10 @@ export interface components {
             origin: string;
             /** Output Usd Per Mtok */
             output_usd_per_mtok: number | null;
+            /** Promotion Evidence */
+            promotion_evidence?: {
+                [key: string]: unknown;
+            } | null;
             /** Status */
             status: string;
             /** Temperature */
@@ -3558,13 +3651,13 @@ export interface components {
             /** Deployment */
             deployment: string;
             /** Input Usd Per Mtok */
-            input_usd_per_mtok?: number | null;
+            input_usd_per_mtok?: number | string | null;
             /** Model */
             model: string;
             /** Note */
             note?: string | null;
             /** Output Usd Per Mtok */
-            output_usd_per_mtok?: number | null;
+            output_usd_per_mtok?: number | string | null;
             /** Temperature */
             temperature: number;
         };
@@ -3756,6 +3849,8 @@ export interface components {
             approved_at: string | null;
             /** Approved By */
             approved_by: string | null;
+            /** Approved By Email */
+            approved_by_email?: string | null;
             /** Code Revision */
             code_revision: string | null;
             /**
@@ -3765,6 +3860,8 @@ export interface components {
             created_at: string;
             /** Created By */
             created_by: string | null;
+            /** Created By Email */
+            created_by_email?: string | null;
             /** Eval Run Id */
             eval_run_id: string | null;
             /** Hash */
@@ -3775,6 +3872,10 @@ export interface components {
             note: string | null;
             /** Origin */
             origin: string;
+            /** Promotion Evidence */
+            promotion_evidence?: {
+                [key: string]: unknown;
+            } | null;
             /** Prompt Name */
             prompt_name: string;
             /** Status */
@@ -4881,6 +4982,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_context_api_v1_admin_llm_registry_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextOut"];
+                };
+            };
+        };
+    };
     get_eval_api_v1_admin_llm_registry_evals__eval_id__get: {
         parameters: {
             query?: never;
@@ -5223,6 +5344,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvalAcceptedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    estimate_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_estimate_get: {
+        parameters: {
+            query?: {
+                include_judge?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description `prompt` or `model` */
+                kind: "prompt" | "model";
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalEstimateOut"];
                 };
             };
             /** @description Validation Error */

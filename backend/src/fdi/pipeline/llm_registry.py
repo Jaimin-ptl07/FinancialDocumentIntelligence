@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
@@ -192,6 +193,13 @@ def draft_fingerprint(kind: RegistryKind, row: Any) -> str:
 # --- model-config rules and prices (R3) -----------------------------------
 
 MAX_TEMPERATURE = 2.0  # Azure OpenAI's chat-completions range is 0..2
+# An Azure OpenAI deployment name: letters, digits, `.`, `_`, `-`, at most 64
+# characters (llm_model_config.deployment is varchar(64)), starting with a
+# letter or digit. The API checks it at save (422); this module at approval,
+# rollback and import.
+DEPLOYMENT_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+DEPLOYMENT_PROBLEM: Final = ("deployment must be 1-64 letters, digits, '.', '_' or '-', "
+                             "starting with a letter or digit")
 
 
 def validate_model_config(row: Any) -> list[str]:
@@ -207,6 +215,8 @@ def validate_model_config(row: Any) -> list[str]:
         problems.append("prices must not be negative")
     if not (row.deployment or "").strip():
         problems.append("deployment is required")
+    elif re.fullmatch(DEPLOYMENT_PATTERN[1:-1], row.deployment) is None:
+        problems.append(DEPLOYMENT_PROBLEM)
     if not (row.model or "").strip():
         problems.append("model is required")
     temperature = row.temperature
@@ -1174,11 +1184,15 @@ async def export_approved(
     inclusive) as a JSON-safe promotion bundle (spec sec 5.8):
 
         {"format": 1, "exported_at", "source_env", "versions": [
-            {kind, name_or_op, version, text | config, hash, approved_by_email,
-             approved_at, note, eval: {id, verdict, scores, versions} | null}]}
+            {kind, name_or_op, version, status, text | config, hash,
+             approved_by_email, approved_at, note,
+             eval: {id, verdict, scores, versions} | null}]}
 
     Live and retired versions of origin screen, code or import, oldest
-    approval first; never a seed row (each environment seeds itself). `eval`
+    approval first; never a seed row (each environment seeds itself).
+    `status` is the version's status HERE (`live` or `retired`): after a
+    local rollback the live version is not the last approved, and the
+    importer makes the `live` one live. `eval`
     is the approving eval's evidence, null for a review-only approval; for
     a version imported here it is the evidence it was imported with
     (`promotion_evidence`), so the evidence survives a second hop."""
@@ -1194,7 +1208,7 @@ async def export_approved(
         assert row.approved_at is not None  # `approved_versions` selects approved rows
         kind: RegistryKind = "prompt" if isinstance(row, PromptVersionRow) else "model"
         entry: dict[str, Any] = {"kind": kind, "name_or_op": _name(kind, row),
-                                 "version": row.version}
+                                 "version": row.version, "status": row.status}
         if isinstance(row, PromptVersionRow):
             entry["text"] = row.text
         else:
@@ -1254,7 +1268,17 @@ async def import_approved(
     * Here with a DIFFERENT hash: `PromotionRefused`, and nothing at all is
       written (every check runs before the first write).
     * New: inserted with origin `import` -- live (retiring the current live
-      row), or retired when a later entry of the same name supersedes it.
+      row) when it is its name's TARGET, else retired.
+
+    Each name's target is the entry exported with `status` "live" (the
+    version live in the source environment -- after a local rollback, not
+    the last one approved). When no entry of the name says "live" (a
+    `--since` export that left the live version out, or an older bundle
+    without `status`), the target is the name's last entry in bundle order,
+    as before. When the target is already here (skipped), the new entries
+    of that name are all inserted retired and live here is left as it is:
+    an import never re-makes an existing version live (that is a rollback,
+    a separate act prod allows).
 
     A version here with the same hash that never went live (a draft or a
     discarded draft) is refused too: skipping it would report it promoted
@@ -1292,13 +1316,16 @@ async def import_approved(
                 "never approved here; nothing was imported. Discard or resolve it by hand")
         report.skipped.append(item.label)
 
-    last = {(i.kind, i.name): i for i in incoming}
+    target = {(i.kind, i.name): i for i in incoming}  # the last entry of each name...
+    for i in incoming:  # ...unless one was live in the source environment
+        if i.entry.get("status") == "live":
+            target[(i.kind, i.name)] = i
     emails = {str(i.entry["approved_by_email"]) for i in new if i.entry.get("approved_by_email")}
     approvers = {u.email: u.id for u in (await session.scalars(
         select(AppUser).where(AppUser.email.in_(emails)))).all()} if emails else {}
     source = bundle.get("source_env")
     for item in new:
-        live = last[(item.kind, item.name)] is item
+        live = target[(item.kind, item.name)] is item
         email = item.entry.get("approved_by_email")
         row = item.row
         row.approved_by = approvers.get(email) if isinstance(email, str) else None
@@ -1314,7 +1341,7 @@ async def import_approved(
             subject_id=row.id, user_id=user_id, actor_kind=ActorKind.SYSTEM,
             summary=f"Promoted {item.label} from {source or 'another environment'}"
                     + ((f" (was v{previous})" if previous is not None else "") if live
-                       else ", retired: a later version in the same import supersedes it"),
+                       else ", retired: another version of it is the one live there"),
             details={"kind": item.kind, "name": item.name, "version": item.version,
                      "hash": item.hash, "status": "live" if live else "retired",
                      "previous_live": previous,
@@ -1322,7 +1349,7 @@ async def import_approved(
                      # the details bound together (`SUMMARY_BUDGET_BYTES`).
                      "approved_by_email": _clip_summary(email, 320),
                      "approved_at": _clip_summary(item.entry.get("approved_at"), 40),
-                     "note": item.entry.get("note"),
+                     "note": _clip_summary(item.entry.get("note"), 300),
                      "source_env": _clip_summary(source, 40),
                      "exported_at": _clip_summary(bundle.get("exported_at"), 40),
                      "eval": evidence_summary(evidence)},
@@ -1380,6 +1407,9 @@ def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
     note = entry.get("note")
     if note is not None and not isinstance(note, str):
         raise PromotionRefused("note must be a string")
+    status = entry.get("status")
+    if status is not None and status not in ("live", "retired"):
+        raise PromotionRefused(f"bad status {status!r}: live or retired")
     label = f"{kind} {name} v{version}"
     row: PromptVersionRow | ModelConfigRow
     if kind == "prompt":

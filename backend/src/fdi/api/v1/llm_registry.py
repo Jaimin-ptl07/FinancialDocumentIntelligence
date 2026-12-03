@@ -28,24 +28,37 @@ import asyncio
 import difflib
 import time
 import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, Path, Response, status
+import openai
+from fastapi import APIRouter, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import func, select
 
 from fdi.api.audit import audited
 from fdi.api.deps import AdminUserDep, AgentClientDep, JobDispatcherDep, SessionDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import CallMeta, ModelChoice, Operation
 from fdi.core.llm_gate import EVAL_FOR, MAX_PROMPT_CHARS, PROMPT_OPERATION, prompts_of
-from fdi.core.model_prices import PRICES_AS_OF, known_prices
+from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.core.pricing import LlmCallUsage
-from fdi.pipeline.llm_eval import EVAL_STARTED, EvalRejected, start_eval
+from fdi.pipeline.agent_runs import LLM_EVAL_JOB
+from fdi.pipeline.llm_eval import (
+    EVAL_STARTED,
+    EvalRejected,
+    operation_of,
+    plan_and_estimate,
+    remaining_cap_inr,
+    start_eval,
+)
 from fdi.pipeline.llm_registry import (
     APPROVED,
+    DEPLOYMENT_PATTERN,
     DISCARDED,
     MODEL_SUBJECT,
     PROD_REFUSAL,
@@ -67,7 +80,13 @@ from fdi.platform.db.llm_registry_repository import (
     InvalidTransition,
     LlmRegistryRepository,
 )
-from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import (
+    ApiJob,
+    AppUser,
+    LlmEvalRun,
+    ModelConfigRow,
+    PromptVersionRow,
+)
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.model_policy import ModelCallFailed, error_kind
 
@@ -77,10 +96,19 @@ DRAFT_SAVED = "llm_registry.draft_saved"
 TEST_CALLED = "llm_registry.test_call"
 TEST_CALL_SOURCE = "registry_test"
 TEST_PROMPT = "Reply with OK"
+# One trivial tool, offered (not required) with the probe: a deployment that
+# cannot do tool calls refuses the request, which the eval would hit later
+# at a price (spec sec 5.6).
+PROBE_TOOL: dict[str, object] = {
+    "type": "function",
+    "function": {"name": "noop", "description": "Does nothing. Do not call it.",
+                 "parameters": {"type": "object", "properties": {}}},
+}
 MAX_NOTE_CHARS = 2_000
 # llm_model_config's deployment and model are varchar(64); prices numeric(10, 4).
 MAX_NAME_CHARS = 64
-MAX_PRICE = 100_000.0
+MAX_PRICE = 100_000
+PRICE_PLACES = Decimal("0.0001")
 UNKNOWN_MODEL = "prices are required for an unknown model"
 
 Kind = Literal["prompt", "model"]
@@ -165,6 +193,11 @@ class PromptVersionOut(BaseModel):
     eval_run_id: str | None
     created_at: datetime
     updated_at: datetime
+    created_by_email: str | None = None
+    approved_by_email: str | None = None
+    # A version imported from another environment: the approval evidence it
+    # carried (spec sec 5.8); None for one approved here.
+    promotion_evidence: dict[str, Any] | None = None
     text: str | None = None
 
 
@@ -200,6 +233,9 @@ class ModelConfigOut(BaseModel):
     eval_run_id: str | None
     created_at: datetime
     updated_at: datetime
+    created_by_email: str | None = None
+    approved_by_email: str | None = None
+    promotion_evidence: dict[str, Any] | None = None
 
 
 class ModelDetailOut(BaseModel):
@@ -235,11 +271,13 @@ class ModelDraftIn(BaseModel):
     """Prices are USD per 1M tokens; omitted, the known list prices of
     `model` are used (an unknown model must be priced)."""
 
-    deployment: str = Field(max_length=MAX_NAME_CHARS)
+    deployment: str = Field(pattern=DEPLOYMENT_PATTERN)
     model: str = Field(max_length=MAX_NAME_CHARS)
     temperature: float
-    input_usd_per_mtok: float | None = Field(default=None, le=MAX_PRICE)
-    output_usd_per_mtok: float | None = Field(default=None, le=MAX_PRICE)
+    # At most 4 decimal places (llm_model_config's numeric(10, 4)), so what is
+    # stored is exactly what was entered.
+    input_usd_per_mtok: Decimal | None = Field(default=None, le=MAX_PRICE, decimal_places=4)
+    output_usd_per_mtok: Decimal | None = Field(default=None, le=MAX_PRICE, decimal_places=4)
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
 
 
@@ -272,6 +310,33 @@ class EvalRunOut(BaseModel):
     created_by: str | None
     created_at: datetime
     finished_at: datetime | None
+    # Progress: the plan's items, and how many have both sides finished (an
+    # S1 eval's child runs; a FOG eval reports all or nothing).
+    items_total: int
+    items_done: int
+
+
+class EvalEstimateOut(BaseModel):
+    """What an eval of the draft would cost, before it is started:
+    `estimate_inr` (0 with no recent history to average -- unknown, not
+    free), what is left of the caller's daily spend cap (None: no cap), and
+    the plan's item count. `eval_needed` False: a review-only operation."""
+
+    estimate_inr: float
+    remaining_cap_inr: float | None
+    eval_needed: bool
+    items: int
+
+
+class ContextOut(BaseModel):
+    """What the registry screen needs to know about this deployment. Only an
+    admin gets it (others 403, which is how the screen knows to hide)."""
+
+    env: Literal["local", "prod"]
+    is_admin: bool
+    prices_as_of: str
+    known_prices: dict[str, list[float]]
+    langfuse_url: str | None
 
 
 class ApproveIn(BaseModel):
@@ -288,7 +353,7 @@ class RollbackIn(BaseModel):
 class TestCallIn(BaseModel):
     __test__ = False  # not a pytest class
 
-    deployment: str = Field(min_length=1, max_length=MAX_NAME_CHARS)
+    deployment: str = Field(pattern=DEPLOYMENT_PATTERN)
 
 
 class TestCallOut(BaseModel):
@@ -315,6 +380,17 @@ class RegistryChangeOut(BaseModel):
 # --------------------------------------------------------------------------
 # Reads
 # --------------------------------------------------------------------------
+
+
+@router.get("/context", response_model=ContextOut)
+async def get_context(user_id: AdminUserDep) -> ContextOut:
+    """The environment, the known list prices (and as of when) and where
+    Langfuse's UI is (None when tracing to Langfuse is off)."""
+    settings = get_settings()
+    return ContextOut(
+        env=settings.env, is_admin=True, prices_as_of=PRICES_AS_OF,
+        known_prices={m: [p[0], p[1]] for m, p in KNOWN_PRICES.items()},
+        langfuse_url=settings.langfuse_ui_url if settings.langfuse_host else None)
 
 
 @router.get("/operations", response_model=list[OperationOut])
@@ -361,16 +437,17 @@ async def get_prompt(name: str, session: SessionDep, user_id: AdminUserDep) -> P
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no prompt named {name!r}")
     live = next((r for r in history if r.status == "live"), None)
     draft = next((r for r in history if r.status == "draft"), None)
+    emails = await _emails(session, history)
     op = PROMPT_OPERATION.get(name)
     return PromptDetailOut(
         name=name, operation=op.value if op is not None else None,
         review_only=op is not None and EVAL_FOR.get(op) is None,
-        live=_prompt_out(live, text=True) if live is not None else None,
-        draft=_prompt_out(draft, text=True) if draft is not None else None,
+        live=_prompt_out(live, emails, text=True) if live is not None else None,
+        draft=_prompt_out(draft, emails, text=True) if draft is not None else None,
         diff=_diff(live, draft) if draft is not None else None,
         gate=_gate_out(await gate_status(session, "prompt", draft, settings=get_settings()))
         if draft is not None else None,
-        history=[_prompt_out(r, text=False) for r in history],
+        history=[_prompt_out(r, emails, text=False) for r in history],
     )
 
 
@@ -382,7 +459,7 @@ async def get_prompt_version(name: str, version: int, session: SessionDep,
     row = await LlmRegistryRepository(session).prompt_version(name, version)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no prompt {name!r} v{version}")
-    return _prompt_out(row, text=True)
+    return _prompt_out(row, await _emails(session, [row]), text=True)
 
 
 @router.get("/models/{op}", response_model=ModelDetailOut)
@@ -393,13 +470,14 @@ async def get_model(op: str, session: SessionDep, user_id: AdminUserDep) -> Mode
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no model config for {op!r}")
     live = next((r for r in history if r.status == "live"), None)
     draft = next((r for r in history if r.status == "draft"), None)
+    emails = await _emails(session, history)
     return ModelDetailOut(
         operation=op, review_only=op in _REVIEW_ONLY,
-        live=_model_out(live) if live is not None else None,
-        draft=_model_out(draft) if draft is not None else None,
+        live=_model_out(live, emails) if live is not None else None,
+        draft=_model_out(draft, emails) if draft is not None else None,
         gate=_gate_out(await gate_status(session, "model", draft, settings=get_settings()))
         if draft is not None else None,
-        history=[_model_out(r) for r in history],
+        history=[_model_out(r, emails) for r in history],
     )
 
 
@@ -415,7 +493,8 @@ async def get_eval(eval_id: str, session: SessionDep, user_id: AdminUserDep) -> 
         verdict=row.verdict, scores=row.scores, error=row.error,
         estimate_inr=_float(row.estimate_inr), cost_inr=_float(row.cost_inr),
         report_key=row.report_key, created_by=row.created_by, created_at=row.created_at,
-        finished_at=row.finished_at)
+        finished_at=row.finished_at, items_total=len(_plan_items(row.plan)),
+        items_done=await _items_done(session, row))
 
 
 # --------------------------------------------------------------------------
@@ -447,7 +526,7 @@ async def save_prompt_draft(name: str, body: PromptDraftIn, session: SessionDep,
                  "chars": len(row.text), "edited": existed, "note": body.note},
     )
     await session.commit()
-    return _prompt_out(row, text=True)
+    return _prompt_out(row, await _emails(session, [row]), text=True)
 
 
 @router.put("/models/{op}/draft", response_model=ModelDraftSavedOut)
@@ -460,16 +539,16 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
     repo = LlmRegistryRepository(session)
     if not await repo.model_history(op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no model config for {op!r}")
-    given = (body.input_usd_per_mtok, body.output_usd_per_mtok)
+    given: list[Decimal | float | None] = [body.input_usd_per_mtok, body.output_usd_per_mtok]
     prices_as_of: str | None = None
     if None in given:
         known = known_prices(body.model)
         if known is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, UNKNOWN_MODEL)
-        given = (known[0] if given[0] is None else given[0],
-                 known[1] if given[1] is None else given[1])
+        given = [known[i] if given[i] is None else given[i] for i in (0, 1)]
         prices_as_of = PRICES_AS_OF
-    prices = (Decimal(str(given[0])), Decimal(str(given[1])))
+    prices = (Decimal(str(given[0])).quantize(PRICE_PLACES),
+              Decimal(str(given[1])).quantize(PRICE_PLACES))
     problems = validate_model_config(SimpleNamespace(
         deployment=body.deployment, model=body.model, temperature=body.temperature,
         input_usd_per_mtok=prices[0], output_usd_per_mtok=prices[1]))
@@ -495,7 +574,8 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
                  "edited": existed, "note": body.note},
     )
     await session.commit()
-    return ModelDraftSavedOut(draft=_model_out(row), prices_as_of=prices_as_of)
+    return ModelDraftSavedOut(draft=_model_out(row, await _emails(session, [row])),
+                              prices_as_of=prices_as_of)
 
 
 @router.post("/models/{op}/test-call", response_model=TestCallOut)
@@ -517,7 +597,7 @@ async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: Adm
     if agent is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE,
                             "no Azure OpenAI client is configured")
-    deployment = body.deployment.strip()
+    deployment = body.deployment
     choice = ModelChoice(
         version=base.version, deployment=deployment, model=base.model,
         temperature=base.temperature,
@@ -525,34 +605,38 @@ async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: Adm
         output_usd_per_mtok=float(base.output_usd_per_mtok or 0))
     meta = CallMeta(operation=Operation(op), prompt_name=TEST_CALL_SOURCE, prompt_version=0,
                     prompt_hash="", model=choice)
+    # The ledger row names the config version only when the call ran on the
+    # config as stored; a body deployment overriding it is no version.
+    as_stored = deployment == base.deployment
     out: TestCallOut
     start = time.perf_counter()
+
+    def no_usage() -> LlmCallUsage:
+        return LlmCallUsage(model=base.model, input_tokens=0, output_tokens=0,
+                            duration_ms=int((time.perf_counter() - start) * 1000),
+                            deployment=deployment)
+
     try:
         resp = await asyncio.to_thread(
-            agent.complete, [{"role": "user", "content": TEST_PROMPT}], [], meta=meta)
-    except Exception as exc:  # noqa: BLE001 -- any failure is the answer here
+            agent.complete, [{"role": "user", "content": TEST_PROMPT}], [PROBE_TOOL],
+            meta=meta)
+    except (ModelCallFailed, openai.APIError) as exc:
         # The policy gives up on transient errors as `ModelCallFailed`; a 4xx
-        # (404 for a missing deployment, 400) is not retried and propagates
-        # as the SDK's own error, which `error_kind` names ("http_404").
+        # (404 for a missing deployment, 400 for one that cannot do tool
+        # calls) is not retried and propagates as the SDK's own error, which
+        # `error_kind` names ("http_404").
         if isinstance(exc, ModelCallFailed):
             usage, kind = exc.usage(), exc.reason
         else:
-            kind = error_kind(exc)
-            usage = LlmCallUsage(
-                model=base.model, input_tokens=0, output_tokens=0,
-                duration_ms=int((time.perf_counter() - start) * 1000),
-                deployment=deployment)
-        await RegistryRepository(session).record_llm_call(
-            str(uuid.uuid4()), usage=usage, meta=meta, source=TEST_CALL_SOURCE,
-            user_id=user_id, error_kind=kind)
+            usage, kind = no_usage(), error_kind(exc)
+        await _record_test_call(session, usage, meta, user_id, as_stored=as_stored,
+                                error=kind)
         out = TestCallOut(ok=False, model_build=None, error_kind=kind)
     else:
-        build = resp.usage.model_version if resp.usage is not None else None
-        if resp.usage is not None:
-            await RegistryRepository(session).record_llm_call(
-                str(uuid.uuid4()), usage=resp.usage, meta=meta, source=TEST_CALL_SOURCE,
-                user_id=user_id)
-        out = TestCallOut(ok=True, model_build=build, error_kind=None)
+        usage = resp.usage if resp.usage is not None else no_usage()
+        await _record_test_call(session, usage, meta, user_id, as_stored=as_stored,
+                                error=None)
+        out = TestCallOut(ok=True, model_build=usage.model_version, error_kind=None)
     record_audit(
         session, action=TEST_CALLED, path=AuditPath.REGISTRY, subject_type=MODEL_SUBJECT,
         subject_id=base.id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -588,6 +672,32 @@ async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: Ses
     await session.commit()
     await dispatcher.flush([started.outbox_id])
     return accepted
+
+
+@router.get("/{kind}/{name}/draft/eval/estimate", response_model=EvalEstimateOut)
+async def estimate_draft_eval(
+    kind: KindPath, name: str, session: SessionDep, user_id: AdminUserDep,
+    include_judge: Annotated[bool, Query()] = False,
+) -> EvalEstimateOut:
+    """The eval's cost estimate and the caller's remaining spend cap, as
+    `start_eval` computes them (no eval is started)."""
+    settings = get_settings()
+    try:
+        row = await _draft_of(session, kind, name)
+        covering = EVAL_FOR.get(operation_of(kind, row))
+        remaining = await remaining_cap_inr(session, user_id, settings)
+        if covering is None:
+            return EvalEstimateOut(estimate_inr=0.0, remaining_cap_inr=_round(remaining),
+                                   eval_needed=False, items=0)
+        plan, estimate = await plan_and_estimate(session, covering,
+                                                 include_judge=include_judge,
+                                                 settings=settings)
+    except _Refusal as exc:
+        raise _refused(exc) from exc
+    items = plan.get("items")
+    return EvalEstimateOut(estimate_inr=round(estimate, 2),
+                           remaining_cap_inr=_round(remaining), eval_needed=True,
+                           items=len(items) if isinstance(items, list) else 0)
 
 
 @router.post("/{kind}/{name}/draft/approve", response_model=RegistryChangeOut)
@@ -645,6 +755,28 @@ async def rollback_version(kind: KindPath, name: str, body: RollbackIn, session:
 # --------------------------------------------------------------------------
 
 
+async def _record_test_call(session: SessionDep, usage: LlmCallUsage, meta: CallMeta,
+                            user_id: str, *, as_stored: bool, error: str | None) -> None:
+    """The test call's ledger row, always (zero tokens when the reply had
+    no usage). `as_stored` False: the deployment was the caller's, not the
+    config's, so no `model_config_version` is stamped."""
+    if not as_stored:
+        usage = replace(usage, model_config_version=None)
+    await RegistryRepository(session).record_llm_usage(
+        str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=TEST_CALL_SOURCE,
+        correlation_id=None, model=usage.model,
+        input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
+        duration_ms=usage.duration_ms, user_id=user_id, attempts=usage.attempts, meta=meta,
+        deployment=usage.deployment, model_version=usage.model_version,
+        finish_reason=usage.finish_reason, tool_calls=usage.tool_calls,
+        status="failed" if error else "ok", error_kind=error,
+        trace_id=usage.trace_id, span_id=usage.span_id,
+        model_config_version=(usage.model_config_version if usage.model_config_version
+                              is not None else meta.model.version
+                              if as_stored and meta.model else None),
+        cost_usd=usage.cost_usd)
+
+
 def _refuse_in_prod(settings: Settings) -> None:
     if settings.env == "prod":
         raise HTTPException(status.HTTP_409_CONFLICT, PROD_REFUSAL)
@@ -688,16 +820,61 @@ def _gate_out(gate: GateStatus) -> GateOut:
                    fresh=gate.fresh)
 
 
-def _prompt_out(row: PromptVersionRow, *, text: bool) -> PromptVersionOut:
+async def _emails(session: SessionDep,
+                  rows: Sequence[PromptVersionRow | ModelConfigRow]) -> dict[str, str]:
+    """{user id: email} of the rows' creators and approvers, in one query."""
+    ids = {u for r in rows for u in (r.created_by, r.approved_by) if u is not None}
+    if not ids:
+        return {}
+    found = await session.execute(select(AppUser.id, AppUser.email).where(AppUser.id.in_(ids)))
+    return dict(found.tuples().all())
+
+
+def _plan_items(plan: Mapping[str, object]) -> list[object]:
+    items = plan.get("items")
+    return items if isinstance(items, list) else []
+
+
+async def _items_done(session: SessionDep, row: LlmEvalRun) -> int:
+    """How many of the plan's items are done: all once the eval has a
+    verdict; else, for an S1 eval still in flight, the items whose live AND
+    draft child jobs have finished (one aggregate over the eval's child
+    jobs). A FOG eval runs no child jobs: 0 until it has a verdict."""
+    total = len(_plan_items(row.plan))
+    if row.verdict is not None:
+        return total
+    if row.plan.get("kind") != "s1" or row.status not in ("queued", "running"):
+        return 0
+    item = ApiJob.params["item_id"].astext
+    side = ApiJob.params["side"].astext
+    finished = (
+        select(item).where(
+            ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == row.id,
+            side.is_not(None), ApiJob.status.in_(("succeeded", "failed")))
+        .group_by(item).having(func.count(func.distinct(side)) == 2)
+        .subquery())
+    done = await session.scalar(select(func.count()).select_from(finished))
+    return min(int(done or 0), total)
+
+
+def _round(value: float | None) -> float | None:
+    return None if value is None else round(value, 2)
+
+
+def _prompt_out(row: PromptVersionRow, emails: Mapping[str, str], *,
+                text: bool) -> PromptVersionOut:
     return PromptVersionOut(
         id=row.id, prompt_name=row.prompt_name, version=row.version, hash=row.hash,
         status=row.status, origin=row.origin, note=row.note, code_revision=row.code_revision,
         created_by=row.created_by, approved_by=row.approved_by, approved_at=row.approved_at,
         eval_run_id=row.eval_run_id, created_at=row.created_at, updated_at=row.updated_at,
+        created_by_email=emails.get(row.created_by) if row.created_by else None,
+        approved_by_email=emails.get(row.approved_by) if row.approved_by else None,
+        promotion_evidence=row.promotion_evidence,
         text=row.text if text else None)
 
 
-def _model_out(row: ModelConfigRow) -> ModelConfigOut:
+def _model_out(row: ModelConfigRow, emails: Mapping[str, str]) -> ModelConfigOut:
     return ModelConfigOut(
         id=row.id, operation=row.operation, version=row.version, deployment=row.deployment,
         model=row.model, temperature=row.temperature,
@@ -705,7 +882,10 @@ def _model_out(row: ModelConfigRow) -> ModelConfigOut:
         output_usd_per_mtok=_float(row.output_usd_per_mtok), status=row.status,
         origin=row.origin, note=row.note, created_by=row.created_by,
         approved_by=row.approved_by, approved_at=row.approved_at, eval_run_id=row.eval_run_id,
-        created_at=row.created_at, updated_at=row.updated_at)
+        created_at=row.created_at, updated_at=row.updated_at,
+        created_by_email=emails.get(row.created_by) if row.created_by else None,
+        approved_by_email=emails.get(row.approved_by) if row.approved_by else None,
+        promotion_evidence=row.promotion_evidence)
 
 
 def _diff(live: PromptVersionRow | None, draft: PromptVersionRow) -> str:

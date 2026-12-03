@@ -232,8 +232,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
-        await app.state.run_event_notifier.stop()
-        await app.state.llm_registry.close()
+        try:
+            await app.state.run_event_notifier.stop()
+        finally:
+            # Its own try: a notifier that fails to stop must not leave the
+            # registry's LISTEN connection open.
+            await app.state.llm_registry.close()
         await redis.aclose()
         await engine.dispose()
 

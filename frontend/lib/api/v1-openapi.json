@@ -2164,6 +2164,57 @@
         "title": "ComparisonResultOut",
         "type": "object"
       },
+      "ContextOut": {
+        "description": "What the registry screen needs to know about this deployment. Only an\nadmin gets it (others 403, which is how the screen knows to hide).",
+        "properties": {
+          "env": {
+            "enum": [
+              "local",
+              "prod"
+            ],
+            "title": "Env",
+            "type": "string"
+          },
+          "is_admin": {
+            "title": "Is Admin",
+            "type": "boolean"
+          },
+          "known_prices": {
+            "additionalProperties": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Known Prices",
+            "type": "object"
+          },
+          "langfuse_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Langfuse Url"
+          },
+          "prices_as_of": {
+            "title": "Prices As Of",
+            "type": "string"
+          }
+        },
+        "required": [
+          "env",
+          "is_admin",
+          "prices_as_of",
+          "known_prices",
+          "langfuse_url"
+        ],
+        "title": "ContextOut",
+        "type": "object"
+      },
       "ConversationEventOut": {
         "properties": {
           "created_at": {
@@ -2795,6 +2846,42 @@
         "title": "EvalAcceptedOut",
         "type": "object"
       },
+      "EvalEstimateOut": {
+        "description": "What an eval of the draft would cost, before it is started:\n`estimate_inr` (0 with no recent history to average -- unknown, not\nfree), what is left of the caller's daily spend cap (None: no cap), and\nthe plan's item count. `eval_needed` False: a review-only operation.",
+        "properties": {
+          "estimate_inr": {
+            "title": "Estimate Inr",
+            "type": "number"
+          },
+          "eval_needed": {
+            "title": "Eval Needed",
+            "type": "boolean"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "remaining_cap_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining Cap Inr"
+          }
+        },
+        "required": [
+          "estimate_inr",
+          "remaining_cap_inr",
+          "eval_needed",
+          "items"
+        ],
+        "title": "EvalEstimateOut",
+        "type": "object"
+      },
       "EvalIn": {
         "properties": {
           "include_judge": {
@@ -2882,6 +2969,14 @@
             "title": "Include Judge",
             "type": "boolean"
           },
+          "items_done": {
+            "title": "Items Done",
+            "type": "integer"
+          },
+          "items_total": {
+            "title": "Items Total",
+            "type": "integer"
+          },
           "kind": {
             "enum": [
               "prompt",
@@ -2968,7 +3063,9 @@
           "report_key",
           "created_by",
           "created_at",
-          "finished_at"
+          "finished_at",
+          "items_total",
+          "items_done"
         ],
         "title": "EvalRunOut",
         "type": "object"
@@ -5335,6 +5432,17 @@
             ],
             "title": "Approved By"
           },
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -5350,6 +5458,17 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
           },
           "deployment": {
             "title": "Deployment",
@@ -5414,6 +5533,18 @@
               }
             ],
             "title": "Output Usd Per Mtok"
+          },
+          "promotion_evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotion Evidence"
           },
           "status": {
             "title": "Status",
@@ -5518,7 +5649,7 @@
         "description": "Prices are USD per 1M tokens; omitted, the known list prices of\n`model` are used (an unknown model must be priced).",
         "properties": {
           "deployment": {
-            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
             "title": "Deployment",
             "type": "string"
           },
@@ -5527,6 +5658,10 @@
               {
                 "maximum": 100000.0,
                 "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,4}0*$",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -5556,6 +5691,10 @@
               {
                 "maximum": 100000.0,
                 "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,4}0*$",
+                "type": "string"
               },
               {
                 "type": "null"
@@ -6202,6 +6341,17 @@
             ],
             "title": "Approved By"
           },
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
           "code_revision": {
             "anyOf": [
               {
@@ -6228,6 +6378,17 @@
               }
             ],
             "title": "Created By"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
           },
           "eval_run_id": {
             "anyOf": [
@@ -6262,6 +6423,18 @@
           "origin": {
             "title": "Origin",
             "type": "string"
+          },
+          "promotion_evidence": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promotion Evidence"
           },
           "prompt_name": {
             "title": "Prompt Name",
@@ -8163,8 +8336,7 @@
       "TestCallIn": {
         "properties": {
           "deployment": {
-            "maxLength": 64,
-            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
             "title": "Deployment",
             "type": "string"
           }
@@ -9408,6 +9580,28 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/llm-registry/context": {
+      "get": {
+        "description": "The environment, the known list prices (and as of when) and where\nLangfuse's UI is (None when tracing to Langfuse is off).",
+        "operationId": "get_context_api_v1_admin_llm_registry_context_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Context",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
     "/api/v1/admin/llm-registry/evals/{eval_id}": {
       "get": {
         "operationId": "get_eval_api_v1_admin_llm_registry_evals__eval_id__get",
@@ -9955,6 +10149,74 @@
           }
         },
         "summary": "Start Draft Eval",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval/estimate": {
+      "get": {
+        "description": "The eval's cost estimate and the caller's remaining spend cap, as\n`start_eval` computes them (no eval is started).",
+        "operationId": "estimate_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_estimate_get",
+        "parameters": [
+          {
+            "description": "`prompt` or `model`",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "`prompt` or `model`",
+              "enum": [
+                "prompt",
+                "model"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_judge",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Judge",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalEstimateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimate Draft Eval",
         "tags": [
           "llm-registry"
         ]

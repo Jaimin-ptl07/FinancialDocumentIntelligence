@@ -112,6 +112,7 @@ def _operation(body: list[dict[str, object]], op: str) -> dict[str, object]:
 # --------------------------------------------------------------------------
 
 ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
+    ("GET", "/context", None),
     ("GET", "/operations", None),
     ("GET", "/prompts/{name}", None),
     ("GET", "/prompts/{name}/versions/{version}", None),
@@ -119,6 +120,7 @@ ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
     ("GET", "/models/{op}", None),
     ("PUT", "/models/{op}/draft", {"deployment": "d", "model": "gpt-4.1", "temperature": 0}),
     ("POST", "/{kind}/{name}/draft/eval", {"include_judge": False}),
+    ("GET", "/{kind}/{name}/draft/eval/estimate", None),
     ("GET", "/evals/{eval_id}", None),
     ("POST", "/{kind}/{name}/draft/approve", {"note": None}),
     ("DELETE", "/{kind}/{name}/draft", None),
@@ -439,7 +441,7 @@ async def test_eval_start_that_reaps_an_abandoned_eval_writes_both_events(
 # --------------------------------------------------------------------------
 
 
-def _test_call_client(client, monkeypatch, *, fail: Exception | None):
+def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: bool = True):
     """Route the app's agent client to a real AzureOpenAIAgentClient over a
     fake SDK (no Azure): it raises `fail`, or serves a build."""
     from types import SimpleNamespace
@@ -462,7 +464,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None):
             return SimpleNamespace(
                 model="gpt-4.1-2025-04-14", id="r1",
                 choices=[SimpleNamespace(message=msg, finish_reason="stop")],
-                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=1))
+                usage=SimpleNamespace(prompt_tokens=12, completion_tokens=1) if usage else None)
 
     monkeypatch.setattr(agent_mod, "AzureOpenAI", FakeSDK)
     fake_client = agent_mod.AzureOpenAIAgentClient(
@@ -519,11 +521,16 @@ async def test_test_call_returns_served_build(
         assert r.json() == {"ok": True, "model_build": "gpt-4.1-2025-04-14",
                             "error_kind": None}
     assert len(seen) == 1 and seen[0]["model"] == "candidate"
+    # One trivial tool rides along, so a deployment without tool calls fails here.
+    tools = seen[0]["tools"]
+    assert isinstance(tools, list) and [t["function"]["name"] for t in tools] == ["noop"]
     rows = await _test_call_rows(session_factory)
     assert len(rows) == 1
     assert (rows[0].status, rows[0].error_kind, rows[0].model_version) == (
         "ok", None, "gpt-4.1-2025-04-14")
     assert rows[0].user_id is not None and rows[0].input_tokens == 12
+    # The body's deployment overrode the config's: no config version is stamped.
+    assert rows[0].model_config_version is None
 
 
 async def test_test_call_unknown_operation_is_404(
@@ -532,3 +539,116 @@ async def test_test_call_unknown_operation_is_404(
         _test_call_client(client, monkeypatch, fail=None)
         r = await client.post(f"{BASE}/models/nope/test-call", json={"deployment": "d"})
         assert r.status_code == 404, r.text
+
+
+async def test_test_call_on_the_stored_config_stamps_its_version_and_bills_no_usage(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    """The config's own deployment: the ledger row names the config
+    version; a reply without usage still writes a (zero-token) row."""
+    async with session_factory() as s:
+        await s.execute(delete(LlmUsageEvent).where(LlmUsageEvent.source == "registry_test"))
+        live = (await LlmRegistryRepository(s).live_models())["synthesize"]
+        await s.commit()
+    async with make_client(admin) as client:
+        _test_call_client(client, monkeypatch, fail=None, usage=False)
+        r = await client.post(f"{BASE}/models/synthesize/test-call",
+                              json={"deployment": live.deployment})
+        assert r.status_code == 200, r.text
+        assert r.json()["ok"] is True
+    [row] = await _test_call_rows(session_factory)
+    assert (row.input_tokens, row.output_tokens) == (0, 0)
+    assert row.model_config_version == live.version
+
+
+async def test_test_call_does_not_swallow_a_bug(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    """Only the model-call policy's and the SDK's errors are an answer; a
+    programming error is not reported as a failed deployment."""
+    async with make_client(admin) as client:
+        _test_call_client(client, monkeypatch, fail=KeyError("bug"))
+        with pytest.raises(KeyError):
+            await client.post(f"{BASE}/models/synthesize/test-call",
+                              json={"deployment": "candidate"})
+
+
+async def test_deployment_names_and_price_places_are_checked(
+        make_client, session_factory, admin) -> None:
+    async with make_client(admin) as client:
+        for bad in ("", "   ", " lead", "has space", "slash/name", "-dash", "x" * 65):
+            r = await client.put(f"{BASE}/models/synthesize/draft", json={
+                "deployment": bad, "model": "gpt-4.1", "temperature": 0})
+            assert r.status_code == 422, (bad, r.text)
+            r = await client.post(f"{BASE}/models/synthesize/test-call",
+                                  json={"deployment": bad})
+            assert r.status_code == 422, (bad, r.text)
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "gpt-4.1_mini.v2", "model": "gpt-4.1", "temperature": 0,
+            "input_usd_per_mtok": 0.12345, "output_usd_per_mtok": 1})
+        assert r.status_code == 422, r.text
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "gpt-4.1_mini.v2", "model": "gpt-4.1", "temperature": 0,
+            "input_usd_per_mtok": 0.1234, "output_usd_per_mtok": 1})
+        assert r.status_code == 200, r.text
+        assert r.json()["draft"]["input_usd_per_mtok"] == 0.1234
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).draft_model("synthesize")
+    assert draft is not None and str(draft.input_usd_per_mtok) == "0.1234"
+
+
+async def test_context_names_the_environment_and_known_prices(
+        make_client, session_factory, admin, monkeypatch) -> None:
+    async with make_client(admin) as client:
+        r = await client.get(f"{BASE}/context")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["env"] == "local" and body["is_admin"] is True
+        assert body["prices_as_of"] == PRICES_AS_OF
+        assert body["known_prices"]["gpt-4.1-mini"] == [0.4, 1.6]
+        assert body["langfuse_url"] is None  # no Langfuse host configured
+        monkeypatch.setenv("FDI_LANGFUSE_HOST", "http://langfuse-web:3000")
+        get_settings.cache_clear()
+        r = await client.get(f"{BASE}/context")
+        assert r.json()["langfuse_url"] == get_settings().langfuse_ui_url
+
+
+async def test_eval_estimate_progress_and_version_people(
+        make_client, session_factory, admin) -> None:
+    """The estimate before an eval; the eval's progress; who created and
+    approved each version, by email."""
+    async with make_client(admin) as client:
+        await client.put(f"{BASE}/prompts/synthesize/draft",
+                         json={"text": "Synthesize, briefly.", "note": None})
+        r = await client.get(f"{BASE}/prompt/synthesize/draft/eval/estimate")
+        assert r.status_code == 200, r.text
+        estimate = r.json()
+        assert estimate["eval_needed"] is True and estimate["items"] > 0
+        assert estimate["estimate_inr"] >= 0
+        r = await client.get(f"{BASE}/prompt/synthesize/draft/eval/estimate",
+                             params={"include_judge": True})
+        assert r.status_code == 200
+
+        await client.put(f"{BASE}/prompts/semantic_classify/draft",
+                         json={"text": "Classify.", "note": None})
+        r = await client.get(f"{BASE}/prompt/semantic_classify/draft/eval/estimate")
+        assert r.json() | {"remaining_cap_inr": None} == {
+            "estimate_inr": 0.0, "remaining_cap_inr": None, "eval_needed": False, "items": 0}
+        r = await client.get(f"{BASE}/prompt/plan/draft/eval/estimate")
+        assert r.status_code == 404  # no draft
+
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 202, r.text
+        r = await client.get(f"{BASE}/evals/{r.json()['eval_id']}")
+        run = r.json()
+        assert run["items_total"] == estimate["items"] and run["items_done"] == 0
+
+        r = await client.post(f"{BASE}/prompt/semantic_classify/draft/approve",
+                              json={"note": "ok"})
+        assert r.status_code == 200, r.text
+        r = await client.get(f"{BASE}/prompts/semantic_classify")
+        live = r.json()["live"]
+        assert live["created_by_email"] == admin[0]
+        assert live["approved_by_email"] == admin[0]
+        assert live["promotion_evidence"] is None
+        r = await client.get(f"{BASE}/models/synthesize")
+        assert r.json()["live"]["created_by_email"] is None  # a seed row

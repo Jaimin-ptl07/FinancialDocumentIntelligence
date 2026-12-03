@@ -52,6 +52,7 @@ describe("filters in the URL", () => {
     expect(filtersFromSearch(new URLSearchParams("path=registry"))).toEqual({ path: "registry" });
     expect(pathLabel("registry")).toBe("Prompts & models");
     expect(actionLabel("llm_registry.approved")).toBe("Approved a prompt or model version");
+    expect(actionLabel("llm_registry.test_call")).toBe("Test-called a model deployment");
   });
 
   it("asks the API for whole local days: `to` is the start of the next day", () => {

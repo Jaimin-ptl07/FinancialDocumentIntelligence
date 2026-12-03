@@ -73,6 +73,7 @@ import json
 import signal
 import sys
 import time
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,8 @@ from typing import Any
 import structlog
 
 from fdi.pipeline.agent_ops import (
+    INFO,
+    Alert,
     AlertSink,
     AlertThresholds,
     check_alerts,
@@ -140,12 +143,21 @@ async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
         await engine.dispose()
 
 
-async def _alerts(settings: Settings, factory: object, sink: AlertSink) -> list[str]:
+async def _alerts(settings: Settings, factory: object, sink: AlertSink) -> list[Alert]:
     async with factory() as s:  # type: ignore[operator]
         alerts = await check_alerts(s, AlertThresholds.from_settings(settings),
                                     SpendCap.from_settings(settings))
     sink.emit(alerts)
-    return [f"{a.kind}: {a.message}" for a in alerts]
+    return alerts
+
+
+def health_report(alerts: Sequence[Alert]) -> tuple[list[str], int]:
+    """`fdi-agent health`'s lines and exit code: every alert is printed (an
+    INFO one marked `info`), but only a real alert makes it exit 1."""
+    lines = [f"{'info ' if a.severity == INFO else ''}{a.kind}: {a.message}" for a in alerts]
+    problems = sum(1 for a in alerts if a.severity != INFO)
+    lines.append("healthy" if not problems else f"{problems} alert(s)")
+    return lines, 1 if problems else 0
 
 
 async def _relay(settings: Settings, *, once: bool) -> None:
@@ -358,12 +370,11 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
             print(f"{'would summarise' if args.dry_run else 'summarised'} {len(runs)} run(s)")
             return 0
         if args.command == "health":
-            lines = await _alerts(settings, factory,
-                                  AlertSink(cooldown_seconds=0))
+            lines, code = health_report(await _alerts(settings, factory,
+                                                      AlertSink(cooldown_seconds=0)))
             for line in lines:
                 print(line)
-            print("healthy" if not lines else f"{len(lines)} alert(s)")
-            return 1 if lines else 0
+            return code
         if args.command == "costs":
             async with factory() as s:
                 report = await spend_report(s, SpendCap.from_settings(settings), days=args.days)

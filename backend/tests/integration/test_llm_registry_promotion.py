@@ -43,6 +43,7 @@ from fdi.pipeline.llm_registry import (
     evidence_summary,
     export_approved,
     import_approved,
+    rollback,
     seed_registry,
 )
 from fdi.platform.config import get_settings
@@ -515,6 +516,82 @@ def test_evidence_summary_always_fits_the_audit_bound() -> None:
                    for s in ("live", "draft")}})
     assert worst is not None and worst["versions_truncated"] is True
     assert "_truncated" not in bound_details(details | {"eval": worst})
+
+
+async def test_export_after_local_rollback_promotes_the_rolled_back_to_version(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    """Local: approve v1, approve v2, roll back to v1. The bundle is in
+    approval order (v1, v2) but carries each version's local status, and
+    prod makes v1 -- live on local -- live, not the last approved."""
+    user, _ = admin
+    name = "semantic_classify"
+    v1 = await _approve_prompt(session_factory, name, "Classify: one.", user)
+    v2 = await _approve_prompt(session_factory, name, "Classify: two.", user)
+    async with session_factory() as s:
+        await rollback(s, kind="prompt", name_or_op=name, version=v1.version, user_id=user)
+        await s.commit()
+
+    bundle = await _export(session_factory)
+    assert [(v["version"], v["status"]) for v in bundle["versions"]] == [
+        (v1.version, "live"), (v2.version, "retired")]
+
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        report = await import_approved(s, bundle, user_id=None)
+        await s.commit()
+    assert report.imported == [f"prompt {name} v{v1.version}", f"prompt {name} v{v2.version}"]
+    got1 = await _prompt(session_factory, name, v1.version)
+    got2 = await _prompt(session_factory, name, v2.version)
+    assert got1 is not None and got2 is not None
+    assert (got1.status, got2.status) == ("live", "retired")
+    events = await _promoted(session_factory)
+    assert [e.details["status"] for e in events] == ["live", "retired"]
+
+    # An older bundle without `status` keeps the old rule: the last entry.
+    for entry in bundle["versions"]:
+        del entry["status"]
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        await import_approved(s, bundle, user_id=None)
+        await s.commit()
+    got2 = await _prompt(session_factory, name, v2.version)
+    assert got2 is not None and got2.status == "live"
+
+
+async def test_a_long_note_never_crowds_the_evidence_out_of_the_promoted_event(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    """The note is clipped to 300 characters on the Audit event (the whole
+    note stays on the row), so a 1,000-emoji note (4,000 bytes) still
+    leaves room for the evidence summary."""
+    user, _ = admin
+    kinds = [f"Issuer number {i:03d} Limited (consolidated)" for i in range(200)]
+
+    def side(accuracy: float) -> dict[str, Any]:
+        return {"per_kind": {k: {"accuracy": accuracy, "citation_validity": 1.0,
+                                 "completion_rate": 1.0, "run": 12, "correct": 11, "failed": 1}
+                             for k in kinds}}
+
+    await _approve_prompt(session_factory, "semantic_classify", "Classify: noted.", user)
+    bundle = await _export(session_factory)
+    [entry] = bundle["versions"]
+    note = "😀" * 1_000
+    evidence = {"id": str(uuid.uuid4()), "versions": {"code_revision": "abc"},
+                "verdict": {"passed": True, "drops": [], "regressed_items": []},
+                "scores": {"live": side(0.9), "draft": side(0.95)}}
+    entry["note"], entry["eval"] = note, evidence
+
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        await import_approved(s, bundle, user_id=None)
+        await s.commit()
+    row = await _prompt(session_factory, "semantic_classify", entry["version"])
+    assert row is not None and row.note == note
+    [event] = await _promoted(session_factory)
+    assert "_truncated" not in event.details
+    assert event.details["eval"] == evidence_summary(evidence)
+    assert len(event.details["note"]) == 300  # type: ignore[arg-type]
 
 
 async def test_import_refuses_a_same_hash_version_that_never_went_live_here(

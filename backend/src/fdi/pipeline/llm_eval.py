@@ -368,11 +368,9 @@ async def start_eval(
     covering = EVAL_FOR.get(op)
     if covering is None:
         raise EvalRejected(f"no eval covers {op.value}: it is approved on review alone")
-    plan = resolve_plan(covering, benchmark_dir or Path(settings.benchmark_dir),
-                        include_judge=include_judge)
-    prices = UsagePrices.from_settings(settings)
-    estimate = estimate_eval_inr(plan, await recent_costs(
-        session, covering.kind, prices=prices, usd_to_inr=settings.usd_to_inr_rate))
+    plan, estimate = await plan_and_estimate(
+        session, covering, include_judge=include_judge, settings=settings,
+        benchmark_dir=benchmark_dir)
     await session.execute(select(func.pg_advisory_xact_lock(EVAL_START_LOCK)))
     await reap_abandoned(session)
     in_flight = (await session.scalars(select(LlmEvalRun.id).where(
@@ -380,13 +378,11 @@ async def start_eval(
     if in_flight is not None:
         raise EvalRejected(f"another eval is still running ({in_flight}); evals run one "
                            "at a time")
-    cap = SpendCap.from_settings(settings)
-    if cap.enabled:
-        today = await spend_today(session, user_id, cap)
-        if estimate > today.remaining_inr:
-            raise EvalRejected(
-                f"the eval is estimated at INR {estimate:.2f}, more than the INR "
-                f"{today.remaining_inr:.2f} left of your daily spend cap today")
+    remaining = await remaining_cap_inr(session, user_id, settings)
+    if remaining is not None and estimate > remaining:
+        raise EvalRejected(
+            f"the eval is estimated at INR {estimate:.2f}, more than the INR "
+            f"{remaining:.2f} left of your daily spend cap today")
 
     eval_id, job_id = str(uuid.uuid4()), str(uuid.uuid4())
     await JobRepository(session).create(job_id=job_id, user_id=user_id, kind=LLM_EVAL_JOB,
@@ -411,6 +407,31 @@ async def start_eval(
     )
     log.info("llm_eval.started", eval_id=eval_id, operation=op.value, kind=kind)
     return EvalStarted(run=run, outbox_id=outbox_id)
+
+
+async def plan_and_estimate(
+    session: AsyncSession, covering: EvalPlan, *, include_judge: bool, settings: Settings,
+    benchmark_dir: Path | None = None,
+) -> tuple[dict[str, object], float]:
+    """What an eval covered by `covering` would run (`resolve_plan`) and its
+    INR estimate (`estimate_eval_inr` over the recent costs) -- what
+    `start_eval` fixes at start, and what the screen shows before."""
+    plan = resolve_plan(covering, benchmark_dir or Path(settings.benchmark_dir),
+                        include_judge=include_judge)
+    prices = UsagePrices.from_settings(settings)
+    estimate = estimate_eval_inr(plan, await recent_costs(
+        session, covering.kind, prices=prices, usd_to_inr=settings.usd_to_inr_rate))
+    return plan, estimate
+
+
+async def remaining_cap_inr(session: AsyncSession, user_id: str,
+                            settings: Settings) -> float | None:
+    """INR left of `user_id`'s daily spend cap today, or None when no cap is
+    configured -- what an eval's estimate must fit in (`start_eval`)."""
+    cap = SpendCap.from_settings(settings)
+    if not cap.enabled:
+        return None
+    return (await spend_today(session, user_id, cap)).remaining_inr
 
 
 async def reap_abandoned(session: AsyncSession) -> list[str]:
