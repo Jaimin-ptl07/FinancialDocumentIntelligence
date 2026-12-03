@@ -53,7 +53,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.audit import ActorKind, AuditPath
+from fdi.core.audit import MAX_DETAILS_BYTES, ActorKind, AuditPath
 from fdi.core.llm_call import ModelChoice, Operation, Prompt, prompt_hash
 from fdi.core.llm_gate import (
     EVAL_FOR,
@@ -1317,10 +1317,14 @@ async def import_approved(
                        else ", retired: a later version in the same import supersedes it"),
             details={"kind": item.kind, "name": item.name, "version": item.version,
                      "hash": item.hash, "status": "live" if live else "retired",
-                     "previous_live": previous, "approved_by_email": email,
-                     "approved_at": item.entry.get("approved_at"),
-                     "note": item.entry.get("note"), "source_env": source,
-                     "exported_at": bundle.get("exported_at"),
+                     "previous_live": previous,
+                     # Clipped so these and the evidence summary always fit
+                     # the details bound together (`SUMMARY_BUDGET_BYTES`).
+                     "approved_by_email": _clip_summary(email, 320),
+                     "approved_at": _clip_summary(item.entry.get("approved_at"), 40),
+                     "note": item.entry.get("note"),
+                     "source_env": _clip_summary(source, 40),
+                     "exported_at": _clip_summary(bundle.get("exported_at"), 40),
                      "eval": evidence_summary(evidence)},
         )
         report.imported.append(item.label)
@@ -1414,28 +1418,79 @@ def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
 
 
 def evidence_summary(evidence: object) -> dict[str, Any] | None:
-    """The part of an eval evidence block an Audit event can always hold:
-    the eval id, whether it passed, the drops and regressed items (at most
-    `MAX_SUMMARY_ITEMS` each, with their totals), the versions both sides
-    ran, and each side's per-kind scores -- never the per-item results or
-    reasons, which grow with the benchmark. None for no evidence."""
+    """The part of an eval evidence block an Audit event can always hold
+    (the full block is on the row, `promotion_evidence`): the eval id,
+    whether it passed, the drops and regressed items (with their totals),
+    the versions both sides ran, and each side's per-kind scores -- never
+    the per-item results or reasons. None for no evidence.
+
+    Bounded BY CONSTRUCTION to `SUMMARY_BUDGET_BYTES`: at most
+    `MAX_SUMMARY_ITEMS` drops, regressed items and kinds (a FOG eval's kinds
+    are its issuers, unbounded) -- the kinds named by a drop first, then by
+    name, with `per_kind_truncated` counting the rest -- and fewer when
+    long names would still overflow; strings clipped to
+    `SUMMARY_STRING_CHARS`; `versions` dropped (`versions_truncated`) only
+    when it alone does not fit."""
     if not isinstance(evidence, Mapping):
         return None
     verdict = evidence.get("verdict")
     verdict = verdict if isinstance(verdict, Mapping) else {}
     scores = evidence.get("scores")
     scores = scores if isinstance(scores, Mapping) else {}
-    drops = verdict.get("drops")
-    drops = drops if isinstance(drops, list) else []
-    regressed = verdict.get("regressed_items")
-    regressed = regressed if isinstance(regressed, list) else []
-    per_kind: dict[str, Any] = {}
+    drops = [_clip_summary(d) for d in _as_list(verdict.get("drops"))]
+    regressed = [_clip_summary(r) for r in _as_list(verdict.get("regressed_items"))]
+    sides: dict[str, Mapping[str, Any]] = {}
     for side in ("live", "draft"):
         detail = scores.get(side)
         if isinstance(detail, Mapping) and isinstance(detail.get("per_kind"), Mapping):
-            per_kind[side] = detail["per_kind"]
-    return {"eval_id": evidence.get("id"), "passed": verdict.get("passed"),
-            "drops": drops[:MAX_SUMMARY_ITEMS], "drops_total": len(drops),
-            "regressed_items": regressed[:MAX_SUMMARY_ITEMS],
-            "regressed_total": len(regressed),
-            "versions": evidence.get("versions"), "per_kind": per_kind}
+            sides[side] = detail["per_kind"]
+    every = sorted({str(k) for per in sides.values() for k in per})
+    raw_drops = [str(d) for d in _as_list(verdict.get("drops"))]
+    flagged = {k for k in every if any(d.startswith((f"{k}.", f"{k} missing"))
+                                       for d in raw_drops)}
+    ordered = [k for k in every if k in flagged] + [k for k in every if k not in flagged]
+    versions = evidence.get("versions")
+    if _json_bytes(versions) > SUMMARY_BUDGET_BYTES // 4:
+        versions = None
+    summary: dict[str, Any] = {}
+    for limit in (MAX_SUMMARY_ITEMS, 10, 5, 2, 1, 0):
+        kept = ordered[:limit]
+        summary = {
+            "eval_id": _clip_summary(evidence.get("id"), 64),
+            "passed": _clip_summary(verdict.get("passed"), 16),
+            "drops": drops[:limit], "drops_total": len(drops),
+            "regressed_items": regressed[:limit], "regressed_total": len(regressed),
+            "versions": versions,
+            "per_kind": {side: {k: per[k] for k in kept if k in per}
+                         for side, per in sides.items()}}
+        if len(every) > len(kept):
+            summary["per_kind_truncated"] = len(every) - len(kept)
+        if versions is not evidence.get("versions"):
+            summary["versions_truncated"] = True
+        if _json_bytes(summary) <= SUMMARY_BUDGET_BYTES:
+            break
+    return summary
+
+
+# The summary's share of the Audit event's details bound: the event's other
+# details (note and strings clipped to 1,000 chars, an email, ids) take the rest.
+SUMMARY_BUDGET_BYTES: Final = MAX_DETAILS_BYTES - 2_560
+SUMMARY_STRING_CHARS: Final = 200
+
+
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _clip_summary(value: object, limit: int = SUMMARY_STRING_CHARS) -> object:
+    """`value` as a JSON scalar of at most `limit` characters."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    text = value if isinstance(value, str) else json.dumps(value, default=str)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def _json_bytes(value: object) -> int:
+    """Serialised size, measured as the Audit bound measures it."""
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":"),
+                          default=str).encode("utf-8"))

@@ -27,7 +27,7 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.audit import MAX_DETAILS_BYTES
+from fdi.core.audit import MAX_DETAILS_BYTES, bound_details
 from fdi.core.llm_call import Operation, prompt_hash
 from fdi.core.llm_gate import prompts_of
 from fdi.pipeline import llm_registry
@@ -466,6 +466,55 @@ def test_evidence_summary_caps_drops_and_regressed_items() -> None:
     assert set(summary["per_kind"]["live"]) == set(S1_KINDS)
     assert len(json.dumps(summary)) < MAX_DETAILS_BYTES
     assert evidence_summary(None) is None
+    assert "per_kind_truncated" not in summary  # five kinds: nothing omitted
+
+
+def test_evidence_summary_always_fits_the_audit_bound() -> None:
+    """A FOG eval's per-kind scores are keyed per issuer: unbounded. The
+    summary keeps at most `MAX_SUMMARY_ITEMS` kinds -- those with drops
+    first, then by name -- fewer when long names would overflow, and passes
+    `bound_details` whole beside the event's other details at their limits."""
+    kinds = [f"Issuer number {i:03d} Limited (consolidated)" for i in range(200)]
+
+    def side(accuracy: float) -> dict[str, Any]:
+        return {"per_kind": {k: {"accuracy": accuracy, "citation_validity": 1.0,
+                                 "completion_rate": 1.0, "run": 12, "correct": 11, "failed": 1}
+                             for k in kinds}}
+
+    with_drops = kinds[100:]  # 200 drops over these 100 kinds
+    summary = evidence_summary({
+        "id": "e1", "versions": {"code_revision": "abc", "operation": "fog.mapping"},
+        "verdict": {"passed": False,
+                    "drops": [f"{k}.accuracy 1.00→0.50" for k in with_drops]
+                    + [f"{k}.citation_validity 1.00→0.90" for k in with_drops],
+                    "regressed_items": [f"item-{i:04d}" for i in range(500)]},
+        "scores": {"live": side(1.0), "draft": side(0.5)}})
+    assert summary is not None
+    kept = list(summary["per_kind"]["live"])
+    assert kept == list(summary["per_kind"]["draft"])
+    assert 0 < len(kept) <= MAX_SUMMARY_ITEMS
+    assert kept == sorted(with_drops)[:len(kept)]  # kinds with drops first, by name
+    assert summary["per_kind_truncated"] == 200 - len(kept)
+    assert (summary["drops_total"], summary["regressed_total"]) == (200, 500)
+    assert len(summary["drops"]) <= MAX_SUMMARY_ITEMS
+    details = {"kind": "model", "name": "fog.mapping", "version": 12, "hash": "f" * 12,
+               "status": "live", "previous_live": 11, "approved_by_email": "e" * 320,
+               "approved_at": "2026-12-01T10:00:00.123456+00:00", "note": "n" * 5_000,
+               "source_env": "local", "exported_at": "2026-12-02T10:00:00.123456+00:00",
+               "eval": summary}
+    bounded = bound_details(details)
+    assert "_truncated" not in bounded and bounded["eval"] == summary
+
+    # Long names and huge strings still fit: fewer kinds, clipped strings.
+    huge = [f"{'Issuer ' * 300}{i}" for i in range(200)]
+    worst = evidence_summary({
+        "id": "x" * 5_000, "versions": {"blob": "v" * 50_000},
+        "verdict": {"passed": False, "drops": [f"{k}.accuracy" for k in huge],
+                    "regressed_items": ["r" * 5_000] * 500},
+        "scores": {s: {"per_kind": {k: {"accuracy": 1.0} for k in huge}}
+                   for s in ("live", "draft")}})
+    assert worst is not None and worst["versions_truncated"] is True
+    assert "_truncated" not in bound_details(details | {"eval": worst})
 
 
 async def test_import_refuses_a_same_hash_version_that_never_went_live_here(
