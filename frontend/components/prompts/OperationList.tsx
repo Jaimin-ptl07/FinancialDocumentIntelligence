@@ -49,7 +49,7 @@ export function OperationList({ selected = null }: { selected?: string | null })
         <div>
           <Link href={operationHref(o.operation)} aria-current={o.operation === selected ? "location" : undefined}
             onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}
-            className="data" style={{ fontWeight: o.operation === selected ? 700 : 600 }}>
+            className="data" style={{ fontWeight: o.operation === selected ? "var(--weight-bold)" : "var(--weight-semibold)" }}>
             {o.operation}
           </Link>{" "}
           {o.review_only ? <Badge title="No eval gates this operation; the admin's review does">Review only</Badge> : null}
@@ -108,14 +108,14 @@ export function OperationList({ selected = null }: { selected?: string | null })
           lede="The prompt and model each LLM operation runs live, and the drafts waiting at the gate." />
       ) : <PageHeader title="Prompts & models" />}
       <div style={{ padding: "var(--sp-6) var(--sp-8)", maxWidth: "80rem" }}>
-        {access.error ? <p role="alert">{(access.error as Error).message}</p> : null}
+        {access.error ? <p role="alert" className="field-error">{(access.error as Error).message}</p> : null}
         {access.known && !access.isAdmin && !access.error ? (
           <EmptyState title="Prompts & models is for admins"
             description="Only an admin can see or change the prompts and models FDI runs." />
         ) : null}
         {access.isAdmin ? (
           <>
-            {operations.isError ? <p role="alert">{(operations.error as Error).message}</p> : null}
+            {operations.isError ? <p role="alert" className="field-error">{(operations.error as Error).message}</p> : null}
             <Table caption="Operations" columns={columns} rows={list} rowKey={(o) => o.operation}
               loading={operations.isPending} empty="No operations." />
           </>

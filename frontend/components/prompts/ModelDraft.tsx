@@ -21,7 +21,7 @@
  *  In prod nothing is drafted here (spec sec 5.8), but the test call stays:
  *  checking a deployment there is the point, and it changes nothing. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 
 import type { RegistryModelConfig, RegistryModelDetail, RegistryModelDraftIn } from "@/lib/api/schema";
@@ -36,15 +36,14 @@ import {
   listPrices,
   modelKey,
   registryModelKey,
-  registryOperationsKey,
   setUnsavedEdits,
   useRegistryAccess,
   useSessionGeneration,
 } from "@/lib/llmRegistry";
 import { Button, Input } from "@/components/ui";
 import { PROD_NOTE } from "./PromptDraft";
+import { soft, useRegistryRefresh } from "./shared";
 
-const soft = { fontSize: "var(--text-sm)", color: "var(--ink-soft)" } as const;
 const row = { display: "flex", flexWrap: "wrap", gap: "var(--sp-3)", alignItems: "start" } as const;
 
 /** The server's checks (api/v1/llm_registry ModelDraftIn and
@@ -126,7 +125,7 @@ export function ModelDraft({ operation }: { operation: string }) {
 function OperationModelDraft({ operation }: { operation: string }) {
   const generation = useSessionGeneration();
   const access = useRegistryAccess();
-  const client = useQueryClient();
+  const refresh = useRegistryRefresh();
   // Lives above the panel: a save remounts the panel on the new draft.
   const [notice, setNotice] = useState<string | null>(null);
   // While the form is dirty it stays on the config it opened on (pinned),
@@ -149,16 +148,11 @@ function OperationModelDraft({ operation }: { operation: string }) {
     if (error instanceof ApiError && error.status === 404) {
       return <p style={soft}>{operation} has no model config in the registry.</p>;
     }
-    return <p role="alert">{(error as Error).message}</p>;
+    return <p role="alert" className="field-error">{(error as Error).message}</p>;
   }
   // Wait for the environment too: prod must never flash the form.
   if (!model || !access.context) return <p style={soft}>Loading the {operation} model config…</p>;
 
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: registryOperationsKey(generation) }),
-      client.invalidateQueries({ queryKey: registryModelKey(generation) }),
-    ]);
   const changed = pinned !== null && detail.data !== undefined && openedOn(detail.data) !== openedOn(pinned);
   return (
     <>
@@ -282,6 +276,12 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
     input_usd_per_mtok: effective[0], output_usd_per_mtok: effective[1],
   });
 
+  /** A 409 means the draft moved on the server (approved, discarded,
+   *  replaced) and a 404 that it is gone: read it again, so the form and
+   *  the "changed on the server" note are not stale. */
+  const refreshOnConflict = async (error: unknown) => {
+    if (error instanceof ApiError && (error.status === 409 || error.status === 404)) await onChanged();
+  };
   const save = useMutation({
     mutationFn: () => {
       const body: RegistryModelDraftIn = {
@@ -302,6 +302,7 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
         + (saved.prices_as_of ? `, list prices as of ${saved.prices_as_of}` : ""));
       await onChanged();
     },
+    onError: refreshOnConflict,
   });
   const discard = useMutation({
     mutationFn: () => discardRegistryDraft("model", operation),
@@ -311,6 +312,7 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
       setNotice("Model draft discarded");
       await onChanged();
     },
+    onError: refreshOnConflict,
   });
   // A test result belongs to the deployment it tested (the mutation's
   // variables) and shows only while that is the one in the form: an answer

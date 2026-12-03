@@ -492,3 +492,36 @@ describe("ModelDraft accessibility and test-call control", () => {
     expect(await screen.findByText("gpt41: served by gpt-4.1-2025-04-14")).toBeInTheDocument();
   });
 });
+
+describe("ModelDraft conflicts", () => {
+  it("reads the config again when a save or discard meets a 409", async () => {
+    const draft = config({ id: "m2", version: 2, status: "draft", model: "gpt-4.1-mini", deployment: "mini",
+      input_usd_per_mtok: 0.4, output_usd_per_mtok: 1.6 });
+    let reads = 0;
+    server.use(
+      http.get(`${REGISTRY}/context`, () => HttpResponse.json(context())),
+      http.get(`${REGISTRY}/models/research.turn`, () => {
+        reads += 1;
+        return HttpResponse.json(detail("research.turn", { draft, history: [draft, config()] }));
+      }),
+      http.put(`${REGISTRY}/models/research.turn/draft`, () =>
+        HttpResponse.json({ detail: "the draft moved on" }, { status: 409 })),
+      http.delete(`${REGISTRY}/model/research.turn/draft`, () =>
+        HttpResponse.json({ detail: "the draft was approved" }, { status: 409 })),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    const before = reads;
+    await user.click(screen.getByRole("button", { name: "Save model draft" }));
+    expect(await screen.findByText("the draft moved on")).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+
+    const again = reads;
+    await user.click(screen.getByRole("button", { name: "Discard model draft" }));
+    await user.click(screen.getByRole("button", { name: "Discard model draft v2" }));
+    expect(await screen.findByText("the draft was approved")).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBeGreaterThan(again));
+  });
+});

@@ -10,7 +10,7 @@ import type {
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
 import { EvalPanels } from "./EvalPanel";
-import { HistoryPanels } from "./HistoryPanel";
+import { HistoryPanel, HistoryPanels } from "./HistoryPanel";
 import { ModelDraft } from "./ModelDraft";
 import { PROD_NOTE, PromptDrafts } from "./PromptDraft";
 
@@ -104,10 +104,10 @@ describe("HistoryPanels", () => {
     // Roll back only on retired rows.
     expect(within(rows[1]).queryByRole("button")).not.toBeInTheDocument();
     expect(within(rows[2]).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(rows[3]).getByRole("button", { name: "Roll back to v2" })).toBeInTheDocument();
+    expect(within(rows[3]).getByRole("button", { name: "Roll back research to v2" })).toBeInTheDocument();
     // And the model's own history.
     expect(await screen.findByRole("region", { name: "History of the research.turn model config" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Roll back to v0" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Roll back research.turn to v0" })).toBeInTheDocument();
   });
 
   it("rollback asks for confirmation and shows the new live", async () => {
@@ -116,10 +116,10 @@ describe("HistoryPanels", () => {
     renderWithQuery(<HistoryPanels operation="research.turn" />);
 
     const panel = await promptHistory();
-    await user.click(within(panel).getByRole("button", { name: "Roll back to v2" }));
+    await user.click(within(panel).getByRole("button", { name: "Roll back research to v2" }));
     expect(rolledBack).toEqual([]);
     expect(within(panel).getByText("Make v2 live again? v3 is retired.")).toBeInTheDocument();
-    await user.click(within(panel).getByRole("button", { name: "Confirm roll back to v2" }));
+    await user.click(within(panel).getByRole("button", { name: "Confirm roll back research to v2" }));
 
     expect(await within(panel).findByText("v2 is live now")).toBeInTheDocument();
     expect(rolledBack).toEqual([{ version: 2 }]);
@@ -127,7 +127,7 @@ describe("HistoryPanels", () => {
       const row = within(panel).getAllByRole("row")[3];
       expect(row).toHaveTextContent("Live");
     });
-    expect(within(panel).getByRole("button", { name: "Roll back to v3" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Roll back research to v3" })).toBeInTheDocument();
   });
 
   it("cancelling the confirmation rolls nothing back", async () => {
@@ -136,7 +136,7 @@ describe("HistoryPanels", () => {
     renderWithQuery(<HistoryPanels operation="research.turn" />);
 
     const panel = await promptHistory();
-    await user.click(within(panel).getByRole("button", { name: "Roll back to v2" }));
+    await user.click(within(panel).getByRole("button", { name: "Roll back research to v2" }));
     await user.click(within(panel).getByRole("button", { name: "Cancel" }));
     expect(within(panel).queryByText(/Make v2 live again/)).not.toBeInTheDocument();
     expect(rolledBack).toEqual([]);
@@ -157,12 +157,12 @@ describe("HistoryPanels", () => {
     const { client, rerender } = renderWithQuery(<HistoryPanels operation="research.turn" />);
 
     const mine = await screen.findByRole("region", { name: "History of the research.turn model config" });
-    await user.click(within(mine).getByRole("button", { name: "Roll back to v0" }));
-    expect(within(mine).getByRole("button", { name: "Confirm roll back to v0" })).toBeInTheDocument();
+    await user.click(within(mine).getByRole("button", { name: "Roll back research.turn to v0" }));
+    expect(within(mine).getByRole("button", { name: "Confirm roll back research.turn to v0" })).toBeInTheDocument();
 
     rerender(<QueryClientProvider client={client}><HistoryPanels operation="synthesize" /></QueryClientProvider>);
     const theirs = await screen.findByRole("region", { name: "History of the synthesize model config" });
-    expect(within(theirs).getByRole("button", { name: "Roll back to v0" })).toBeInTheDocument();
+    expect(within(theirs).getByRole("button", { name: "Roll back synthesize to v0" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Confirm roll back/ })).not.toBeInTheDocument();
   });
 
@@ -185,10 +185,43 @@ describe("HistoryPanels", () => {
     expect(screen.queryByRole("button", { name: /Discard/ })).not.toBeInTheDocument();
     // History and rollback stay.
     const panel = await promptHistory();
-    expect(within(panel).getByRole("button", { name: "Roll back to v2" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Roll back research to v2" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Run eval" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByText(/Prompt draft v6/)).not.toBeInTheDocument();
+  });
+});
+
+describe("HistoryPanel model rollback", () => {
+  function serveModel(op: string, retired: Partial<RegistryModelConfig>) {
+    const live = modelConfig({ operation: op });
+    server.use(
+      http.get(`${REGISTRY}/context`, () => HttpResponse.json(context())),
+      http.get(`${REGISTRY}/models/${op}`, () => HttpResponse.json({
+        operation: op, review_only: false, live, draft: null, gate: null,
+        history: [live, modelConfig({ id: "m0", operation: op, version: 0, status: "retired", ...retired })],
+      })),
+    );
+  }
+
+  it("warns what rolling back a re-keying config makes the next run pay for", async () => {
+    serveModel("semantic.classify", { model: "gpt-4.1-mini", deployment: "mini", input_usd_per_mtok: 0.4, output_usd_per_mtok: 1.6 });
+    const user = userEvent.setup();
+    renderWithQuery(<HistoryPanel kind="model" name="semantic.classify" />);
+
+    await user.click(await screen.findByRole("button", { name: "Roll back semantic.classify to v0" }));
+    expect(screen.getByText(/Make v0 live again\? v1 is retired\./)).toBeInTheDocument();
+    expect(screen.getByText(/re-classifies every document/)).toBeInTheDocument();
+  });
+
+  it("says nothing more for an operation whose stage is not re-keyed", async () => {
+    serveModel("research.turn", { model: "gpt-4.1-mini" });
+    const user = userEvent.setup();
+    renderWithQuery(<HistoryPanel kind="model" name="research.turn" />);
+
+    await user.click(await screen.findByRole("button", { name: "Roll back research.turn to v0" }));
+    expect(screen.getByText("Make v0 live again? v1 is retired.")).toBeInTheDocument();
+    expect(screen.queryByText(/pays for it again|re-reads every Field/)).not.toBeInTheDocument();
   });
 });

@@ -16,7 +16,7 @@
  *  where drafting happens (spec sec 5.8). The server refuses those writes in
  *  prod anyway; hiding them is presentation. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 
 import type { RegistryPromptDetail } from "@/lib/api/schema";
@@ -38,13 +38,13 @@ import {
   useSessionGeneration,
 } from "@/lib/llmRegistry";
 import { Badge, Button, Input, Select } from "@/components/ui";
+import { soft, useRegistryRefresh } from "./shared";
 
 export const PROD_NOTE = "drafting is done on local; promote with registry-export/import";
 const EMPTY_TEXT = "The prompt text can't be empty.";
 const FROM_CODE = "This draft came from code; discard it before editing.";
 const SERVER_CHANGED = "The draft changed on the server. Reload it? (your edits will be lost)";
 
-const soft = { fontSize: "var(--text-sm)", color: "var(--ink-soft)" } as const;
 const box = {
   margin: 0, padding: "var(--sp-3)", border: "var(--hairline)", borderRadius: "var(--radius)",
   background: "var(--leaf)", fontFamily: "var(--font-data)", fontSize: "var(--text-sm)",
@@ -97,7 +97,7 @@ const openedOn = (p: RegistryPromptDetail) =>
 export function PromptDraft({ name }: { name: string }) {
   const generation = useSessionGeneration();
   const access = useRegistryAccess();
-  const client = useQueryClient();
+  const refresh = useRegistryRefresh();
   // Lives above the panel: a save remounts the panel on the new draft.
   const [notice, setNotice] = useState<string | null>(null);
   // While the editor is dirty it stays on the detail it opened on (pinned),
@@ -113,15 +113,10 @@ export function PromptDraft({ name }: { name: string }) {
   }, [latest]);
 
   const prompt = pinned ?? detail.data;
-  if (detail.isError && !prompt) return <p role="alert">{(detail.error as Error).message}</p>;
+  if (detail.isError && !prompt) return <p role="alert" className="field-error">{(detail.error as Error).message}</p>;
   // Wait for the environment too: prod must never flash the editor.
   if (!prompt || !access.known) return <p style={soft}>Loading {name}…</p>;
 
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: registryOperationsKey(generation) }),
-      client.invalidateQueries({ queryKey: registryPromptKey(generation) }),
-    ]);
   const changed = pinned !== null && detail.data !== undefined && openedOn(detail.data) !== openedOn(pinned);
   return (
     <>

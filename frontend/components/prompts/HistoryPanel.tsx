@@ -34,6 +34,7 @@ import {
 } from "@/lib/llmRegistry";
 import { Button, Table, type Column } from "@/components/ui";
 import { EvalResult } from "./EvalPanel";
+import { rekeyWarning } from "./ModelDraft";
 import { asRecord, asStrings, list, soft, useRegistryRefresh, type Json } from "./shared";
 
 type Kind = "prompt" | "model";
@@ -168,12 +169,17 @@ export function HistoryPanel({ kind, name }: { kind: Kind; name: string }) {
       cell: (r) => {
         if (r.status !== "retired") return null;
         if (confirming === r.version) {
+          // A model config whose stage keys on it: what the next run pays
+          // for again, as Approve says it (ModelDraft `rekeyWarning`).
+          const rekey = kind === "model" && "deployment" in r && live && "deployment" in live
+            ? rekeyWarning(name, live, r) : null;
           return (
             <div style={{ display: "grid", gap: "var(--sp-1)" }}>
               <span style={soft}>{`Make v${r.version} live again?${live ? ` v${live.version} is retired.` : ""}`}</span>
+              {rekey ? <span style={{ fontSize: "var(--text-sm)" }}><strong>Note:</strong> {rekey}</span> : null}
               <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-1)" }}>
                 <Button size="sm" variant="primary" busy={rollback.isPending} busyLabel="Rolling back"
-                  onClick={() => rollback.mutate(r.version)}>
+                  aria-label={`Confirm roll back ${name} to v${r.version}`} onClick={() => rollback.mutate(r.version)}>
                   {`Confirm roll back to v${r.version}`}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
@@ -182,7 +188,8 @@ export function HistoryPanel({ kind, name }: { kind: Kind; name: string }) {
           );
         }
         return (
-          <Button size="sm" onClick={() => { setConfirming(r.version); setNotice(null); rollback.reset(); }}>
+          <Button size="sm" aria-label={`Roll back ${name} to v${r.version}`}
+            onClick={() => { setConfirming(r.version); setNotice(null); rollback.reset(); }}>
             {`Roll back to v${r.version}`}
           </Button>
         );
