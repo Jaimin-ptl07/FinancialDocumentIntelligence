@@ -67,6 +67,7 @@ from fdi.platform.db.models import (
     AgentToolInvocationRow,
     LlmUsageEvent,
     OutboxEventRow,
+    PromptVersionRow,
 )
 
 log = structlog.get_logger(__name__)
@@ -79,6 +80,7 @@ LLM_FAILURE_RATE: Final = "llm_failure_rate"
 LLM_RETRY_RATE: Final = "llm_retry_rate"
 ZERO_TOOL_RESEARCH: Final = "zero_tool_research"
 POLICY_REPLACED_RATE: Final = "policy_replaced_rate"
+LLM_REGISTRY_CODE_DRAFTS: Final = "llm_registry_code_drafts"
 # Graph and specialist names, as the runtime stores them (fdi.pipeline.supervisor);
 # literals here so operating the system does not import the agents.
 _SUPERVISOR_GRAPH: Final = "supervisor"
@@ -201,7 +203,22 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
 
     alerts += await _llm_call_alerts(session, thresholds, since)
     alerts += await _run_quality_alerts(session, thresholds, since)
+    alerts += await _code_draft_alerts(session)
     return alerts
+
+
+async def _code_draft_alerts(session: AsyncSession) -> list[Alert]:
+    """Prompts the code changed that no one has approved yet (spec 5.9)."""
+    rows = (await session.execute(
+        select(PromptVersionRow.prompt_name, PromptVersionRow.code_revision)
+        .where(PromptVersionRow.status == "draft", PromptVersionRow.origin == "code")
+        .order_by(PromptVersionRow.prompt_name))).all()
+    if not rows:
+        return []
+    parts = [f"{name} (from code {rev[:7]})" if rev else f"{name} (from code)"
+             for name, rev in rows]
+    return [Alert(LLM_REGISTRY_CODE_DRAFTS, ", ".join(parts), len(rows), 0,
+                  {"prompts": ",".join(str(n) for n, _ in rows)})]
 
 
 async def _llm_call_alerts(session: AsyncSession, thresholds: AlertThresholds,
