@@ -429,6 +429,13 @@ def span(name: str, attributes: Mapping[str, object] | None = None, *,
             raise
 
 
+def root_context() -> otel_context.Context:
+    """An empty context: `span(..., parent=root_context())` starts a NEW
+    trace rather than a child of the current one (registry R4: one trace per
+    eval item and side, so each child run is its own Langfuse trace)."""
+    return otel_context.Context()
+
+
 def span_ids(s: trace.Span) -> tuple[str | None, str | None]:
     """(trace_id, span_id) of a span, as lowercase hex (32 and 16 chars) --
     what the usage ledger stores to join a call to its trace. (None, None)

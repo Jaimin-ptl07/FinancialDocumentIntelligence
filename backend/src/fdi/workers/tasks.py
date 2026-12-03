@@ -36,9 +36,10 @@ app, so a worker with broken config still fails at import, not here.
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from contextvars import ContextVar
+from pathlib import Path
 
 import structlog
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -47,21 +48,27 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.pipeline import candidates as _candidates  # noqa: F401 - registers eval candidates
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
-from fdi.pipeline.agent_graphs import default_graphs
+from fdi.pipeline.agent import AgentClient
+from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.companies import resolve_and_commit
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
 from fdi.pipeline.jobs import JobServices, execute_job
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions
+from fdi.pipeline.llm_eval import EvalServices
+from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, resolve_code_revision
+from fdi.pipeline.outbox import OutboxPublisher, publish_pending
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage
 from fdi.pipeline.schema_store import load_schema
+from fdi.pipeline.spend import SpendCap
 from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import Settings, get_settings
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.obs.langfuse import LangfuseConfig
 from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
@@ -242,8 +249,37 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
             lease_seconds=rt.settings.agent_lease_seconds,
             # Registry R2: an Extraction run pins its versions at start.
             llm_registry=llm_registry(rt.settings),
+            llm_eval=_eval_services(rt.settings, rt.session_factory, rt.store, c.extractor,
+                                    c.agent),
         )
         await execute_job(job_id, services)
+
+
+def _eval_services(settings: Settings, session_factory: "async_sessionmaker[AsyncSession]",
+                   store: ArtifactStore, extractor: object | None,
+                   agent: AgentClient | None) -> EvalServices:
+    """Registry R4: an `llm_eval` job's services. Its child Agent runs are
+    published at once on the outbox fast path (the relay would also publish
+    them). It waits for each S1 item at most twice the agent's wall clock
+    plus 5 minutes of queueing."""
+
+    async def publish(outbox_ids: Sequence[str]) -> None:
+        await publish_pending(session_factory, OutboxPublisher(
+            agent_run=run_agent_task, api_job=run_job_task), ids=outbox_ids)
+
+    return EvalServices(
+        session_factory=session_factory, store=store, registry=llm_registry(settings),
+        benchmark_dir=Path(settings.benchmark_dir),
+        supervisor=default_graphs(
+            ask_max_tool_calls=settings.agent_ask_max_tool_calls)[SUPERVISOR_GRAPH],
+        base_budget=budget_from_settings(settings), spend_cap=SpendCap.from_settings(settings),
+        publish=publish, extractor=extractor,
+        judge_client=agent,
+        schema=None, extraction_schema_path=settings.extraction_schema_path,
+        prices=UsagePrices.from_settings(settings), usd_to_inr=settings.usd_to_inr_rate,
+        code_revision=resolve_code_revision(None, settings),
+        child_timeout_seconds=2.0 * settings.agent_wall_clock_seconds + 300.0,
+    )
 
 
 # Same `type: ignore` as run_stage_task, same reason (Celery is untyped).

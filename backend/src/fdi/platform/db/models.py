@@ -286,7 +286,10 @@ class LlmUsageEvent(Base):
             "source IN ('semantic_classify','fog_mapping','extract_document',"
             "'ask_agent','eval_judge','agent_supervisor','agent_research',"
             "'agent_verification','agent_extraction','agent_analytics','agent_comparison',"
-            "'agent_reporting')",
+            "'agent_reporting','eval_fog_mapping','eval_extract_document','eval_ask_agent',"
+            "'eval_agent_supervisor','eval_agent_research','eval_agent_verification',"
+            "'eval_agent_extraction','eval_agent_analytics','eval_agent_comparison',"
+            "'eval_agent_reporting')",
             name="ck_llm_usage_event_source",
         ),
         CheckConstraint("status IN ('ok','failed')", name="ck_llm_usage_event_status"),
@@ -397,7 +400,8 @@ class ApiJob(Base):
     __tablename__ = "api_job"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('ask','extract','factsheet','eval','extraction','research_report')",
+            "kind IN ('ask','extract','factsheet','eval','extraction','research_report',"
+            "'llm_eval')",
             name="ck_api_job_kind"
         ),
         CheckConstraint(
@@ -1546,3 +1550,46 @@ class ModelConfigRow(_RegistryLifecycle, Base):
     temperature: Mapped[float] = mapped_column(Float, nullable=False)
     input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
     output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+
+
+class LlmEvalRun(Base):
+    """One eval of a registry draft (registry R4, spec sec 5.4; migration
+    0035): the draft, the exact versions both sides ran (`versions`), what
+    was run (`plan`), the outcome and its spend.
+
+    `status`: `queued` -> `running` -> `passed` | `failed`. `failed` is a
+    regression (`verdict` says which) or an eval that could not run
+    (`verdict` NULL, `error` says why -- e.g. "live side degraded")."""
+
+    __tablename__ = "llm_eval_run"
+    __table_args__ = (
+        CheckConstraint("kind IN ('prompt','model')", name="ck_llm_eval_run_kind"),
+        CheckConstraint("status IN ('queued','running','passed','failed')",
+                        name="ck_llm_eval_run_status"),
+        Index("ix_llm_eval_run_draft_created", "draft_row_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), nullable=False)
+    draft_row_id: Mapped[str] = mapped_column(UUID(as_uuid=False), nullable=False)
+    operation: Mapped[str] = mapped_column(String(32), nullable=False)
+    versions: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    plan: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    verdict: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    scores: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    include_judge: Mapped[bool] = mapped_column(nullable=False, server_default=false())
+    estimate_inr: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    cost_inr: Mapped[Decimal | None] = mapped_column(Numeric(14, 4), nullable=True)
+    report_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    api_job_id: Mapped[str | None] = mapped_column(
+        ForeignKey("api_job.id", ondelete="SET NULL"), nullable=True
+    )
+    created_by: Mapped[str | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -23,6 +23,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[4]
 
 _SCHEMA_RELPATH = Path("docs") / "architecture" / "field-extraction-schema.json"
 _STANDARD_SCHEMA_RELPATH = Path("docs") / "architecture" / "field-extraction-schema.v4_3.json"
+_BENCHMARK_RELPATH = Path("docs") / "groundtruth" / "benchmark" / "v0"
 
 
 def _first_existing(*candidates: Path) -> Path:
@@ -68,6 +69,16 @@ def _default_standard_schema_path() -> Path:
         _REPO_ROOT / _STANDARD_SCHEMA_RELPATH,
         Path.cwd() / _STANDARD_SCHEMA_RELPATH,
     )
+
+
+def _default_benchmark_dir() -> Path:
+    """The S1 benchmark (`docs/groundtruth/benchmark/v0`), resolved like the
+    schema files: the repo checkout first, the image's WORKDIR copy second
+    (backend/Dockerfile COPYs `docs/groundtruth`). A directory, not a file."""
+    for candidate in (_REPO_ROOT / _BENCHMARK_RELPATH, Path.cwd() / _BENCHMARK_RELPATH):
+        if candidate.is_dir():
+            return candidate
+    return _REPO_ROOT / _BENCHMARK_RELPATH
 
 
 class _EmptyIsUnsetEnvSource(EnvSettingsSource):
@@ -239,6 +250,11 @@ class Settings(BaseSettings):
     # yet, and as its next version by `fdi-admin import-standard-schema` --
     # never hand-edited in the database.
     standard_schema_path: str = str(_default_standard_schema_path())
+    # Registry R4 (#120): the S1 benchmark the `llm_eval` job runs a draft's
+    # eval on. Its ground truth is two levels up (`<groundtruth>/benchmark/
+    # <version>` -> `<groundtruth>`), where the FOG-mapping eval reads the
+    # hand-keyed statements. Optional: defaults to the shipped v0.
+    benchmark_dir: str = str(_default_benchmark_dir())
     # How many Reports one Extraction run may cover: each costs one model
     # call per stale retrieval group, so this bounds a single request's spend.
     extraction_run_max_reports: int = Field(default=10, ge=1, le=50)

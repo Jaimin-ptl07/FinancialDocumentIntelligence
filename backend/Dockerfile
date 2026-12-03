@@ -57,6 +57,9 @@ COPY --chown=fdi:fdi docs/architecture/field-extraction-schema.json /app/docs/ar
 # The FDI standard Extraction schema document (S3): imported into Postgres at
 # API start-up and by `fdi-admin import-standard-schema` (FDI_STANDARD_SCHEMA_PATH).
 COPY --chown=fdi:fdi docs/architecture/field-extraction-schema.v4_3.json /app/docs/architecture/field-extraction-schema.v4_3.json
+# The hand-keyed ground truth and the S1 benchmark (registry R4): the
+# `llm_eval` job scores a draft against them (FDI_BENCHMARK_DIR).
+COPY --chown=fdi:fdi docs/groundtruth /app/docs/groundtruth
 # The baked embedding weights, at the path the builder's FASTEMBED_CACHE_PATH
 # downloaded them to. chown'd, not left root-owned: huggingface_hub resolves
 # the snapshot on every construction and rewrites ref/lock files in-place, so

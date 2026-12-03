@@ -148,3 +148,40 @@ def score_document(
         false_positive=false_positive, absent_correct=absent_correct,
         committed=committed,
     )
+
+
+def facts_from_fog(fog: Mapping[str, object], *, basis: str) -> dict[str, object]:
+    """tag -> {current, prior} out of a FOG region, via its MAPS_TO edges.
+
+    `fog` is a FOG-shaped body: `bases[basis]` holds `line_items` (with their
+    printed values) and `edges`. The FOG-mapping eval (registry R4) builds
+    one from a Report's `fog_objects` line items plus a `fog_mapping`
+    artifact's edges. Before Phase 3 a FOG carried no MAPS_TO edges, and this
+    correctly returns {}: the FOG has values but no opinion about which
+    taxonomy concept they are, and inventing that opinion here would score
+    the scorer instead of the pipeline. Total: never raises."""
+    bases = fog.get("bases") if isinstance(fog, Mapping) else None
+    region = bases.get(basis) if isinstance(bases, Mapping) else None
+    if not isinstance(region, Mapping):
+        return {}
+
+    items: dict[str, Mapping[str, object]] = {}
+    raw_items = region.get("line_items")
+    for item in raw_items if isinstance(raw_items, list) else []:
+        if isinstance(item, Mapping) and isinstance(item.get("id"), str):
+            items[str(item["id"])] = item
+
+    out: dict[str, object] = {}
+    edges = region.get("edges")
+    for edge in edges if isinstance(edges, list) else []:
+        if not isinstance(edge, Mapping) or edge.get("type") != "MAPS_TO":
+            continue
+        item = items.get(str(edge.get("source", "")))
+        tag = edge.get("target")
+        if item is None or not isinstance(tag, str) or not tag:
+            continue
+        current, prior = item.get("current"), item.get("prior")
+        if current is None:
+            continue
+        out[tag] = {"current": current, "prior": prior}
+    return out

@@ -99,20 +99,19 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent import extract_citations
 from fdi.core.answer_scoring import (
-    Citation,
     EndpointAnswer,
     EvalReport,
     KindSummary,
     score_run,
 )
+from fdi.core.ask_result import answer_from_ask_result
 from fdi.core.benchmark import (
     Benchmark,
     BenchmarkError,
     BenchmarkItem,
+    combine_benchmarks,
     fact_lookup_benchmark,
-    parse_benchmark,
 )
 from fdi.core.eval_cost import (
     CostSummary,
@@ -415,16 +414,11 @@ class AskJobAdapter:
         if result.status_code != 200:
             return failed(f"GET /jobs/{job_id}/result returned {result.status_code}"), ()
         body = result.json()
-        answer = body.get("answer")
-        if not isinstance(answer, str):
+        answer, evidence = answer_from_ask_result(
+            item.id, body if isinstance(body, Mapping) else {})
+        if answer is None:
             return failed(f"job {job_id} result carries no answer text"), ()
-        raw = body.get("citations")
-        return EndpointAnswer(
-            item_id=item.id, answer=answer,
-            citations=tuple(_citation(c) for c in raw if isinstance(c, Mapping))
-            if isinstance(raw, list) else (),
-            tool_trace=_tool_names(body.get("tool_trace")),
-        ), _tool_results(body.get("tool_trace"))
+        return answer, evidence
 
 
 class ConversationAdapter(AskJobAdapter):
@@ -463,55 +457,6 @@ class ConversationAdapter(AskJobAdapter):
 
 
 ADAPTERS = {"ask": AskJobAdapter, "conversation": ConversationAdapter}
-
-
-def _tool_names(raw: object) -> tuple[str, ...]:
-    """The tools an `/ask` tool trace (AskToolTraceEntryView entries) called,
-    in call order, repeats kept. An entry with no string `tool` is dropped."""
-    if not isinstance(raw, list):
-        return ()
-    return tuple(
-        e["tool"] for e in raw if isinstance(e, Mapping) and isinstance(e.get("tool"), str)
-    )
-
-
-def _tool_results(raw: object) -> tuple[str, ...]:
-    """The CITED evidence of an `/ask` answer, as JSON text: each tool result
-    in its trace that yields at least one citation, by the same
-    `extract_citations` /ask builds its citations with. A result that cites
-    nothing -- an empty search, a failed call -- was retrieved, not cited,
-    and the judge must not credit a claim to it."""
-    if not isinstance(raw, list):
-        return ()
-    return tuple(
-        json.dumps(e["result"], ensure_ascii=False, default=str) for e in raw
-        if isinstance(e, Mapping) and isinstance(e.get("tool"), str)
-        and extract_citations(str(e["tool"]), _arguments(e), e.get("result"))
-    )
-
-
-def _arguments(entry: Mapping[str, object]) -> Mapping[str, object]:
-    arguments = entry.get("arguments")
-    return arguments if isinstance(arguments, Mapping) else {}
-
-
-def _citation(raw: Mapping[str, object]) -> Citation:
-    """One `/ask` citation (AskCitationView: every key present, most null)
-    as a `Citation`. A value of the wrong type is dropped, never coerced: a
-    citation with a garbled page must not become valid by accident."""
-
-    def text(key: str) -> str | None:
-        value = raw.get(key)
-        return value if isinstance(value, str) else None
-
-    def integer(key: str) -> int | None:
-        value = raw.get(key)
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-    return Citation(
-        doc_key=text("doc_key"), page=integer("page"), doc_id=text("doc_id"),
-        table_index=integer("table_index"), row_label=text("row_label"),
-    )
 
 
 # --------------------------------------------------------------------------
@@ -703,24 +648,10 @@ class AzureJudge:
 def load_benchmark(directory: Path) -> Benchmark:
     """Every `*.json` kind file in `directory`, as one benchmark. Raises
     BenchmarkError when a file is malformed or the files disagree."""
-    files = sorted(directory.glob("*.json"))
-    if not files:
-        raise BenchmarkError(f"no benchmark files in {directory}")
-    parts = []
-    for path in files:
-        try:
-            parts.append(parse_benchmark(json.loads(path.read_text(encoding="utf-8"))))
-        except BenchmarkError as exc:
-            raise BenchmarkError(f"{path.name}: {exc}") from None
-    versions = {p.version for p in parts}
-    if len(versions) != 1:
-        raise BenchmarkError(f"benchmark files disagree on version: {sorted(versions)}")
-    items = tuple(item for part in parts for item in part.items)
-    ids = [item.id for item in items]
-    duplicates = sorted({i for i in ids if ids.count(i) > 1})
-    if duplicates:
-        raise BenchmarkError(f"item ids repeated across files: {duplicates}")
-    return Benchmark(version=versions.pop(), items=items)
+    return combine_benchmarks(
+        [(path.name, json.loads(path.read_text(encoding="utf-8")))
+         for path in sorted(directory.glob("*.json"))],
+        where=str(directory))
 
 
 def load_resumable(report_path: Path) -> dict[str, tuple[str, float]]:

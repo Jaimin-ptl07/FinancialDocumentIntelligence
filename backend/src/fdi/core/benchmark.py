@@ -148,6 +148,32 @@ def parse_benchmark(body: Mapping[str, object]) -> Benchmark:
     return Benchmark(version=str(version), items=tuple(items))
 
 
+def combine_benchmarks(
+    files: Sequence[tuple[str, Mapping[str, object]]], *, where: str = "the benchmark directory"
+) -> Benchmark:
+    """Several kind files' bodies -- (file name, parsed JSON) -- as one
+    benchmark. Raises `BenchmarkError` when there are none, when a file is
+    malformed (naming it), when they disagree on version, or when an item id
+    repeats across them. The file reading is the caller's (`core` is pure)."""
+    if not files:
+        raise BenchmarkError(f"no benchmark files in {where}")
+    parts = []
+    for name, body in files:
+        try:
+            parts.append(parse_benchmark(body))
+        except BenchmarkError as exc:
+            raise BenchmarkError(f"{name}: {exc}") from None
+    versions = {p.version for p in parts}
+    if len(versions) != 1:
+        raise BenchmarkError(f"benchmark files disagree on version: {sorted(versions)}")
+    items = tuple(item for part in parts for item in part.items)
+    ids = [item.id for item in items]
+    duplicates = sorted({i for i in ids if ids.count(i) > 1})
+    if duplicates:
+        raise BenchmarkError(f"item ids repeated across files: {duplicates}")
+    return Benchmark(version=versions.pop(), items=items)
+
+
 def _text(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 

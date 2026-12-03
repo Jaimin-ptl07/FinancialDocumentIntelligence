@@ -1,0 +1,577 @@
+"""The `llm_eval` job (registry R4, #120; spec
+docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.4):
+the eval that covers a draft's operation, run on the SAME items for live and
+for the draft, and the strict no-drop verdict -- without writing anything
+live (sec 2 anti-goals).
+
+It lives beside the agent runtime's tests because an S1 eval IS Agent runs:
+it needs this directory's real checkpointer and selector loop. Nothing calls
+Azure -- the model is a RoleAgent script and the FOG mapper a fake extractor.
+The registry tables are shared with other modules, so each test seeds them."""
+
+import json
+import uuid
+from collections.abc import AsyncIterator, Mapping, Sequence
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from fdi.core.agent import AgentResponse
+from fdi.core.extractor import ExtractResult
+from fdi.core.llm_call import Operation
+from fdi.core.pricing import LlmCallUsage
+from fdi.pipeline.agent_prompts import SYNTHESIZE
+from fdi.pipeline.agent_runs import AgentRunService
+from fdi.pipeline.jobs import execute_job
+from fdi.pipeline.llm_eval import EvalServices, run_eval, start_eval
+from fdi.pipeline.llm_registry import LlmRegistry, Overrides, fallback_versions, seed_registry
+from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.platform.config import get_settings
+from fdi.platform.db.agent_repository import AgentRunRepository
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+from fdi.platform.db.models import (
+    AgentRunRow,
+    Document,
+    LlmEvalRun,
+    LlmUsageEvent,
+    ModelConfigRow,
+    OutboxEventRow,
+    PromptVersionRow,
+    StageRun,
+)
+from fdi.platform.db.repository import JobRepository, RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
+from tests.integration.agent_runtime.conftest import BIG_BUDGET, submit_run
+from tests.integration.agent_runtime.supervisor_support import (
+    Acme,
+    RoleAgent,
+    call,
+    reply,
+    seed_acme,
+)
+from tests.integration.agent_runtime.supervisor_support import text as say
+from tests.integration.conftest import job_services
+from tests.integration.financial_fixtures import put_artifact
+
+pytestmark = pytest.mark.integration
+
+DRAFT_SYNTHESIZE = SYNTHESIZE.text + "\nEval job test: a draft synthesize prompt."
+DRAFT_FOG = "Eval job test: a draft fog_mapping system prompt."
+DRAFT_DEPLOYMENT = "gpt-eval-draft"
+ISSUERS = ("TCS", "RIL", "REMC")
+
+
+# --------------------------------------------------------------------------
+# Fixtures
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def seeded(session_factory: async_sessionmaker[AsyncSession], stub_fdi_env: None
+                 ) -> AsyncIterator[None]:
+    """The registry as a fresh deploy leaves it: every code prompt live."""
+    async with session_factory() as s:
+        await s.execute(delete(PromptVersionRow))
+        await s.execute(delete(ModelConfigRow))
+        await seed_registry(s, get_settings(), code_revision=None)
+        await s.commit()
+    yield
+
+
+@pytest.fixture
+def registry(session_factory, seeded) -> LlmRegistry:  # type: ignore[no-untyped-def]
+    return LlmRegistry(session_factory, refresh_seconds=0.0,
+                       fallback=fallback_versions(get_settings()))
+
+
+@pytest.fixture
+async def admin(session_factory, user_id: str) -> str:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        await s.execute(text("UPDATE app_user SET is_admin = true WHERE id = :id"),
+                        {"id": user_id})
+        await s.commit()
+    return user_id
+
+
+class Dispatcher:
+    """Plays the agent worker for the outbox rows the eval publishes: each
+    run is executed at once, in the order the rows were handed over."""
+
+    def __init__(self, session_factory, runtime: AgentRunService) -> None:  # type: ignore[no-untyped-def]
+        self._sessions = session_factory
+        self._runtime = runtime
+        self.runs: list[str] = []
+
+    async def __call__(self, outbox_ids: Sequence[str]) -> None:
+        for outbox_id in outbox_ids:
+            async with self._sessions() as s:
+                row = await s.get(OutboxEventRow, outbox_id)
+                assert row is not None
+                payload = dict(row.payload)
+                row.published_at = func.now()
+                await s.commit()
+            self.runs.append(str(payload["run_id"]))
+            await self._runtime.execute(str(payload["run_id"]),
+                                        int(str(payload["dispatch_version"])))
+
+
+def _services(session_factory, store, registry, benchmark_dir: Path,  # type: ignore[no-untyped-def]
+              **overrides: object) -> EvalServices:
+    fields: dict[str, object] = {
+        "session_factory": session_factory, "store": store, "registry": registry,
+        "benchmark_dir": benchmark_dir, "supervisor": SupervisorGraph(),
+        "base_budget": BIG_BUDGET, "spend_cap": None, "publish": None,
+        "extractor": None, "judge_client": None, "schema": None,
+        "extraction_schema_path": "", "prices": UsagePrices(1.0, 4.0), "usd_to_inr": 85.0,
+        "code_revision": "test-revision", "poll_interval": 0.01,
+        "child_timeout_seconds": 60.0,
+    }
+    fields.update(overrides)
+    return EvalServices(**fields)  # type: ignore[arg-type]
+
+
+async def _eval_row(session_factory, eval_id: str) -> LlmEvalRun:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        row = await s.get(LlmEvalRun, eval_id)
+        assert row is not None
+        return row
+
+
+# --------------------------------------------------------------------------
+# S1: two items about ACME; the draft synthesize prompt answers item 2 badly
+# --------------------------------------------------------------------------
+
+
+async def _acme_doc_key(session_factory, acme: Acme) -> str:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        doc = await s.get(Document, acme.doc_2026)
+        assert doc is not None and doc.doc_key
+        return doc.doc_key
+
+
+def _s1_benchmark(root: Path, acme: Acme, doc_key: str) -> Path:
+    directory = root / "groundtruth" / "benchmark" / "v0"
+    directory.mkdir(parents=True)
+    gold = {"answerable": True,
+            "values": [{"value": 267021, "unit": "INR crore", "tolerance": 0.5}],
+            "evidence": [{"doc_key": doc_key, "page": 4}]}
+    items = [{"id": f"fact_lookup:acme:revenue:{n}", "kind": "fact_lookup",
+              "question": f"({n}) What was {acme.name}'s revenue from operations in "
+                          "FY2025-26?", "doc_keys": [doc_key], "gold": gold}
+             for n in (1, 2)]
+    (directory / "fact_lookup.json").write_text(
+        json.dumps({"version": "v0", "kind": "fact_lookup", "items": items}), encoding="utf-8")
+    return directory
+
+
+def _revenue(acme: Acme) -> dict[str, object]:
+    return {"text": "Revenue from operations was ₹2,67,021 crore in FY2025-26",
+            "kind": "figure", "evidence_ids": [acme.fact("RFOGRS")], "concept": "RFOGRS",
+            "fiscal_year": "FY2025-26", "basis": "consolidated", "value": "2,67,021",
+            "unit": "crore"}
+
+
+def _s1_agent(acme: Acme) -> RoleAgent:
+    """Live answers both items with the verified figure. The draft answers
+    item 1 the same and item 2 with no figure at all (a figure the answer
+    policy did not verify would be replaced by the verified one)."""
+    draft_answers = iter(["Revenue was ₹2,67,021 crore [1].",
+                          "Revenue could not be determined from the filings."])
+
+    def synthesize(messages: list[dict[str, object]]):  # type: ignore[no-untyped-def]
+        if messages[0]["content"] == DRAFT_SYNTHESIZE:
+            return say(next(draft_answers))
+        return say("Revenue was ₹2,67,021 crore [1].")
+
+    understand = reply({"intent": "lookup", "company_names": [acme.name],
+                        "fiscal_years": ["FY2025-26"], "basis": "consolidated"})
+    research = [call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
+                reply({"summary": "found", "claims": [_revenue(acme)]})]
+    return RoleAgent({"understand": [understand] * 4, "research": research * 4,
+                      "synthesize": [synthesize] * 4})
+
+
+async def _synthesize_draft(session_factory) -> str:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "synthesize", DRAFT_SYNTHESIZE, origin="screen", user_id=None, note=None)
+        await s.commit()
+        return draft.id
+
+
+async def _start(session_factory, draft_id: str, kind: str, admin: str,  # type: ignore[no-untyped-def]
+                 benchmark_dir: Path) -> LlmEvalRun:
+    async with session_factory() as s:
+        run = await start_eval(s, draft_row_id=draft_id, kind=kind, include_judge=False,
+                               user_id=admin, benchmark_dir=benchmark_dir)
+        await s.commit()
+    return run
+
+
+async def test_s1_eval_compares_live_and_draft_on_same_items(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme))
+    draft_id = await _synthesize_draft(session_factory)
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    dispatcher = Dispatcher(session_factory, runtime)
+
+    started = await _start(session_factory, draft_id, "prompt", admin, benchmark)
+    assert started.status == "queued" and started.plan["kind"] == "s1"
+    assert started.plan["items"] == ["fact_lookup:acme:revenue:1", "fact_lookup:acme:revenue:2"]
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=dispatcher))
+
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed", row.error
+    assert row.verdict is not None and row.verdict["passed"] is False
+    assert row.verdict["regressed_items"] == ["fact_lookup:acme:revenue:2"]
+    assert row.verdict["drops"] == ["fact_lookup.accuracy 1.00→0.50",
+                                    "fact_lookup.completion_rate 1.00→0.50"]
+    live, draft = row.scores["live"], row.scores["draft"]
+    assert set(live["items"]) == set(draft["items"]) == set(started.plan["items"])
+    assert live["items"] == {"fact_lookup:acme:revenue:1": True,
+                             "fact_lookup:acme:revenue:2": True}
+    assert draft["items"]["fact_lookup:acme:revenue:2"] is False
+    # Both sides ran exactly the same items, once each, on the right side.
+    assert len(dispatcher.runs) == 4
+    async with session_factory() as s:
+        runs = list((await s.scalars(select(AgentRunRow).where(
+            AgentRunRow.id.in_(dispatcher.runs)))).all())
+        jobs = {r.id: await JobRepository(s).get(r.api_job_id or "") for r in runs}
+    sides: dict[str, list[str]] = {"live": [], "draft": []}
+    for r in runs:
+        job = jobs[r.id]
+        assert job is not None and job.kind == "llm_eval"
+        sides[str(job.params["side"])].append(str(job.params["item_id"]))
+        assert r.status == "completed"
+    assert sorted(sides["live"]) == sorted(sides["draft"]) == started.plan["items"]
+    # The Markdown report is in the store, and every item has its trace slot.
+    assert row.report_key and row.report_key.startswith("eval/")
+    report = (await store.get_bytes(row.report_key)).decode("utf-8")
+    assert "fact_lookup:acme:revenue:2" in report and "FAILED" in report
+    assert set(row.scores["trace_ids"]) == set(started.plan["items"])
+    assert row.finished_at is not None
+
+
+class SidedJudge:
+    """Says every claim is supported on the first (live) call and none on
+    the second (draft): judge scores that must never reach the verdict."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object]] = []
+
+    def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
+        self.calls.append((str(messages[0]["content"]), meta))
+        supported = len(self.calls) == 1
+        return AgentResponse(
+            content=json.dumps({"claims": [{"index": 0, "supported": supported}]}),
+            usage=LlmCallUsage(model="gpt-test", input_tokens=20, output_tokens=5,
+                               duration_ms=1))
+
+
+async def test_the_judge_is_pinned_and_never_gates(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    doc_key = await _acme_doc_key(session_factory, acme)
+    directory = tmp_path / "groundtruth" / "benchmark" / "v0"
+    directory.mkdir(parents=True)
+    item = {"id": "research:acme:revenue", "kind": "research",
+            "question": f"What was {acme.name}'s revenue from operations in FY2025-26?",
+            "doc_keys": [doc_key],
+            "gold": {"answerable": True, "evidence": [{"doc_key": doc_key, "page": 4}],
+                     "required_claims": ["Revenue from operations was 2,67,021 crore"]}}
+    (directory / "research.json").write_text(json.dumps(
+        {"version": "v0", "kind": "research", "items": [item]}), encoding="utf-8")
+    judge_text = "Eval job test: the live judge prompt, v1."
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        judge = await repo.create_prompt_draft("eval_judge", judge_text, origin="screen",
+                                               user_id=None, note=None)
+        await repo.make_live("prompt", judge.id, user_id=None, eval_run_id=None)
+        await s.commit()
+    draft_id = await _synthesize_draft(session_factory)
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    async with session_factory() as s:
+        started = await start_eval(s, draft_row_id=draft_id, kind="prompt", include_judge=True,
+                                   user_id=admin, benchmark_dir=directory)
+        await s.commit()
+    assert started.plan["judged_items"] == ["research:acme:revenue"]
+    judge_client = SidedJudge()
+    await run_eval(started.id, _services(
+        session_factory, store, registry, directory,
+        publish=Dispatcher(session_factory, runtime), judge_client=judge_client))
+
+    row = await _eval_row(session_factory, started.id)
+    # Both sides answered alike: the verdict passes, whatever the judge said.
+    assert row.status == "passed", (row.error, row.verdict)
+    assert row.verdict == {"passed": True, "drops": [], "regressed_items": []}
+    assert row.scores["judge"]["live"]["supported_claims"] == 1
+    assert row.scores["judge"]["draft"]["supported_claims"] == 0
+    # The judge ran on the PINNED eval_judge prompt and eval.judge model.
+    assert [system for system, _ in judge_client.calls] == [judge_text, judge_text]
+    metas = [m for _, m in judge_client.calls]
+    assert {(m.prompt_name, m.prompt_version) for m in metas} == {("eval_judge", judge.version)}
+    assert {m.model.version for m in metas if m.model} == {1} and all(m.model for m in metas)
+    async with session_factory() as s:
+        judged = list((await s.scalars(select(LlmUsageEvent).where(
+            LlmUsageEvent.correlation_id == row.id,
+            LlmUsageEvent.source == "eval_judge"))).all())
+    assert len(judged) == 2 and {r.user_id for r in judged} == {admin}
+
+
+# --------------------------------------------------------------------------
+# FOG: three ground-truth Reports; the draft swaps two concepts
+# --------------------------------------------------------------------------
+
+_FOG_SCHEMA = {
+    "modules": [{
+        "module_id": "profit_and_loss", "statement": "profit_and_loss",
+        "retrieval_units": [{"unit_id": "RU_SEG", "fields": [
+            {"tag": "SEGA", "field_name": "Segment A revenue", "origin": "extracted"},
+            {"tag": "SEGB", "field_name": "Segment B revenue", "origin": "extracted"},
+        ]}],
+    }]
+}
+
+
+def _fog_objects(doc_id: str) -> dict[str, object]:
+    return {"schema_version": 6, "doc_id": doc_id, "bases": {"consolidated": {
+        "statements": [{"id": "st:consolidated:profit_and_loss",
+                        "statement": "profit_and_loss"}],
+        "notes": [],
+        "line_items": [
+            {"id": "li:s0", "parent": "st:consolidated:profit_and_loss", "origin": "face",
+             "label": "Segment revenue", "current": 100.0},
+            {"id": "li:s1", "parent": "st:consolidated:profit_and_loss", "origin": "face",
+             "label": "Segment revenue", "current": 200.0},
+        ],
+        "edges": [],
+    }}, "diagnostics": {}}
+
+
+class SidedExtractor:
+    """Maps both rows right on live and swaps them on the draft side (a draft
+    prompt, or a draft model config's deployment)."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object]] = []
+
+    def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
+        model = getattr(meta, "model", None)
+        draft = system == DRAFT_FOG or getattr(model, "deployment", None) == DRAFT_DEPLOYMENT
+        self.calls.append(("draft" if draft else "live", meta))
+        return ExtractResult(
+            data={"1": "SEGB", "2": "SEGA"} if draft else {"1": "SEGA", "2": "SEGB"},
+            usage=LlmCallUsage(model="gpt-test", input_tokens=50, output_tokens=5,
+                               duration_ms=1))
+
+
+async def _fog_reports(session_factory, store, root: Path) -> tuple[Path, dict[str, str],  # type: ignore[no-untyped-def]
+                                                                     dict[str, str]]:
+    """Three processed Reports (their `fog_objects` AND a live `fog_mapping`
+    artifact), ground truth for each, and an empty benchmark beside it.
+    Returns (benchmark dir, issuer -> doc_key, issuer -> doc_id)."""
+    gt = root / "groundtruth"
+    benchmark = gt / "benchmark" / "v0"
+    benchmark.mkdir(parents=True)
+    tag = uuid.uuid4().hex[:8]
+    doc_keys, doc_ids = {}, {}
+    for issuer in ISSUERS:
+        doc_key, doc_id = f"{issuer.lower()}-eval-{tag}", str(uuid.uuid4())
+        async with session_factory() as s:
+            s.add(Document(id=doc_id, doc_key=doc_key, version=1))
+            await s.flush()
+            await put_artifact(s, store, doc_id, "fog_objects", _fog_objects(doc_id))
+            await put_artifact(s, store, doc_id, "fog_mapping", {"live": True})
+            await s.commit()
+        doc_keys[issuer], doc_ids[issuer] = doc_key, doc_id
+        (gt / f"{issuer}-FY2025-26-consolidated-profit_and_loss.json").write_text(json.dumps({
+            "issuer": issuer, "fiscal_year": "FY2025-26", "basis": "consolidated",
+            "statement": "profit_and_loss", "values": {"SEGA": 100, "SEGB": 200},
+            "not_reported": []}), encoding="utf-8")
+    return benchmark, doc_keys, doc_ids
+
+
+async def _fog_prompt_draft(session_factory) -> str:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "fog_mapping", DRAFT_FOG, origin="screen", user_id=None, note=None)
+        await s.commit()
+        return draft.id
+
+
+async def _fog_model_draft(session_factory) -> str:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_model_draft(
+            Operation.FOG_MAPPING.value, deployment=DRAFT_DEPLOYMENT, model="gpt-draft",
+            temperature=0.0, prices=(Decimal("1"), Decimal("4")), user_id=None, note=None)
+        await s.commit()
+        return draft.id
+
+
+async def _live_state(session_factory, store, doc_ids: Mapping[str, str]  # type: ignore[no-untyped-def]
+                      ) -> tuple[int, dict[str, str | None], int]:
+    async with session_factory() as s:
+        stage_runs = (await s.execute(select(func.count()).select_from(StageRun).where(
+            StageRun.doc_id.in_(list(doc_ids.values())),
+            StageRun.stage_name == "fog_mapping"))).scalar_one()
+        keys = {}
+        for issuer, doc_id in doc_ids.items():
+            run = await RegistryRepository(s).latest_completed_run(doc_id, "fog_mapping")
+            keys[issuer] = run.artifact_key if run else None
+        facts = (await s.execute(text("SELECT count(*) FROM financial_fact"))).scalar_one()
+    return int(stage_runs), keys, int(facts)
+
+
+async def test_eval_writes_nothing_live(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    # FOG: the draft's mapping lives only under eval keys.
+    benchmark, doc_keys, doc_ids = await _fog_reports(session_factory, store, tmp_path / "fog")
+    before = await _live_state(session_factory, store, doc_ids)
+    started = await _start(session_factory, await _fog_prompt_draft(session_factory),
+                           "prompt", admin, benchmark)
+    assert started.plan["kind"] == "fog" and started.plan["items"] == list(ISSUERS)
+    extractor = SidedExtractor()
+    await run_eval(started.id, _services(
+        session_factory, store, registry, benchmark, extractor=extractor,
+        schema=_FOG_SCHEMA, fog_reports=doc_keys))
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed", row.error
+    assert row.verdict is not None and len(row.verdict["regressed_items"]) == 6
+    assert {side for side, _ in extractor.calls} == {"live", "draft"}
+    assert await _live_state(session_factory, store, doc_ids) == before
+    for side in ("live", "draft"):
+        keys = row.scores[side]["artifact_keys"]
+        assert set(keys) == set(ISSUERS)
+        assert all(k.startswith(f"eval/{row.id}/") for k in keys.values())
+        assert all([await store.exists(k) for k in keys.values()])
+    async with session_factory() as s:
+        fog_rows = list((await s.scalars(select(LlmUsageEvent).where(
+            LlmUsageEvent.correlation_id == row.id))).all())
+    assert fog_rows and {r.source for r in fog_rows} == {"eval_fog_mapping"}
+    assert {r.user_id for r in fog_rows} == {admin}
+    assert all(r.stage_run_id is None for r in fog_rows)
+
+    # S1, through the job runner: the child runs bill under `eval_` sources,
+    # owned by the admin who started the eval.
+    acme = await seed_acme(session_factory, store)
+    s1_benchmark = _s1_benchmark(tmp_path / "s1", acme,
+                                 await _acme_doc_key(session_factory, acme))
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    dispatcher = Dispatcher(session_factory, runtime)
+    s1 = await _start(session_factory, await _synthesize_draft(session_factory), "prompt",
+                      admin, s1_benchmark)
+    assert s1.api_job_id
+    await execute_job(s1.api_job_id, job_services(
+        session_factory, store, llm_eval=_services(session_factory, store, registry,
+                                                   s1_benchmark, publish=dispatcher)))
+    async with session_factory() as s:
+        job = await JobRepository(s).get(s1.api_job_id)
+        assert job is not None and job.status == "succeeded", job.error if job else None
+        runs = list((await s.scalars(select(AgentRunRow).where(
+            AgentRunRow.id.in_(dispatcher.runs)))).all())
+        ledger = list((await s.scalars(select(LlmUsageEvent).where(
+            LlmUsageEvent.agent_run_id.in_(dispatcher.runs)))).all())
+    assert len(runs) == 4 and {r.user_id for r in runs} == {admin}
+    assert ledger and all(r.source.startswith("eval_") for r in ledger), \
+        sorted({r.source for r in ledger})
+    assert {r.user_id for r in ledger} == {admin}
+    assert (await _eval_row(session_factory, s1.id)).cost_inr is not None
+
+
+async def test_eval_records_versions_on_both_sides(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    benchmark, doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+    draft_id = await _fog_model_draft(session_factory)
+    started = await _start(session_factory, draft_id, "model", admin, benchmark)
+    await run_eval(started.id, _services(
+        session_factory, store, registry, benchmark, extractor=SidedExtractor(),
+        schema=_FOG_SCHEMA, fog_reports=doc_keys))
+
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed" and row.verdict is not None
+    v = row.versions
+    assert v["operation"] == Operation.FOG_MAPPING.value
+    assert v["code_revision"] == "test-revision"
+    assert v["live"]["prompts"] == {"fog_mapping": 0}
+    assert v["live"]["models"] == {"fog.mapping": 1}
+    assert v["draft"]["prompts"] == {"fog_mapping": 0}
+    assert v["draft"]["models"] == {"fog.mapping": 2}
+    # What Task 4.3's staleness check compares: live's versions, flat.
+    assert v["live_versions"] == {"prompt:fog_mapping": 0, "model:fog.mapping": 1}
+    assert isinstance(v["draft_fingerprint"], str) and v["draft_fingerprint"]
+    # A different draft config is a different fingerprint.
+    async with session_factory() as s:
+        await LlmRegistryRepository(s).create_model_draft(
+            Operation.FOG_MAPPING.value, deployment=DRAFT_DEPLOYMENT, model="gpt-draft",
+            temperature=0.5, prices=(Decimal("1"), Decimal("4")), user_id=None, note=None)
+        await s.commit()
+    again = await _start(session_factory, draft_id, "model", admin, benchmark)
+    await run_eval(again.id, _services(
+        session_factory, store, registry, benchmark, extractor=SidedExtractor(),
+        schema=_FOG_SCHEMA, fog_reports=doc_keys))
+    assert (await _eval_row(session_factory, again.id)).versions["draft_fingerprint"] \
+        != v["draft_fingerprint"]
+
+
+async def test_eval_refuses_a_degraded_live_side(
+    session_factory, store, admin, registry, tmp_path, monkeypatch
+) -> None:
+    benchmark, doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+    started = await _start(session_factory, await _fog_prompt_draft(session_factory),
+                           "prompt", admin, benchmark)
+    live = await registry.pin()
+
+    async def degraded() -> object:
+        from dataclasses import replace
+        return replace(live, source="stale_cache")
+
+    monkeypatch.setattr(registry, "pin", degraded)
+    extractor = SidedExtractor()
+    await run_eval(started.id, _services(
+        session_factory, store, registry, benchmark, extractor=extractor,
+        schema=_FOG_SCHEMA, fog_reports=doc_keys))
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed" and row.verdict is None
+    assert row.error == "live side degraded"
+    assert extractor.calls == []
+
+
+async def test_override_registry_errors_reject_the_run(
+    session_factory, make_runtime, user_id, registry
+) -> None:
+    """Carried from R2: a registry read that fails while pinning a run's
+    overrides fails the run with a reason (RunRejected), never escapes the
+    claim."""
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "ask", "A DRAFT ask prompt.", origin="screen", user_id=None, note=None)
+        job = await JobRepository(s).create(job_id=str(uuid.uuid4()), user_id=user_id,
+                                            kind="llm_eval", params={"child": True},
+                                            correlation_id=str(uuid.uuid4()))
+        await s.commit()
+
+    async def unreadable(_overrides: Overrides) -> object:
+        raise OSError("registry database unreachable")
+
+    registry.pin_with_overrides = unreadable  # type: ignore[method-assign]
+    runtime = make_runtime(None, registry=registry)
+    run_id = await submit_run(
+        session_factory, user_id, "What was revenue?", api_job_id=job.id,
+        params={"llm_overrides": {"prompt_ids": {"ask": draft.id}, "model_ids": {}}})
+    assert await runtime.execute(run_id, 1) == "failed"
+    async with session_factory() as s:
+        run = await AgentRunRepository(s).get(run_id)
+    assert run is not None and run.error is not None
+    assert "registry" in run.error and "OSError" in run.error

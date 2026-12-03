@@ -55,12 +55,13 @@ from fdi.pipeline.extraction_runs import RunNotFound as ExtractionRunNotFound
 from fdi.pipeline.extractor import ExtractContext, ExtractorClient, extract_document
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
+from fdi.pipeline.llm_eval import EvalServices, run_eval
 from fdi.pipeline.llm_registry import LlmRegistry
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import JobLeaseRepository, LeaseLost
 from fdi.platform.db.extraction_repository import ExtractionRepository
-from fdi.platform.db.models import Document
+from fdi.platform.db.models import Document, LlmEvalRun
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
 
@@ -69,7 +70,8 @@ log = structlog.get_logger(__name__)
 # The one spelling of the kind vocabulary on the Python side (the api_job
 # CHECK constraint is the database's). `_HANDLERS` is keyed by it and the
 # jobs listing validates `?kind=` against it.
-JobKind = Literal["ask", "extract", "factsheet", "eval", "extraction", "research_report"]
+JobKind = Literal["ask", "extract", "factsheet", "eval", "extraction", "research_report",
+                  "llm_eval"]
 JOB_KINDS: tuple[str, ...] = get_args(JobKind)
 TERMINAL_STATUSES = frozenset({"succeeded", "failed"})
 
@@ -108,6 +110,8 @@ class JobServices:
     # Registry R2: an Extraction run pins its prompt and model versions from
     # it at start; None reads with the in-code prompts and the client's model.
     llm_registry: LlmRegistry | None = None
+    # Registry R4: what an `llm_eval` job runs with; None fails such a job.
+    llm_eval: EvalServices | None = None
 
 
 async def indexed_document(session: AsyncSession, doc_key: str) -> Document:
@@ -367,9 +371,27 @@ async def _research_report(params: dict[str, object], services: JobServices,
     raise JobRejected("a research_report job is executed by its Agent run")
 
 
+async def _llm_eval(params: dict[str, object], services: JobServices, ref: JobRef) -> object:
+    """An eval of a registry draft (registry R4, `fdi.pipeline.llm_eval`).
+    The eval's outcome -- passed, a regression, or no verdict -- is on its
+    `llm_eval_run` row; the job succeeds once that is recorded. A child job
+    (one side of one S1 item) is finished by its Agent run, never here."""
+    if "side" in params:  # a child job: {eval_id, parent_job_id, side, item_id}
+        raise JobRejected("an llm_eval child job is executed by its Agent run")
+    if services.llm_eval is None:
+        raise JobRejected("llm_eval is not configured on this worker")
+    eval_id = str(params["eval_id"])
+    await run_eval(eval_id, services.llm_eval)
+    async with services.session_factory() as s:
+        row = await s.get(LlmEvalRun, eval_id)
+        status, error = (row.status, row.error) if row is not None else (None, None)
+        await s.rollback()
+    return {"eval_id": eval_id, "status": status, "error": error}
+
+
 _HANDLERS: dict[
     JobKind, Callable[[dict[str, object], JobServices, JobRef], Awaitable[object]]
 ] = {
     "ask": _ask, "extract": _extract, "factsheet": _factsheet, "eval": _eval,
-    "extraction": _extraction, "research_report": _research_report,
+    "extraction": _extraction, "research_report": _research_report, "llm_eval": _llm_eval,
 }

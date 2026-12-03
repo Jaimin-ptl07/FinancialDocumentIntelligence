@@ -44,6 +44,33 @@ EVAL_FOR: Final[Mapping[Operation, EvalPlan | None]] = {
 }
 
 
+# Which Operation a registered prompt serves (registry R4): a prompt draft is
+# evaluated by its operation's eval. `extract_unit` is part of
+# `extract.field` (spec sec 5.4).
+PROMPT_OPERATION: Final[Mapping[str, Operation]] = {
+    "understand": Operation.UNDERSTAND,
+    "plan": Operation.PLAN,
+    "research": Operation.RESEARCH_TURN,
+    "verify_qualitative": Operation.VERIFY_QUALITATIVE,
+    "synthesize": Operation.SYNTHESIZE,
+    "extraction": Operation.EXTRACTION_TURN,
+    "analytics": Operation.ANALYTICS_TURN,
+    "comparison": Operation.COMPARISON_TURN,
+    "research_report": Operation.REPORT_WRITE,
+    "ask": Operation.ASK_TURN,
+    "semantic_classify": Operation.SEMANTIC_CLASSIFY,
+    "fog_mapping": Operation.FOG_MAPPING,
+    "extract_field": Operation.EXTRACT_FIELD,
+    "extract_unit": Operation.EXTRACT_FIELD,
+    "eval_judge": Operation.EVAL_JUDGE,
+}
+
+
+def prompts_of(op: Operation) -> tuple[str, ...]:
+    """The prompt names serving `op`, sorted."""
+    return tuple(sorted(n for n, o in PROMPT_OPERATION.items() if o is op))
+
+
 @dataclass(frozen=True)
 class KindScores:
     accuracy: float
@@ -68,6 +95,11 @@ class EvalSide:
 
 @dataclass(frozen=True)
 class Verdict:
+    """`drops` holds one line per failure, in one of two formats:
+    `"<kind> missing on draft"`, or `"<kind>.<metric> <live>→<draft>"` with
+    both values at 2 decimals -- or at as many more as it takes for them to
+    differ, so a real drop never reads "0.90→0.90"."""
+
     passed: bool
     drops: list[str]
     regressed_items: list[str]
@@ -88,9 +120,19 @@ def regression(live: EvalSide, draft: EvalSide) -> Verdict:
             a: float = getattr(lv, metric)
             b: float = getattr(dv, metric)
             if b < a:
-                drops.append(f"{kind}.{metric} {a:.2f}→{b:.2f}")
+                drops.append(f"{kind}.{metric} {_pair(a, b)}")
     regressed = sorted(i for i, ok in live.items.items() if ok and not draft.items.get(i, False))
     return Verdict(passed=not drops and not regressed, drops=drops, regressed_items=regressed)
+
+
+def _pair(a: float, b: float) -> str:
+    """`a→b` at 2 decimals, widened until the two strings differ (up to 17
+    digits, past which two distinct floats always print apart)."""
+    for digits in range(2, 18):
+        left, right = f"{a:.{digits}f}", f"{b:.{digits}f}"
+        if left != right:
+            return f"{left}→{right}"
+    return f"{a!r}→{b!r}"
 
 
 def is_stale(

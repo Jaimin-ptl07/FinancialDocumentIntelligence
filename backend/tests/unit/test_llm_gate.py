@@ -7,6 +7,7 @@ import pytest
 from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
+    PROMPT_OPERATION,
     EvalSide,
     KindScores,
     is_stale,
@@ -44,6 +45,26 @@ def test_other_metric_drops_fail(metric: str) -> None:
     kw = {"cit": 0.7} if metric == "citation_validity" else {"comp": 0.6}
     v = regression(_side(), _side(**kw))
     assert not v.passed and v.drops[0].startswith(f"fact_lookup.{metric} ")
+
+
+def test_a_drop_never_reads_as_equal_values() -> None:
+    """Carried from 4.1 review: 0.9001 -> 0.9 rounds to "0.90" both ways, so
+    the drop string shows as many digits as it takes to tell them apart."""
+    v = regression(_side(acc=0.9001), _side(acc=0.9))
+    assert not v.passed
+    (drop,) = v.drops
+    before, after = drop.removeprefix("fact_lookup.accuracy ").split("→")
+    assert before != after and float(before) > float(after)
+    assert drop == "fact_lookup.accuracy 0.9001→0.9000"
+
+
+def test_every_prompt_maps_to_an_operation() -> None:
+    from fdi.pipeline.agent_prompts import ALL_PROMPTS
+
+    assert {p.name for p in ALL_PROMPTS} == set(PROMPT_OPERATION)
+    assert PROMPT_OPERATION["extract_unit"] is Operation.EXTRACT_FIELD
+    assert PROMPT_OPERATION["research"] is Operation.RESEARCH_TURN
+    assert PROMPT_OPERATION["research_report"] is Operation.REPORT_WRITE
 
 
 def test_kind_missing_on_draft_fails() -> None:
