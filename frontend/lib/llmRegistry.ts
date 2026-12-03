@@ -38,6 +38,16 @@ export const registryPromptKey = (generation: number, name?: string) =>
 export const registryModelKey = (generation: number, op?: string) =>
   (op === undefined ? ["llm-registry", "model", generation] : ["llm-registry", "model", generation, op]) as readonly unknown[];
 
+/** One eval run (polled while it is queued or running). */
+export const registryEvalKey = (generation: number, id: string) =>
+  ["llm-registry", "eval", generation, id] as const;
+/** A draft's eval estimate; `registryEstimateKey(generation)` alone is the
+ *  prefix of every draft's. */
+export const registryEstimateKey = (generation: number, draft?: { kind: string; name: string; version: number },
+  includeJudge?: boolean) =>
+  (draft === undefined ? ["llm-registry", "estimate", generation]
+    : ["llm-registry", "estimate", generation, draft.kind, draft.name, draft.version, includeJudge === true]) as readonly unknown[];
+
 const BUILD_DATE = /-\d{4}-\d{2}-\d{2}$/;
 
 /** A model name as the price list knows it (core/model_prices): trimmed,
@@ -117,6 +127,20 @@ export const draftTitle = (draft: RegistryDraftSummary) =>
 /** A draft the startup sync made because the prompt changed in code. */
 export const isFromCode = (draft: RegistryDraftSummary) => draft.origin === "code";
 
+/** The prompts an operation runs: each live one, and any drafted with
+ *  nothing live yet. */
+export const promptNames = (op: RegistryOperation) => [...new Set([
+  ...op.prompts.map((p) => p.name),
+  ...op.drafts.filter((d) => d.kind === "prompt").map((d) => d.name),
+])];
+
+/** A Langfuse trace's page, as `fdi-agent` prints it (`<ui>/trace/<id>`);
+ *  null when Langfuse is off here or there is no trace. */
+export function langfuseTraceUrl(base: string | null | undefined, traceId: string | null | undefined): string | null {
+  if (!base || !traceId) return null;
+  return `${base.replace(/\/+$/, "")}/trace/${encodeURIComponent(traceId)}`;
+}
+
 /** For each operation, the other operations that share each of its live
  *  prompts: `shared.get("research.turn")?.get("research")` -> ["research.plan"]. */
 export function sharedPrompts(operations: RegistryOperation[]): Map<string, Map<string, string[]>> {
@@ -142,13 +166,28 @@ export function sharedPrompts(operations: RegistryOperation[]): Map<string, Map<
  *  state, not React state: the operation list's links must ask before they
  *  navigate away from an editor they do not render. */
 const unsaved = new Set<string>();
+const unsavedListeners = new Set<() => void>();
 
 export function setUnsavedEdits(id: string, dirty: boolean) {
+  if (dirty === unsaved.has(id)) return;
   if (dirty) unsaved.add(id);
   else unsaved.delete(id);
+  unsavedListeners.forEach((listener) => listener());
 }
 
 export const hasUnsavedEdits = () => unsaved.size > 0;
+
+const onUnsavedChange = (listener: () => void) => {
+  unsavedListeners.add(listener);
+  return () => {
+    unsavedListeners.delete(listener);
+  };
+};
+
+/** Whether any editor on the page holds unsaved edits, as React state: what
+ *  the gate's controls read, since approving (or evaluating) the saved draft
+ *  while the editor holds something else is a footgun. */
+export const useUnsavedEdits = () => useSyncExternalStore(onUnsavedChange, hasUnsavedEdits, () => false);
 
 export const LEAVE_UNSAVED = "You have unsaved prompt or model edits. Leave them?";
 

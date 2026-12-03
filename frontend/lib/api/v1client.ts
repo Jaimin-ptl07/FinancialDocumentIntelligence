@@ -557,3 +557,41 @@ export async function discardRegistryDraft(kind: "prompt" | "model", name: strin
   const response = await authorizedFetch(`${V1}/admin/llm-registry/${kind}/${enc(name)}/draft`, { method: "DELETE" });
   if (!response.ok) throw await refusal(response);
 }
+
+type RegistryKind = "prompt" | "model";
+const draftPath = (kind: RegistryKind, name: string) => `${V1}/admin/llm-registry/${kind}/${enc(name)}`;
+
+/** What an eval of the draft would cost (INR), what is left of the
+ *  caller's daily spend cap (null: no cap), and the plan's item count.
+ *  Nothing is started. */
+export async function getRegistryEvalEstimate(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalEstimate> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval/estimate${qs({ include_judge: includeJudge })}`);
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryEvalEstimate;
+}
+
+/** Queue the draft's eval (202). A 409 says why not: over the cap, another
+ *  eval running, prod, or a review-only operation. */
+export async function startRegistryEval(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalAccepted> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval`, json("POST", { include_judge: includeJudge }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryEvalAccepted;
+}
+
+/** One eval run: status, progress, verdict, scores (with trace ids), spend. */
+export const getRegistryEval = (id: string) =>
+  request<S.RegistryEvalRun>(`${V1}/admin/llm-registry/evals/${enc(id)}`);
+
+/** Make the draft live. A 409 carries the gate's reason in `detail`. */
+export async function approveRegistryDraft(kind: RegistryKind, name: string, note: string | null): Promise<S.RegistryChange> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/approve`, json("POST", { note }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryChange;
+}
+
+/** Make a retired version live again (no eval: it was live before). Allowed in prod. */
+export async function rollbackRegistryVersion(kind: RegistryKind, name: string, version: number): Promise<S.RegistryChange> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/rollback`, json("POST", { version }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryChange;
+}

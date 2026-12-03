@@ -29,6 +29,7 @@ import {
   saveRegistryPromptDraft,
 } from "@/lib/api/v1client";
 import {
+  promptNames,
   registryOperationsKey,
   registryPromptKey,
   setUnsavedEdits,
@@ -336,10 +337,7 @@ export function PromptDrafts({ operation }: { operation: string }) {
   const list = operations.data ?? [];
   const op = list.find((o) => o.operation === operation);
   if (!access.isAdmin || !op) return null;
-  const names = [...new Set([
-    ...op.prompts.map((p) => p.name),
-    ...op.drafts.filter((d) => d.kind === "prompt").map((d) => d.name),
-  ])];
+  const names = promptNames(op);
   const shared = sharedPrompts(list).get(operation);
   if (names.length === 0) return <p style={soft}>{operation} runs no prompt from the registry.</p>;
   return (

@@ -67,6 +67,25 @@ export const REKEY = {
   "fog.mapping": "Any change to this config, even to the prices only, re-keys the stage: the next run re-maps every document, and pays for it again.",
 } as const;
 
+/** The fields of a model config that a stage's cache key can depend on. */
+export type RekeyConfig = Pick<RegistryModelConfig,
+  "model" | "deployment" | "temperature" | "input_usd_per_mtok" | "output_usd_per_mtok">;
+
+/** What making `next` the operation's config would make the next run pay
+ *  for again, judged against `live`; null when nothing is re-keyed. Shared
+ *  by the form (as the admin edits) and the approve step (before the draft
+ *  goes live). */
+export function rekeyWarning(operation: string, live: RekeyConfig | null, next: RekeyConfig): string | null {
+  if (live === null) return null;
+  const modelChanged = modelKey(next.model) !== modelKey(live.model);
+  if (operation === "extract.field") return modelChanged ? REKEY["extract.field"] : null;
+  if (operation !== "semantic.classify" && operation !== "fog.mapping") return null;
+  const configChanged = modelChanged || next.deployment !== live.deployment
+    || next.temperature !== live.temperature
+    || next.input_usd_per_mtok !== live.input_usd_per_mtok || next.output_usd_per_mtok !== live.output_usd_per_mtok;
+  return configChanged ? REKEY[operation] : null;
+}
+
 const money = (n: number | null) => (n === null ? "—" : `$${n.toFixed(2)}`);
 const priceText = (n: number | null) => (n === null ? "" : String(n));
 
@@ -250,13 +269,10 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
 
   // What the next run would pay for again, judged against live.
   const effective: [number, number] = usingList ? list! : [Number(prices.input), Number(prices.output)];
-  const modelChanged = live !== null && modelKey(modelName) !== modelKey(live.model);
-  const configChanged = live !== null && (modelChanged || deployment.trim() !== live.deployment
-    || Number(temperature) !== live.temperature
-    || effective[0] !== live.input_usd_per_mtok || effective[1] !== live.output_usd_per_mtok);
-  const rekey = operation === "extract.field" ? (modelChanged ? REKEY["extract.field"] : null)
-    : operation === "semantic.classify" || operation === "fog.mapping"
-      ? (configChanged ? REKEY[operation] : null) : null;
+  const rekey = rekeyWarning(operation, live, {
+    model: modelName, deployment: deployment.trim(), temperature: Number(temperature),
+    input_usd_per_mtok: effective[0], output_usd_per_mtok: effective[1],
+  });
 
   const save = useMutation({
     mutationFn: () => {

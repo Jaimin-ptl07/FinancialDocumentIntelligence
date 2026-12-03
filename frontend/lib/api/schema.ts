@@ -61,6 +61,10 @@ export type RegistryModelConfig = Schemas["ModelConfigOut"];
 export type RegistryModelDraftIn = Schemas["ModelDraftIn"];
 export type RegistryModelDraftSaved = Schemas["ModelDraftSavedOut"];
 export type RegistryTestCall = Schemas["TestCallOut"];
+export type RegistryEvalEstimate = Schemas["EvalEstimateOut"];
+export type RegistryEvalAccepted = Schemas["EvalAcceptedOut"];
+export type RegistryEvalRun = Schemas["EvalRunOut"];
+export type RegistryChange = Schemas["RegistryChangeOut"];
 
 export type Evidence = Schemas["EvidenceOut"];
 export type InspectedEvidence = Schemas["InspectedEvidenceOut"];
