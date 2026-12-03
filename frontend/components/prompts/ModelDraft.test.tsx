@@ -1,10 +1,10 @@
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { RegistryModelConfig, RegistryModelDetail } from "@/lib/api/schema";
-import { listPrices } from "@/lib/llmRegistry";
+import { LEAVE_UNSAVED, confirmLeave, listPrices } from "@/lib/llmRegistry";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
 import { ModelDraft } from "./ModelDraft";
@@ -76,6 +76,7 @@ describe("ModelDraft", () => {
     await user.clear(output);
     await user.type(output, "1.75");
     expect(screen.queryByText("prices as of 2026-12-02")).not.toBeInTheDocument();
+    expect(screen.getByText("prices differ from the list for GPT-4.1-mini-2025-04-14")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Save model draft" }));
     await waitFor(() => expect(sent).toEqual({
@@ -171,14 +172,14 @@ describe("ModelDraft", () => {
     renderWithQuery(<ModelDraft operation="research.turn" />);
 
     await user.click(await screen.findByRole("button", { name: "Test call" }));
-    expect(await screen.findByText("Served by gpt-4.1-2025-04-14")).toBeInTheDocument();
+    expect(await screen.findByText("gpt41: served by gpt-4.1-2025-04-14")).toBeInTheDocument();
 
     // It tests the deployment in the form, not the stored one.
     const deployment = screen.getByRole("textbox", { name: "Deployment" });
     await user.clear(deployment);
     await user.type(deployment, "gone");
     await user.click(screen.getByRole("button", { name: "Test call" }));
-    expect(await screen.findByText("Test call failed: http_404")).toBeInTheDocument();
+    expect(await screen.findByText("gone: test call failed: http_404")).toBeInTheDocument();
     expect(asked).toEqual(["gpt41", "gone"]);
   });
 
@@ -204,6 +205,8 @@ describe("ModelDraft", () => {
     await user.clear(input);
     await user.type(input, "2.5");
     expect(screen.getByText(/re-classifies every document/)).toBeInTheDocument();
+    // The note describes the price inputs it is about.
+    expect(input).toHaveAccessibleDescription(/re-classifies every document/);
   });
 
   it("warns that a fog.mapping config change re-maps documents", async () => {
@@ -267,5 +270,144 @@ describe("ModelDraft", () => {
     );
     renderWithQuery(<ModelDraft operation="fog.reason" />);
     expect(await screen.findByText(/fog.reason has no model config/)).toBeInTheDocument();
+  });
+});
+
+describe("ModelDraft prices never go stale", () => {
+  const price = (side: "Input" | "Output") => screen.getByRole("textbox", { name: `${side} $ per 1M tokens` });
+  /** Pick a model in one step, as choosing from the datalist does. */
+  const pick = async (model: string) => fireEvent.change(await modelField(), { target: { value: model } });
+
+  it("a known model replaces prices typed for another model", async () => {
+    serve(detail());
+    let sent: Record<string, unknown> | null = null;
+    server.use(http.put(`${REGISTRY}/models/research.turn/draft`, async ({ request }) => {
+      sent = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ draft: config({ id: "m2", version: 2, status: "draft" }), prices_as_of: "2026-12-02" });
+    }));
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    await user.clear(price("Output"));
+    await user.type(price("Output"), "9");
+    expect(screen.getByText("prices differ from the list for gpt-4.1")).toBeInTheDocument();
+
+    await pick("gpt-4.1-mini");
+    expect(price("Input")).toHaveValue("0.4");
+    expect(price("Output")).toHaveValue("1.6");
+    expect(screen.getByText("prices as of 2026-12-02")).toBeInTheDocument();
+    expect(screen.queryByText(/prices differ/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save model draft" }));
+    await waitFor(() => expect(sent).toEqual({ deployment: "gpt41", model: "gpt-4.1-mini", temperature: 0, note: null }));
+  });
+
+  it("keeps prices typed for the same model under another spelling", async () => {
+    serve(detail());
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    await user.clear(price("Output"));
+    await user.type(price("Output"), "9");
+    await pick("GPT-4.1-2025-04-14");
+    expect(price("Output")).toHaveValue("9");
+    expect(screen.getByText("prices differ from the list for GPT-4.1-2025-04-14")).toBeInTheDocument();
+  });
+
+  it("an unknown model clears prices that came from another model", async () => {
+    serve(detail());
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    await user.clear(price("Output"));
+    await user.type(price("Output"), "9");
+    await pick("gpt-5");
+    expect(price("Input")).toHaveValue("");
+    expect(price("Output")).toHaveValue("");
+    expect(screen.getByText("Prices are required for an unknown model.")).toBeInTheDocument();
+
+    // Prices typed for one unknown model do not carry to another either.
+    await user.type(price("Input"), "3");
+    await user.type(price("Output"), "12");
+    await pick("gpt-6");
+    expect(price("Input")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Save model draft" })).toBeDisabled();
+  });
+
+  it("a price typed back to the list value is list prices again", async () => {
+    serve(detail());
+    let sent: Record<string, unknown> | null = null;
+    server.use(http.put(`${REGISTRY}/models/research.turn/draft`, async ({ request }) => {
+      sent = (await request.json()) as Record<string, unknown>;
+      return HttpResponse.json({ draft: config({ id: "m2", version: 2, status: "draft" }), prices_as_of: "2026-12-02" });
+    }));
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    await user.clear(price("Output"));
+    await user.type(price("Output"), "8.0");
+    expect(screen.getByText("prices as of 2026-12-02")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "same");
+    await user.click(screen.getByRole("button", { name: "Save model draft" }));
+    await waitFor(() => expect(sent).toEqual({ deployment: "gpt41", model: "gpt-4.1", temperature: 0, note: "same" }));
+  });
+
+  it("an extract.field model under another spelling is no model change", async () => {
+    serve(detail("extract.field"));
+    renderWithQuery(<ModelDraft operation="extract.field" />);
+    await pick("GPT-4.1-2025-04-14");
+    expect(screen.queryByText(/re-reads every Field/)).not.toBeInTheDocument();
+  });
+});
+
+describe("ModelDraft test call", () => {
+  it("never shows a result for a deployment no longer in the form", async () => {
+    serve(detail());
+    let answer: (() => void) | null = null;
+    let answered = false;
+    server.use(http.post(`${REGISTRY}/models/research.turn/test-call`, async () => {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      answered = true;
+      return HttpResponse.json({ ok: true, model_build: "gpt-4.1-2025-04-14", error_kind: null });
+    }));
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await user.click(await screen.findByRole("button", { name: "Test call" }));
+    await waitFor(() => expect(answer).not.toBeNull());
+    const deployment = screen.getByRole("textbox", { name: "Deployment" });
+    await user.clear(deployment);
+    await user.type(deployment, "other");
+    answer!();
+
+    // The superseded answer lands, but is not shown for "other".
+    await waitFor(() => expect(answered).toBe(true));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByText(/served by/i)).not.toBeInTheDocument();
+  });
+});
+
+describe("ModelDraft unsaved edits", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("counts as unsaved for leaving the page", async () => {
+    serve(detail());
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    const { unmount } = renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await modelField();
+    expect(confirmLeave()).toBe(true);
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "x");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(confirmLeave()).toBe(false);
+    expect(confirm).toHaveBeenCalledWith(LEAVE_UNSAVED);
+
+    unmount();
+    expect(confirmLeave()).toBe(true);
   });
 });

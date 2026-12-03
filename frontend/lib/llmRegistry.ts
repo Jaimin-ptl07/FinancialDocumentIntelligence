@@ -40,13 +40,18 @@ export const registryModelKey = (generation: number, op?: string) =>
 
 const BUILD_DATE = /-\d{4}-\d{2}-\d{2}$/;
 
+/** A model name as the price list knows it (core/model_prices): trimmed,
+ *  any case, a trailing `-YYYY-MM-DD` build date ignored. Two names with
+ *  the same key are the same model. */
+export const modelKey = (model: string) => model.trim().toLowerCase().replace(BUILD_DATE, "");
+
 /** A model's known list prices, [input, output] USD per 1M tokens, or null
- *  for an unknown model. The server's own lookup (core/model_prices): case
- *  doesn't matter and a trailing `-YYYY-MM-DD` build date is ignored. */
+ *  for an unknown model (looked up by `modelKey`, as the server does). */
 export function listPrices(known: Record<string, number[]>, model: string): [number, number] | null {
-  const key = model.trim().toLowerCase().replace(BUILD_DATE, "");
+  const key = modelKey(model);
+  if (!Object.hasOwn(known, key)) return null;
   const hit = known[key];
-  return hit && hit.length === 2 ? [hit[0], hit[1]] : null;
+  return Array.isArray(hit) && hit.length === 2 ? [hit[0], hit[1]] : null;
 }
 
 /** The context, or null when the caller is not an admin (a 403). */
@@ -145,7 +150,7 @@ export function setUnsavedEdits(id: string, dirty: boolean) {
 
 export const hasUnsavedEdits = () => unsaved.size > 0;
 
-export const LEAVE_UNSAVED = "You have unsaved prompt edits. Leave them?";
+export const LEAVE_UNSAVED = "You have unsaved prompt or model edits. Leave them?";
 
 /** True when it is fine to leave: nothing unsaved, or the admin said so. */
 export const confirmLeave = () => !hasUnsavedEdits() || window.confirm(LEAVE_UNSAVED);
