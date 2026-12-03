@@ -110,7 +110,7 @@ from fdi.api.schemas import (
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extractor import parse_field_specs
 from fdi.core.ontology import CanonicalConcept
-from fdi.core.pricing import llm_cost_inr, ocr_cost_inr
+from fdi.core.pricing import ocr_cost_inr
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
@@ -149,6 +149,7 @@ from fdi.platform.db.repository import (
     RegistryRepository,
     UsageEventRecord,
 )
+from fdi.platform.db.usage_cost import UsagePrices
 
 log = structlog.get_logger(__name__)
 
@@ -676,12 +677,7 @@ def _priced_source(row: CostBySource, settings: Settings) -> CostBySourceView:
     if source == "ocr":
         cost = ocr_cost_inr(row["page_count"], settings.ocr_cost_per_page_inr)
     else:
-        cost = llm_cost_inr(
-            row["input_tokens"], row["output_tokens"],
-            input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-            output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-            usd_to_inr=settings.usd_to_inr_rate,
-        )
+        cost = row["cost_usd"] * settings.usd_to_inr_rate
     return CostBySourceView(
         source=source, call_count=row["call_count"],
         page_count=row["page_count"], input_tokens=row["input_tokens"],
@@ -696,7 +692,11 @@ async def document_cost(doc_id: str, session: SessionDep) -> DocumentCostView:
     if await repo.get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     settings = get_settings()
-    by_source = [_priced_source(r, settings) for r in await repo.document_cost_by_source(doc_id)]
+    by_source = [
+        _priced_source(r, settings)
+        for r in await repo.document_cost_by_source(
+            doc_id, prices=UsagePrices.from_settings(settings))
+    ]
     return DocumentCostView(
         doc_id=doc_id,
         total_cost_inr=sum(r.cost_inr for r in by_source),
@@ -717,7 +717,8 @@ async def get_job_usage(job_id: str, session: SessionDep, user_id: CurrentUserDe
     settings = get_settings()
     by_source = [
         _priced_source(r, settings)
-        for r in await RegistryRepository(session).job_cost_by_source(job.id)
+        for r in await RegistryRepository(session).job_cost_by_source(
+            job.id, prices=UsagePrices.from_settings(settings))
     ]
     return JobUsageView(
         job_id=job.id,
@@ -735,12 +736,7 @@ def _priced_event(row: UsageEventRecord, settings: Settings) -> UsageEventView:
     if row["kind"] == "ocr":
         cost = ocr_cost_inr(row["page_count"], settings.ocr_cost_per_page_inr)
     else:
-        cost = llm_cost_inr(
-            row["input_tokens"], row["output_tokens"],
-            input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-            output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-            usd_to_inr=settings.usd_to_inr_rate,
-        )
+        cost = row["cost_usd"] * settings.usd_to_inr_rate
     return UsageEventView(
         id=row["id"], kind=row["kind"], source=row["source"], model=row["model"],
         page_count=row["page_count"], input_tokens=row["input_tokens"],
@@ -758,7 +754,11 @@ async def document_cost_events(doc_id: str, session: SessionDep) -> DocumentUsag
     if await repo.get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     settings = get_settings()
-    events = [_priced_event(r, settings) for r in await repo.document_usage_events(doc_id)]
+    events = [
+        _priced_event(r, settings)
+        for r in await repo.document_usage_events(
+            doc_id, prices=UsagePrices.from_settings(settings))
+    ]
     return DocumentUsageEventsView(doc_id=doc_id, events=events)
 
 
@@ -1426,16 +1426,12 @@ async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> Analyt
     chunk_count = vector_store.count() if vector_store is not None else 0
 
     settings = get_settings()
-    corpus_costs = await registry.corpus_cost_totals()
-    stage_costs = await registry.stage_cost_totals()
+    prices = UsagePrices.from_settings(settings)
+    corpus_costs = await registry.corpus_cost_totals(prices=prices)
+    stage_costs = await registry.stage_cost_totals(prices=prices)
     total_cost_inr = ocr_cost_inr(
         corpus_costs["ocr_page_count"], settings.ocr_cost_per_page_inr
-    ) + llm_cost_inr(
-        corpus_costs["llm_input_tokens"], corpus_costs["llm_output_tokens"],
-        input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-        output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-        usd_to_inr=settings.usd_to_inr_rate,
-    )
+    ) + corpus_costs["llm_cost_usd"] * settings.usd_to_inr_rate
 
     def _stage_cost_inr(name: str) -> float:
         t = stage_costs.get(name)
@@ -1443,12 +1439,7 @@ async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> Analyt
             return 0.0
         return ocr_cost_inr(
             t["ocr_page_count"], settings.ocr_cost_per_page_inr
-        ) + llm_cost_inr(
-            t["llm_input_tokens"], t["llm_output_tokens"],
-            input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-            output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-            usd_to_inr=settings.usd_to_inr_rate,
-        )
+        ) + t["llm_cost_usd"] * settings.usd_to_inr_rate
 
     return AnalyticsView(
         corpus=CorpusTotalsView(
@@ -1488,7 +1479,10 @@ async def costing(session: SessionDep) -> CorpusCostView:
     registry = RegistryRepository(session)
     settings = get_settings()
 
-    by_source = [_priced_source(r, settings) for r in await registry.corpus_cost_by_source()]
+    prices = UsagePrices.from_settings(settings)
+    by_source = [
+        _priced_source(r, settings) for r in await registry.corpus_cost_by_source(prices=prices)
+    ]
 
     by_document = sorted(
         (
@@ -1496,15 +1490,10 @@ async def costing(session: SessionDep) -> CorpusCostView:
                 doc_id=d["doc_id"], doc_key=d["doc_key"], filename=d["filename"],
                 total_cost_inr=(
                     ocr_cost_inr(d["ocr_page_count"], settings.ocr_cost_per_page_inr)
-                    + llm_cost_inr(
-                        d["llm_input_tokens"], d["llm_output_tokens"],
-                        input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
-                        output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd,
-                        usd_to_inr=settings.usd_to_inr_rate,
-                    )
+                    + d["llm_cost_usd"] * settings.usd_to_inr_rate
                 ),
             )
-            for d in await registry.corpus_cost_by_document()
+            for d in await registry.corpus_cost_by_document(prices=prices)
         ),
         key=lambda v: v.total_cost_inr,
         reverse=True,

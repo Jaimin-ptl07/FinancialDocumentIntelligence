@@ -16,9 +16,13 @@ from fdi.pipeline.run import run_stage
 from fdi.pipeline.stages.ocr import OcrStage
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
+
+# The settings prices a ledger row without `cost_usd` is priced at.
+PRICES = UsagePrices(2.5, 10.0)
 
 
 @pytest.fixture
@@ -113,7 +117,7 @@ async def test_ocr_stage_records_one_usage_event_per_real_call(
     await run_stage(run_id=str(uuid.uuid4()), **common)  # cache hit -- must NOT bill again
 
     async with session_factory() as s:
-        rows = await RegistryRepository(s).document_cost_by_source(doc.id)
+        rows = await RegistryRepository(s).document_cost_by_source(doc.id, prices=PRICES)
     ocr_row = next(r for r in rows if r["source"] == "ocr")
     assert ocr_row["call_count"] == 1, "cache hit must not create a second usage event"
     assert ocr_row["page_count"] == 3

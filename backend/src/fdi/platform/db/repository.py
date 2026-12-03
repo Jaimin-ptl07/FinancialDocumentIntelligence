@@ -33,6 +33,7 @@ from fdi.platform.db.models import (
     ReportLinkChange,
     StageRun,
 )
+from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 
 # llm_usage_event.status (migration 0033).
 CALL_OK: Final = "ok"
@@ -81,9 +82,10 @@ class CostBySource(TypedDict):
     """One usage source's raw totals for one document (costing feature).
     `source` is "ocr" or one of the llm_usage_event.source values.
     page_count is 0 for every LLM source; input_tokens/output_tokens are 0
-    for "ocr". INR conversion happens at the API layer via fdi.core.pricing
-    -- this stays in raw units so a pricing change recomputes without
-    touching this query."""
+    for "ocr". `cost_usd` is the LLM rows' cost (registry R3:
+    `usage_cost_usd`, each row at its model config's price, a legacy row at
+    the caller's settings prices); 0 for "ocr". INR conversion happens at the
+    API layer."""
 
     source: str
     call_count: int
@@ -91,6 +93,7 @@ class CostBySource(TypedDict):
     input_tokens: int
     output_tokens: int
     duration_ms: int
+    cost_usd: float
 
 
 class CorpusCostTotals(TypedDict):
@@ -103,6 +106,7 @@ class CorpusCostTotals(TypedDict):
     ocr_page_count: int
     llm_input_tokens: int
     llm_output_tokens: int
+    llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
 class UsageEventRecord(TypedDict):
@@ -124,6 +128,7 @@ class UsageEventRecord(TypedDict):
     stage_run_id: str | None
     correlation_id: str | None
     created_at: datetime
+    cost_usd: float  # registry R3: an LLM row's `usage_cost_usd`; 0 for OCR
 
 
 class DocumentCostSummary(TypedDict):
@@ -139,6 +144,7 @@ class DocumentCostSummary(TypedDict):
     ocr_page_count: int
     llm_input_tokens: int
     llm_output_tokens: int
+    llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
 def _latest_stage_runs() -> sqlalchemy.Subquery:
@@ -291,7 +297,7 @@ class RegistryRepository:
         trace_id: str | None = None,
         span_id: str | None = None,
         model_config_version: int | None = None,
-        cost_usd: float | None = None,
+        cost_usd: Decimal | float | None = None,
     ) -> None:
         """One ledger row. `meta` says what the call was (LLM observability
         O1); an Agent run's call must state it -- a row the per-operation
@@ -358,18 +364,19 @@ class RegistryRepository:
             cost_usd=usage.cost_usd,
         )
 
-    async def recent_llm_usage(self, source: str, *, limit: int) -> list[tuple[int, int]]:
-        """(input_tokens, output_tokens) of the latest `limit` calls billed
+    async def recent_llm_cost_usd(
+        self, source: str, *, limit: int, prices: UsagePrices
+    ) -> list[float]:
+        """The USD cost (`usage_cost_usd`) of the latest `limit` calls billed
         under `source`, newest first (failed calls, which bill nothing, are
-        not calls to estimate from). Tokens, not INR: the caller prices them
-        at its configured rates."""
+        not calls to estimate from)."""
         rows = await self._s.execute(
-            select(LlmUsageEvent.input_tokens, LlmUsageEvent.output_tokens)
+            select(usage_cost_usd(LlmUsageEvent, prices))
             .where(LlmUsageEvent.source == source, LlmUsageEvent.status == CALL_OK)
             .order_by(LlmUsageEvent.created_at.desc())
             .limit(limit)
         )
-        return [(int(i), int(o)) for i, o in rows.all()]
+        return [float(usd) for usd in rows.scalars().all()]
 
     async def runs_for_document(self, doc_id: str) -> dict[str, RunFacts]:
         rows = (
@@ -612,53 +619,73 @@ class RegistryRepository:
         ).one()
         return {"complete": int(row[0]), "failed": int(row[1])}
 
-    async def document_cost_by_source(self, doc_id: str) -> list[CostBySource]:
-        """Every source of billable usage for one document: "ocr" (if any
-        ocr_usage_event rows exist) plus each distinct llm_usage_event
-        `source` that has at least one row for this doc_id."""
-        rows: list[CostBySource] = []
+    async def _llm_cost_by_source(
+        self, prices: UsagePrices, *where: sqlalchemy.ColumnElement[bool]
+    ) -> list[CostBySource]:
+        """The LLM ledger rows matching `where`, totalled per `source`."""
+        e = LlmUsageEvent
+        rows = (
+            await self._s.execute(
+                select(
+                    e.source,
+                    func.count(),
+                    func.coalesce(func.sum(e.input_tokens), 0),
+                    func.coalesce(func.sum(e.output_tokens), 0),
+                    func.coalesce(func.sum(e.duration_ms), 0),
+                    func.coalesce(func.sum(usage_cost_usd(e, prices)), 0),
+                )
+                .where(*where)
+                .group_by(e.source)
+                .order_by(e.source)
+            )
+        ).all()
+        return [
+            CostBySource(
+                source=str(source), call_count=int(count), page_count=0,
+                input_tokens=int(in_tok), output_tokens=int(out_tok),
+                duration_ms=int(dur), cost_usd=float(usd),
+            )
+            for source, count, in_tok, out_tok, dur, usd in rows
+        ]
+
+    async def _ocr_cost_source(
+        self, *where: sqlalchemy.ColumnElement[bool]
+    ) -> list[CostBySource]:
+        """The OCR rows matching `where` as one "ocr" source, if any."""
         ocr_row = (
             await self._s.execute(
                 select(
                     func.count(),
                     func.coalesce(func.sum(OcrUsageEvent.page_count), 0),
                     func.coalesce(func.sum(OcrUsageEvent.duration_ms), 0),
-                ).where(OcrUsageEvent.doc_id == doc_id)
+                ).where(*where)
             )
         ).one()
-        if ocr_row[0]:
-            rows.append(
-                CostBySource(
-                    source="ocr", call_count=int(ocr_row[0]),
-                    page_count=int(ocr_row[1]), input_tokens=0, output_tokens=0,
-                    duration_ms=int(ocr_row[2]),
-                )
-            )
-        llm_rows = (
-            await self._s.execute(
-                select(
-                    LlmUsageEvent.source,
-                    func.count(),
-                    func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.duration_ms), 0),
-                )
-                .where(LlmUsageEvent.doc_id == doc_id)
-                .group_by(LlmUsageEvent.source)
-                .order_by(LlmUsageEvent.source)
-            )
-        ).all()
-        rows.extend(
+        if not ocr_row[0]:
+            return []
+        return [
             CostBySource(
-                source=str(source), call_count=int(count), page_count=0,
-                input_tokens=int(in_tok), output_tokens=int(out_tok),
-                duration_ms=int(dur),
+                source="ocr", call_count=int(ocr_row[0]),
+                page_count=int(ocr_row[1]), input_tokens=0, output_tokens=0,
+                duration_ms=int(ocr_row[2]), cost_usd=0.0,
             )
-            for source, count, in_tok, out_tok, dur in llm_rows
-        )
-        return rows
+        ]
 
-    async def document_usage_events(self, doc_id: str) -> list[UsageEventRecord]:
+    async def document_cost_by_source(
+        self, doc_id: str, *, prices: UsagePrices
+    ) -> list[CostBySource]:
+        """Every source of billable usage for one document: "ocr" (if any
+        ocr_usage_event rows exist) plus each distinct llm_usage_event
+        `source` that has at least one row for this doc_id. `prices` price
+        the LLM rows written before registry R3 (`usage_cost_usd`)."""
+        return [
+            *await self._ocr_cost_source(OcrUsageEvent.doc_id == doc_id),
+            *await self._llm_cost_by_source(prices, LlmUsageEvent.doc_id == doc_id),
+        ]
+
+    async def document_usage_events(
+        self, doc_id: str, *, prices: UsagePrices
+    ) -> list[UsageEventRecord]:
         """Every individual OCR/LLM call for one document, newest first --
         the raw per-call detail document_cost_by_source aggregates over.
         Costing feature drill-down (spec sec 6's deferred "raw per-call
@@ -670,15 +697,17 @@ class RegistryRepository:
         ).scalars().all()
         llm_rows = (
             await self._s.execute(
-                select(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
+                select(LlmUsageEvent, usage_cost_usd(LlmUsageEvent, prices))
+                .where(LlmUsageEvent.doc_id == doc_id)
             )
-        ).scalars().all()
+        ).all()
         events: list[UsageEventRecord] = [
             UsageEventRecord(
                 id=r.id, kind="ocr", source="ocr", model=r.azure_model,
                 page_count=r.page_count, input_tokens=0, output_tokens=0,
                 duration_ms=r.duration_ms, stage_run_id=r.stage_run_id,
                 correlation_id=r.correlation_id, created_at=r.created_at,
+                cost_usd=0.0,
             )
             for r in ocr_rows
         ] + [
@@ -687,68 +716,31 @@ class RegistryRepository:
                 page_count=0, input_tokens=r.input_tokens,
                 output_tokens=r.output_tokens, duration_ms=r.duration_ms,
                 stage_run_id=r.stage_run_id, correlation_id=r.correlation_id,
-                created_at=r.created_at,
+                created_at=r.created_at, cost_usd=float(usd),
             )
-            for r in llm_rows
+            for r, usd in llm_rows
         ]
         events.sort(key=lambda e: e["created_at"], reverse=True)
         return events
 
-    async def job_cost_by_source(self, api_job_id: str) -> list[CostBySource]:
+    async def job_cost_by_source(
+        self, api_job_id: str, *, prices: UsagePrices
+    ) -> list[CostBySource]:
         """Every LLM usage source one API job spent on, whatever document (or
         none, for /ask) it touched. Keyed by the job, never its correlation
         id: that is caller-supplied, so two Invitees' jobs can share one. OCR
         is not included: no API job runs OCR inline."""
-        rows = (
-            await self._s.execute(
-                select(
-                    LlmUsageEvent.source,
-                    func.count(),
-                    func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.duration_ms), 0),
-                )
-                .where(LlmUsageEvent.api_job_id == api_job_id)
-                .group_by(LlmUsageEvent.source)
-                .order_by(LlmUsageEvent.source)
-            )
-        ).all()
-        return [
-            CostBySource(
-                source=str(source), call_count=int(count), page_count=0,
-                input_tokens=int(in_tok), output_tokens=int(out_tok),
-                duration_ms=int(dur),
-            )
-            for source, count, in_tok, out_tok, dur in rows
-        ]
+        return await self._llm_cost_by_source(prices, LlmUsageEvent.api_job_id == api_job_id)
 
-    async def run_cost_by_source(self, agent_run_id: str) -> list[CostBySource]:
+    async def run_cost_by_source(
+        self, agent_run_id: str, *, prices: UsagePrices
+    ) -> list[CostBySource]:
         """Every LLM usage source one Agent run spent on (S6) -- the same
         shape as `job_cost_by_source`, keyed by the run."""
-        rows = (
-            await self._s.execute(
-                select(
-                    LlmUsageEvent.source,
-                    func.count(),
-                    func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.duration_ms), 0),
-                )
-                .where(LlmUsageEvent.agent_run_id == agent_run_id)
-                .group_by(LlmUsageEvent.source)
-                .order_by(LlmUsageEvent.source)
-            )
-        ).all()
-        return [
-            CostBySource(
-                source=str(source), call_count=int(count), page_count=0,
-                input_tokens=int(in_tok), output_tokens=int(out_tok),
-                duration_ms=int(dur),
-            )
-            for source, count, in_tok, out_tok, dur in rows
-        ]
+        return await self._llm_cost_by_source(
+            prices, LlmUsageEvent.agent_run_id == agent_run_id)
 
-    async def corpus_cost_totals(self) -> CorpusCostTotals:
+    async def corpus_cost_totals(self, *, prices: UsagePrices) -> CorpusCostTotals:
         """Every billable event corpus-wide, including /ask's doc_id=NULL
         rows -- the "grand total" figure for GET /analytics."""
         ocr_total = (
@@ -761,6 +753,7 @@ class RegistryRepository:
                 select(
                     func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
                     func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
+                    func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0),
                 )
             )
         ).one()
@@ -768,55 +761,19 @@ class RegistryRepository:
             ocr_page_count=int(ocr_total),
             llm_input_tokens=int(llm_totals[0]),
             llm_output_tokens=int(llm_totals[1]),
+            llm_cost_usd=float(llm_totals[2]),
         )
 
-    async def corpus_cost_by_source(self) -> list[CostBySource]:
+    async def corpus_cost_by_source(self, *, prices: UsagePrices) -> list[CostBySource]:
         """Every source of billable usage corpus-wide (costing feature) --
         "ocr" plus each distinct llm_usage_event source, across every
         document AND /ask's doc_id=NULL rows. The corpus-wide sibling of
         document_cost_by_source (same shape, no doc_id filter)."""
-        rows: list[CostBySource] = []
-        ocr_row = (
-            await self._s.execute(
-                select(
-                    func.count(),
-                    func.coalesce(func.sum(OcrUsageEvent.page_count), 0),
-                    func.coalesce(func.sum(OcrUsageEvent.duration_ms), 0),
-                )
-            )
-        ).one()
-        if ocr_row[0]:
-            rows.append(
-                CostBySource(
-                    source="ocr", call_count=int(ocr_row[0]),
-                    page_count=int(ocr_row[1]), input_tokens=0, output_tokens=0,
-                    duration_ms=int(ocr_row[2]),
-                )
-            )
-        llm_rows = (
-            await self._s.execute(
-                select(
-                    LlmUsageEvent.source,
-                    func.count(),
-                    func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
-                    func.coalesce(func.sum(LlmUsageEvent.duration_ms), 0),
-                )
-                .group_by(LlmUsageEvent.source)
-                .order_by(LlmUsageEvent.source)
-            )
-        ).all()
-        rows.extend(
-            CostBySource(
-                source=str(source), call_count=int(count), page_count=0,
-                input_tokens=int(in_tok), output_tokens=int(out_tok),
-                duration_ms=int(dur),
-            )
-            for source, count, in_tok, out_tok, dur in llm_rows
-        )
-        return rows
+        return [*await self._ocr_cost_source(), *await self._llm_cost_by_source(prices)]
 
-    async def corpus_cost_by_document(self) -> list[DocumentCostSummary]:
+    async def corpus_cost_by_document(
+        self, *, prices: UsagePrices
+    ) -> list[DocumentCostSummary]:
         """Raw usage totals per document, corpus-wide (costing feature) --
         the "which filings cost the most" listing. /ask's doc_id=NULL rows
         belong to no document and are excluded (they still count in
@@ -833,14 +790,15 @@ class RegistryRepository:
                 )
             ).all()
         }
-        llm_totals: dict[str, tuple[int, int]] = {
-            str(doc_id): (int(inp), int(out))
-            for doc_id, inp, out in (
+        llm_totals: dict[str, tuple[int, int, float]] = {
+            str(doc_id): (int(inp), int(out), float(usd))
+            for doc_id, inp, out, usd in (
                 await self._s.execute(
                     select(
                         LlmUsageEvent.doc_id,
                         func.sum(LlmUsageEvent.input_tokens),
                         func.sum(LlmUsageEvent.output_tokens),
+                        func.sum(usage_cost_usd(LlmUsageEvent, prices)),
                     )
                     .where(LlmUsageEvent.doc_id.is_not(None))
                     .group_by(LlmUsageEvent.doc_id)
@@ -857,7 +815,7 @@ class RegistryRepository:
         result: list[DocumentCostSummary] = []
         for doc_id in doc_ids:
             doc = doc_by_id.get(doc_id)
-            in_tok, out_tok = llm_totals.get(doc_id, (0, 0))
+            in_tok, out_tok, usd = llm_totals.get(doc_id, (0, 0, 0.0))
             result.append(
                 DocumentCostSummary(
                     doc_id=doc_id,
@@ -866,11 +824,12 @@ class RegistryRepository:
                     ocr_page_count=int(ocr_totals.get(doc_id) or 0),
                     llm_input_tokens=in_tok,
                     llm_output_tokens=out_tok,
+                    llm_cost_usd=usd,
                 )
             )
         return result
 
-    async def stage_cost_totals(self) -> dict[str, CorpusCostTotals]:
+    async def stage_cost_totals(self, *, prices: UsagePrices) -> dict[str, CorpusCostTotals]:
         """{stage_name: totals} for every stage that cost anything: "ocr"
         (page charges) plus each stage whose LLM calls carry a stage_run_id.
         /ask and extract_document run outside run_stage, so they have no
@@ -892,7 +851,8 @@ class RegistryRepository:
         ).scalar_one()
         if ocr_total:
             result["ocr"] = CorpusCostTotals(
-                ocr_page_count=int(ocr_total), llm_input_tokens=0, llm_output_tokens=0
+                ocr_page_count=int(ocr_total), llm_input_tokens=0, llm_output_tokens=0,
+                llm_cost_usd=0.0,
             )
         by_stage = (
             await self._s.execute(
@@ -900,12 +860,13 @@ class RegistryRepository:
                     StageRun.stage_name,
                     func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
                     func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
+                    func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0),
                 )
                 .join(StageRun, LlmUsageEvent.stage_run_id == StageRun.id)
                 .group_by(StageRun.stage_name)
             )
         ).all()
-        for stage_name, in_tok, out_tok in by_stage:
+        for stage_name, in_tok, out_tok, usd in by_stage:
             if not in_tok and not out_tok:
                 continue
             prior = result.get(stage_name)
@@ -913,6 +874,7 @@ class RegistryRepository:
                 ocr_page_count=prior["ocr_page_count"] if prior else 0,
                 llm_input_tokens=int(in_tok),
                 llm_output_tokens=int(out_tok),
+                llm_cost_usd=float(usd),
             )
         return result
 

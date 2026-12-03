@@ -59,3 +59,23 @@ def test_the_allowance_and_retry_budget_snapshot_with_the_run() -> None:
         Budget(max_model_retries=-1)
     with pytest.raises(ValueError):
         Budget(daily_allowance_tokens=0)
+
+
+def test_the_dearest_rate_counts_settings_live_configs_and_skips_missing_prices() -> None:
+    """Registry R3: the allowance's rate is the dearest of the settings
+    prices and every live config's prices. A config missing a price is
+    priced at settings by the resolver, which is already in the max."""
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from fdi.pipeline.spend import dearest_live_usd_per_mtok
+
+    def row(i: str | None, o: str | None) -> SimpleNamespace:
+        return SimpleNamespace(input_usd_per_mtok=None if i is None else Decimal(i),
+                               output_usd_per_mtok=None if o is None else Decimal(o))
+
+    assert dearest_live_usd_per_mtok({}, CAP) == 10.0
+    assert dearest_live_usd_per_mtok({"a": row("0.1", "0.4")}, CAP) == 10.0  # never below settings
+    assert dearest_live_usd_per_mtok({"a": row(None, "12.5"), "b": row("40", None)}, CAP) == 40.0
+    assert dearest_live_usd_per_mtok({"a": row(None, None)}, CAP) == 10.0
+    assert dearest_live_usd_per_mtok({"a": row("1", "15")}, CAP) == 15.0

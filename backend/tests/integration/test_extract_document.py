@@ -52,9 +52,13 @@ from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
+
+# The settings prices a ledger row without `cost_usd` is priced at.
+PRICES = UsagePrices(2.5, 10.0)
 
 
 @pytest.fixture
@@ -779,7 +783,7 @@ async def test_extract_unit_records_usage_when_client_returns_it(
         await s.commit()
 
     async with session_factory() as s:
-        rows = await RegistryRepository(s).document_cost_by_source(doc.id)
+        rows = await RegistryRepository(s).document_cost_by_source(doc.id, prices=PRICES)
     row = next(r for r in rows if r["source"] == "extract_document")
     assert row["input_tokens"] == 80
     assert row["output_tokens"] == 15
@@ -811,5 +815,5 @@ async def test_extract_document_records_no_usage_for_plain_fake_client(
         await s.commit()
 
     async with session_factory() as s:
-        rows = await RegistryRepository(s).document_cost_by_source(doc.id)
+        rows = await RegistryRepository(s).document_cost_by_source(doc.id, prices=PRICES)
     assert not any(r["source"] == "extract_document" for r in rows)

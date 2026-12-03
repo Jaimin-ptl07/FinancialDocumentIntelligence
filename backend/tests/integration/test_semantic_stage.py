@@ -25,9 +25,13 @@ from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
+
+# The settings prices a ledger row without `cost_usd` is priced at.
+PRICES = UsagePrices(2.5, 10.0)
 
 
 @pytest.fixture
@@ -181,7 +185,7 @@ async def test_semantic_stage_records_one_llm_usage_event_per_section(
                      services={"semantic": usage_semantic}, **common)
 
     async with session_factory() as s:
-        rows = await RegistryRepository(s).document_cost_by_source(doc.id)
+        rows = await RegistryRepository(s).document_cost_by_source(doc.id, prices=PRICES)
     semantic_row = next(r for r in rows if r["source"] == "semantic_classify")
     assert semantic_row["call_count"] == 2  # two sections classified
 
@@ -272,7 +276,7 @@ async def test_semantic_stage_degrades_a_failed_section_instead_of_failing(
     assert flaky.calls == 3, "every section is still attempted, including the one after the failure"
 
     async with session_factory() as s:
-        rows = await RegistryRepository(s).document_cost_by_source(doc.id)
+        rows = await RegistryRepository(s).document_cost_by_source(doc.id, prices=PRICES)
         facts = await RegistryRepository(s).latest_runs(doc.id)
         run_facts = await RegistryRepository(s).runs_for_document(doc.id)
 

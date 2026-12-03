@@ -15,7 +15,7 @@ from openai import AzureOpenAI
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.llm_call import CallMeta, ModelChoice
-from fdi.core.pricing import LlmCallUsage
+from fdi.core.pricing import LlmCallUsage, llm_cost_usd
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import CallInfo, ChatReply, ChatRequest, ModelCallPolicy
 
@@ -146,9 +146,8 @@ def call_usage(resp: object, *, model: str, deployment: str, start: float, info:
     finish = getattr(choices[0], "finish_reason", None) if choices else None
     input_tokens = int(usage.prompt_tokens or 0) if usage else 0
     output_tokens = int(usage.completion_tokens or 0) if usage else 0
-    cost_usd = None if choice is None else (
-        input_tokens / 1e6 * choice.input_usd_per_mtok
-        + output_tokens / 1e6 * choice.output_usd_per_mtok)
+    cost_usd = None if choice is None else llm_cost_usd(
+        input_tokens, output_tokens, choice.input_usd_per_mtok, choice.output_usd_per_mtok)
     return LlmCallUsage(
         model=model, input_tokens=input_tokens, output_tokens=output_tokens,
         duration_ms=int((time.perf_counter() - start) * 1000), attempts=info.attempts,

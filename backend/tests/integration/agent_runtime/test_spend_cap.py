@@ -68,7 +68,7 @@ async def test_at_the_cap_nothing_is_queued(session_factory) -> None:
     assert await _submit(session_factory, me, cap=None)
 
 
-async def test_what_is_left_becomes_the_runs_allowance(session_factory) -> None:
+async def test_what_is_left_becomes_the_runs_allowance(session_factory, no_live_models) -> None:
     me = await new_user(session_factory)
     await seed_spend(session_factory, me, input_tokens=0, output_tokens=50_000)  # 47.5 INR
     run = await run_row(session_factory, await _submit(session_factory, me))
@@ -178,3 +178,108 @@ async def test_an_invitee_sees_their_spend_and_is_refused_at_the_cap_over_http(
 
     async with client_for(me, "0") as client:  # no cap configured
         assert (await client.get("/api/v1/usage/today")).json()["capped"] is False
+
+
+@pytest.fixture
+async def no_live_models(session_factory):  # type: ignore[no-untyped-def]
+    """The registry tables are shared (other modules wipe and seed them), so
+    a test that prices by the live model configs starts and ends with none."""
+    from sqlalchemy import delete
+
+    from fdi.platform.db.models import ModelConfigRow
+
+    async def wipe() -> None:
+        async with session_factory() as s:
+            await s.execute(delete(ModelConfigRow))
+            await s.commit()
+
+    await wipe()
+    yield
+    await wipe()
+
+
+async def _live_models(session_factory, prices, *, skip: frozenset[str] = frozenset()  # type: ignore[no-untyped-def]
+                       ) -> None:
+    from decimal import Decimal
+
+    from fdi.core.llm_call import Operation
+    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        for op in Operation:
+            if op.value not in skip:
+                await repo.seed_live_model(
+                    op.value, 1, deployment="cheap", model="gpt-4.1-nano", temperature=0.0,
+                    prices=(Decimal(str(prices[0])), Decimal(str(prices[1]))))
+        await s.commit()
+
+
+async def test_spend_cap_counts_a_cheap_model_cheaply(session_factory, no_live_models) -> None:
+    """Registry R3 (G6): a run on a model config priced at 1/10 of the
+    settings prices spends 1/10 of what the same tokens cost at settings
+    prices, so the Invitee is not refused for spend they did not make. What
+    is left is still turned into tokens at the settings prices: an outage
+    would bill at them however cheap the live configs are."""
+    from fdi.core.pricing import llm_cost_usd
+
+    cheap = (0.25, 1.0)  # 1/10 of CAP's 2.5 / 10
+    await _live_models(session_factory, cheap)
+    me = await new_user(session_factory)
+    # 120k output tokens: 114 INR at settings prices (over the cap), 11.4 at the config's.
+    await seed_spend(session_factory, me, input_tokens=0, output_tokens=120_000,
+                     cost_usd=llm_cost_usd(0, 120_000, *cheap))
+    async with session_factory() as s:
+        today = await spend_today(s, me, CAP)
+    assert today.spent_inr == pytest.approx(CAP.inr(0, 120_000) / 10)
+    assert not today.exhausted
+
+    run = await run_row(session_factory, await _submit(session_factory, me))
+    allowance = Budget.from_dict(run.budget).daily_allowance_tokens
+    assert allowance == CAP.tokens_for(100.0 - 11.4)
+
+
+async def test_the_allowance_is_bought_at_the_dearest_rate_a_call_may_cost(
+    session_factory, no_live_models
+) -> None:
+    """The settings prices always count (an outage serves the settings
+    model); a live config dearer than them sets the rate."""
+    from dataclasses import replace
+
+    me = await new_user(session_factory)
+    await seed_spend(session_factory, me, input_tokens=0, output_tokens=50_000)  # 47.5 INR
+    run = await run_row(session_factory, await _submit(session_factory, me))
+    assert Budget.from_dict(run.budget).daily_allowance_tokens == CAP.tokens_for(100.0 - 47.5)
+
+    others = frozenset(op.value for op in _operations() if op.value != "ask.turn")
+    await _live_models(session_factory, (0.25, 1.0), skip=frozenset({"ask.turn"}))
+    await _live_models(session_factory, (30.0, 60.0), skip=others)  # dearer than settings
+    run = await run_row(session_factory, await _submit(session_factory, me))
+    assert Budget.from_dict(run.budget).daily_allowance_tokens == replace(
+        CAP, dearest_usd_per_mtok=60.0).tokens_for(100.0 - 47.5)
+
+
+async def test_an_unreadable_registry_prices_the_allowance_at_settings(
+    session_factory, no_live_models, monkeypatch
+) -> None:
+    """M1: `admit_spend` reads the live configs on every submit; when that
+    read fails, the submit still goes through, at the settings prices."""
+    from sqlalchemy.exc import OperationalError
+
+    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+
+    async def broken(self):  # type: ignore[no-untyped-def]
+        raise OperationalError("SELECT llm_model_config", {}, Exception("registry down"))
+
+    await _live_models(session_factory, (30.0, 60.0))
+    monkeypatch.setattr(LlmRegistryRepository, "live_models", broken)
+    me = await new_user(session_factory)
+    await seed_spend(session_factory, me, input_tokens=0, output_tokens=50_000)  # 47.5 INR
+    run = await run_row(session_factory, await _submit(session_factory, me))
+    assert Budget.from_dict(run.budget).daily_allowance_tokens == CAP.tokens_for(100.0 - 47.5)
+
+
+def _operations():  # type: ignore[no-untyped-def]
+    from fdi.core.llm_call import Operation
+
+    return list(Operation)

@@ -151,6 +151,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.model_policy import ModelCallFailed
 from fdi.platform.obs import tracing
 from fdi.platform.obs.tracing import setup_process_tracing
@@ -628,19 +629,25 @@ class AzureJudge:
         setup_process_tracing("fdi-eval", sentry_active=False)
         return AzureJudge(settings, client, run_id)
 
-    def _price(self, input_tokens: int, output_tokens: int) -> float:
+    def _price(self, usage: LlmCallUsage) -> float:
+        """A call's INR: at its model config's price when it ran under one
+        (registry R3), else at the settings prices."""
         s = self._settings
+        if usage.cost_usd is not None:
+            return float(usage.cost_usd) * s.usd_to_inr_rate
         return llm_cost_inr(
-            input_tokens, output_tokens, input_usd_per_mtok=s.llm_input_cost_per_mtok_usd,
+            usage.input_tokens, usage.output_tokens,
+            input_usd_per_mtok=s.llm_input_cost_per_mtok_usd,
             output_usd_per_mtok=s.llm_output_cost_per_mtok_usd, usd_to_inr=s.usd_to_inr_rate,
         )
 
     async def recent_costs(self) -> list[float]:
+        s = self._settings
         async with self._sessions() as session:
-            recent = await RegistryRepository(session).recent_llm_usage(
-                self.SOURCE, limit=RECENT_JOBS
+            recent = await RegistryRepository(session).recent_llm_cost_usd(
+                self.SOURCE, limit=RECENT_JOBS, prices=UsagePrices.from_settings(s)
             )
-        return [self._price(i, o) for i, o in recent]
+        return [usd * s.usd_to_inr_rate for usd in recent]
 
     async def _record(self, usage: LlmCallUsage, meta: CallMeta,
                       error_kind: str | None = None) -> None:
@@ -684,7 +691,7 @@ class AzureJudge:
             await self._record(usage, meta)
             priced = ItemUsage(input_tokens=usage.input_tokens,
                                output_tokens=usage.output_tokens,
-                               cost_inr=self._price(usage.input_tokens, usage.output_tokens))
+                               cost_inr=self._price(usage))
         return JudgedItem(parse_judgement(item, response.content or ""), usage=priced)
 
 
