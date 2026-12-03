@@ -764,6 +764,16 @@ class GateRefused(Exception):
         self.reason = reason
 
 
+class NotAdmin(PermissionError):
+    """The user may not change the registry (an admin-only act; a 403, where
+    `GateRefused` is a 409)."""
+
+
+# The partial unique indexes that allow one live row per name (migration 0034).
+ONE_LIVE_INDEXES: Final = frozenset(
+    {"uq_llm_prompt_version_one_live", "uq_llm_model_config_one_live"})
+
+
 async def approve(
     session: AsyncSession,
     *,
@@ -773,21 +783,23 @@ async def approve(
     note: str | None,
 ) -> None:
     """Make the draft `row_id` live (spec sec 5.5), retiring the previous live
-    row, when the gate allows it; else `GateRefused`. `LookupError` when no
-    such row exists.
+    row, when the gate allows it; else `GateRefused`. `NotAdmin` when the
+    user is not an admin, `LookupError` when no such row exists.
 
-    Refused when the user is not an admin; the row is not a draft; a model
-    config fails `validate_model_config` (review-only operations too); or the
-    draft's operation has an eval (`EVAL_FOR`) and the draft's LATEST eval
-    run is missing, still running, or did not pass, or its evidence is stale
+    Refused when the row is not a draft; a model config fails
+    `validate_model_config` (review-only operations too); or the draft's
+    operation has an eval (`EVAL_FOR`) and the draft's LATEST eval run is
+    missing, still running, or did not pass, or its evidence is stale
     (`is_stale`, spec sec 5.4: live's prompt or model versions for the
     operation, or the draft's fingerprint, changed since the eval recorded
     them). A review-only operation approves without an eval.
 
     The draft row and the operation's live rows are locked (FOR UPDATE)
-    while the evidence is checked, so a concurrent approval or rollback is
-    either seen here as stale or refused by the one-live index ("live changed
-    concurrently") -- never two live rows.
+    while the evidence is checked, and live is read twice: a concurrent
+    approval or rollback that moved live while this waited is refused by
+    that double read ("live changed concurrently"), or seen as stale. The
+    one-live index is the last line only when the name has no live row at
+    all (nothing to lock) -- either way, never two live rows.
 
     Writes the `llm_registry.approved` Audit event and NOTIFYs the resolvers
     (delivered on commit). Flushes, never commits: the caller owns the
@@ -837,8 +849,9 @@ async def rollback(
     operation `name_or_op`'s model config (kind "model") live again, retiring
     the current live row. No eval (spec sec 5.5: it was live before); a model
     config is still checked by `validate_model_config` first. `GateRefused`
-    when refused (not an admin, not retired, a bad model config, a
-    concurrent change), `LookupError` when there is no such version.
+    when refused (not retired, a bad model config, a name no operation uses,
+    a concurrent change), `NotAdmin` for a non-admin, `LookupError` when
+    there is no such version.
 
     Writes `llm_registry.rolled_back` and NOTIFYs; flushes, never commits
     (the caller owns the transaction)."""
@@ -860,7 +873,9 @@ async def rollback(
             f"only a retired version can be rolled back to; v{version} is {row.status}")
     _check_model_config(kind, row)
     op = operation_for(kind, row)
-    live_now = await _live_versions(session, op) if op is not None else {}
+    if op is None:
+        raise GateRefused(f"{kind} {name_or_op!r} serves no known operation")
+    live_now = await _live_versions(session, op)
     previous = live_now.get(f"{kind}:{name_or_op}")
     repo = LlmRegistryRepository(session)
     target = row.id
@@ -885,7 +900,8 @@ async def discard(
 ) -> None:
     """Discard the draft `row_id` (kept as `discarded`, so its number is never
     reused). Keyed by row id, as `approve` is: a draft is one row. Refused
-    (`GateRefused`) for a non-admin or a row that is not a draft;
+    (`GateRefused`) for a row that is not a draft, `NotAdmin` for a
+    non-admin;
     `LookupError` when there is no such row. Writes `llm_registry.discarded`.
     No NOTIFY: a draft is never served, so live did not change. Flushes,
     never commits (the caller owns the transaction)."""
@@ -916,7 +932,7 @@ def _name(kind: RegistryKind, row: Any) -> str:
 async def _require_admin(session: AsyncSession, user_id: str, what: str) -> None:
     user = await session.get(AppUser, user_id)
     if user is None or not user.is_admin:
-        raise GateRefused(f"only an admin may {what} a registry version")
+        raise NotAdmin(f"only an admin may {what} a registry version")
 
 
 async def _locked_row(session: AsyncSession, kind: RegistryKind, row_id: str
@@ -1001,10 +1017,22 @@ async def _check_eval(session: AsyncSession, kind: RegistryKind, row: Any, op: O
 async def _swap(session: AsyncSession, change: Callable[[], Awaitable[None]]) -> None:
     """Run a repository change of live in a savepoint: a concurrent change
     that the one-live index catches becomes `GateRefused`, and the caller's
-    transaction stays usable."""
+    transaction stays usable. Any other integrity error is re-raised."""
     try:
         async with session.begin_nested():
             await change()
     except IntegrityError as exc:
+        if _constraint_name(exc) not in ONE_LIVE_INDEXES:
+            raise
         log.warning("llm_registry.live_changed_concurrently", error=repr(exc.orig))
         raise GateRefused(CONCURRENT) from exc
+
+
+def _constraint_name(exc: IntegrityError) -> str | None:
+    """The violated constraint's name: on the driver error the DBAPI adapter
+    wraps (asyncpg's `constraint_name`), or on the adapter itself."""
+    for err in (exc.orig, getattr(exc.orig, "__cause__", None)):
+        name = getattr(err, "constraint_name", None)
+        if isinstance(name, str):
+            return name
+    return None

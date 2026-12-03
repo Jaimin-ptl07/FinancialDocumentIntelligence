@@ -14,13 +14,14 @@ eval runs are inserted directly (the `llm_eval` job has its own tests)."""
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
 from sqlalchemy import delete, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.llm_call import Operation
@@ -30,6 +31,7 @@ from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.llm_registry import (
     RETIRED_PRICE_WINDOW_SECONDS,
     GateRefused,
+    NotAdmin,
     approve,
     discard,
     draft_fingerprint,
@@ -39,7 +41,7 @@ from fdi.pipeline.llm_registry import (
 from fdi.pipeline.spend import SpendCap, admit_spend, dearest_live_usd_per_mtok
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+from fdi.platform.db.llm_registry_repository import InvalidTransition, LlmRegistryRepository
 from fdi.platform.db.models import (
     AuditEventRow,
     LlmEvalRun,
@@ -325,7 +327,15 @@ async def test_only_an_admin_may_approve(
             email=f"not-admin-{uuid.uuid4().hex}@example.test", password_hash="x")
         await s.commit()
     draft = await _prompt_draft(session_factory, "semantic_classify", "Classify: v1.", admin)
-    assert "admin" in await _refused(session_factory, "prompt", draft.id, user.id)
+    async with session_factory() as s:
+        with pytest.raises(NotAdmin):  # a 403, not a gate refusal (409)
+            await approve(s, kind="prompt", row_id=draft.id, user_id=user.id, note=None)
+        with pytest.raises(NotAdmin):
+            await rollback(s, kind="prompt", name_or_op="semantic_classify", version=0,
+                           user_id=user.id)
+        with pytest.raises(NotAdmin):
+            await discard(s, kind="prompt", row_id=draft.id, user_id=user.id)
+    assert not issubclass(NotAdmin, GateRefused)
 
 
 async def test_approvals_racing_a_rollback_are_refused(
@@ -408,6 +418,69 @@ async def test_the_one_live_index_refuses_a_concurrent_swap(
         await b.rollback()
 
     assert await _status(session_factory, "prompt", draft.id) == "draft"
+
+
+@pytest.mark.parametrize("kind", ["prompt", "model"])
+async def test_an_edit_racing_an_approval_never_rewrites_live(
+    session_factory: async_sessionmaker[AsyncSession], admin: str, kind: str,
+) -> None:
+    """An edit that read the draft before an approval and writes after it
+    must fail: the row it would rewrite is live now, approved without that
+    edit."""
+    if kind == "prompt":
+        draft_id = (await _prompt_draft(session_factory, "semantic_classify",
+                                        "Classify: v1.", admin)).id
+    else:
+        draft_id = (await _model_draft(session_factory, Operation.EVAL_JUDGE, admin)).id
+
+    async with session_factory() as a, session_factory() as b:
+        await approve(a, kind=kind, row_id=draft_id, user_id=admin,  # type: ignore[arg-type]
+                      note=None)  # holds the draft's lock, not committed
+
+        async def edit_b() -> None:
+            repo = LlmRegistryRepository(b)
+            if kind == "prompt":
+                await repo.create_prompt_draft("semantic_classify", "Classify: edited.",
+                                               origin="screen", user_id=admin, note="late")
+            else:
+                await repo.create_model_draft(
+                    "eval.judge", deployment="late-edit", model="gpt-late", temperature=1.0,
+                    prices=(Decimal("99"), Decimal("99")), user_id=admin, note="late")
+
+        racing = asyncio.create_task(edit_b())
+        await asyncio.sleep(0.5)  # b read the draft, then waits on a's lock
+        assert not racing.done()
+        await a.commit()
+        with pytest.raises(InvalidTransition):
+            await asyncio.wait_for(racing, 10)
+        await b.rollback()
+
+    async with session_factory() as s:
+        repo = LlmRegistryRepository(s)
+        if kind == "prompt":
+            prow = await repo.prompt_by_id(draft_id)
+            assert prow is not None and (prow.status, prow.text) == ("live", "Classify: v1.")
+        else:
+            mrow = await repo.model_by_id(draft_id)
+            assert mrow is not None
+            assert (mrow.status, mrow.deployment, mrow.input_usd_per_mtok) == (
+                "live", "gpt-gate-draft", PRICES[0])
+
+
+async def test_only_the_one_live_index_reads_as_a_concurrent_change(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Any other integrity error inside a swap is a bug, re-raised as is."""
+    async with session_factory() as s:
+        def duplicate() -> Awaitable[None]:
+            s.add(PromptVersionRow(  # (name, version) taken: not the one-live index
+                id=str(uuid.uuid4()), prompt_name="synthesize", version=SYNTHESIZE.version,
+                text="dup", hash="dup", status="retired", origin="screen"))
+            return s.flush()
+
+        with pytest.raises(IntegrityError):
+            await llm_registry._swap(s, duplicate)  # noqa: SLF001
+        await s.rollback()
 
 
 # --------------------------------------------------------------------------
