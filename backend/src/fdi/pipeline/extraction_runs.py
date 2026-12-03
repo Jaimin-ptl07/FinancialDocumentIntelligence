@@ -35,9 +35,9 @@ import csv
 import io
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import structlog
 from sqlalchemy import select
@@ -92,6 +92,9 @@ from fdi.platform.db.models import (
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -317,6 +320,13 @@ class EngineDeps:
     embedder: EmbeddingClient | None
     vector_store: VectorStore | None
     client: ExtractorClient
+    # Registry R2 (spec sec 5.2): `execute_run` pins its prompt and model
+    # versions from `registry` once, at start -- unless the caller already
+    # holds a pin (`pinned`: an Agent run's own, so its extraction reads with
+    # the versions `agent_run.versions` records). Neither: the in-code
+    # prompts and the client's own model, as before the registry.
+    registry: LlmRegistry | None = None
+    pinned: PinnedVersions | None = None
 
 
 # -- helpers ---------------------------------------------------------------
@@ -494,9 +504,11 @@ class ExtractionService:
         forced_field_ids: Sequence[str] = (),
         client: ExtractorClient | None = None,
         use_draft: bool = False,
+        pinned: PinnedVersions | None = None,
     ) -> PlanView:
         """Which Field x Report pairs a run would read now, and why. Nothing
-        is read or stored. The engine version is `client`'s, so the answer
+        is read or stored. The engine version is `client`'s (with `pinned`,
+        the run's pinned prompt and model: registry R2), so the answer
         matches what a run started now would do. `use_draft` plans the
         schema's current draft (a dry run)."""
         if use_draft:
@@ -508,7 +520,7 @@ class ExtractionService:
         selected = self._select(view, field_ids, forced_field_ids)
         if client is None:
             raise RunRejected("planning needs the extractor to be configured")
-        engine = engine_versions(client)
+        engine = engine_versions(client, pinned)
         reads = await self._repo.live_reads(reports, selected)
         by_id = {f.field_id: f for f in view.fields}
         plan = plan_extraction(
@@ -1042,6 +1054,8 @@ async def execute_run(
         if found is not None:
             user_id, draft = found.user_id, bool(found.is_draft)
         await s.rollback()
+    if deps.pinned is None and deps.registry is not None:
+        deps = replace(deps, pinned=await deps.registry.pin())  # once per run
     with (tracing.bind(extraction_run_id=run_id, correlation_id=correlation_id,
                        user_id=user_id),
           tracing.span("extraction.run", {"fdi.draft": draft}) as span):
@@ -1150,7 +1164,7 @@ async def _execute_report(
             session=s, store=deps.store, embedder=deps.embedder,
             vector_store=deps.vector_store, doc_id=doc_id, doc_key=doc.doc_key,
             version=doc.version, correlation_id=correlation_id, api_job_id=api_job_id,
-            user_id=user_id,
+            user_id=user_id, pinned=deps.pinned,
         )
         results = await extract_fields(
             ctx=ctx, fields=fields, client=deps.client, forced=forced - already,

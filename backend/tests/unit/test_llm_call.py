@@ -91,7 +91,8 @@ class _GivesUpOn:
         self._failing = failing
         self.metas: list[object] = []
 
-    def classify(self, heading: str, text: str, *, meta: CallMeta) -> ClassifyResult:
+    def classify(self, heading: str, text: str, *, meta: CallMeta,
+                 system: str = "") -> ClassifyResult:
         self.metas.append(meta)
         if heading in self._failing:
             raise _failed()
@@ -125,7 +126,7 @@ def test_the_semantic_stage_records_a_failed_call_and_degrades_as_before() -> No
 def test_the_semantic_fake_requires_meta() -> None:
     fake = FakeSemanticClient({})
     with pytest.raises(AssertionError, match="CallMeta"):
-        fake.classify("h", "t")
+        fake.classify("h", "t", system="s")
 
 
 def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:
@@ -152,6 +153,7 @@ def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:
     monkeypatch.setattr(ex, "_pool_checked", pool)
     class _Ctx:
         doc_id = "d1"
+        pinned = None  # no registry: the in-code prompt, the client's model
 
     records = asyncio.run(ex.extract_unit(ctx=_Ctx(), unit=unit,  # type: ignore[arg-type]
                                           client=_Down()))

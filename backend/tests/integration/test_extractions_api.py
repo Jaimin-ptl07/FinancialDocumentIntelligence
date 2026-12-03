@@ -446,3 +446,81 @@ async def test_an_extraction_run_is_one_trace(
     assert len(gens) == len(calls)
     roots = [s for s in mapped.get_finished_spans() if s.parent is None]
     assert [s.name for s in roots] == ["extraction.run"]
+
+
+class _MetaRecorder(AnsweringClient):
+    """AnsweringClient that also keeps each call's CallMeta and system text."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.metas: list[object] = []
+        self.systems: list[str] = []
+
+    def extract(self, *, system: str, user: str, meta: object = None):  # type: ignore[no-untyped-def]
+        self.metas.append(meta)
+        self.systems.append(system)
+        return super().extract(system=system, user=user, meta=meta)
+
+
+async def test_extraction_uses_pinned_extract_model(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    """Registry R2 (#118, spec sec 5.2/5.3): an extraction run pins its
+    versions at start. After an `extract.field` model change the next run
+    calls the new deployment and reuses none of the reads made with the old
+    one (the read-cache key carries the pinned deployment)."""
+    from decimal import Decimal
+
+    from sqlalchemy import delete
+
+    from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.core.llm_call import Operation
+    from fdi.pipeline.jobs import execute_job
+    from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
+    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+
+    model = _MetaRecorder()
+    embedder, vector_store = fakes
+    async with api(invitee, model) as client:
+        async with session_factory() as s:
+            await s.execute(delete(PromptVersionRow))
+            await s.execute(delete(ModelConfigRow))
+            await seed_registry(s, get_settings(), code_revision=None)
+            await s.commit()
+        registry = LlmRegistry(session_factory, refresh_seconds=0.0,
+                               fallback=fallback_versions(get_settings()))
+
+        async def work(accepted: dict) -> None:
+            await execute_job(accepted["job_id"], job_services(
+                session_factory, store, extractor_client=model, embedder=embedder,
+                vector_store=vector_store, llm_registry=registry))
+
+        version = await _publish(client, "Pinned model", TOTALS, GROUPS)
+        body = {"schema_id": version["schema_id"], "report_ids": reports[:1]}
+        await work(await _run(client, body))
+        first_calls = len(model.calls)
+
+        async with session_factory() as s:
+            repo = LlmRegistryRepository(s)
+            draft = await repo.create_model_draft(
+                Operation.EXTRACT_FIELD.value, deployment="gpt-next-deployment",
+                model="gpt-next", temperature=0.0, prices=(Decimal("1"), Decimal("4")),
+                user_id=None, note=None)
+            await repo.make_live("model", draft.id, user_id=None, eval_run_id=None)
+            await s.commit()
+
+        second = await _run(client, body)
+        await work(second)
+        run = (await client.get(f"{RUNS}/{second['run_id']}")).json()
+
+    assert first_calls > 0
+    assert len(model.calls) == 2 * first_calls, "no read made with the old model is reused"
+    assert "reused" not in run["reports"][0]["counts"]
+    old, new = model.metas[:first_calls], model.metas[first_calls:]
+    assert {(m.model.deployment, m.model.version) for m in old} == {  # type: ignore[attr-defined]
+        (get_settings().gpt_deployment, 1)}
+    assert {(m.model.deployment, m.model.version) for m in new} == {  # type: ignore[attr-defined]
+        ("gpt-next-deployment", draft.version)}
+    assert {m.prompt_hash for m in model.metas} == {EXTRACT_UNIT_PROMPT.hash}  # type: ignore[attr-defined]
+    assert set(model.systems) == {EXTRACT_UNIT_PROMPT.text}

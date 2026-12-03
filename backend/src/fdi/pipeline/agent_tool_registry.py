@@ -38,7 +38,7 @@ import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Annotated, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Final, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -62,6 +62,9 @@ from fdi.pipeline.retrieval_service import (
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -107,6 +110,10 @@ class ToolEnv:
     extractor: "ExtractorClient | None" = None
     # An extraction reading more Field x Report cells than this asks first.
     extraction_approval_cells: int = 20
+    # The run's pinned prompt and model versions (registry R2, spec sec 5.2):
+    # an extraction the run makes plans and reads with these, not with the
+    # client's settings. None: the in-code prompts and the client's model.
+    pinned: "PinnedVersions | None" = None
 
     def retrieval(self) -> RetrievalService:
         return RetrievalService(session=self.session, store=self.store, embedder=self.embedder,

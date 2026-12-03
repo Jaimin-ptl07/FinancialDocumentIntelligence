@@ -227,7 +227,8 @@ async def _plan(env: ToolEnv, a: PlanArgs, forced: Sequence[str] = ()) -> PlanVi
     return await ExtractionService(env.session, _user(env)).plan(
         schema_id=a.schema_id, version=None, report_ids=a.report_ids,
         field_ids=await _resolve(env, a.schema_id, a.field_ids),
-        forced_field_ids=await _resolve(env, a.schema_id, forced) or [], client=env.extractor)
+        forced_field_ids=await _resolve(env, a.schema_id, forced) or [], client=env.extractor,
+        pinned=env.pinned)
 
 
 async def _plan_extraction(args: BaseModel, env: ToolEnv) -> ToolResult:
@@ -322,7 +323,8 @@ async def _run_extraction(args: BaseModel, env: ToolEnv) -> ToolResult:
     summary = await execute_run(
         run_id, session_factory=env.session_factory,
         deps=EngineDeps(store=env.store, embedder=env.embedder,
-                        vector_store=env.vector_store, client=env.extractor))
+                        vector_store=env.vector_store, client=env.extractor,
+                        pinned=env.pinned))
     table = await service.results(run_id)
     rows = _values(table, await _resolve(env, a.schema_id, a.field_ids))
     return ToolResult({"extraction_run_id": run_id, "status": summary.get("status"),

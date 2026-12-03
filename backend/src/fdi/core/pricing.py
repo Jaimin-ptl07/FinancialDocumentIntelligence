@@ -29,6 +29,11 @@ class LlmCallUsage:
     tool_calls: int | None = None  # how many the reply asked for
     trace_id: str | None = None  # hex, of the call's `model.call` span
     span_id: str | None = None
+    # Registry R2: the pinned model config the call ran under and what it cost
+    # at that config's list prices (USD). None when the call used the client's
+    # own settings -- no config, no price.
+    model_config_version: int | None = None
+    cost_usd: float | None = None
 
 
 def ocr_cost_inr(page_count: int, price_per_page_inr: float) -> float:

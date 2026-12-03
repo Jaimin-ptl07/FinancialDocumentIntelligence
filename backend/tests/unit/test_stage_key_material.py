@@ -6,9 +6,14 @@ import re
 
 import pytest
 
+from fdi.core.fog_mapping import MAP_PROMPT
+from fdi.core.llm_call import ModelChoice, Operation, Prompt
+from fdi.core.semantic import CLASSIFY_PROMPT
+from fdi.pipeline.llm_registry import PinnedVersions
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stages.fog_mapping import FogMappingStage
 from fdi.pipeline.stages.fog_reason import FogReasonStage
+from fdi.pipeline.stages.semantic import SemanticStage
 
 SCHEMA_READERS = (FogMappingStage, FogReasonStage)
 
@@ -98,3 +103,94 @@ def test_every_stage_reading_a_DATA_service_declares_key_material():
         if data_services and not callable(getattr(stage, "key_material", None)):
             offenders[stage.name] = sorted(data_services)
     assert offenders == {}
+
+
+# --- registry R2 (#118, spec sec 5.3): the pinned prompt and model --------
+#
+# A model-calling stage's key must move when its pinned prompt or model
+# config does -- but stay byte-identical for the seeded versions, so deploying
+# the registry re-pays nothing.
+
+LLM_STAGES = [(SemanticStage, CLASSIFY_PROMPT, Operation.SEMANTIC_CLASSIFY),
+              (FogMappingStage, MAP_PROMPT, Operation.FOG_MAPPING)]
+_SCHEMA = {"modules": [{"module_id": "pl"}]}
+
+
+def _pin(prompt: Prompt, op: Operation, model_version: int | None = 1, *,
+         prompt_seed: bool = True, model_seed: bool = True) -> PinnedVersions:
+    """A pin as the resolver builds it: whether each entry's row is a seed
+    row is the row's origin, not a comparison with the code."""
+    models = {} if model_version is None else {op.value: ModelChoice(
+        model_version, "dep", "gpt", 0.0, 2.0, 8.0)}
+    return PinnedVersions(
+        prompts={prompt.name: prompt}, models=models,
+        off_seed_prompts=frozenset() if prompt_seed else frozenset({prompt.name}),
+        off_seed_models=frozenset() if model_seed else frozenset({op.value}))
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_seeded_versions_leave_the_key_material_unchanged(cls, code, op):
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    for pinned in (_pin(code, op), _pin(code, op, model_version=None)):
+        assert stage.key_material({"schema": _SCHEMA, "llm_pinned": pinned}) == today
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_off_seed_prompt_or_model_changes_the_key_material(cls, code, op):
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    newer = Prompt(code.name, code.version + 1, code.text + "\nA newer rule.")
+    by_prompt = stage.key_material({"schema": _SCHEMA,
+                                    "llm_pinned": _pin(newer, op, prompt_seed=False)})
+    by_model = stage.key_material({"schema": _SCHEMA, "llm_pinned": _pin(
+        code, op, model_version=2, model_seed=False)})
+    assert len({today, by_prompt, by_model}) == 3
+    assert f"{newer.hash}:1" in by_prompt and f"{code.hash}:2" in by_model
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_approved_version_the_code_caught_up_with_still_rekeys(cls, code, op):
+    """The default code-change path: the code bumps to v1, its code draft is
+    approved. The pin now EQUALS the code, yet it is not the seed row -- the
+    v0 key must not serve it."""
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    caught_up = Prompt(code.name, code.version, code.text)  # identical to the code
+    material = stage.key_material({"schema": _SCHEMA,
+                                   "llm_pinned": _pin(caught_up, op, prompt_seed=False)})
+    assert material != today and f"{caught_up.hash}:1" in material
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(cls, code, op):
+    """Prod after a prompt-editing deploy: live is still the seed row, whose
+    text the code no longer has. Nothing re-pays."""
+    stage = cls()
+    old_seed = Prompt(code.name, code.version, code.text + "\nThe text before the deploy.")
+    pinned = _pin(old_seed, op)
+    assert stage.key_material({"schema": _SCHEMA, "llm_pinned": pinned}) == (
+        stage.key_material({"schema": _SCHEMA}))
+
+
+@pytest.mark.parametrize(("cls", "code", "op"), LLM_STAGES)
+def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
+    """The resolver's outage fallback serves the CODE text, which may not be
+    what the seed row holds (prod drift, a pending code draft): it is keyed
+    off-seed. A runtime with no registry at all keeps today's key."""
+    from fdi.pipeline.agent_runs import code_versions
+    from fdi.pipeline.llm_registry import degraded_versions, fallback_versions
+    from fdi.platform.config import Settings
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://u:p@h:5432/db",
+        broker_url="amqp://guest:guest@h:5672/%2F", result_backend="redis://h:6379/0",
+        s3_endpoint="h:9000", s3_access_key="ak", s3_secret_key="sk", auth_secret="x" * 40)
+    stage = cls()
+    today = stage.key_material({"schema": _SCHEMA})
+    degraded = degraded_versions(fallback_versions(settings))
+    material = stage.key_material({"schema": _SCHEMA, "llm_pinned": degraded})
+    assert material != today and f"{code.hash}:0" in material
+    assert stage.key_material({"schema": _SCHEMA, "llm_pinned": code_versions()}) == today
+    assert stage.key_material({"schema": _SCHEMA,
+                               "llm_pinned": fallback_versions(settings)}) == today

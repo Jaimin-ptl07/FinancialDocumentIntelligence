@@ -29,7 +29,7 @@ and must never be able to take extraction down with it.
 
 import contextlib
 from collections.abc import Mapping
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import structlog
 
@@ -53,13 +53,16 @@ from fdi.core.fog_mapping import (
     unmapped_labels,
 )
 from fdi.core.hashing import sha256_hex
-from fdi.core.llm_call import Operation
+from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.core.memory import MemoryStore
 from fdi.core.serialization import canonical_json_bytes
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.model_policy import ModelCallFailed
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -80,6 +83,8 @@ def _resolve_unit(
     client: object,
     store: MemoryStore | None,
     usage: UsageAccumulator | None = None,
+    prompt: Prompt = MAP_PROMPT,
+    model: ModelChoice | None = None,
 ) -> tuple[dict[str, Resolution], int, int, int, str]:
     """One unit through all three tiers.
 
@@ -144,14 +149,17 @@ def _resolve_unit(
     if not ask.candidates:
         return resolved, 0, 0, 0, "no_candidate_left"
 
-    system, user, dropped = build_map_prompt(ask)
+    # The system half is the pinned `fog_mapping` version (registry R2);
+    # MAP_PROMPT -- exactly what build_map_prompt returns -- without one.
+    _code_system, user, dropped = build_map_prompt(ask)
+    system = prompt.text
     if dropped:
         log.info(
             "fog_mapping.candidates_capped", unit=unit.unit_id,
             dropped=dropped, cap=MAX_CANDIDATES,
         )
     raw: object = {}
-    meta = MAP_PROMPT.meta(Operation.FOG_MAPPING)
+    meta = prompt.meta(Operation.FOG_MAPPING, model=model)
     try:
         result = client.extract(  # type: ignore[attr-defined]
             system=system, user=user, meta=meta)
@@ -194,8 +202,11 @@ def build_mapping(
     client: object,
     store: MemoryStore | None,
     usage: UsageAccumulator | None = None,
+    prompt: Prompt = MAP_PROMPT,
+    model: ModelChoice | None = None,
 ) -> dict[str, object]:
-    """Map every basis of a FOG. Pure orchestration over the three tiers."""
+    """Map every basis of a FOG. Pure orchestration over the three tiers.
+    `prompt` and `model` are the run's pinned versions (registry R2)."""
     face_candidates = all_concepts(schema)
     note_candidates = _note_candidates(schema)
 
@@ -225,7 +236,7 @@ def build_mapping(
         dropped_candidates = 0
         for unit in units:
             resolved, made, billed, dropped, reason = _resolve_unit(
-                unit, client=client, store=store, usage=usage
+                unit, client=client, store=store, usage=usage, prompt=prompt, model=model
             )
             resolutions[unit.unit_id] = resolved
             calls += made
@@ -364,11 +375,25 @@ class FogMappingStage:
         # Guarded lookup: a missing "usage" key degrades to None rather than
         # raising -- this stage must never fail the DAG over bookkeeping.
         usage = cast(UsageAccumulator | None, ctx.services.get("usage"))
-        return build_mapping(fog, schema, client=client, store=None, usage=usage)
+        # The versions run_stage pinned for this run (registry R2); none
+        # (no registry wired) is MAP_PROMPT and the client's own model.
+        pinned = cast("PinnedVersions | None", ctx.services.get("llm_pinned"))
+        prompt = pinned.prompt_or(MAP_PROMPT) if pinned is not None else MAP_PROMPT
+        model = pinned.model(Operation.FOG_MAPPING) if pinned is not None else None
+        return build_mapping(fog, schema, client=client, store=None, usage=usage,
+                             prompt=prompt, model=model)
 
     def key_material(self, services: Mapping[str, object]) -> str:
         """The taxonomy schema's digest. Canonical JSON so dict ordering cannot
-        change the key and cause a spurious re-bill of the only paid stage."""
+        change the key and cause a spurious re-bill of the only paid stage.
+
+        Plus the pinned prompt and model once they differ from the seed (spec
+        sec 5.3): the seeded versions add nothing, so their key is today's."""
+        return "|".join(part for part in (self._schema_digest(services),
+                                          self._registry_material(services)) if part)
+
+    @staticmethod
+    def _schema_digest(services: Mapping[str, object]) -> str:
         schema = services.get("schema")
         if not isinstance(schema, Mapping):
             return ""
@@ -376,6 +401,13 @@ class FogMappingStage:
             return sha256_hex(canonical_json_bytes(schema))
         except Exception:  # noqa: BLE001 - a key is never worth failing a run
             return ""
+
+    @staticmethod
+    def _registry_material(services: Mapping[str, object]) -> str:
+        pinned = cast("PinnedVersions | None", services.get("llm_pinned"))
+        if pinned is None:
+            return ""
+        return pinned.off_seed_material(MAP_PROMPT, Operation.FOG_MAPPING)
 
 
 REGISTRY.register(FogMappingStage())

@@ -13,7 +13,7 @@ from collections.abc import Mapping
 import structlog
 
 from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
-from fdi.core.llm_call import Operation, Prompt
+from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.platform.db.repository import RegistryRepository
@@ -41,17 +41,20 @@ def exhausted_answer(max_rounds: int) -> str:
 
 
 async def answer_question(
-    *, question: str, ctx: AgentContext, agent_client: AgentClient, max_rounds: int = 5
+    *, question: str, ctx: AgentContext, agent_client: AgentClient, max_rounds: int = 5,
+    prompt: Prompt = ASK_PROMPT, model: ModelChoice | None = None,
 ) -> dict[str, object]:
+    """`prompt` and `model` are a caller's pinned `ask` versions (registry
+    R2); the defaults are the in-code prompt and the client's own model."""
     messages: list[dict[str, object]] = [
-        {"role": "system", "content": ASK_SYSTEM_PROMPT},
+        {"role": "system", "content": prompt.text},
         {"role": "user", "content": question},
     ]
     tool_trace: list[dict[str, object]] = []
     raw_citations: list[dict[str, object]] = []
 
     for round_num in range(max_rounds):
-        meta = ASK_PROMPT.meta(Operation.ASK_TURN, step=round_num)
+        meta = prompt.meta(Operation.ASK_TURN, step=round_num, model=model)
         try:
             resp = agent_client.complete(messages, TOOL_SCHEMAS, meta=meta)
         except ModelCallFailed as exc:

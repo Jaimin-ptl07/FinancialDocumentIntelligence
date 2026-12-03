@@ -19,6 +19,9 @@ from fdi.pipeline.keys import artifact_key, root_input_hash
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 
+# Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
+pytestmark = pytest.mark.usefixtures("reset_llm_registry")
+
 BACKEND = Path(__file__).resolve().parents[2]
 
 # Runs in a FRESH interpreter -- see test_run_stage_task_is_registered_by_worker_boot_discovery.

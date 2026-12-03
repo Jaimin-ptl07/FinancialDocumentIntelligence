@@ -348,3 +348,39 @@ async def test_eval_judge_is_an_accepted_llm_usage_source_read_back_newest_first
     async with session_factory() as s:
         recent = await RegistryRepository(s).recent_llm_usage("eval_judge", limit=2)
     assert recent == [(300, 30), (200, 20)]
+
+
+async def test_llm_call_row_carries_model_config_version_and_cost(session_factory) -> None:
+    """Registry R2: a pinned call's version and cost land in the ledger; a
+    failed pinned call keeps the version, with no cost."""
+    from sqlalchemy import select
+
+    from fdi.core.llm_call import ModelChoice, Operation, Prompt
+    from fdi.core.pricing import LlmCallUsage
+    from fdi.platform.db.models import LlmUsageEvent
+
+    choice = ModelChoice(7, "mini", "gpt-4.1-mini", 0.2, 2.0, 8.0)
+    meta = Prompt("p", 1, "t").meta(Operation.ASK_TURN, model=choice)
+    ok_id, failed_id, plain_id = (str(uuid.uuid4()) for _ in range(3))
+    async with session_factory() as s:
+        repo = RegistryRepository(s)
+        await repo.record_llm_call(
+            ok_id, usage=LlmCallUsage(model="gpt-4.1-mini", input_tokens=1_000_000,
+                                      output_tokens=100_000, duration_ms=1,
+                                      model_config_version=7, cost_usd=2.8),
+            meta=meta, source="semantic_classify")
+        await repo.record_llm_call(
+            failed_id, usage=LlmCallUsage(model="gpt-4.1-mini", input_tokens=0,
+                                          output_tokens=0, duration_ms=1),
+            meta=meta, source="semantic_classify", error_kind="timeout")
+        await repo.record_llm_call(
+            plain_id, usage=LlmCallUsage(model="m", input_tokens=1, output_tokens=1,
+                                         duration_ms=1),
+            meta=Prompt("p", 1, "t").meta(Operation.ASK_TURN), source="semantic_classify")
+        await s.commit()
+    async with session_factory() as s:
+        rows = {r.id: r for r in (await s.execute(select(LlmUsageEvent).where(
+            LlmUsageEvent.id.in_([ok_id, failed_id, plain_id])))).scalars()}
+    assert (rows[ok_id].model_config_version, float(rows[ok_id].cost_usd)) == (7, 2.8)
+    assert (rows[failed_id].model_config_version, rows[failed_id].cost_usd) == (7, None)
+    assert (rows[plain_id].model_config_version, rows[plain_id].cost_usd) == (None, None)

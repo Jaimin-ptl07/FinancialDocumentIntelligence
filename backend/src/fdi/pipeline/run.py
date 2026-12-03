@@ -5,7 +5,7 @@ import contextlib
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -26,6 +26,9 @@ from fdi.platform.db.models import Document
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
+
+if TYPE_CHECKING:
+    from fdi.pipeline.llm_registry import LlmRegistry
 
 log = structlog.get_logger(__name__)
 
@@ -57,6 +60,13 @@ async def run_stage(
     stage = registry.get(stage_name)
     usage = UsageAccumulator()
     svcs: dict[str, object] = {**(services or {}), "usage": usage}
+    # Registry R2 (spec sec 5.2): a model-calling stage pins its prompt and
+    # model versions ONCE, before its key is computed -- the key and every
+    # call of the body then agree on them. No registry wired: no pin, and the
+    # stage uses its in-code prompt and the client's own model, as before.
+    llm_registry = cast("LlmRegistry | None", svcs.get("llm_registry"))
+    if stage_name in LLM_STAGES and llm_registry is not None:
+        svcs["llm_pinned"] = await llm_registry.pin()
 
     async def read_artifact(d: str, upstream: str) -> object:
         async with session_factory() as s:
@@ -102,8 +112,11 @@ async def run_stage(
             input_hash = root_input_hash(checksum)
 
         material = ""
-        with contextlib.suppress(Exception):
+        try:
             material = stage.key_material(svcs)
+        except Exception as exc:  # noqa: BLE001 - a key is never worth failing a run
+            log.warning("stage.key_material_failed", doc_id=doc_id, stage=stage_name,
+                        error=repr(exc))
         if material:
             input_hash = derived_input_hash([input_hash, material])
 

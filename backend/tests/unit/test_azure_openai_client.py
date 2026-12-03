@@ -46,7 +46,7 @@ def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch
     c = sem.AzureOpenAIClient(
         endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21"
     )
-    result = c.classify("Balance Sheet", "Assets 100", meta=META)
+    result = c.classify("Balance Sheet", "Assets 100", meta=META, system="Classify.")
     assert result.label == "BALANCE_SHEET"
     assert result.usage is not None
     assert result.usage.input_tokens == 12
@@ -55,6 +55,7 @@ def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch
     assert kwargs["model"] == "dep1"
     messages = kwargs["messages"]
     assert "Balance Sheet" in messages[1]["content"]
+    assert messages[0] == {"role": "system", "content": "Classify."}  # the caller's text
 
 
 def test_from_settings_none_when_unconfigured() -> None:

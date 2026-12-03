@@ -44,6 +44,7 @@ async def test_extraction_survives_a_broken_usage_write(monkeypatch):
     class _Ctx:
         session = _Session()
         doc_id = "d1"
+        pinned = None  # no registry: the in-code prompt, the client's model
 
     async def boom(**kwargs: object) -> None:
         attempts.append("attempted")
@@ -79,7 +80,10 @@ async def test_a_working_usage_write_is_still_recorded(monkeypatch):
     monkeypatch.setattr(ex, "_record_llm_usage", ok)
     monkeypatch.setattr(ex, "_pool_checked", pool)
 
+    class _Ctx:
+        pinned = None  # no registry: the in-code prompt, the client's model
+
     records = await ex.extract_unit(
-        ctx=object(), unit=_unit(), client=_Client(),  # type: ignore[arg-type]
+        ctx=_Ctx(), unit=_unit(), client=_Client(),  # type: ignore[arg-type]
     )
     assert len(seen) == 1 and records[0]["value"] == 1833

@@ -524,6 +524,13 @@ def prompt_version() -> str:
     every Extracted value's cache key (ADR-0004): reword the rules above and
     every read is stale; leave them alone and every read stays fresh."""
     system, _user = build_unit_messages(UnitSpec("", "", "", (), ()), [])
+    return prompt_text_version(system)
+
+
+def prompt_text_version(system: str) -> str:
+    """The read-cache hash of one batched system prompt's text (16 hex
+    characters): `prompt_version` of the in-code text, or of a pinned
+    registry version of `extract_unit` (registry R2)."""
     return hashlib.sha256(system.encode("utf-8")).hexdigest()[:16]
 
 

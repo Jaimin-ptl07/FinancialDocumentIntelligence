@@ -230,10 +230,6 @@ ALL_PROMPTS: Final[tuple[Prompt, ...]] = (
 )
 
 
-def versions() -> dict[str, int]:
-    return {p.name: p.version for p in ALL}
-
-
 def as_data(payload: object) -> str:
     """Report content for a prompt: JSON inside a labelled data block."""
     return fence_report_data(json.dumps(payload, ensure_ascii=False, default=str))

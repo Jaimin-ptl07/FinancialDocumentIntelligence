@@ -37,7 +37,8 @@ app, so a worker with broken config still fails at import, not here.
 import asyncio
 import uuid
 from collections.abc import AsyncIterator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextvars import ContextVar
 
 import structlog
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -52,6 +53,7 @@ from fdi.pipeline.companies import resolve_and_commit
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
 from fdi.pipeline.jobs import JobServices, execute_job
+from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage
@@ -59,7 +61,7 @@ from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
-from fdi.platform.config import get_settings
+from fdi.platform.config import Settings, get_settings
 from fdi.platform.obs.langfuse import LangfuseConfig
 from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
@@ -90,6 +92,10 @@ async def _run_stage_async(
         session_factory, store = rt.session_factory, rt.store
         resolver = DagResolver(REGISTRY.all())
         services = rt.clients.stage_services()
+        # Registry R2: the model-calling stages pin their versions from it
+        # (run_stage); it reads through THIS task's sessions.
+        _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
+        services["llm_registry"] = llm_registry(rt.settings)
         # Unlike the clients, this is I/O (a store read, maybe a file read)
         # rather than inert construction, and it runs on EVERY stage for EVERY
         # document -- including OCR, which has nothing to do with FOG mapping. A
@@ -221,6 +227,7 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
     so a job sees the same configuration its route validated against."""
     async with task_runtime(db_url=db_url) as rt:
         c = rt.clients
+        _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
         services = JobServices(
             session_factory=rt.session_factory,
             store=rt.store,
@@ -233,6 +240,8 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
             extraction_schema_path=rt.settings.extraction_schema_path,
             candidates=CANDIDATES,
             lease_seconds=rt.settings.agent_lease_seconds,
+            # Registry R2: an Extraction run pins its versions at start.
+            llm_registry=llm_registry(rt.settings),
         )
         await execute_job(job_id, services)
 
@@ -249,6 +258,41 @@ def run_job_task(job_id: str, correlation_id: str = "") -> None:
         asyncio.run(_run_job_async(job_id))
     finally:
         clear_correlation_id()
+
+
+# --------------------------------------------------------------------------
+# Registry R2 (#118): ONE prompt and model registry resolver per worker
+# process. Built lazily (unit tests import this module without Settings),
+# polling only (`listen_dsn=None`): every task runs on its own short
+# `asyncio.run` loop, so a LISTEN connection could never outlive one. Its cache
+# does NOT save a read per task: a new loop invalidates it (`_bind_loop`), so
+# each task's first pin reads the registry afresh, and what survives between
+# tasks is only the degraded data an outage may serve. Rule 4 still holds --
+# the resolver holds no engine; it reads through the session factory of the
+# task that is running, which EVERY task that may pin binds in
+# `_TASK_SESSIONS` (stage, job and agent tasks): an unbound pin would count as
+# an outage and serve degraded versions to later, correctly bound tasks.
+# --------------------------------------------------------------------------
+
+_TASK_SESSIONS: ContextVar["async_sessionmaker[AsyncSession] | None"] = ContextVar(
+    "fdi_registry_task_sessions", default=None)
+_LLM_REGISTRY: LlmRegistry | None = None
+
+
+def _task_session() -> AbstractAsyncContextManager[AsyncSession]:
+    factory = _TASK_SESSIONS.get()
+    if factory is None:  # the resolver falls back to code, never a draft
+        raise RuntimeError("no task session factory is bound for the LLM registry")
+    return factory()
+
+
+def llm_registry(settings: Settings) -> LlmRegistry:
+    """This process's registry resolver, built on first use."""
+    global _LLM_REGISTRY
+    if _LLM_REGISTRY is None:
+        _LLM_REGISTRY = LlmRegistry(_task_session, fallback=fallback_versions(settings),
+                                    listen_dsn=None)
+    return _LLM_REGISTRY
 
 
 # --------------------------------------------------------------------------
@@ -277,6 +321,7 @@ async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | 
                 yield saver
 
         c = rt.clients
+        _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
         deps = RuntimeDeps(
             session_factory=rt.session_factory, store=rt.store, checkpointer=checkpointer,
             agent_client=c.agent, embedder=c.embedder, vector_store=c.vector_store,
@@ -287,6 +332,7 @@ async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | 
             extraction_approval_cells=rt.settings.agent_extraction_approval_cells,
             # O5 (#106): run-quality scores onto the run's Langfuse trace.
             score_sink=score_sink(LangfuseConfig.from_settings(rt.settings)),
+            registry=llm_registry(rt.settings),
         )
         return await AgentRunService(deps).execute(run_id, dispatch_version)
 

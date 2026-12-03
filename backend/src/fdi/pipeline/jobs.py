@@ -55,6 +55,7 @@ from fdi.pipeline.extraction_runs import RunNotFound as ExtractionRunNotFound
 from fdi.pipeline.extractor import ExtractContext, ExtractorClient, extract_document
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
+from fdi.pipeline.llm_registry import LlmRegistry
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import JobLeaseRepository, LeaseLost
@@ -104,6 +105,9 @@ class JobServices:
     candidates: CandidateRegistry
     # The job lease (see the module docstring): renewed every quarter of it.
     lease_seconds: int = 120
+    # Registry R2: an Extraction run pins its prompt and model versions from
+    # it at start; None reads with the in-code prompts and the client's model.
+    llm_registry: LlmRegistry | None = None
 
 
 async def indexed_document(session: AsyncSession, doc_key: str) -> Document:
@@ -251,6 +255,9 @@ async def _extract_records(
         raise JobRejected("extraction is not configured: missing extractor_client")
     doc_key = str(params["doc_key"])
     module = params.get("module")
+    # Registry R2: pin the prompt and model versions once, as an Extraction
+    # run does; no registry reads with the in-code prompts and client model.
+    pinned = await services.llm_registry.pin() if services.llm_registry is not None else None
     async with services.session_factory() as s:
         doc = await indexed_document(s, doc_key)
         assert doc.version is not None  # indexed_document guarantees it
@@ -264,6 +271,7 @@ async def _extract_records(
             session=s, store=services.store, embedder=services.embedder,
             vector_store=services.vector_store, doc_id=doc.id, doc_key=doc_key,
             version=doc.version, correlation_id=ref.correlation_id, api_job_id=ref.job_id,
+            pinned=pinned,
         )
         result = await extract_document(
             ctx=ctx, fields=fields, client=services.extractor_client,
@@ -329,6 +337,7 @@ async def _extraction(params: dict[str, object], services: JobServices, ref: Job
             deps=EngineDeps(
                 store=services.store, embedder=services.embedder,
                 vector_store=services.vector_store, client=services.extractor_client,
+                registry=services.llm_registry,
             ),
             api_job_id=ref.job_id, correlation_id=ref.correlation_id,
         )

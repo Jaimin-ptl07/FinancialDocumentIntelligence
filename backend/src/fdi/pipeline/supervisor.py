@@ -100,8 +100,7 @@ from fdi.core.llm_call import REPAIR, SPECIALIST_TURNS, Operation
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
-from fdi.pipeline import agent_prompts as prompts
-from fdi.pipeline.agent_prompts import Prompt, as_data, versions
+from fdi.pipeline.agent_prompts import Prompt, as_data
 from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.agent_runs import (
     ConversationReply,
@@ -142,11 +141,12 @@ SOURCE_RESEARCH: Final = "agent_research"
 SOURCE_VERIFICATION: Final = "agent_verification"
 # The specialists a plan may delegate to (design §3.2).
 SPECIALISTS: Final = (RESEARCH, EXTRACTION, ANALYTICS, COMPARISON, REPORTING)
-# The tool-using specialists: each runs the same loop with its own prompt,
-# tools and usage source.
-AGENT_PROMPTS: Final[Mapping[str, Prompt]] = {
-    RESEARCH: prompts.RESEARCH, EXTRACTION: prompts.EXTRACTION,
-    ANALYTICS: prompts.ANALYTICS, COMPARISON: prompts.COMPARISON,
+# The tool-using specialists: each runs the same loop with its own prompt
+# (by name: the run's pinned version is used, registry R2), tools and usage
+# source.
+AGENT_PROMPTS: Final[Mapping[str, str]] = {
+    RESEARCH: "research", EXTRACTION: "extraction",
+    ANALYTICS: "analytics", COMPARISON: "comparison",
 }
 SOURCES: Final[Mapping[str, str]] = {
     RESEARCH: SOURCE_RESEARCH, EXTRACTION: "agent_extraction",
@@ -375,7 +375,7 @@ class SupervisorGraph:
                                                if k in ("company_id", "company_ids",
                                                         "fiscal_years", "basis") and v}},
                               ensure_ascii=False)
-            body = await self._ask_json(ctx, prompts.UNDERSTAND, user,
+            body = await self._ask_json(ctx, ctx.prompt("understand"), user,
                                         operation=Operation.UNDERSTAND, step=0,
                                         source=SOURCE_SUPERVISOR, agent=SUPERVISOR)
             try:
@@ -552,10 +552,11 @@ class SupervisorGraph:
             stop = await ctx.guard("step")
             if stop is None:
                 max_tasks = min(ctx.budget.max_dispatches or 10, MAX_PLANNED_TASKS)
-                system = (prompts.PLAN.text.replace("{max_tasks}", str(max_tasks))
+                plan_prompt = ctx.prompt("plan")
+                system = (plan_prompt.text.replace("{max_tasks}", str(max_tasks))
                           .replace("{specialists}", ", ".join(SPECIALISTS)))
                 body = await self._ask_json(
-                    ctx, prompts.PLAN, json.dumps({"question": question,
+                    ctx, plan_prompt, json.dumps({"question": question,
                                                    "scope": _scope_line(state)},
                                                   ensure_ascii=False),
                     operation=Operation.PLAN, step=1, source=SOURCE_SUPERVISOR,
@@ -656,10 +657,9 @@ class SupervisorGraph:
         return out
 
     def _messages(self, state: SupervisorState, t: Mapping[str, object],
-                  results: Mapping[tuple[int, str], AgentToolInvocationRow]
-                  ) -> list[dict[str, object]]:
+                  results: Mapping[tuple[int, str], AgentToolInvocationRow], *,
+                  system: str) -> list[dict[str, object]]:
         memory = state.get("memory") or {}
-        specialist = str(t.get("specialist") or RESEARCH)
         scope = state.get("scope") or {}
         intro = {
             "task": t["description"], "question": state["question"],
@@ -673,9 +673,8 @@ class SupervisorGraph:
             "reports": scope.get("reports", []),
             "already_verified": memory.get("verified_claims", []),
         }
-        prompt = AGENT_PROMPTS.get(specialist, prompts.RESEARCH)
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": prompt.text},
+            {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(intro, ensure_ascii=False, default=str)},
         ]
         for rnd in _list(t.get("rounds")):
@@ -715,7 +714,8 @@ class SupervisorGraph:
         finishing = stop is not None or iteration >= self._limit(ctx, state) + \
             _FINISH_ITERATIONS - 1
         invocations = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
-        messages = self._messages(state, t, invocations)
+        prompt = _specialist_prompt(ctx, specialist)
+        messages = self._messages(state, t, invocations, system=prompt.text)
         if finishing:
             messages.append({"role": "user", "content": (
                 "Your tool budget for this task is spent. Reply now with your findings "
@@ -735,7 +735,7 @@ class SupervisorGraph:
             "fdi.context.memory_claims": len(_list(
                 (state.get("memory") or {}).get("verified_claims")))})
         # Findings come back as one JSON object; prose there is dropped.
-        meta = AGENT_PROMPTS.get(specialist, prompts.RESEARCH).meta(
+        meta = prompt.meta(
             SPECIALIST_TURNS.get(specialist, Operation.RESEARCH_TURN), agent=specialist,
             task_id=str(t["task_id"]), step=iteration, json_reply=True)
         resp = await ctx.complete(messages, schemas, meta=meta, source=source,
@@ -831,7 +831,8 @@ class SupervisorGraph:
             user_id=ctx.user_id, run_id=ctx.run_id, write_key=f"{step}:{call_id}",
             research_session_id=session_id if isinstance(session_id, str) else None,
             session_factory=ctx.deps.session_factory, extractor=ctx.deps.extractor,
-            extraction_approval_cells=ctx.deps.extraction_approval_cells)
+            extraction_approval_cells=ctx.deps.extraction_approval_cells,
+            pinned=ctx.pinned)
 
     async def _call_tool(self, ctx: RunContext, state: SupervisorState,
                          t: Mapping[str, object], step: int, ordinal: int,
@@ -993,7 +994,7 @@ class SupervisorGraph:
                         "evidence": [{"evidence_id": i, "text": views[i].content[:3_000]}
                                      for i in c.evidence_ids if i in views and views[i].exists]}
                        for c in qualitative]
-            body = await self._ask_json(ctx, prompts.VERIFY, as_data(payload),
+            body = await self._ask_json(ctx, ctx.prompt("verify_qualitative"), as_data(payload),
                                         operation=Operation.VERIFY_QUALITATIVE, step=2,
                                         source=SOURCE_VERIFICATION, agent=VERIFICATION)
             for v in _list(_map(body).get("verdicts")):
@@ -1035,10 +1036,11 @@ class SupervisorGraph:
                 numbered = [{"n": i, "claim": c.text, "value": c.value, "unit": c.unit,
                              "fiscal_year": c.fiscal_year, "basis": c.basis}
                             for i, c in enumerate(verified, 1)]
-                meta = prompts.SYNTHESIZE.meta(Operation.SYNTHESIZE, agent=SUPERVISOR,
-                                               task_id=ctx.task_id, step=3)
+                synthesize = ctx.prompt("synthesize")
+                meta = synthesize.meta(Operation.SYNTHESIZE, agent=SUPERVISOR,
+                                       task_id=ctx.task_id, step=3)
                 resp = await ctx.complete([
-                    {"role": "system", "content": prompts.SYNTHESIZE.text},
+                    {"role": "system", "content": synthesize.text},
                     {"role": "user", "content": json.dumps(
                         {"question": state["question"], "scope": lead}, ensure_ascii=False)
                      + "\n" + as_data({"verified_claims": numbered})},
@@ -1236,10 +1238,15 @@ class SupervisorGraph:
             reply=ConversationReply(kind=kind, text=text, claims=claims,
                                     not_verified=not_verified, citations=citations,
                                     scope=scope),
-            versions={"prompts": versions(), "models": await ctx.models_used(),
-                      "graph": SUPERVISOR_GRAPH},
+            versions={**ctx.pinned.as_record(), "graph": SUPERVISOR_GRAPH},
             task_flags=task_flags,
         )
+
+
+def _specialist_prompt(ctx: RunContext, specialist: str) -> Prompt:
+    """The run's pinned prompt for a tool-using specialist; an unknown one
+    runs as research."""
+    return ctx.prompt(AGENT_PROMPTS.get(specialist, AGENT_PROMPTS[RESEARCH]))
 
 
 def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] | None

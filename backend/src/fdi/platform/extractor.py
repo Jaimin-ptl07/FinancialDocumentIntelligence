@@ -17,7 +17,7 @@ from openai import AzureOpenAI
 
 from fdi.core.extractor import ExtractResult
 from fdi.core.llm_call import CallMeta
-from fdi.platform.agent import call_usage, chat_reply
+from fdi.platform.agent import call_usage, chat_reply, effective_model
 from fdi.platform.config import Settings
 from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
 
@@ -53,18 +53,21 @@ class AzureOpenAIExtractorClient:
         # JSON mode: the reply is parsed as one object, whatever the caller's
         # CallMeta says.
         meta = replace(meta, json_reply=True)
+        deployment, model, temperature = effective_model(
+            meta, deployment=self._deployment, model=self._model)
         resp, info = self._policy.call(
             lambda: self._sdk.chat.completions.create(  # type: ignore[call-overload]
-                model=self._deployment,
+                model=deployment,
                 messages=messages,
                 response_format={"type": "json_object"},
-                temperature=0,
+                temperature=temperature,
             ),
-            meta=meta, model=self._model, deployment=self._deployment, source="extractor",
-            request=ChatRequest(messages=messages), reply=chat_reply,
+            meta=meta, model=model, deployment=deployment, source="extractor",
+            request=ChatRequest(messages=messages, temperature=temperature),
+            reply=chat_reply,
         )
-        usage = call_usage(resp, model=self._model, deployment=self._deployment,
-                           start=start, info=info)
+        usage = call_usage(resp, model=model, deployment=deployment, start=start, info=info,
+                           choice=meta.model)
         content = resp.choices[0].message.content
         if not content:
             return ExtractResult(data={}, usage=usage)

@@ -335,6 +335,8 @@ def _request_attributes(meta: CallMeta, request: ChatRequest | None, *, model: s
         "fdi.prompt.name": meta.prompt_name, "fdi.prompt.version": meta.prompt_version,
         "fdi.prompt.hash": meta.prompt_hash, "fdi.agent": meta.agent, "fdi.step": meta.step,
     }
+    if meta.model is not None:
+        attrs["fdi.model_config.version"] = meta.model.version
     if request is not None:
         attrs |= {"gen_ai.request.temperature": request.temperature,
                   "fdi.llm.tools_offered": request.tools_offered,

@@ -8,6 +8,9 @@ from fdi.pipeline.stages.fog_mapping import build_mapping
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
+# Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
+pytestmark = pytest.mark.usefixtures("reset_llm_registry")
+
 _FOG = {
     "doc_id": "d",
     "bases": {"consolidated": {
@@ -114,6 +117,7 @@ async def test_services_carry_schema_and_extractor_when_available(
 
     async def fake_run_stage(**kwargs: object) -> list[str]:
         captured.update(kwargs)
+        captured["bound_sessions"] = tasks_mod._TASK_SESSIONS.get()
         return []
 
     monkeypatch.setattr(tasks_mod, "run_stage", fake_run_stage)
@@ -129,3 +133,46 @@ async def test_services_carry_schema_and_extractor_when_available(
     assert isinstance(services, dict)
     assert services["schema"] == schema_doc
     assert "extractor" in services
+    # Registry R2: the stage pins from the process's resolver, which reads
+    # through THIS task's session factory (bound before run_stage runs).
+    assert services["llm_registry"] is tasks_mod.llm_registry(get_settings())
+    assert captured["bound_sessions"] is captured["session_factory"]
+
+
+async def test_a_job_binds_its_sessions_for_the_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Registry R2: an API job (an Extraction run pins at start) gets the
+    process's resolver, reading through this task's session factory -- an
+    unbound one would count as an outage and degrade later tasks' pins."""
+    for key, value in {
+        "FDI_DATABASE_URL": "postgresql+asyncpg://stub:stub@127.0.0.1:1/stub",
+        "FDI_BROKER_URL": "amqp://guest:guest@localhost:5672/%2F",
+        "FDI_RESULT_BACKEND": "redis://localhost:6379/0",
+        "FDI_S3_ENDPOINT": "localhost:9000",
+        "FDI_S3_ACCESS_KEY": "minioadmin",
+        "FDI_S3_SECRET_KEY": "minioadmin",
+        "FDI_AUTH_SECRET": TEST_SIGNING_SECRET,
+    }.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+    import fdi.workers.composition as composition_mod
+    import fdi.workers.tasks as tasks_mod
+
+    factory = object()
+    monkeypatch.setattr(composition_mod, "make_engine", lambda url: _FakeEngine())
+    monkeypatch.setattr(composition_mod, "make_session_factory", lambda engine: factory)
+    monkeypatch.setattr(composition_mod, "make_minio", lambda settings: _FakeMinio())
+    captured: dict[str, object] = {}
+
+    async def fake_execute_job(job_id: str, services: object) -> None:
+        captured["registry"] = getattr(services, "llm_registry", None)
+        captured["bound_sessions"] = tasks_mod._TASK_SESSIONS.get()
+
+    monkeypatch.setattr(tasks_mod, "execute_job", fake_execute_job)
+    try:
+        await tasks_mod._run_job_async("job1")
+        assert captured["registry"] is tasks_mod.llm_registry(get_settings())
+    finally:
+        get_settings.cache_clear()
+    assert captured["bound_sessions"] is factory
