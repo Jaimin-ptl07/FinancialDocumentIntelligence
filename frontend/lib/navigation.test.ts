@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SECTIONS, breadcrumbsFor, isActive, sectionOf } from "./navigation";
+import { ADMIN_SECTIONS, SECTIONS, breadcrumbsFor, isActive, sectionOf } from "./navigation";
 
 describe("navigation", () => {
   it("has exactly four sections", () => {
@@ -35,6 +35,12 @@ describe("navigation", () => {
     expect(breadcrumbsFor("/research/conv-1").map((c) => c.label)).toEqual(["Research", "Conversation"]);
     expect(breadcrumbsFor("/schemas/x").map((c) => c.label)).toEqual(["Schemas & Extraction", "Schema"]);
     expect(breadcrumbsFor("/audit")).toEqual([{ label: "Audit log" }]);
+  });
+
+  it("keeps the admin-only Prompts & models section apart from the four, with its own trail", () => {
+    expect(ADMIN_SECTIONS.map((s) => [s.label, s.href])).toEqual([["Prompts & models", "/prompts"]]);
+    expect(sectionOf("/prompts")?.label).toBe("Prompts & models");
+    expect(breadcrumbsFor("/prompts")).toEqual([{ label: "Prompts & models" }]);
   });
 
   it("has no trail outside the four sections", () => {

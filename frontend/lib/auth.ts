@@ -51,6 +51,30 @@ let expiresAt = 0;
 let inflightRefresh: Promise<boolean> | null = null;
 const expiryListeners = new Set<() => void>();
 
+/** Which sign-in this is: bumped when someone signs in (`login`) or out
+ *  (`logout`), never by a silent refresh of the same session. The access
+ *  token carries no identity the browser may read, so per-user cached
+ *  answers (the admin flag, lib/llmRegistry) key on this instead: a new
+ *  sign-in can never be handed the previous user's answer, even when that
+ *  user's session merely expired and nobody cleared the cache. */
+let generation = 0;
+const sessionListeners = new Set<() => void>();
+
+function nextSession() {
+  generation += 1;
+  sessionListeners.forEach((handler) => handler());
+}
+
+export function sessionGeneration(): number {
+  return generation;
+}
+
+/** Subscribe to sign-ins and sign-outs (for useSyncExternalStore). */
+export function onSessionChange(handler: () => void): () => void {
+  sessionListeners.add(handler);
+  return () => sessionListeners.delete(handler);
+}
+
 // Refresh a little before the server would refuse, so a loader that cannot
 // retry (pdf.js) is not handed a token with seconds left on it.
 const EXPIRY_MARGIN_MS = 30_000;
@@ -94,6 +118,7 @@ export async function login(email: string, password: string): Promise<void> {
     throw new ApiError(await detailOf(response), response.status);
   }
   adopt((await response.json()) as TokenView);
+  nextSession();
 }
 
 /** POST /auth/refresh, serialised ACROSS TABS where the browser allows it:
@@ -148,6 +173,7 @@ export async function logout(): Promise<void> {
     await authFetch("logout");
   } finally {
     clearSession();
+    nextSession();
   }
 }
 

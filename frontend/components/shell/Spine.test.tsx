@@ -1,4 +1,5 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +34,85 @@ describe("Spine", () => {
     }
     // Every link in the rail is one of the four sections.
     expect(screen.getAllByRole("link")).toHaveLength(4);
+  });
+
+  it("hides the section for non-admins", async () => {
+    let asked = 0;
+    server.use(
+      http.get(`${V1}/admin/llm-registry/context`, () => {
+        asked += 1;
+        return HttpResponse.json({ detail: "Admins only." }, { status: 403 });
+      }),
+    );
+    renderWithQuery(<Spine />);
+    await waitFor(() => expect(asked).toBe(1));
+    expect(sections().queryByRole("link", { name: "Prompts & models" })).not.toBeInTheDocument();
+    expect(sections().getAllByRole("link")).toHaveLength(4);
+  });
+
+  it("shows Prompts & models to an admin, after the four sections", async () => {
+    server.use(
+      http.get(`${V1}/admin/llm-registry/context`, () =>
+        HttpResponse.json({ env: "local", is_admin: true, prices_as_of: "2026-12-01", known_prices: {}, langfuse_url: null }),
+      ),
+    );
+    setPathname("/prompts");
+    renderWithQuery(<Spine />);
+    const link = await sections().findByRole("link", { name: "Prompts & models" });
+    expect(link).toHaveAttribute("href", "/prompts");
+    expect(link).toHaveAttribute("aria-current", "page");
+    expect(sections().getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
+      "/companies", "/research", "/schemas", "/audit", "/prompts",
+    ]);
+  });
+
+  it("asks once whether the user is an admin, not on every navigation", async () => {
+    let asked = 0;
+    server.use(
+      http.get(`${V1}/admin/llm-registry/context`, () => {
+        asked += 1;
+        return HttpResponse.json({ detail: "Admins only." }, { status: 403 });
+      }),
+    );
+    const { client, rerender } = renderWithQuery(<Spine />);
+    await waitFor(() => expect(asked).toBe(1));
+    setPathname("/research");
+    rerender(<QueryClientProvider client={client}><Spine /></QueryClientProvider>);
+    await client.refetchQueries({ type: "active", stale: true });
+    expect(asked).toBe(1);
+  });
+
+  it.each([
+    ["a 401", () => HttpResponse.json({ detail: "Session expired." }, { status: 401 }), 1],
+    ["a 500", () => HttpResponse.json({ detail: "boom" }, { status: 500 }), 3],
+    ["a network error", () => HttpResponse.error(), 3],
+  ])("keeps the section hidden when the admin check fails with %s (retrying only a server or network failure)", async (_, reply, tries) => {
+    let asked = 0;
+    server.use(
+      http.get(`${V1}/admin/llm-registry/context`, () => {
+        asked += 1;
+        return reply();
+      }),
+    );
+    renderWithQuery(<Spine />);
+    await waitFor(() => expect(asked).toBe(tries), { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(asked).toBe(tries);
+    expect(sections().queryByRole("link", { name: "Prompts & models" })).not.toBeInTheDocument();
+  });
+
+  it("shows the section after a transient server error clears on retry", async () => {
+    let asked = 0;
+    server.use(
+      http.get(`${V1}/admin/llm-registry/context`, () => {
+        asked += 1;
+        return asked === 1
+          ? HttpResponse.json({ detail: "blip" }, { status: 503 })
+          : HttpResponse.json({ env: "local", is_admin: true, prices_as_of: "2026-12-01", known_prices: {}, langfuse_url: null });
+      }),
+    );
+    renderWithQuery(<Spine />);
+    expect(await sections().findByRole("link", { name: "Prompts & models" }, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("marks the section the analyst is in, including pages below it", () => {

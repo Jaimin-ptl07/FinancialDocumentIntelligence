@@ -472,3 +472,126 @@ export const getSchemaVersionDiff = (schemaId: string, version: number, against:
   request<S.VersionDiff>(
     `${V1}/extraction-schemas/${enc(schemaId)}/versions/${version}/diff${qs({ against })}`,
   );
+
+// ------------------------------------------- Prompt & model registry (admin)
+
+/** What the registry screen needs to know about this deployment. Admins
+ *  only: anyone else gets a 403, which is how the app knows to hide the
+ *  section (see lib/llmRegistry `useRegistryAccess`). */
+export const getRegistryContext = () =>
+  request<S.RegistryContext>(`${V1}/admin/llm-registry/context`);
+
+/** Every Operation: its live prompt(s) and model config, its drafts with
+ *  where each stands at the gate, and whether it is review-only. */
+export const listRegistryOperations = () =>
+  request<S.RegistryOperation[]>(`${V1}/admin/llm-registry/operations`);
+
+/** A prompt: its history, live and draft text, and the draft's unified
+ *  line diff against live (computed by the server). */
+export const getRegistryPrompt = (name: string) =>
+  request<S.RegistryPromptDetail>(`${V1}/admin/llm-registry/prompts/${enc(name)}`);
+
+/** Any one version of a prompt with its text: what "start a draft from an
+ *  earlier version" loads into the editor. */
+export const getRegistryPromptVersion = (name: string, version: number) =>
+  request<S.RegistryPromptVersion>(`${V1}/admin/llm-registry/prompts/${enc(name)}/versions/${version}`);
+
+/** The refusal a registry write can meet, in the server's own words: a 409's
+ *  `detail` string (prod, a draft from code holding the slot, a stale
+ *  transition), or a 422's validation messages. The ApiError's message is
+ *  just that text, so the screen can show it beside the control. */
+async function refusal(response: Response): Promise<ApiError> {
+  let text = response.statusText;
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (typeof body.detail === "string") text = body.detail;
+    else if (body.detail && typeof body.detail === "object" && "message" in body.detail
+      && typeof (body.detail as { message: unknown }).message === "string") {
+      // A model config the server's own checks refused: {message, problems}.
+      text = (body.detail as { message: string }).message;
+    }
+    else if (Array.isArray(body.detail)) {
+      const messages = body.detail
+        .map((d) => (d && typeof d === "object" && "msg" in d ? String((d as { msg: unknown }).msg) : null))
+        .filter((m): m is string => Boolean(m));
+      if (messages.length > 0) text = messages.join("; ");
+    }
+  } catch {
+    /* not JSON: the status text stands */
+  }
+  return new ApiError(text, response.status);
+}
+
+/** Create the prompt's draft, or replace the text of the one the screen holds. */
+export async function saveRegistryPromptDraft(name: string, body: S.RegistryPromptDraftIn): Promise<S.RegistryPromptVersion> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/prompts/${enc(name)}/draft`, json("PUT", body));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryPromptVersion;
+}
+
+/** An operation's model config: its history, live config and draft. */
+export const getRegistryModel = (op: string) =>
+  request<S.RegistryModelDetail>(`${V1}/admin/llm-registry/models/${enc(op)}`);
+
+/** Create the operation's model draft, or replace the one the screen holds.
+ *  Prices left out are filled by the server from the known list prices
+ *  (and `prices_as_of` says as of when); an unknown model must be priced. */
+export async function saveRegistryModelDraft(op: string, body: S.RegistryModelDraftIn): Promise<S.RegistryModelDraftSaved> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/models/${enc(op)}/draft`, json("PUT", body));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryModelDraftSaved;
+}
+
+/** One tiny call to `deployment` on the operation's draft (else live)
+ *  config: the model build Azure serves, or why the call failed. It spends
+ *  money and is allowed in prod. */
+export async function testRegistryModelCall(op: string, deployment: string): Promise<S.RegistryTestCall> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/models/${enc(op)}/test-call`, json("POST", { deployment }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryTestCall;
+}
+
+/** Discard a draft (kept as `discarded`; its number is never reused). The
+ *  action routes name the kind in the singular: `/prompt/{name}/draft`. */
+export async function discardRegistryDraft(kind: "prompt" | "model", name: string): Promise<void> {
+  const response = await authorizedFetch(`${V1}/admin/llm-registry/${kind}/${enc(name)}/draft`, { method: "DELETE" });
+  if (!response.ok) throw await refusal(response);
+}
+
+type RegistryKind = "prompt" | "model";
+const draftPath = (kind: RegistryKind, name: string) => `${V1}/admin/llm-registry/${kind}/${enc(name)}`;
+
+/** What an eval of the draft would cost (INR), what is left of the
+ *  caller's daily spend cap (null: no cap), and the plan's item count.
+ *  Nothing is started. */
+export async function getRegistryEvalEstimate(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalEstimate> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval/estimate${qs({ include_judge: includeJudge })}`);
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryEvalEstimate;
+}
+
+/** Queue the draft's eval (202). A 409 says why not: over the cap, another
+ *  eval running, prod, or a review-only operation. */
+export async function startRegistryEval(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalAccepted> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval`, json("POST", { include_judge: includeJudge }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryEvalAccepted;
+}
+
+/** One eval run: status, progress, verdict, scores (with trace ids), spend. */
+export const getRegistryEval = (id: string) =>
+  request<S.RegistryEvalRun>(`${V1}/admin/llm-registry/evals/${enc(id)}`);
+
+/** Make the draft live. A 409 carries the gate's reason in `detail`. */
+export async function approveRegistryDraft(kind: RegistryKind, name: string, note: string | null): Promise<S.RegistryChange> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/approve`, json("POST", { note }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryChange;
+}
+
+/** Make a retired version live again (no eval: it was live before). Allowed in prod. */
+export async function rollbackRegistryVersion(kind: RegistryKind, name: string, version: number): Promise<S.RegistryChange> {
+  const response = await authorizedFetch(`${draftPath(kind, name)}/rollback`, json("POST", { version }));
+  if (!response.ok) throw await refusal(response);
+  return (await response.json()) as S.RegistryChange;
+}

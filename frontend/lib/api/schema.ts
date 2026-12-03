@@ -46,6 +46,26 @@ export type RunComparison = Schemas["CompareOut"];
 export type ComparedField = Schemas["CompareFieldOut"];
 export type ComparedCell = Schemas["CompareCellOut"];
 
+// The prompt & model registry (admin only, spec 2026-12-02 sec 5.6).
+export type RegistryContext = Schemas["ContextOut"];
+export type RegistryOperation = Schemas["OperationOut"];
+export type RegistryDraftSummary = Schemas["DraftSummaryOut"];
+export type RegistryGate = Schemas["GateOut"];
+export type RegistryLivePrompt = Schemas["LivePromptOut"];
+export type RegistryLiveModel = Schemas["LiveModelOut"];
+export type RegistryPromptDetail = Schemas["PromptDetailOut"];
+export type RegistryPromptVersion = Schemas["PromptVersionOut"];
+export type RegistryPromptDraftIn = Schemas["PromptDraftIn"];
+export type RegistryModelDetail = Schemas["ModelDetailOut"];
+export type RegistryModelConfig = Schemas["ModelConfigOut"];
+export type RegistryModelDraftIn = Schemas["ModelDraftIn"];
+export type RegistryModelDraftSaved = Schemas["ModelDraftSavedOut"];
+export type RegistryTestCall = Schemas["TestCallOut"];
+export type RegistryEvalEstimate = Schemas["EvalEstimateOut"];
+export type RegistryEvalAccepted = Schemas["EvalAcceptedOut"];
+export type RegistryEvalRun = Schemas["EvalRunOut"];
+export type RegistryChange = Schemas["RegistryChangeOut"];
+
 export type Evidence = Schemas["EvidenceOut"];
 export type InspectedEvidence = Schemas["InspectedEvidenceOut"];
 

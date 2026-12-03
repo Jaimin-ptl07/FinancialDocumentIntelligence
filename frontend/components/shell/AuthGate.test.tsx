@@ -10,15 +10,22 @@ import { AuthGate } from "./AuthGate";
 
 const API = "http://localhost:8000";
 
-function renderGate() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
+let gateClient: QueryClient;
+
+/** The same tree again, on the same QueryClient (for a rerender). */
+function renderGateTree() {
+  return (
+    <QueryClientProvider client={gateClient}>
       <AuthGate>
         <p>the app</p>
       </AuthGate>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderGate() {
+  gateClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(renderGateTree());
 }
 
 function grantSessions({ refresh }: { refresh: boolean }) {
@@ -155,5 +162,72 @@ describe("AuthGate", () => {
 
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
     expect(router.replace).not.toHaveBeenCalledWith("/login?next=%2Fdocuments%2Fdoc-1");
+  });
+
+  describe("the admin-only section never outlives its user", () => {
+    const admin = { env: "local", is_admin: true, prices_as_of: "2026-12-01", known_prices: {}, langfuse_url: null };
+    const prompts = () => screen.queryByRole("link", { name: "Prompts & models" });
+
+    /** The context answers by whoever holds the current token. */
+    function contextBy(isAdmin: (token: string | null) => boolean) {
+      let asked = 0;
+      server.use(
+        http.get(`${API}/api/v1/admin/llm-registry/context`, ({ request }) => {
+          asked += 1;
+          const token = request.headers.get("authorization")?.replace("Bearer ", "") ?? null;
+          return isAdmin(token)
+            ? HttpResponse.json(admin)
+            : HttpResponse.json({ detail: "Admins only." }, { status: 403 });
+        }),
+      );
+      return () => asked;
+    }
+
+    function loginAs(token: string) {
+      server.use(
+        http.post(`${API}/auth/login`, () =>
+          HttpResponse.json({ access_token: token, token_type: "bearer", expires_in: 900 }),
+        ),
+      );
+      return login(`${token}@example.com`, "pw");
+    }
+
+    it("explicit sign-out clears the cached admin answer", async () => {
+      grantSessions({ refresh: false });
+      const asked = contextBy((token) => token === "admin");
+      await loginAs("admin");
+      const { rerender } = renderGate();
+      expect(await screen.findByRole("link", { name: "Prompts & models" })).toBeInTheDocument();
+
+      await signOutFromMenu();
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login"));
+
+      await loginAs("analyst");
+      rerender(renderGateTree());
+      await waitFor(() => expect(asked()).toBe(2));
+      expect(prompts()).not.toBeInTheDocument();
+    });
+
+    it("session expiry followed by a non-admin login does not show the nav item", async () => {
+      grantSessions({ refresh: false });
+      const asked = contextBy((token) => token === "admin");
+      await loginAs("admin");
+      setPathname("/research");
+      const { rerender } = renderGate();
+      expect(await screen.findByRole("link", { name: "Prompts & models" })).toBeInTheDocument();
+
+      // Mid-use the session dies and cannot be renewed: the gate only
+      // redirects; it clears no cache.
+      server.use(
+        http.get(`${API}/documents`, () => HttpResponse.json({ detail: "expired" }, { status: 401 })),
+      );
+      await expect(listDocuments()).rejects.toThrow();
+      await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/login?next=%2Fresearch"));
+
+      await loginAs("analyst");
+      rerender(renderGateTree());
+      await waitFor(() => expect(asked()).toBe(2));
+      expect(prompts()).not.toBeInTheDocument();
+    });
   });
 });
