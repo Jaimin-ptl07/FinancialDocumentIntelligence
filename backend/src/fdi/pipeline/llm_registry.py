@@ -24,6 +24,11 @@ its latest eval having passed on fresh evidence, or on review alone for a
 review-only operation), `rollback` (a retired version, no eval) and
 `discard`. Each writes an Audit event; approve and rollback NOTIFY. They
 flush, never commit: the caller owns the transaction.
+
+R5 (#121, spec sec 5.8) adds promotion: `export_approved` writes the versions
+approved on `local` -- with their evidence -- as a JSON bundle, and
+`import_approved` makes them live on `prod` at the same name, number and
+hash (`fdi-agent registry-export` / `registry-import`).
 """
 
 from __future__ import annotations
@@ -32,11 +37,13 @@ import asyncio
 import hashlib
 import json
 import time
+import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import partial
 from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
@@ -47,7 +54,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.audit import ActorKind, AuditPath
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
+from fdi.core.llm_call import ModelChoice, Operation, Prompt, prompt_hash
 from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, is_stale, prompts_of
 from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings, get_settings
@@ -739,7 +746,9 @@ ONE_LIVE_INDEXES: Final = frozenset(
     {"uq_llm_prompt_version_one_live", "uq_llm_model_config_one_live"})
 
 
-PROD_REFUSAL: Final = "not allowed in prod; promote from local"
+# The ONE prod refusal (spec sec 5.8): the gate functions and the drafting
+# and eval routes all answer with it.
+PROD_REFUSAL: Final = "drafting is done on local; promote with registry-export/import"
 # The longest one eval may take, from its row's `created_at` (R4 final review
 # I2): items x the per-item wait could otherwise hold a job slot and both
 # agent slots for a day. A full S1 eval (about 100 items, two runs each,
@@ -1115,3 +1124,253 @@ def _constraint_name(exc: IntegrityError) -> str | None:
         if isinstance(name, str):
             return name
     return None
+
+
+# --- promotion: local -> prod (R5 Task 5.3, spec sec 5.8) -------------------
+
+PROMOTED: Final = "llm_registry.promoted"
+BUNDLE_FORMAT: Final = 1
+_PRICE_PLACES: Final = Decimal("0.0001")  # llm_model_config's Numeric(10, 4)
+
+
+class PromotionRefused(Exception):
+    """A bundle that cannot be imported, and why. Raised before anything is
+    written, so an import is all or nothing."""
+
+
+@dataclass(slots=True)
+class ImportReport:
+    """What an import did, as labels like `prompt synthesize v3`."""
+
+    imported: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)
+
+
+def _version_hash(kind: RegistryKind, row: Any) -> str:
+    """A version's identity across environments: a prompt's text hash; a
+    model config's `draft_fingerprint` (it has no hash column)."""
+    return str(row.hash) if kind == "prompt" else draft_fingerprint("model", row)
+
+
+def _price_text(value: Decimal | None) -> str | None:
+    return None if value is None else str(value)
+
+
+async def export_approved(
+    session: AsyncSession, since: datetime | None, *, settings: Settings | None = None
+) -> dict[str, Any]:
+    """The versions approved in this environment (`since`: an approval time,
+    inclusive) as a JSON-safe promotion bundle (spec sec 5.8):
+
+        {"format": 1, "exported_at", "source_env", "versions": [
+            {kind, name_or_op, version, text | config, hash, approved_by_email,
+             approved_at, note, eval: {id, verdict, scores, versions} | null}]}
+
+    Live and retired versions of origin screen, code or import, oldest
+    approval first; never a seed row (each environment seeds itself). `eval`
+    is the approving eval's evidence, null for a review-only approval."""
+    rows = await LlmRegistryRepository(session).approved_versions(since)
+    user_ids = {r.approved_by for r in rows if r.approved_by is not None}
+    emails = {u.id: u.email for u in (await session.scalars(
+        select(AppUser).where(AppUser.id.in_(user_ids)))).all()} if user_ids else {}
+    eval_ids = {r.eval_run_id for r in rows if r.eval_run_id is not None}
+    evals = {e.id: e for e in (await session.scalars(
+        select(LlmEvalRun).where(LlmEvalRun.id.in_(eval_ids)))).all()} if eval_ids else {}
+    versions: list[dict[str, Any]] = []
+    for row in rows:
+        assert row.approved_at is not None  # `approved_versions` selects approved rows
+        kind: RegistryKind = "prompt" if isinstance(row, PromptVersionRow) else "model"
+        entry: dict[str, Any] = {"kind": kind, "name_or_op": _name(kind, row),
+                                 "version": row.version}
+        if isinstance(row, PromptVersionRow):
+            entry["text"] = row.text
+        else:
+            entry["config"] = {
+                "deployment": row.deployment, "model": row.model,
+                "temperature": float(row.temperature),
+                "input_usd_per_mtok": _price_text(row.input_usd_per_mtok),
+                "output_usd_per_mtok": _price_text(row.output_usd_per_mtok)}
+        evidence: dict[str, Any] | None = None
+        if row.eval_run_id is not None:
+            run = evals.get(row.eval_run_id)
+            evidence = {"id": row.eval_run_id,
+                        "verdict": run.verdict if run else None,
+                        "scores": run.scores if run else None,
+                        "versions": run.versions if run else None}
+        entry |= {
+            "hash": _version_hash(kind, row),
+            "approved_by_email": emails.get(row.approved_by) if row.approved_by else None,
+            "approved_at": row.approved_at.isoformat(), "note": row.note, "eval": evidence}
+        versions.append(entry)
+    return {"format": BUNDLE_FORMAT, "exported_at": datetime.now(UTC).isoformat(),
+            "source_env": (settings or get_settings()).env, "versions": versions}
+
+
+@dataclass(frozen=True, slots=True)
+class _Incoming:
+    kind: RegistryKind
+    name: str
+    version: int
+    hash: str
+    row: PromptVersionRow | ModelConfigRow  # built from the entry, not yet in the session
+    entry: Mapping[str, Any]
+
+    @property
+    def label(self) -> str:
+        return f"{self.kind} {self.name} v{self.version}"
+
+
+async def import_approved(
+    session: AsyncSession, bundle: Mapping[str, Any], *, user_id: str | None
+) -> ImportReport:
+    """Make a bundle's versions live here, in bundle order (spec sec 5.8;
+    allowed in prod -- that is what it is for). Prod does not re-run the
+    eval: the bundle carries the evidence, recorded on the
+    `llm_registry.promoted` Audit event each new version writes (actor
+    `system`; `user_id` names the importer, who must be an admin, or None).
+
+    Each version keeps its name, NUMBER and hash. The importer never
+    renumbers: prod's rows are only ever seed or import, so the numbers
+    agree unless the environments drifted, and the hash check is the guard.
+
+    * Already here with the same hash (config fingerprint for a model):
+      skipped, so importing a bundle twice is a no-op.
+    * Here with a DIFFERENT hash: `PromotionRefused`, and nothing at all is
+      written (every check runs before the first write).
+    * New: inserted with origin `import` -- live (retiring the current live
+      row), or retired when a later entry of the same name supersedes it.
+
+    `approved_by` is the local account with `approved_by_email`, if any; the
+    email is on the Audit event either way. A model config must pass
+    `validate_model_config`. NOTIFYs once when anything was imported.
+    Flushes, never commits: the caller owns the transaction."""
+    if user_id is not None:
+        await _require_admin(session, user_id, "import")
+    # Serialise with seeding and with another import (each inserts rows).
+    await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
+    incoming = _parse_bundle(bundle)
+    repo = LlmRegistryRepository(session)
+    report = ImportReport()
+    new: list[_Incoming] = []
+    for item in incoming:
+        existing = (await repo.prompt_version(item.name, item.version) if item.kind == "prompt"
+                    else await repo.model_version(item.name, item.version))
+        if existing is None:
+            new.append(item)
+            continue
+        have = _version_hash(item.kind, existing)
+        if have != item.hash:
+            raise PromotionRefused(
+                f"{item.label} conflicts: this environment's v{item.version} has hash {have}, "
+                f"the bundle's has {item.hash}. The environments have drifted; nothing was "
+                "imported. The importer never renumbers a version: resolve the drift by hand")
+        report.skipped.append(item.label)
+
+    last = {(i.kind, i.name): i for i in incoming}
+    emails = {str(i.entry["approved_by_email"]) for i in new if i.entry.get("approved_by_email")}
+    approvers = {u.email: u.id for u in (await session.scalars(
+        select(AppUser).where(AppUser.email.in_(emails)))).all()} if emails else {}
+    source = bundle.get("source_env")
+    for item in new:
+        live = last[(item.kind, item.name)] is item
+        email = item.entry.get("approved_by_email")
+        row = item.row
+        row.approved_by = approvers.get(email) if isinstance(email, str) else None
+        row.created_by = user_id
+        current = (await repo.live_prompts() if item.kind == "prompt"
+                   else await repo.live_models()).get(item.name)
+        previous = current.version if current is not None and live else None
+        await _swap(session, partial(repo.insert_imported, row, live=live))
+        record_audit(
+            session, action=PROMOTED, path=AuditPath.REGISTRY, subject_type=_subject(item.kind),
+            subject_id=row.id, user_id=user_id, actor_kind=ActorKind.SYSTEM,
+            summary=f"Promoted {item.label} from {source or 'another environment'}"
+                    + ((f" (was v{previous})" if previous is not None else "") if live
+                       else ", retired: a later version in the same import supersedes it"),
+            details={"kind": item.kind, "name": item.name, "version": item.version,
+                     "hash": item.hash, "status": "live" if live else "retired",
+                     "previous_live": previous, "approved_by_email": email,
+                     "approved_at": item.entry.get("approved_at"),
+                     "note": item.entry.get("note"), "source_env": source,
+                     "exported_at": bundle.get("exported_at"), "eval": item.entry.get("eval")},
+        )
+        report.imported.append(item.label)
+    if report.imported:
+        await notify(session)
+    return report
+
+
+def _parse_bundle(bundle: Mapping[str, Any]) -> list[_Incoming]:
+    """Every entry of `bundle`, checked and built into an unsaved row;
+    `PromotionRefused` on the first problem."""
+    fmt = bundle.get("format") if isinstance(bundle, Mapping) else None
+    if fmt != BUNDLE_FORMAT:
+        raise PromotionRefused(
+            f"unknown bundle format {fmt!r}: this FDI reads format {BUNDLE_FORMAT}")
+    entries = bundle.get("versions")
+    if not isinstance(entries, list):
+        raise PromotionRefused("the bundle has no versions list")
+    out: list[_Incoming] = []
+    seen: set[tuple[str, str, int]] = set()
+    for index, entry in enumerate(entries):
+        try:
+            item = _parse_entry(entry)
+        except PromotionRefused as exc:
+            raise PromotionRefused(f"entry {index}: {exc}") from None
+        except (KeyError, TypeError, ValueError, InvalidOperation, AttributeError) as exc:
+            raise PromotionRefused(f"entry {index}: malformed ({exc!r})") from None
+        key = (item.kind, item.name, item.version)
+        if key in seen:
+            raise PromotionRefused(f"{item.label} appears twice in the bundle")
+        seen.add(key)
+        out.append(item)
+    return out
+
+
+def _parse_entry(entry: Mapping[str, Any]) -> _Incoming:
+    kind = entry["kind"]
+    name = entry["name_or_op"]
+    version = entry["version"]
+    digest = entry["hash"]
+    if kind not in ("prompt", "model"):
+        raise PromotionRefused(f"unknown kind {kind!r}")
+    if not isinstance(name, str) or not isinstance(digest, str):
+        raise PromotionRefused("name_or_op and hash must be strings")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 0:
+        raise PromotionRefused(f"bad version {version!r}")
+    approved_at = datetime.fromisoformat(entry["approved_at"])
+    note = entry.get("note")
+    if note is not None and not isinstance(note, str):
+        raise PromotionRefused("note must be a string")
+    label = f"{kind} {name} v{version}"
+    row: PromptVersionRow | ModelConfigRow
+    if kind == "prompt":
+        body = entry["text"]
+        if not isinstance(body, str) or not body.strip():
+            raise PromotionRefused(f"{label} has no text")
+        if prompt_hash(body) != digest:
+            raise PromotionRefused(f"{label}: the hash does not match its text")
+        row = PromptVersionRow(prompt_name=name, text=body, hash=digest)
+        if operation_for("prompt", row) is None:
+            raise PromotionRefused(f"{label} serves no known operation")
+    else:
+        if name not in {op.value for op in Operation}:
+            raise PromotionRefused(f"{label} serves no known operation")
+        config = entry["config"]
+        prices = [None if config[k] is None else Decimal(str(config[k])).quantize(_PRICE_PLACES)
+                  for k in ("input_usd_per_mtok", "output_usd_per_mtok")]
+        row = ModelConfigRow(operation=name, deployment=config["deployment"],
+                             model=config["model"], temperature=config["temperature"],
+                             input_usd_per_mtok=prices[0], output_usd_per_mtok=prices[1])
+        if problems := validate_model_config(row):
+            raise PromotionRefused(f"{label}: the model config cannot go live: "
+                                   + "; ".join(problems))
+        if draft_fingerprint("model", row) != digest:
+            raise PromotionRefused(f"{label}: the hash does not match its config")
+    row.id = str(uuid.uuid4())
+    row.version = version
+    row.note = note
+    row.approved_at = approved_at
+    row.status = "retired"
+    row.origin = "import"
+    return _Incoming(kind, name, version, digest, row, entry)

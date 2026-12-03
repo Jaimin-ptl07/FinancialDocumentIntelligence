@@ -19,6 +19,7 @@ exception -- it inserts a `live` row at the code's own version (v0 included).
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -345,6 +346,47 @@ class LlmRegistryRepository:
         await self._s.flush()
         return row
 
+    # --- promotion between environments (R5 Task 5.3, spec sec 5.8) ------
+
+    async def approved_versions(
+        self, since: datetime | None
+    ) -> list[PromptVersionRow | ModelConfigRow]:
+        """Every version APPROVED in this environment (live or retired, origin
+        screen, code or import -- never a seed row: each environment seeds
+        itself), approved at or after `since`, oldest approval first."""
+        out: list[PromptVersionRow | ModelConfigRow] = []
+        out.extend(await self._approved(PromptVersionRow, since))
+        out.extend(await self._approved(ModelConfigRow, since))
+        return sorted(out, key=_approval_order)
+
+    async def _approved[R: (PromptVersionRow, ModelConfigRow)](
+        self, model: type[R], since: datetime | None
+    ) -> list[R]:
+        stmt = select(model).where(
+            model.status.in_(("live", "retired")),
+            model.origin.in_(("screen", "code", "import")),
+            model.approved_at.is_not(None))
+        if since is not None:
+            stmt = stmt.where(model.approved_at >= since)
+        return list(await self._s.scalars(stmt))
+
+    async def insert_imported(
+        self, row: PromptVersionRow | ModelConfigRow, *, live: bool
+    ) -> None:
+        """Add a promoted version AT ITS OWN version number (origin `import`;
+        the importer never renumbers: a promoted version keeps its name,
+        number and hash in every environment, which is what lets traces and
+        ledgers of both refer to the same version). `live` retires the name's
+        current live row first; else the row is stored `retired` (a later
+        version in the same import supersedes it)."""
+        row.origin = "import"
+        row.status = "retired"
+        self._s.add(row)
+        await self._s.flush()
+        if live:
+            await self._swap_live(row)
+            await self._s.flush()
+
     # --- internals -------------------------------------------------------
 
     async def _lock_draft[R: (PromptVersionRow, ModelConfigRow)](
@@ -371,3 +413,8 @@ class LlmRegistryRepository:
         if row is None:
             raise LookupError(f"no {kind} version {row_id}")
         return row
+
+
+def _approval_order(row: PromptVersionRow | ModelConfigRow) -> tuple[datetime, str]:
+    assert row.approved_at is not None  # `approved_versions` selects approved rows only
+    return (row.approved_at, row.id)

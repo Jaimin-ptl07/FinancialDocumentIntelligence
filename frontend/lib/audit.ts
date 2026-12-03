@@ -73,6 +73,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "llm_registry.approved": "Approved a prompt or model version",
   "llm_registry.discarded": "Discarded a prompt or model draft",
   "llm_registry.rolled_back": "Rolled back a prompt or model version",
+  "llm_registry.promoted": "Promoted a prompt or model version",
 };
 
 /** `company.identifier_added` -> "Company identifier added" when unknown. */

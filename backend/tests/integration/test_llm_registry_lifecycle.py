@@ -13,6 +13,7 @@ The registry tables are shared with other modules, so each test seeds them;
 eval runs are inserted directly (the `llm_eval` job has its own tests)."""
 
 import asyncio
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable
 from dataclasses import replace
@@ -643,10 +644,10 @@ async def test_approve_and_discard_are_refused_in_prod_rollback_is_not(
     prod = get_settings().model_copy(update={"env": "prod"})
     draft = await _prompt_draft(session_factory, "semantic_classify", "Classify: prod.", admin)
     async with session_factory() as s:
-        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+        with pytest.raises(GateRefused, match=re.escape(PROD_REFUSAL)):
             await approve(s, kind="prompt", row_id=draft.id, user_id=admin, note=None,
                           settings=prod)
-        with pytest.raises(GateRefused, match="not allowed in prod; promote from local"):
+        with pytest.raises(GateRefused, match=re.escape(PROD_REFUSAL)):
             await discard(s, kind="prompt", row_id=draft.id, user_id=admin, settings=prod)
         await s.rollback()
     assert await _status(session_factory, "prompt", draft.id) == "draft"

@@ -16,7 +16,10 @@ decide; a route maps their refusals to HTTP -- `NotAdmin` 403, `LookupError`
   when (`prices_as_of`); an unknown model must be priced (422). Its fields
   must pass `validate_model_config` (422 with the problems).
 * `FDI_ENV=prod` refuses drafting, evals, approval and discard (409,
-  `PROD_REFUSAL`, spec sec 5.8). Rollback stays allowed.
+  `PROD_REFUSAL`: "drafting is done on local; promote with
+  registry-export/import", spec sec 5.8). Rollback stays allowed. Promotion
+  is an operator step (`fdi-agent registry-export` / `registry-import`), not
+  a route.
 
 Every change writes one Audit event on the `registry` path.
 """

@@ -2,6 +2,8 @@
 
     fdi-agent setup-checkpoints
     fdi-agent seed-registry [--code-revision REV]
+    fdi-agent registry-export --out FILE [--since ISO-TIME]
+    fdi-agent registry-import FILE [--as-email EMAIL]
     fdi-agent relay [--once]
     fdi-agent purge-checkpoints [--dry-run]
     fdi-agent purge-activity [--dry-run]
@@ -21,6 +23,15 @@
   Operation gets a v1 model config from settings, and a prompt whose code text
   differs from every registry version becomes a `code` draft (live is never
   changed). A DEPLOY STEP after `setup-checkpoints`; idempotent.
+* `registry-export` / `registry-import` (registry R5, spec sec 5.8) promote
+  approved versions from `local` to `prod`: export writes the versions
+  approved here (approved at or after `--since`) with their approval
+  evidence as a JSON bundle; import, run on prod, makes them live there at
+  the same name, number and hash (origin `import`, an `llm_registry.promoted`
+  Audit event each). Import is all or nothing and idempotent: a version
+  already present is skipped, and one present with a different hash refuses
+  the whole bundle (exit 1). It runs as `system`; `--as-email` names the
+  admin doing it.
 * `relay` is the outbox relay -- a long-running service
   (docker/compose.yml `outbox-relay`). Each tick it publishes every unsent
   `outbox_event` row; every few ticks it re-owes work whose worker was lost
@@ -58,9 +69,13 @@ Nothing here calls a model.
 import argparse
 import asyncio
 import contextlib
+import json
 import signal
 import sys
 import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
 
 import structlog
 
@@ -72,6 +87,10 @@ from fdi.pipeline.agent_ops import (
     summarise_activity,
 )
 from fdi.pipeline.llm_registry import (
+    NotAdmin,
+    PromotionRefused,
+    export_approved,
+    import_approved,
     live_model_prices,
     resolve_code_revision,
     seed_registry,
@@ -83,6 +102,7 @@ from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+from fdi.platform.db.repository import UserRepository
 from fdi.platform.obs.logging import configure_logging
 from fdi.workers.tasks import run_agent_task, run_job_task
 
@@ -195,6 +215,68 @@ async def _seed_registry(settings: Settings, code_revision: str | None) -> int:
     return 0
 
 
+def _aware(value: str) -> datetime:
+    """An ISO time; one without an offset is UTC."""
+    moment = datetime.fromisoformat(value)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def _write_json(path: str, value: object) -> None:
+    Path(path).write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n",
+                          encoding="utf-8")
+
+
+def _read_json(path: str) -> Any:
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+async def _registry_export(settings: Settings, out: str, since: datetime | None) -> int:
+    engine = make_engine(settings.database_url)
+    try:
+        async with make_session_factory(engine)() as s:
+            bundle = await export_approved(s, since, settings=settings)
+    finally:
+        await engine.dispose()
+    await asyncio.to_thread(_write_json, out, bundle)
+    print(f"exported {len(bundle['versions'])} approved version(s) to {out}")
+    for entry in bundle["versions"]:
+        print(f"  {entry['kind']} {entry['name_or_op']} v{entry['version']}")
+    return 0
+
+
+async def _registry_import(settings: Settings, path: str, as_email: str | None) -> int:
+    try:
+        bundle = await asyncio.to_thread(_read_json, path)
+    except (OSError, ValueError) as exc:
+        print(f"cannot read the bundle {path}: {exc}")
+        return 1
+    engine = make_engine(settings.database_url)
+    try:
+        async with make_session_factory(engine)() as s:
+            user_id: str | None = None
+            if as_email is not None:
+                user = await UserRepository(s).get_by_email(as_email)
+                if user is None:
+                    print(f"no account {as_email}")
+                    return 1
+                user_id = user.id
+            try:
+                report = await import_approved(s, bundle, user_id=user_id)
+            except (PromotionRefused, NotAdmin) as exc:
+                await s.rollback()
+                print(f"import refused: {exc}")
+                return 1
+            await s.commit()
+    finally:
+        await engine.dispose()
+    for label in report.imported:
+        print(f"imported {label}")
+    for label in report.skipped:
+        print(f"skipped {label} (already here)")
+    print(f"{len(report.imported)} imported, {len(report.skipped)} skipped")
+    return 0
+
+
 async def amain(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="fdi-agent", description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -202,6 +284,16 @@ async def amain(argv: list[str]) -> int:
     seed = sub.add_parser("seed-registry", help="seed the prompt/model registry from code")
     seed.add_argument("--code-revision", default=None,
                       help="the code revision recorded on seeded rows and code drafts")
+    export = sub.add_parser("registry-export",
+                            help="write the versions approved here as a promotion bundle")
+    export.add_argument("--out", required=True, help="the bundle file to write (JSON)")
+    export.add_argument("--since", type=_aware, default=None,
+                        help="only versions approved at or after this ISO time (UTC if no offset)")
+    imp = sub.add_parser("registry-import",
+                         help="make a promotion bundle's versions live here")
+    imp.add_argument("file", help="the bundle file (JSON) from registry-export")
+    imp.add_argument("--as-email", default=None,
+                     help="the admin doing the import (recorded on the Audit events)")
     relay = sub.add_parser("relay", help="run the outbox relay")
     relay.add_argument("--once", action="store_true", help="one tick, then exit")
     purge = sub.add_parser("purge-checkpoints", help="purge checkpoints past retention")
@@ -231,6 +323,10 @@ async def amain(argv: list[str]) -> int:
         return 0
     if args.command == "seed-registry":
         return await _seed_registry(settings, resolve_code_revision(args.code_revision, settings))
+    if args.command == "registry-export":
+        return await _registry_export(settings, args.out, args.since)
+    if args.command == "registry-import":
+        return await _registry_import(settings, args.file, args.as_email)
     if args.command == "relay":
         await _relay(settings, once=args.once)
         return 0
