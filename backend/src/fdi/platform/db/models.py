@@ -25,7 +25,7 @@ from sqlalchemy import (
     true,
 )
 from sqlalchemy import text as sql_text
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -349,6 +349,10 @@ class LlmUsageEvent(Base):
     # ... and where it sits in its trace (hex).
     trace_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     span_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Migration 0034 (registry R1): the model-config version that served it
+    # and what it cost in USD when its prices were known.
+    model_config_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(14, 8), nullable=True)
 
 
 class AppUser(Base):
@@ -1469,3 +1473,76 @@ class AuditEventRow(Base):
     request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_table: Mapped[str | None] = mapped_column(String(40), nullable=True)
     source_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
+class _RegistryLifecycle:
+    """Lifecycle columns shared by the two registries (migration 0034):
+    `draft` -> `live` -> `retired`, at most one live and one draft per name."""
+
+    id: Mapped[str] = mapped_column(UUID(as_uuid=False), primary_key=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(12), nullable=False)
+    origin: Mapped[str] = mapped_column(String(12), nullable=False)
+    code_revision: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    # Set on create and on every in-place edit of a draft, so eval evidence
+    # can be told stale when the draft changed after its eval.
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    eval_run_id: Mapped[str | None] = mapped_column(UUID(as_uuid=False), nullable=True)
+
+
+class PromptVersionRow(_RegistryLifecycle, Base):
+    """One version of a prompt template (registry R1, spec sec 5.1)."""
+
+    __tablename__ = "llm_prompt_version"
+    __table_args__ = (
+        UniqueConstraint("prompt_name", "version", name="uq_llm_prompt_version_name_version"),
+        CheckConstraint("status IN ('draft','live','retired','discarded')",
+                        name="ck_llm_prompt_version_status"),
+        CheckConstraint("origin IN ('seed','screen','code','import')",
+                        name="ck_llm_prompt_version_origin"),
+        Index("uq_llm_prompt_version_one_live", "prompt_name", unique=True,
+              postgresql_where=sql_text("status = 'live'")),
+        Index("uq_llm_prompt_version_one_draft", "prompt_name", unique=True,
+              postgresql_where=sql_text("status = 'draft'")),
+    )
+
+    prompt_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    hash: Mapped[str] = mapped_column(String(12), nullable=False)
+
+
+class ModelConfigRow(_RegistryLifecycle, Base):
+    """One version of an operation's model config (registry R1, spec sec 5.1)."""
+
+    __tablename__ = "llm_model_config"
+    __table_args__ = (
+        UniqueConstraint("operation", "version", name="uq_llm_model_config_op_version"),
+        CheckConstraint("status IN ('draft','live','retired','discarded')",
+                        name="ck_llm_model_config_status"),
+        CheckConstraint("origin IN ('seed','screen','code','import')",
+                        name="ck_llm_model_config_origin"),
+        Index("uq_llm_model_config_one_live", "operation", unique=True,
+              postgresql_where=sql_text("status = 'live'")),
+        Index("uq_llm_model_config_one_draft", "operation", unique=True,
+              postgresql_where=sql_text("status = 'draft'")),
+    )
+
+    operation: Mapped[str] = mapped_column(String(32), nullable=False)
+    deployment: Mapped[str] = mapped_column(String(64), nullable=False)
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    temperature: Mapped[float] = mapped_column(Float, nullable=False)
+    input_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    output_usd_per_mtok: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
