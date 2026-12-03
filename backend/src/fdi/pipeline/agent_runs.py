@@ -74,6 +74,7 @@ from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
 from fdi.pipeline.spend import SpendCap, admit_spend
+from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
@@ -95,6 +96,11 @@ log = structlog.get_logger(__name__)
 # The one API job kind whose runs may carry `llm_overrides` (registry R4 adds
 # the kind; spec sec 2: no other path serves a draft).
 LLM_EVAL_JOB: Final = "llm_eval"
+# An `llm_eval` job's runs bill the ledger under `eval_<source>`
+# (`fdi.pipeline.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
+# product spend -- and, being owned by the admin who started the eval, still
+# counts against their daily cap. They are also READ-ONLY: every write tool
+# refuses, and the supervisor records no Research session (spec sec 2).
 
 
 def code_versions() -> PinnedVersions:
@@ -240,7 +246,7 @@ class RunContext:
 
     def __init__(self, deps: RuntimeDeps, run: AgentRunRow, lease_token: str,
                  task_id: str | None, keeper: LeaseKeeper | None = None,
-                 pinned: PinnedVersions | None = None) -> None:
+                 pinned: PinnedVersions | None = None, *, eval_run: bool = False) -> None:
         self.deps = deps
         self.run_id = run.id
         self.request = run.request
@@ -256,6 +262,12 @@ class RunContext:
         # The versions this run pinned at claim (spec sec 5.2): every model
         # call it makes, resumes included, uses these and nothing else.
         self.pinned = pinned or code_versions()
+        # A child run of an `llm_eval` job (registry R4): its ledger rows
+        # carry the `eval_` source prefix.
+        self.eval_run = eval_run
+
+    def _source(self, source: str) -> str:
+        return f"{EVAL_SOURCE_PREFIX}{source}" if self.eval_run else source
 
     def prompt(self, name: str) -> Prompt:
         """The run's pinned version of prompt `name`."""
@@ -338,7 +350,8 @@ class RunContext:
         try:
             async with self.session() as s:
                 await RegistryRepository(s).record_llm_call(
-                    str(uuid.uuid4()), usage=error.usage(), meta=meta, source=source,
+                    str(uuid.uuid4()), usage=error.usage(), meta=meta,
+                    source=self._source(source),
                     correlation_id=self.correlation_id, api_job_id=self.api_job_id,
                     agent_run_id=self.run_id, user_id=self.user_id, error_kind=error.reason)
                 await s.commit()
@@ -364,7 +377,7 @@ class RunContext:
             )
             if usage is not None:
                 await RegistryRepository(s).record_llm_call(
-                    str(uuid.uuid4()), usage=usage, meta=meta, source=source,
+                    str(uuid.uuid4()), usage=usage, meta=meta, source=self._source(source),
                     correlation_id=self.correlation_id, api_job_id=self.api_job_id,
                     agent_run_id=self.run_id, user_id=self.user_id,
                 )
@@ -723,11 +736,15 @@ class AgentRunService:
                         task.id, task.specialist, task.description))
                     await repo.append_event(run_id, event(
                         EventType.AGENT_STARTED, agent=task.specialist, task_id=task.id))
+            job_kind: str | None = None
             if run.api_job_id:
-                await JobRepository(s).mark_running(run.api_job_id)
+                jobs = JobRepository(s)
+                job = await jobs.get(run.api_job_id)
+                job_kind = job.kind if job is not None else None
+                await jobs.mark_running(run.api_job_id)
             pin_error: str | None = None
             try:
-                pinned = await self._pin(s, run)
+                pinned = await self._pin(s, run, job_kind)
             except RunRejected as exc:
                 pinned, pin_error = code_versions(), str(exc)
             await s.commit()
@@ -753,7 +770,8 @@ class AgentRunService:
                 LeaseKeeper(renew, interval=renewal_interval(deps.lease_seconds)) as keeper,
                 deps.checkpointer() as saver,
             ):
-                ctx = RunContext(deps, run, token, task_id, keeper, pinned=pinned)
+                ctx = RunContext(deps, run, token, task_id, keeper, pinned=pinned,
+                                 eval_run=job_kind == LLM_EVAL_JOB)
                 # S10: the model-call policy's retries spend this run's budget.
                 bound = current_retry_budget()
                 if bound is not None:
@@ -801,14 +819,18 @@ class AgentRunService:
             raise
         return await self._finish_done(run, token, task_id, outcome)
 
-    async def _pin(self, session: AsyncSession, run: AgentRunRow) -> PinnedVersions:
+    async def _pin(self, session: AsyncSession, run: AgentRunRow,
+                   job_kind: str | None) -> PinnedVersions:
         """The versions this run uses for its whole life (spec sec 5.2),
         resolved in the claim's transaction and stored on it.
 
         A run that pinned before (a resume, a redelivery) re-pins from its
         stored record -- the exact versions, never what is live now. A new run
         pins what is live; its `llm_overrides` (draft ids) count only when
-        its API job is an `llm_eval` job, and are ignored otherwise."""
+        its API job (of kind `job_kind`) is an `llm_eval` job, and are ignored
+        otherwise. A registry that cannot be read for them rejects the run --
+        it never falls back to live, which would report live's scores as the
+        draft's."""
         registry = self._deps.registry
         if run.versions is not None and _is_pin_record(run.versions):
             return code_versions() if registry is None \
@@ -816,10 +838,8 @@ class AgentRunService:
         overrides = _overrides(run.params.get("llm_overrides"))
         pinned: PinnedVersions | None = None
         if overrides is not None:
-            job = await JobRepository(session).get(run.api_job_id) if run.api_job_id else None
-            kind = job.kind if job is not None else None
-            if kind != LLM_EVAL_JOB:
-                log.warning("agent_run.llm_overrides_ignored", run_id=run.id, job_kind=kind)
+            if job_kind != LLM_EVAL_JOB:
+                log.warning("agent_run.llm_overrides_ignored", run_id=run.id, job_kind=job_kind)
             elif registry is None:
                 raise RunRejected("llm_overrides need the prompt and model registry")
             else:
@@ -827,6 +847,10 @@ class AgentRunService:
                     pinned = await registry.pin_with_overrides(overrides)
                 except ValueError as exc:
                     raise RunRejected(f"invalid llm_overrides: {exc}") from exc
+                except Exception as exc:  # noqa: BLE001 -- a DB error must not escape the claim
+                    raise RunRejected(
+                        "the prompt and model registry could not be read for llm_overrides: "
+                        f"{type(exc).__name__}: {exc}") from exc
         if pinned is None:
             pinned = code_versions() if registry is None else await registry.pin()
         run.versions = {**pinned.as_record(), "graph": run.graph}

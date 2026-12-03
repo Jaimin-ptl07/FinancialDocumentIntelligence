@@ -327,6 +327,9 @@ class EngineDeps:
     # prompts and the client's own model, as before the registry.
     registry: LlmRegistry | None = None
     pinned: PinnedVersions | None = None
+    # Registry R4: prepended to every ledger source the run bills under
+    # (`eval_` for an `llm_eval` job's work); "" bills as product spend.
+    usage_source_prefix: str = ""
 
 
 # -- helpers ---------------------------------------------------------------
@@ -1165,6 +1168,7 @@ async def _execute_report(
             vector_store=deps.vector_store, doc_id=doc_id, doc_key=doc.doc_key,
             version=doc.version, correlation_id=correlation_id, api_job_id=api_job_id,
             user_id=user_id, pinned=deps.pinned,
+            usage_source_prefix=deps.usage_source_prefix,
         )
         results = await extract_fields(
             ctx=ctx, fields=fields, client=deps.client, forced=forced - already,

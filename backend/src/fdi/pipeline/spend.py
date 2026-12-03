@@ -15,22 +15,25 @@ Two enforcement points:
   is refused with `DailySpendExceeded` (the API's 429, reason
   `daily_cost_cap`) before anything is queued.
 * **Mid-run**: what is left of the cap is converted to tokens at the DEAREST
-  rate a call may be billed at -- the settings prices and every live model
-  config's input and output price, whichever is highest -- and snapshotted
-  onto the run's budget (`Budget.daily_allowance_tokens`). S6's budget check
-  stops the run with `daily_spend_cap` when it runs out; the run ends
-  `completed_partial` with its best answer, never mid-write.
+  rate a call may be billed at -- the settings prices, every live model
+  config's input and output price, and those of every model config retired
+  in the last `RETIRED_PRICE_WINDOW_SECONDS`, whichever is highest -- and
+  snapshotted onto the run's budget (`Budget.daily_allowance_tokens`). S6's
+  budget check stops the run with `daily_spend_cap` when it runs out; the run
+  ends `completed_partial` with its best answer, never mid-write.
 
   The bound: a run cannot spend past the cap at any price it can be billed
   at when it is submitted. The settings prices are always in the max because
   a registry outage serves the settings model (`fallback_versions`), billed
-  at the settings prices, however cheap the live configs are. One case is
-  NOT bounded (carried to registry R4): just after a model config approval,
-  workers may still pin the old config for up to the resolver's refresh
-  window, so a config that was live a moment ago and is dearer than both
-  the settings and the new live prices can overshoot by that ratio for runs
-  started in that window. Spend itself is always counted at the price
-  actually billed (`cost_usd_expr`); only the allowance is an estimate.
+  at the settings prices, however cheap the live configs are. A config
+  retired by an approval or a rollback counts too, for the resolver's
+  longest staleness (`fdi.pipeline.llm_registry.RETIRED_PRICE_WINDOW_SECONDS`:
+  10x its default 30 s refresh, 300 s): workers may keep pinning it until
+  their cache refreshes, so a dearer config replaced a moment ago still
+  sets the rate. (A resolver built with a longer refresh than the default
+  would outlast that window; none is.) Spend itself is always counted at the
+  price actually billed (`cost_usd_expr`); only the allowance is an
+  estimate.
 
 Runs that overlap share what was left when each was submitted, so overlap
 can overshoot by at most one run's allowance; the concurrency limit (T7) is
@@ -42,8 +45,9 @@ counted.
 
 from __future__ import annotations
 
+import itertools
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -56,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from fdi.core.pricing import llm_cost_inr
+from fdi.pipeline.llm_registry import RETIRED_PRICE_WINDOW_SECONDS
 from fdi.platform.config import Settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
@@ -132,15 +137,18 @@ def cost_usd_expr(e: type[LlmUsageEvent], prices: SpendCap) -> ColumnElement[Dec
     return usage_cost_usd(e, prices.usage_prices)
 
 
-def dearest_live_usd_per_mtok(live: Mapping[str, Any], prices: SpendCap) -> float:
+def dearest_live_usd_per_mtok(live: Mapping[str, Any], prices: SpendCap, *,
+                              recently_retired: Iterable[Any] = ()) -> float:
     """The dearest rate (USD per 1M tokens) a call may be billed at: the
-    settings prices and every live model config's
-    (`LlmRegistryRepository.live_models()`) input and output price. The
-    settings prices always count: an Operation without a live config, a
-    config missing a price (the resolver prices it at settings) and a
-    registry outage (`fallback_versions`) all bill at them."""
+    settings prices, every live model config's
+    (`LlmRegistryRepository.live_models()`) input and output price, and those
+    of the configs in `recently_retired` (retired within the resolver's
+    staleness window, which workers may still pin). The settings prices
+    always count: an Operation without a live config, a config missing a
+    price (the resolver prices it at settings) and a registry outage
+    (`fallback_versions`) all bill at them."""
     dearest = max(prices.input_usd_per_mtok, prices.output_usd_per_mtok)
-    for row in live.values():
+    for row in itertools.chain(live.values(), recently_retired):
         for price in (row.input_usd_per_mtok, row.output_usd_per_mtok):
             if price is not None:
                 dearest = max(dearest, float(price))
@@ -214,11 +222,14 @@ async def admit_spend(session: AsyncSession, user_id: str, cap: SpendCap | None,
         return None
     try:
         async with session.begin_nested():  # a failed read must not abort the submit
-            live = await LlmRegistryRepository(session).live_models()
+            repo = LlmRegistryRepository(session)
+            live = await repo.live_models()
+            retired = await repo.models_retired_since(RETIRED_PRICE_WINDOW_SECONDS)
     except SQLAlchemyError as exc:
         log.warning("spend.registry_unreadable", error=repr(exc))
-        live = {}  # the settings prices
-    cap = replace(cap, dearest_usd_per_mtok=dearest_live_usd_per_mtok(live, cap))
+        live, retired = {}, []  # the settings prices
+    cap = replace(cap, dearest_usd_per_mtok=dearest_live_usd_per_mtok(
+        live, cap, recently_retired=retired))
     today = await spend_today(session, user_id, cap, now=now)
     allowance = cap.tokens_for(today.remaining_inr)
     if today.exhausted or allowance < 1:

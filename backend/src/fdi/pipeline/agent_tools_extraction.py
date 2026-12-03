@@ -42,6 +42,7 @@ from fdi.pipeline.extraction_runs import (
     execute_run,
 )
 from fdi.pipeline.extraction_schemas import SchemaService, VersionView
+from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.platform.db.research_repository import ResearchRepository
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
@@ -324,7 +325,8 @@ async def _run_extraction(args: BaseModel, env: ToolEnv) -> ToolResult:
         run_id, session_factory=env.session_factory,
         deps=EngineDeps(store=env.store, embedder=env.embedder,
                         vector_store=env.vector_store, client=env.extractor,
-                        pinned=env.pinned))
+                        pinned=env.pinned,
+                        usage_source_prefix=EVAL_SOURCE_PREFIX if env.eval_run else ""))
     table = await service.results(run_id)
     rows = _values(table, await _resolve(env, a.schema_id, a.field_ids))
     return ToolResult({"extraction_run_id": run_id, "status": summary.get("status"),

@@ -186,6 +186,8 @@ class ExtractContext:
     # The prompt and model versions the run pinned at start (registry R2,
     # spec sec 5.2). None: the in-code prompts and the client's own model.
     pinned: "PinnedVersions | None" = None
+    # Registry R4: prepended to the ledger source (`eval_` in an eval).
+    usage_source_prefix: str = ""
 
 
 def _pinned_call(ctx: ExtractContext, code: Prompt) -> tuple[Prompt, CallMeta]:
@@ -209,7 +211,8 @@ async def _record_llm_usage(
     outside run_stage entirely (it is a synchronous route, not a
     Celery-dispatched stage)."""
     await RegistryRepository(ctx.session).record_llm_call(
-        str(uuid.uuid4()), usage=usage, meta=meta, source=source, doc_id=ctx.doc_id,
+        str(uuid.uuid4()), usage=usage, meta=meta,
+        source=f"{ctx.usage_source_prefix}{source}", doc_id=ctx.doc_id,
         correlation_id=ctx.correlation_id, api_job_id=ctx.api_job_id, user_id=ctx.user_id,
         error_kind=error_kind,
     )

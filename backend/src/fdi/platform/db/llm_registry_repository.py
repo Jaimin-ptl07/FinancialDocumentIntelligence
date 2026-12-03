@@ -119,6 +119,18 @@ class LlmRegistryRepository:
         )
         return rows.first()
 
+    async def models_retired_since(self, seconds: float) -> list[ModelConfigRow]:
+        """Model configs retired within the last `seconds` (by the database
+        clock; a retired row's `updated_at` is when it was retired)."""
+        rows = await self._s.scalars(
+            select(ModelConfigRow).where(
+                ModelConfigRow.status == "retired",
+                ModelConfigRow.updated_at
+                >= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds),
+            )
+        )
+        return list(rows)
+
     async def code_draft_prompt_names(self) -> list[str]:
         """Names with a pending draft the code produced (deploy-window check)."""
         rows = await self._s.scalars(
@@ -143,9 +155,15 @@ class LlmRegistryRepository:
         """The next version of `name` as a draft -- or, when `name` already
         has a draft of the same `origin`, that draft with its content
         replaced (same id and version). A draft of another origin raises
-        `DraftConflict`."""
+        `DraftConflict`.
+
+        The draft is locked (FOR UPDATE) before it is rewritten and must still
+        be a draft then: an edit that read it before a concurrent approval or
+        discard waits for that, then raises `InvalidTransition` -- it never
+        rewrites a row that went live (or was discarded) meanwhile."""
         existing = await self.draft_prompt(name)
         if existing is not None:
+            existing = await self._lock_draft(PromptVersionRow, existing.id)
             if existing.origin != origin:
                 raise DraftConflict(f"{name} already has a {existing.origin} draft")
             existing.text = text
@@ -187,6 +205,7 @@ class LlmRegistryRepository:
         """As `create_prompt_draft`, for an operation's model config."""
         existing = await self.draft_model(op)
         if existing is not None:
+            existing = await self._lock_draft(ModelConfigRow, existing.id)
             if existing.origin != origin:
                 raise DraftConflict(f"{op} already has a {existing.origin} draft")
             existing.deployment = deployment
@@ -261,20 +280,22 @@ class LlmRegistryRepository:
 
     async def _swap_live(self, row: PromptVersionRow | ModelConfigRow) -> None:
         """Retire the current live row of `row`'s name, then make `row` live
-        (retire first, so the one-live index never sees two)."""
+        (retire first, so the one-live index never sees two). The retired
+        row's `updated_at` becomes its retired-at time (the spend cap prices
+        a just-retired model config, `models_retired_since`)."""
         if isinstance(row, PromptVersionRow):
             await self._s.execute(
                 update(PromptVersionRow)
                 .where(PromptVersionRow.prompt_name == row.prompt_name,
                        PromptVersionRow.status == "live")
-                .values(status="retired")
+                .values(status="retired", updated_at=func.clock_timestamp())
             )
         else:
             await self._s.execute(
                 update(ModelConfigRow)
                 .where(ModelConfigRow.operation == row.operation,
                        ModelConfigRow.status == "live")
-                .values(status="retired")
+                .values(status="retired", updated_at=func.clock_timestamp())
             )
         row.status = "live"
 
@@ -314,6 +335,19 @@ class LlmRegistryRepository:
         return row
 
     # --- internals -------------------------------------------------------
+
+    async def _lock_draft[R: (PromptVersionRow, ModelConfigRow)](
+        self, model: type[R], row_id: str
+    ) -> R:
+        """`row_id` locked FOR UPDATE and re-read; `InvalidTransition` unless
+        it is (still) a draft."""
+        row = (await self._s.scalars(
+            select(model).where(model.id == row_id)
+            .with_for_update().execution_options(populate_existing=True))).first()
+        if row is None or row.status != "draft":
+            status = "gone" if row is None else row.status
+            raise InvalidTransition(f"the draft changed while being edited: it is {status} now")
+        return row
 
     async def _require(
         self, kind: RegistryKind, row_id: str

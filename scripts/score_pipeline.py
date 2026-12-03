@@ -34,7 +34,13 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fdi.core.scoring import GroundTruth, Score, parse_groundtruth, score_document
+from fdi.core.scoring import (
+    GroundTruth,
+    Score,
+    facts_from_fog,
+    parse_groundtruth,
+    score_document,
+)
 
 
 def facts_from_extraction(record: Mapping[str, object]) -> dict[str, object]:
@@ -50,40 +56,6 @@ def facts_from_extraction(record: Mapping[str, object]) -> dict[str, object]:
         value = field.get("value")
         if isinstance(tag, str) and tag and value is not None:
             out[tag] = value
-    return out
-
-
-def facts_from_fog(fog: Mapping[str, object], *, basis: str) -> dict[str, object]:
-    """tag -> value out of a FOG artifact, via MAPS_TO edges.
-
-    Phase 2 emits LineItems and CONTAINS/REFERENCES edges but NO MAPS_TO --
-    mapping is Phase 3. Until then this correctly returns {}: the FOG has values
-    but no opinion about which taxonomy concept they are, and inventing that
-    opinion here would score the scorer instead of the pipeline."""
-    bases = fog.get("bases") if isinstance(fog, Mapping) else None
-    region = bases.get(basis) if isinstance(bases, Mapping) else None
-    if not isinstance(region, Mapping):
-        return {}
-
-    items: dict[str, Mapping[str, object]] = {}
-    raw_items = region.get("line_items")
-    for item in raw_items if isinstance(raw_items, list) else []:
-        if isinstance(item, Mapping) and isinstance(item.get("id"), str):
-            items[str(item["id"])] = item
-
-    out: dict[str, object] = {}
-    edges = region.get("edges")
-    for edge in edges if isinstance(edges, list) else []:
-        if not isinstance(edge, Mapping) or edge.get("type") != "MAPS_TO":
-            continue
-        item = items.get(str(edge.get("source", "")))
-        tag = edge.get("target")
-        if item is None or not isinstance(tag, str) or not tag:
-            continue
-        current, prior = item.get("current"), item.get("prior")
-        if current is None:
-            continue
-        out[tag] = {"current": current, "prior": prior}
     return out
 
 
