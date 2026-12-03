@@ -286,6 +286,8 @@ async def _registry_import(settings: Settings, path: str, as_email: str | None) 
         print(f"imported {label}")
     for label in report.skipped:
         print(f"skipped {label} (already here)")
+    for note in report.notes:
+        print(f"note: {note}")
     print(f"{len(report.imported)} imported, {len(report.skipped)} skipped")
     return 0
 

@@ -1161,10 +1161,14 @@ class PromotionRefused(Exception):
 
 @dataclass(slots=True)
 class ImportReport:
-    """What an import did, as labels like `prompt synthesize v3`."""
+    """What an import did, as labels like `prompt synthesize v3`, and
+    `notes`: where live here was deliberately left as it was (no live
+    version in the bundle for a name, or the source's live version already
+    here but not live), for the operator to read."""
 
     imported: list[str] = field(default_factory=list)
     skipped: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
 
 
 def _version_hash(kind: RegistryKind, row: Any) -> str:
@@ -1272,13 +1276,16 @@ async def import_approved(
 
     Each name's target is the entry exported with `status` "live" (the
     version live in the source environment -- after a local rollback, not
-    the last one approved). When no entry of the name says "live" (a
-    `--since` export that left the live version out, or an older bundle
-    without `status`), the target is the name's last entry in bundle order,
-    as before. When the target is already here (skipped), the new entries
-    of that name are all inserted retired and live here is left as it is:
-    an import never re-makes an existing version live (that is a rollback,
-    a separate act prod allows).
+    the last one approved). A bundle whose entries carry `status` and has
+    no live entry for a name (a `--since` export that left the live version
+    out) has NO target for it: its entries go in retired and live here is
+    unchanged (a note says so) -- never promote a version the source rolled
+    back from. Only an older bundle without any `status` falls back to the
+    name's last entry in bundle order. When the target is already here
+    (skipped), the new entries of that name are inserted retired and live
+    here is left as it is: an import never re-makes an existing version
+    live (that is a rollback, a separate act prod allows); when that
+    version is not live here, a note says to roll back to match.
 
     A version here with the same hash that never went live (a draft or a
     discarded draft) is refused too: skipping it would report it promoted
@@ -1298,6 +1305,7 @@ async def import_approved(
     repo = LlmRegistryRepository(session)
     report = ImportReport()
     new: list[_Incoming] = []
+    here: dict[str, str] = {}  # label -> status here, of the versions already here
     for item in incoming:
         existing = (await repo.prompt_version(item.name, item.version) if item.kind == "prompt"
                     else await repo.model_version(item.name, item.version))
@@ -1315,11 +1323,26 @@ async def import_approved(
                 f"{item.label} is here with the same hash but as a {existing.status} version, "
                 "never approved here; nothing was imported. Discard or resolve it by hand")
         report.skipped.append(item.label)
+        here[item.label] = existing.status
 
-    target = {(i.kind, i.name): i for i in incoming}  # the last entry of each name...
-    for i in incoming:  # ...unless one was live in the source environment
+    with_status = any("status" in i.entry for i in incoming)
+    target: dict[tuple[str, str], _Incoming | None] = {}
+    for i in incoming:
+        key = (i.kind, i.name)
         if i.entry.get("status") == "live":
-            target[(i.kind, i.name)] = i
+            target[key] = i
+        elif not with_status:
+            target[key] = i  # an old bundle: the last entry of each name
+        else:
+            target.setdefault(key, None)
+    for (kind, name), chosen in target.items():
+        if chosen is None:
+            report.notes.append(f"{kind} {name}: no live version in the bundle; live here "
+                                "unchanged")
+        elif here.get(chosen.label, "live") != "live":
+            report.notes.append(
+                f"{chosen.label} is live on the source but {here[chosen.label]} here; live "
+                "here unchanged -- roll back here to match")
     emails = {str(i.entry["approved_by_email"]) for i in new if i.entry.get("approved_by_email")}
     approvers = {u.email: u.id for u in (await session.scalars(
         select(AppUser).where(AppUser.email.in_(emails)))).all()} if emails else {}
@@ -1341,7 +1364,7 @@ async def import_approved(
             subject_id=row.id, user_id=user_id, actor_kind=ActorKind.SYSTEM,
             summary=f"Promoted {item.label} from {source or 'another environment'}"
                     + ((f" (was v{previous})" if previous is not None else "") if live
-                       else ", retired: another version of it is the one live there"),
+                       else ", retired: not the version live on the source"),
             details={"kind": item.kind, "name": item.name, "version": item.version,
                      "hash": item.hash, "status": "live" if live else "retired",
                      "previous_live": previous,

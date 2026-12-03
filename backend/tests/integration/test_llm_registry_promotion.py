@@ -559,6 +559,66 @@ async def test_export_after_local_rollback_promotes_the_rolled_back_to_version(
     assert got2 is not None and got2.status == "live"
 
 
+async def test_since_export_after_a_local_rollback_promotes_nothing_live(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    """Local: v1 live, approve v2, roll back to v1; `--since` v2's approval
+    exports only [v2 retired]. Prod must not make v2 live: it goes in
+    retired, live there is unchanged, and the report says why."""
+    user, _ = admin
+    name = "semantic_classify"
+    v1 = await _approve_prompt(session_factory, name, "Classify: one.", user)
+    v2 = await _approve_prompt(session_factory, name, "Classify: two.", user)
+    async with session_factory() as s:
+        await rollback(s, kind="prompt", name_or_op=name, version=v1.version, user_id=user)
+        await s.commit()
+    bundle = await _export(session_factory, since=v2.approved_at)
+    assert [(v["version"], v["status"]) for v in bundle["versions"]] == [
+        (v2.version, "retired")]
+
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        seeded = (await LlmRegistryRepository(s).live_prompts())[name]
+        report = await import_approved(s, bundle, user_id=None)
+        await s.commit()
+    assert report.imported == [f"prompt {name} v{v2.version}"]
+    assert report.notes == [
+        f"prompt {name}: no live version in the bundle; live here unchanged"]
+    got = await _prompt(session_factory, name, v2.version)
+    assert got is not None and got.status == "retired"
+    async with session_factory() as s:
+        assert (await LlmRegistryRepository(s).live_prompts())[name].id == seeded.id
+
+
+async def test_import_warns_when_the_sources_live_version_is_retired_here(
+    session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
+) -> None:
+    """Prod has v1 and v2 (v2 live); local rolled back to v1. The import
+    leaves prod's live alone and says to roll back there to match."""
+    user, _ = admin
+    name = "semantic_classify"
+    v1 = await _approve_prompt(session_factory, name, "Classify: one.", user)
+    v2 = await _approve_prompt(session_factory, name, "Classify: two.", user)
+    first = await _export(session_factory)  # v1 retired, v2 live
+    async with session_factory() as s:
+        await rollback(s, kind="prompt", name_or_op=name, version=v1.version, user_id=user)
+        await s.commit()
+    second = await _export(session_factory)  # v1 live, v2 retired
+
+    await _reset_and_seed(session_factory)
+    async with session_factory() as s:
+        await import_approved(s, first, user_id=None)
+        await s.commit()
+        report = await import_approved(s, second, user_id=None)
+        await s.commit()
+    assert report.imported == [] and len(report.skipped) == 2
+    assert report.notes == [
+        f"prompt {name} v{v1.version} is live on the source but retired here; live here "
+        "unchanged -- roll back here to match"]
+    live = await _prompt(session_factory, name, v2.version)
+    assert live is not None and live.status == "live"
+
+
 async def test_a_long_note_never_crowds_the_evidence_out_of_the_promoted_event(
     session_factory: async_sessionmaker[AsyncSession], admin: tuple[str, str],
 ) -> None:
