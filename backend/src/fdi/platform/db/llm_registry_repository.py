@@ -34,6 +34,11 @@ Origin = Literal["seed", "screen", "code", "import"]
 ModelPrices = tuple[Decimal | None, Decimal | None]
 
 
+def _refuse_seed_origin(origin: str) -> None:
+    if origin == "seed":
+        raise ValueError("a draft cannot have origin 'seed': only seed_live_* write seed rows")
+
+
 class DraftConflict(Exception):
     """A draft of a different origin already holds the name's one draft slot.
     The caller decides: discard it, or surface it to the owner (spec sec 5.9)."""
@@ -160,7 +165,11 @@ class LlmRegistryRepository:
         The draft is locked (FOR UPDATE) before it is rewritten and must still
         be a draft then: an edit that read it before a concurrent approval or
         discard waits for that, then raises `InvalidTransition` -- it never
-        rewrites a row that went live (or was discarded) meanwhile."""
+        rewrites a row that went live (or was discarded) meanwhile.
+
+        `origin="seed"` raises ValueError: only `seed_live_prompt` writes
+        seed rows (a draft claiming it would pass for the deploy's own)."""
+        _refuse_seed_origin(origin)
         existing = await self.draft_prompt(name)
         if existing is not None:
             existing = await self._lock_draft(PromptVersionRow, existing.id)
@@ -202,7 +211,9 @@ class LlmRegistryRepository:
         note: str | None,
         origin: Origin = "screen",
     ) -> ModelConfigRow:
-        """As `create_prompt_draft`, for an operation's model config."""
+        """As `create_prompt_draft`, for an operation's model config
+        (`origin="seed"` is `seed_live_model`'s alone: ValueError)."""
+        _refuse_seed_origin(origin)
         existing = await self.draft_model(op)
         if existing is not None:
             existing = await self._lock_draft(ModelConfigRow, existing.id)

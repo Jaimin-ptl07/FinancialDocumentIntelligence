@@ -36,13 +36,14 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
+from datetime import timedelta
 from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
 import asyncpg
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import ColumnElement, Interval, func, literal, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -775,6 +776,25 @@ ONE_LIVE_INDEXES: Final = frozenset(
 
 
 PROD_REFUSAL: Final = "not allowed in prod; promote from local"
+# The longest one eval may take, from its row's `created_at` (R4 final review
+# I2): items x the per-item wait could otherwise hold a job slot and both
+# agent slots for a day. A full S1 eval (about 100 items, two runs each,
+# minutes per run) fits in 4 hours. The ONE source of the deadline (Task
+# 5.0): the worker fails an eval that runs past it (`llm_eval.run_eval`),
+# `start_eval` reaps a row still queued or running past it -- and stops
+# counting it as the eval in flight -- and the gate reads such a row as
+# failed with `ABANDONED`, never as still running.
+EVAL_DEADLINE_SECONDS: Final = 4 * 3_600.0
+ABANDONED: Final = "abandoned (deadline passed)"
+# An eval run in one of these is not finished (yet).
+UNFINISHED: Final = ("queued", "running")
+
+
+def eval_past_deadline() -> ColumnElement[bool]:
+    """SQL: the `llm_eval_run` row was created more than
+    `EVAL_DEADLINE_SECONDS` ago (by the database clock)."""
+    return LlmEvalRun.created_at <= func.now() - literal(
+        timedelta(seconds=EVAL_DEADLINE_SECONDS), Interval)
 
 
 def _refuse_in_prod(settings: Settings | None) -> None:
@@ -1004,10 +1024,15 @@ class _EvalGate:
     problem: str | None
 
 
-async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any) -> GateStatus:
+async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any, *,
+                      settings: Settings | None = None) -> GateStatus:
     """`approve`'s verdict on `row`, as data (see `GateStatus`). Reads only:
-    no locks, no NOTIFY, never raises for a refusal."""
+    no locks, no NOTIFY, never raises for a refusal. In prod `approve`
+    refuses every draft (`PROD_REFUSAL`, spec sec 5.8), so the problems
+    say so first -- the eval half is still reported, for the screen."""
     problems: list[str] = []
+    if (settings or get_settings()).env == "prod":
+        problems.append(PROD_REFUSAL)
     if row.status != "draft":
         problems.append(f"only a draft can be approved; this version is {row.status}")
     if kind == "model" and (config := validate_model_config(row)):
@@ -1061,16 +1086,24 @@ async def _eval_gate(session: AsyncSession, kind: RegistryKind, row: Any, op: Op
     """The draft's latest eval run judged against `live_now`: `problem` is
     why it does not let the draft through (None when it passed on evidence
     that is still fresh). The one implementation of the eval half of the
-    gate -- `approve` raises the problem, `gate_status` reports it."""
-    latest = (await session.scalars(
-        select(LlmEvalRun)
+    gate -- `approve` raises the problem, `gate_status` reports it.
+
+    A run still queued or running past `EVAL_DEADLINE_SECONDS` is dead (its
+    worker is gone; `start_eval` reaps it): it reads as failed with
+    `ABANDONED`, never as still running."""
+    found = (await session.execute(
+        select(LlmEvalRun, eval_past_deadline().label("dead"))
         .where(LlmEvalRun.draft_row_id == row.id, LlmEvalRun.kind == kind)
         .order_by(LlmEvalRun.created_at.desc(), LlmEvalRun.id.desc()).limit(1))).first()
-    if latest is None:
+    if found is None:
         return _EvalGate(None, None, False, None,
                          f"no eval of this draft: {op.value} is gated by an eval; run one")
-    if latest.status in ("queued", "running"):
-        return _EvalGate(latest.id, latest.status, False, None, "eval still running")
+    latest, dead = found
+    if latest.status in UNFINISHED:
+        if not dead:
+            return _EvalGate(latest.id, latest.status, False, None, "eval still running")
+        return _EvalGate(latest.id, "failed", False, None,
+                         f"the latest eval did not pass ({ABANDONED}); there is no override")
     verdict = latest.verdict or {}
     passed = latest.status == "passed" and verdict.get("passed") is True
     recorded = latest.versions or {}

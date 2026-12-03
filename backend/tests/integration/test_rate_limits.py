@@ -243,6 +243,29 @@ async def test_a_finished_job_frees_the_slot(
     assert r.status_code == 202, r.text
 
 
+async def test_an_llm_eval_in_flight_does_not_take_the_admins_slot(
+    make_client, session_factory, invitee, _alembic_applied
+) -> None:
+    """Task 5.0 (8): an `llm_eval` job -- the eval itself, or one of its
+    child runs' jobs -- is not the admin's submission: while one runs, the
+    admin's own `/ask` is admitted."""
+    from sqlalchemy import select
+
+    from fdi.platform.db.models import AppUser
+    from fdi.platform.db.repository import JobRepository
+
+    async with session_factory() as s:
+        user_id = (await s.scalars(select(AppUser.id).where(
+            AppUser.email == invitee[0]))).one()
+        await JobRepository(s).create(job_id=str(uuid.uuid4()), user_id=user_id,
+                                      kind="llm_eval", params={"eval_id": "e"},
+                                      correlation_id="e")
+        await s.commit()
+    async with make_client(max_concurrent_jobs=1) as client:
+        r = await _ask(client)
+    assert r.status_code == 202, r.text
+
+
 async def test_concurrency_is_per_invitee(make_client, session_factory, _alembic_applied) -> None:
     async with make_client(max_concurrent_jobs=1) as client:
         assert (await _ask(client)).status_code == 202
