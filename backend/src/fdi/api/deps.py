@@ -16,6 +16,7 @@ from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CandidateRegistry
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.llm_registry import LlmRegistry
 from fdi.pipeline.outbox import OutboxDispatcher
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.vectorstore import VectorStore
@@ -103,6 +104,13 @@ def get_agent_graphs(request: Request) -> dict[str, GraphSpec]:
 def get_run_event_notifier(request: Request) -> object | None:
     """The Postgres LISTEN fan-out SSE streams wait on, or None (poll only)."""
     return getattr(request.app.state, "run_event_notifier", None)
+
+
+def get_llm_registry(request: Request) -> LlmRegistry | None:
+    """The process's prompt and model resolver (registry R5), or None in an
+    app built without one (the in-code prompts and the client's model)."""
+    registry = getattr(request.app.state, "llm_registry", None)
+    return registry if isinstance(registry, LlmRegistry) else None
 
 
 def get_rate_limits(request: Request) -> RateLimits:
@@ -221,4 +229,5 @@ EntityThresholdDep = Annotated[float, Depends(get_entity_threshold)]
 GraphStoreDep = Annotated[GraphStore | None, Depends(get_graph_store)]
 AgentClientDep = Annotated[AgentClient | None, Depends(get_agent_client)]
 ExtractorClientDep = Annotated[ExtractorClient | None, Depends(get_extractor_client)]
+LlmRegistryDep = Annotated[LlmRegistry | None, Depends(get_llm_registry)]
 ExtractionSchemaPathDep = Annotated[str, Depends(get_extraction_schema_path)]

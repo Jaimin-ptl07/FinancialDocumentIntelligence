@@ -29,7 +29,6 @@ flush, never commit: the caller owns the transaction.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import time
@@ -41,9 +40,9 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
-import asyncpg
 import structlog
 from sqlalchemy import ColumnElement, Interval, func, literal, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,6 +52,7 @@ from fdi.core.llm_gate import EVAL_FOR, PROMPT_OPERATION, is_stale, prompts_of
 from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.listener import PgListener
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
 from fdi.platform.db.models import AppUser, LlmEvalRun, ModelConfigRow, PromptVersionRow
 
@@ -380,8 +380,10 @@ def _mark(off_seed: set[str], key: str, row: Any) -> None:
 
 
 def raw_dsn(database_url: str) -> str:
-    """The asyncpg DSN of a SQLAlchemy URL (drop the `+asyncpg` driver)."""
-    return database_url.replace("+asyncpg", "", 1)
+    """The asyncpg DSN of a SQLAlchemy URL: the same URL with the plain
+    `postgresql` driver, rendered with its password."""
+    return make_url(database_url).set(drivername="postgresql").render_as_string(
+        hide_password=False)
 
 
 async def notify(session: AsyncSession) -> None:
@@ -407,8 +409,9 @@ class LlmRegistry:
 
     One running event loop at a time per instance; not thread-safe. Worker
     processes that run `asyncio.run` per task should pass `listen_dsn=None`
-    (polling only); the LISTEN connection belongs to a task of the loop that
-    started it and is closed when that task ends."""
+    (polling only); the LISTEN connection (`fdi.platform.db.listener`)
+    belongs to a task of the loop that started it and is closed when that
+    task ends. The API process, one long-lived loop, listens."""
 
     def __init__(
         self,
@@ -431,9 +434,7 @@ class LlmRegistry:
         self._generation = 0
         self._lock = asyncio.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._listener: Any = None
-        self._listen_task: asyncio.Task[None] | None = None
-        self._next_listen_at = 0.0
+        self._listener: PgListener | None = None  # made on the loop it runs on
         self._closed = False
         self._warned_polling_only = False
         self._warned_code_drafts = False
@@ -558,6 +559,17 @@ class LlmRegistry:
             log.warning("llm_registry.repin_missing_using_code_fallback", missing=missing)
         return PinnedVersions(prompts, models, frozenset(off_prompts), frozenset(off_models))
 
+    def start_listening(self) -> None:
+        """Start the LISTEN connection now (in the background) rather than at
+        the first `pin()`: the API process calls it at startup."""
+        self._bind_loop()
+        self._kick_listener()
+
+    @property
+    def listening(self) -> bool:
+        """True while the LISTEN connection is up (NOTIFYs are observed)."""
+        return self._listener is not None and self._listener.listening
+
     def on_notify(self) -> None:
         self._generation += 1
         self._valid = False
@@ -565,10 +577,9 @@ class LlmRegistry:
     async def close(self) -> None:
         self._bind_loop()
         self._closed = True  # no reconnect after close
-        task, self._listen_task = self._listen_task, None
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        listener, self._listener = self._listener, None
+        if listener is not None:
+            await listener.close()
 
     # --- internals -------------------------------------------------------
 
@@ -585,8 +596,6 @@ class LlmRegistry:
             self._lock = asyncio.Lock()
             self._valid = False  # NOTIFYs between loops went unobserved
             self._listener = None
-            self._listen_task = None
-            self._next_listen_at = 0.0
         self._loop = loop
 
     def _fresh(self) -> bool:
@@ -685,67 +694,22 @@ class LlmRegistry:
                      "serve an outage; change the live model in the registry")
 
     def _kick_listener(self) -> None:
-        """Start the LISTEN connection in the background, never awaited here."""
+        """Start the LISTEN connection in the background, never awaited here
+        (at most one start at a time, a retry at most once per refresh
+        window; connecting invalidates the cache once)."""
         if self._listen_dsn is None:
             if not self._warned_polling_only:
                 self._warned_polling_only = True
                 log.info("llm_registry.polling_only")
             return
-        if self._closed or self._listener is not None:
+        if self._closed:
             return
-        if self._listen_task is not None and not self._listen_task.done():
-            return
-        now = time.monotonic()
-        if now < self._next_listen_at:
-            return
-        self._next_listen_at = now + self._refresh
-        self._listen_task = asyncio.get_running_loop().create_task(self._start_listener())
-
-    async def _start_listener(self) -> None:
-        """Own the LISTEN connection for its whole life: connect, then wait until
-        cancelled (close(), or asyncio.run's shutdown) or the connection drops,
-        and always release the socket in `finally`."""
-        assert self._listen_dsn is not None
-        conn: Any = None
-        try:
-            conn = await asyncio.wait_for(
-                asyncpg.connect(self._listen_dsn), LISTEN_CONNECT_TIMEOUT)
-            await conn.add_listener(NOTIFY_CHANNEL, self._on_listen)
-            if self._closed:
-                return
-            lost: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-
-            def on_lost(*_a: object) -> None:
-                if not lost.done():
-                    lost.set_result(None)
-
-            conn.add_termination_listener(on_lost)
-            self._listener = conn
-            self.on_notify()  # anything changed before LISTEN began is not cached
-            await lost
-            if not self._closed:
-                log.warning("llm_registry.listen_dropped")
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - polling still bounds staleness
-            log.warning("llm_registry.listen_failed", error=repr(exc))
-        finally:
-            if self._listener is conn:
-                self._listener = None
-            if conn is not None:
-                await self._release(conn)
-
-    @staticmethod
-    async def _release(conn: Any) -> None:
-        """Close the connection, or terminate it when closing hangs or fails."""
-        try:
-            await asyncio.wait_for(asyncio.shield(conn.close()), LISTEN_CLOSE_TIMEOUT)
-        except BaseException:  # noqa: BLE001 - incl. a cancel while closing
-            with contextlib.suppress(Exception):
-                conn.terminate()
-
-    def _on_listen(self, *_args: object) -> None:
-        self.on_notify()
+        if self._listener is None:
+            self._listener = PgListener(
+                self._listen_dsn, NOTIFY_CHANNEL, self.on_notify,
+                retry_seconds=self._refresh, connect_timeout=LISTEN_CONNECT_TIMEOUT,
+                close_timeout=LISTEN_CLOSE_TIMEOUT, name="llm_registry")
+        self._listener.kick()
 
 
 # --- the gate: approve, roll back, discard (R4) ----------------------------

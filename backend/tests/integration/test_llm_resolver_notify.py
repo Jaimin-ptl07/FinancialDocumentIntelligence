@@ -49,7 +49,7 @@ async def test_notify_invalidates_cache(
     try:
         await b.pin()  # starts the listener in the background
         deadline = time.monotonic() + 5.0
-        while b._listener is None:
+        while not b.listening:
             assert time.monotonic() < deadline, "LISTEN connection never came up"
             await asyncio.sleep(0.02)
         before = (await b.pin()).prompt(name)  # fills the cache after LISTEN began

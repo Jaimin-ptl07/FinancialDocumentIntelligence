@@ -21,6 +21,7 @@ from fdi.api.routes import public_router, router
 from fdi.api.v1 import v1_router
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
+from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, raw_dsn
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.spend import SpendCap
@@ -189,6 +190,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # S6: wakes Run event streams on Postgres NOTIFY; streams poll without it.
     app.state.run_event_notifier = RunEventNotifier(settings.database_url)
     app.state.run_event_notifier.start()
+    # Registry R5 (#121, spec sec 5.2): ONE resolver for the process, on this
+    # long-lived loop, so it LISTENs -- an approval's NOTIFY reaches it at
+    # once. Routes that plan or judge extraction reads pin from it.
+    app.state.llm_registry = LlmRegistry(
+        app.state.session_factory, fallback=fallback_versions(settings),
+        listen_dsn=raw_dsn(settings.database_url))
+    app.state.llm_registry.start_listening()
     # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
     app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
 
@@ -225,6 +233,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await app.state.run_event_notifier.stop()
+        await app.state.llm_registry.close()
         await redis.aclose()
         await engine.dispose()
 
