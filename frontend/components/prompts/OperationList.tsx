@@ -15,12 +15,13 @@ import Link from "next/link";
 import type { RegistryOperation } from "@/lib/api/schema";
 import { listRegistryOperations } from "@/lib/api/v1client";
 import {
-  REGISTRY_OPERATIONS_KEY,
   draftTitle,
   gateLabel,
   isFromCode,
+  registryOperationsKey,
   sharedPrompts,
   useRegistryAccess,
+  useSessionGeneration,
 } from "@/lib/llmRegistry";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Badge, EmptyState, StatusMark, Table, type Column } from "@/components/ui";
@@ -31,8 +32,9 @@ export const operationHref = (operation: string) => `/prompts?op=${encodeURIComp
 
 export function OperationList({ selected = null }: { selected?: string | null }) {
   const access = useRegistryAccess();
+  const generation = useSessionGeneration();
   const operations = useQuery({
-    queryKey: REGISTRY_OPERATIONS_KEY,
+    queryKey: registryOperationsKey(generation),
     queryFn: listRegistryOperations,
     enabled: access.isAdmin,
   });
@@ -44,7 +46,7 @@ export function OperationList({ selected = null }: { selected?: string | null })
       key: "operation", header: "Operation", sortValue: (o) => o.operation,
       cell: (o) => (
         <div>
-          <Link href={operationHref(o.operation)} aria-current={o.operation === selected ? "true" : undefined}
+          <Link href={operationHref(o.operation)} aria-current={o.operation === selected ? "location" : undefined}
             className="data" style={{ fontWeight: o.operation === selected ? 700 : 600 }}>
             {o.operation}
           </Link>{" "}
@@ -97,8 +99,12 @@ export function OperationList({ selected = null }: { selected?: string | null })
 
   return (
     <>
-      <PageHeader eyebrow="Admin" title="Prompts & models"
-        lede="The prompt and model each LLM operation runs live, and the drafts waiting at the gate." />
+      {/* Only the title until the user is known to be an admin: nothing
+          about the screen's content is said to anyone else. */}
+      {access.isAdmin ? (
+        <PageHeader eyebrow="Admin" title="Prompts & models"
+          lede="The prompt and model each LLM operation runs live, and the drafts waiting at the gate." />
+      ) : <PageHeader title="Prompts & models" />}
       <div style={{ padding: "var(--sp-6) var(--sp-8)", maxWidth: "80rem" }}>
         {access.error ? <p role="alert">{(access.error as Error).message}</p> : null}
         {access.known && !access.isAdmin && !access.error ? (

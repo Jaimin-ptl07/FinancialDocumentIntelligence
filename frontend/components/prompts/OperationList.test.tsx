@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
@@ -111,7 +111,7 @@ describe("OperationList", () => {
     renderWithQuery(<OperationList selected="synthesize" />);
     const link = await screen.findByRole("link", { name: "synthesize" });
     expect(link).toHaveAttribute("href", "/prompts?op=synthesize");
-    expect(link).toHaveAttribute("aria-current", "true");
+    expect(link).toHaveAttribute("aria-current", "location");
     expect(screen.getByRole("link", { name: "research.turn" })).not.toHaveAttribute("aria-current");
   });
 
@@ -126,7 +126,39 @@ describe("OperationList", () => {
     );
     renderWithQuery(<OperationList />);
     expect(await screen.findByText("Prompts & models is for admins")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Prompts & models");
+    expect(screen.queryByText(/drafts waiting at the gate/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Admin")).not.toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
     expect(asked).toBe(false);
+  });
+
+  it("shows only the title while it is still asking who the user is", async () => {
+    let answer: (() => void) | null = null;
+    server.use(
+      http.get(`${REGISTRY}/context`, () => new Promise<Response>((resolve) => {
+        answer = () => resolve(HttpResponse.json(context));
+      })),
+      http.get(`${REGISTRY}/operations`, () => HttpResponse.json([op()])),
+    );
+    renderWithQuery(<OperationList />);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Prompts & models");
+    expect(screen.queryByText(/drafts waiting at the gate/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    await waitFor(() => expect(answer).not.toBeNull());
+    answer!();
+    expect(await screen.findByText(/drafts waiting at the gate/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a 401", () => HttpResponse.json({ detail: "Session expired." }, { status: 401 }), /401/],
+    ["a 500", () => HttpResponse.json({ detail: "boom" }, { status: 500 }), /500/],
+    ["a network error", () => HttpResponse.error(), /fetch/i],
+  ])("says so when the context fails with %s, and shows no list", async (_, reply, message) => {
+    server.use(http.get(`${REGISTRY}/context`, reply));
+    renderWithQuery(<OperationList />);
+    expect(await screen.findByRole("alert", {}, { timeout: 3000 })).toHaveTextContent(message);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(screen.queryByText("Prompts & models is for admins")).not.toBeInTheDocument();
   });
 });

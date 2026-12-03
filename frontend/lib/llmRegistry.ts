@@ -5,19 +5,29 @@
  *  admin; the registry's own `GET /context` answers admins and 403s
  *  everyone else. So that one request is the answer, for the navigation
  *  and the page alike: a 403 is "not an admin" (data, not an error), and
- *  it is asked once per session -- `staleTime: Infinity` keeps navigation
- *  from re-asking, and signing out clears the cache (AuthGate), so the next
- *  person is asked afresh. The server gates every registry route anyway;
- *  hiding the section is presentation, not the access boundary. */
+ *  it is asked once per sign-in -- `staleTime: Infinity` keeps navigation
+ *  from re-asking. Every registry key carries lib/auth's session generation,
+ *  bumped on each sign-in and sign-out, so the answer never outlives its
+ *  user: not after a sign-out, and not after a session that merely expired
+ *  (which clears nothing) followed by someone else signing in. The server
+ *  gates every registry route anyway; hiding the section is presentation,
+ *  not the access boundary. */
 
 import { useQuery } from "@tanstack/react-query";
+import { useSyncExternalStore } from "react";
 
 import type { RegistryContext, RegistryDraftSummary, RegistryOperation } from "@/lib/api/schema";
 import { getRegistryContext } from "@/lib/api/v1client";
-import { ApiError } from "@/lib/auth";
+import { ApiError, onSessionChange, sessionGeneration } from "@/lib/auth";
 
-export const REGISTRY_CONTEXT_KEY = ["llm-registry", "context"] as const;
-export const REGISTRY_OPERATIONS_KEY = ["llm-registry", "operations"] as const;
+/** Which sign-in the cache belongs to (see lib/auth `sessionGeneration`). */
+export const useSessionGeneration = () =>
+  useSyncExternalStore(onSessionChange, sessionGeneration, () => 0);
+
+export const registryContextKey = (generation: number) =>
+  ["llm-registry", "context", generation] as const;
+export const registryOperationsKey = (generation: number) =>
+  ["llm-registry", "operations", generation] as const;
 
 /** The context, or null when the caller is not an admin (a 403). */
 export async function fetchRegistryContext(): Promise<RegistryContext | null> {
@@ -29,14 +39,25 @@ export async function fetchRegistryContext(): Promise<RegistryContext | null> {
   }
 }
 
+/** A server error or a dropped connection gets two more tries, close
+ *  together, so one blip does not leave an admin without the section. A
+ *  4xx is a settled answer (a 403 is data, above; a 401 means the session
+ *  is over and lib/auth has already tried to renew it) and is not retried. */
+export function retryContext(failureCount: number, error: unknown): boolean {
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+  return failureCount < 2;
+}
+
 /** `isAdmin` is false until the answer is in, and false on any failure:
  *  the section stays hidden rather than flashing in. */
 export function useRegistryAccess() {
+  const generation = useSessionGeneration();
   const context = useQuery({
-    queryKey: REGISTRY_CONTEXT_KEY,
+    queryKey: registryContextKey(generation),
     queryFn: fetchRegistryContext,
     staleTime: Infinity,
-    retry: false,
+    retry: retryContext,
+    retryDelay: 300,
   });
   return {
     context: context.data ?? null,
