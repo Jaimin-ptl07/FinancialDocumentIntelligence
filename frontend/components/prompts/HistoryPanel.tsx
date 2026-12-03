@@ -10,7 +10,7 @@
  *  live before), asks first, and is allowed in prod too -- that is prod's
  *  only change on this screen. */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import type { RegistryModelConfig, RegistryPromptVersion } from "@/lib/api/schema";
@@ -25,7 +25,6 @@ import { ApiError } from "@/lib/auth";
 import { formatDay } from "@/lib/format";
 import {
   promptNames,
-  registryEstimateKey,
   registryEvalKey,
   registryModelKey,
   registryOperationsKey,
@@ -35,13 +34,12 @@ import {
 } from "@/lib/llmRegistry";
 import { Button, Table, type Column } from "@/components/ui";
 import { EvalResult } from "./EvalPanel";
+import { asRecord, asStrings, list, soft, useRegistryRefresh, type Json } from "./shared";
 
 type Kind = "prompt" | "model";
 type HistoryRow = RegistryPromptVersion | RegistryModelConfig;
 interface HistoryDetail { history: HistoryRow[]; live: HistoryRow | null }
 
-const soft = { fontSize: "var(--text-sm)", color: "var(--ink-soft)" } as const;
-const list = { margin: 0, paddingLeft: "var(--sp-5)", fontSize: "var(--text-sm)" } as const;
 
 const STATUS: Record<string, string> = { live: "Live", draft: "Draft", retired: "Retired", discarded: "Discarded" };
 /** Live in weight, a discarded version struck through and faded: told apart
@@ -51,9 +49,6 @@ const statusStyle = (status: string): React.CSSProperties =>
     : status === "discarded" ? { textDecoration: "line-through", color: "var(--ink-soft)" }
       : {};
 
-type Json = Record<string, unknown>;
-const asRecord = (v: unknown): Json | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null);
-const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 
 /** A row's eval, read only when the admin opens it. */
 function EvalLink({ id, langfuseUrl }: { id: string; langfuseUrl: string | null }) {
@@ -105,7 +100,7 @@ function Evidence({ evidence }: { evidence: Json }) {
 export function HistoryPanel({ kind, name }: { kind: Kind; name: string }) {
   const generation = useSessionGeneration();
   const access = useRegistryAccess();
-  const client = useQueryClient();
+  const refresh = useRegistryRefresh();
   const [confirming, setConfirming] = useState<number | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const detail = useQuery({
@@ -116,13 +111,6 @@ export function HistoryPanel({ kind, name }: { kind: Kind; name: string }) {
     enabled: access.isAdmin,
   });
 
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: registryOperationsKey(generation) }),
-      client.invalidateQueries({ queryKey: registryPromptKey(generation) }),
-      client.invalidateQueries({ queryKey: registryModelKey(generation) }),
-      client.invalidateQueries({ queryKey: registryEstimateKey(generation) }),
-    ]);
   const rollback = useMutation({
     mutationFn: (version: number) => rollbackRegistryVersion(kind, name, version),
     onSuccess: async (change) => {
@@ -140,7 +128,7 @@ export function HistoryPanel({ kind, name }: { kind: Kind; name: string }) {
   if (detail.isError) {
     // An operation without a model config is not an error worth showing.
     if (detail.error instanceof ApiError && detail.error.status === 404) return null;
-    return <p role="alert">{(detail.error as Error).message}</p>;
+    return <p role="alert" className="field-error">{(detail.error as Error).message}</p>;
   }
   if (!detail.data) return <p style={soft}>Loading the history…</p>;
   const { history, live } = detail.data;
@@ -231,7 +219,9 @@ export function HistoryPanels({ operation }: { operation: string }) {
     <div style={{ display: "grid", gap: "var(--sp-6)" }}>
       <h2 style={{ margin: 0, fontSize: "var(--text-md)" }}>History</h2>
       {promptNames(op).map((name) => <HistoryPanel key={name} kind="prompt" name={name} />)}
-      {hasModel ? <HistoryPanel kind="model" name={operation} /> : null}
+      {/* Keyed by operation, so an open rollback confirmation never follows
+          a switch to another operation, wherever this is mounted. */}
+      {hasModel ? <HistoryPanel key={`model:${operation}`} kind="model" name={operation} /> : null}
     </div>
   );
 }

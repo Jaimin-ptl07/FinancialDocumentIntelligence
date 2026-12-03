@@ -1,3 +1,4 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
@@ -10,6 +11,8 @@ import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
 import { EvalPanels } from "./EvalPanel";
 import { HistoryPanels } from "./HistoryPanel";
+import { ModelDraft } from "./ModelDraft";
+import { PROD_NOTE, PromptDrafts } from "./PromptDraft";
 
 const REGISTRY = `${V1}/admin/llm-registry`;
 
@@ -139,10 +142,47 @@ describe("HistoryPanels", () => {
     expect(rolledBack).toEqual([]);
   });
 
+  it("an open rollback confirmation does not follow a switch to another operation", async () => {
+    serve();
+    const other: RegistryOperation = { ...OPERATION, operation: "synthesize", prompts: [], drafts: [] };
+    server.use(
+      http.get(`${REGISTRY}/operations`, () => HttpResponse.json([OPERATION, other])),
+      http.get(`${REGISTRY}/models/synthesize`, () => HttpResponse.json({
+        operation: "synthesize", review_only: false, live: modelConfig({ operation: "synthesize" }), draft: null,
+        gate: null, history: [modelConfig({ operation: "synthesize" }),
+          modelConfig({ id: "s0", operation: "synthesize", version: 0, status: "retired" })],
+      })),
+    );
+    const user = userEvent.setup();
+    const { client, rerender } = renderWithQuery(<HistoryPanels operation="research.turn" />);
+
+    const mine = await screen.findByRole("region", { name: "History of the research.turn model config" });
+    await user.click(within(mine).getByRole("button", { name: "Roll back to v0" }));
+    expect(within(mine).getByRole("button", { name: "Confirm roll back to v0" })).toBeInTheDocument();
+
+    rerender(<QueryClientProvider client={client}><HistoryPanels operation="synthesize" /></QueryClientProvider>);
+    const theirs = await screen.findByRole("region", { name: "History of the synthesize model config" });
+    expect(within(theirs).getByRole("button", { name: "Roll back to v0" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Confirm roll back/ })).not.toBeInTheDocument();
+  });
+
   it("in prod the draft and eval controls are hidden", async () => {
     serve("prod");
-    renderWithQuery(<><EvalPanels operation="research.turn" /><HistoryPanels operation="research.turn" /></>);
+    renderWithQuery(
+      <>
+        <PromptDrafts operation="research.turn" />
+        <ModelDraft operation="research.turn" />
+        <EvalPanels operation="research.turn" />
+        <HistoryPanels operation="research.turn" />
+      </>,
+    );
 
+    // The editors are read-only and say where drafting happens.
+    await waitFor(() => expect(screen.getAllByText(PROD_NOTE)).toHaveLength(2));
+    expect(screen.queryByRole("textbox", { name: "Prompt text" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save draft" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save model draft" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Discard/ })).not.toBeInTheDocument();
     // History and rollback stay.
     const panel = await promptHistory();
     expect(within(panel).getByRole("button", { name: "Roll back to v2" })).toBeInTheDocument();

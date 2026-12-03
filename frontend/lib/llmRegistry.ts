@@ -135,9 +135,16 @@ export const promptNames = (op: RegistryOperation) => [...new Set([
 ])];
 
 /** A Langfuse trace's page, as `fdi-agent` prints it (`<ui>/trace/<id>`);
- *  null when Langfuse is off here or there is no trace. */
+ *  null when Langfuse is off here, there is no trace, or the base is not an
+ *  http(s) URL (a `javascript:` base must never become a link). */
 export function langfuseTraceUrl(base: string | null | undefined, traceId: string | null | undefined): string | null {
   if (!base || !traceId) return null;
+  try {
+    const protocol = new URL(base).protocol;
+    if (protocol !== "http:" && protocol !== "https:") return null;
+  } catch {
+    return null;
+  }
   return `${base.replace(/\/+$/, "")}/trace/${encodeURIComponent(traceId)}`;
 }
 

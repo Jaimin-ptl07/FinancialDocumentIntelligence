@@ -9,7 +9,7 @@ import type {
 import { langfuseTraceUrl, setUnsavedEdits } from "@/lib/llmRegistry";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
-import { EvalPanels } from "./EvalPanel";
+import { EvalPanels, NOT_APPROVABLE } from "./EvalPanel";
 import { REKEY } from "./ModelDraft";
 
 const REGISTRY = `${V1}/admin/llm-registry`;
@@ -59,6 +59,13 @@ describe("langfuseTraceUrl", () => {
     expect(langfuseTraceUrl("http://lf:9516/", "t1")).toBe("http://lf:9516/trace/t1");
     expect(langfuseTraceUrl(null, "t1")).toBeNull();
     expect(langfuseTraceUrl("http://lf:9516", null)).toBeNull();
+  });
+
+  it("accepts only an http(s) base", () => {
+    expect(langfuseTraceUrl("https://lf.example/", "t1")).toBe("https://lf.example/trace/t1");
+    expect(langfuseTraceUrl("javascript:alert(1)//", "t1")).toBeNull();
+    expect(langfuseTraceUrl("data:text/html,x", "t1")).toBeNull();
+    expect(langfuseTraceUrl("not a url", "t1")).toBeNull();
   });
 });
 
@@ -179,6 +186,50 @@ describe("EvalPanels", () => {
 
     expect(await screen.findByText("live moved since the eval: run a fresh eval")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  it("says why when the gate is not approvable but gives no problem", async () => {
+    serve([operation({ drafts: [draft({ gate: gate({ problems: [] }) })] })]);
+    server.use(http.get(`${REGISTRY}/prompt/research/draft/eval/estimate`, () => HttpResponse.json(estimate(1, null))));
+    renderWithQuery(<EvalPanels operation="research.turn" />);
+
+    expect(await screen.findByText(NOT_APPROVABLE)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  it("disables Approve while an eval of the draft is running", async () => {
+    serve([operation({ drafts: [draft({ gate: gate({ latest_eval_id: "e1", latest_eval_status: "running",
+      approvable: true, problems: [] }) })] })]);
+    server.use(
+      http.get(`${REGISTRY}/prompt/research/draft/eval/estimate`, () => HttpResponse.json(estimate(1, null))),
+      http.get(`${REGISTRY}/evals/e1`, () => HttpResponse.json(run())),
+    );
+    renderWithQuery(<EvalPanels operation="research.turn" pollMs={60_000} />);
+
+    expect(await screen.findByText("1/3 items")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
+  });
+
+  it("shows the gate's newer eval over the one this panel started", async () => {
+    let ops = [operation()];
+    server.use(
+      http.get(`${REGISTRY}/context`, () => HttpResponse.json(context())),
+      http.get(`${REGISTRY}/operations`, () => HttpResponse.json(ops)),
+      http.get(`${REGISTRY}/prompt/research/draft/eval/estimate`, () => HttpResponse.json(estimate(1, null))),
+      http.post(`${REGISTRY}/prompt/research/draft/eval`, () => {
+        // Another admin's eval of the same draft lands after ours.
+        ops = [operation({ drafts: [draft({ gate: gate({ latest_eval_id: "e2", latest_eval_status: "running" }) })] })];
+        return HttpResponse.json({ eval_id: "e1", estimate_inr: 1 }, { status: 202 });
+      }),
+      http.get(`${REGISTRY}/evals/e1`, () => HttpResponse.json(run({ items_done: 1 }))),
+      http.get(`${REGISTRY}/evals/e2`, () => HttpResponse.json(run({ id: "e2", items_done: 2 }))),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<EvalPanels operation="research.turn" pollMs={60_000} />);
+
+    await user.click(await screen.findByRole("button", { name: "Run eval" }));
+    expect(await screen.findByText("2/3 items")).toBeInTheDocument();
+    expect(screen.queryByText("1/3 items")).not.toBeInTheDocument();
   });
 
   it("enables Approve for a review-only operation, labelled Review only, with no eval controls", async () => {

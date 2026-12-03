@@ -23,8 +23,7 @@ export default function PromptsPage() {
           <PromptDrafts operation={selected} />
           <ModelDraft operation={selected} />
           <EvalPanels operation={selected} />
-          {/* Keyed: an open rollback confirmation belongs to one operation. */}
-          <HistoryPanels key={selected} operation={selected} />
+          <HistoryPanels operation={selected} />
         </div>
       ) : null}
     </>

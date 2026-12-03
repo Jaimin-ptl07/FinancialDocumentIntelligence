@@ -38,33 +38,27 @@ import {
   registryEvalKey,
   registryModelKey,
   registryOperationsKey,
-  registryPromptKey,
   useRegistryAccess,
   useSessionGeneration,
   useUnsavedEdits,
 } from "@/lib/llmRegistry";
 import { Badge, Button, Input, StatusMark } from "@/components/ui";
 import { rekeyWarning } from "./ModelDraft";
+import { asRecord, asStrings, list, soft, useRegistryRefresh, type Json } from "./shared";
 
 /** How often a queued or running eval is read again. */
 export const EVAL_POLL_MS = 5_000;
 export const OVER_CAP = "The estimate is more than what is left of today's spend cap.";
 const UNSAVED_APPROVE = "Save or discard your edits before approving.";
 const UNSAVED_EVAL = "Save or discard your edits before running an eval.";
+export const NOT_APPROVABLE = "Not approvable yet";
 const JUDGE_LABEL = "Include LLM judge (scores shown only, never gates)";
 
-const soft = { fontSize: "var(--text-sm)", color: "var(--ink-soft)" } as const;
 const row = { display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" } as const;
-const list = { margin: 0, paddingLeft: "var(--sp-5)", fontSize: "var(--text-sm)" } as const;
 
 const inr = (n: number) => `INR ${n.toFixed(2)}`;
 const isActive = (status: string | null | undefined) => status === "queued" || status === "running";
 
-// The eval run's `verdict` and `scores` are JSON the eval job writes
-// (pipeline/llm_eval `_finish`); every reader treats a missing key as absent.
-type Json = Record<string, unknown>;
-const asRecord = (v: unknown): Json | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Json) : null);
-const asStrings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 const asNumber = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /** An item's traces: S1 keys them by item id; a FOG eval by issuer, the
@@ -219,18 +213,14 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
   const unsaved = useUnsavedEdits();
   const id = useId();
   const [includeJudge, setIncludeJudge] = useState(false);
-  const [started, setStarted] = useState<string | null>(null);
+  // The eval this panel started, and the gate's latest eval when it did:
+  // shown only until the gate's refetch names it (or a newer one).
+  const [started, setStarted] = useState<{ id: string; before: string | null } | null>(null);
   const [note, setNote] = useState("");
   const gate = draft.gate;
   const kindWord = draft.kind === "model" ? "Model" : "Prompt";
 
-  const refresh = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: registryOperationsKey(generation) }),
-      client.invalidateQueries({ queryKey: registryPromptKey(generation) }),
-      client.invalidateQueries({ queryKey: registryModelKey(generation) }),
-      client.invalidateQueries({ queryKey: registryEstimateKey(generation) }),
-    ]);
+  const refresh = useRegistryRefresh();
   const refreshOnConflict = async (error: unknown) => {
     if (error instanceof ApiError && error.status === 409) await refresh();
   };
@@ -240,7 +230,10 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
     queryFn: () => getRegistryEvalEstimate(draft.kind, draft.name, includeJudge),
     enabled: !reviewOnly,
   });
-  const evalId = started ?? gate.latest_eval_id;
+  // The gate's latest eval, so a newer one (another admin's) shows; the
+  // one just started only until the gate's refetch lands.
+  const evalId = started !== null && gate.latest_eval_id === started.before
+    ? started.id : (gate.latest_eval_id ?? started?.id ?? null);
   const evalRun = useQuery({
     queryKey: registryEvalKey(generation, evalId ?? ""),
     queryFn: () => getRegistryEval(evalId!),
@@ -254,7 +247,9 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
     if (isActive(status)) watched.current = true;
     else if (status && watched.current) {
       watched.current = false;
+      // The gate moved, and so did what is left of today's cap.
       void client.invalidateQueries({ queryKey: registryOperationsKey(generation) });
+      void client.invalidateQueries({ queryKey: registryEstimateKey(generation) });
     }
   }, [status, client, generation]);
 
@@ -273,7 +268,7 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
       // Watched from the start: even a run that is over by its first read
       // moves the gate.
       watched.current = true;
-      setStarted(accepted.eval_id);
+      setStarted({ id: accepted.eval_id, before: gate.latest_eval_id });
       await refresh();
     },
     onError: refreshOnConflict,
@@ -342,16 +337,16 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
 
       <div style={{ display: "grid", gap: "var(--sp-2)" }}>
         <h3 className="eyebrow" style={{ margin: 0 }}>Approve</h3>
-        {!gate.approvable && gate.problems.length > 0 ? (
+        {!gate.approvable ? (
           <ul id={problemsId} aria-label="Why it cannot be approved yet" style={list}>
-            {gate.problems.map((p) => <li key={p}>{p}</li>)}
+            {(gate.problems.length > 0 ? gate.problems : [NOT_APPROVABLE]).map((p) => <li key={p}>{p}</li>)}
           </ul>
         ) : null}
         {rekey ? <p style={{ margin: 0, fontSize: "var(--text-sm)" }}><strong>Note:</strong> {rekey}</p> : null}
         <div style={{ ...row, alignItems: "end" }}>
           <Input label="Approval note" value={note} maxLength={2000} onChange={(ev) => setNote(ev.target.value)} />
-          <Button variant="primary" disabled={!gate.approvable || unsaved} busy={approve.isPending} busyLabel="Approving"
-            aria-describedby={!gate.approvable && gate.problems.length > 0 ? problemsId : undefined}
+          <Button variant="primary" disabled={!gate.approvable || unsaved || running} busy={approve.isPending} busyLabel="Approving"
+            aria-describedby={!gate.approvable ? problemsId : undefined}
             onClick={() => approve.mutate()}>
             Approve
           </Button>
