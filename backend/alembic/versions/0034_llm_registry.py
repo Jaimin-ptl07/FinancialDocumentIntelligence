@@ -5,7 +5,8 @@ Two independent registries, each a version history per name:
 
 * `llm_prompt_version` -- one row per (prompt_name, version): the template
   text, its `prompt_hash`, and a lifecycle `status` (`draft` | `live` |
-  `retired` | `discarded`; a discarded draft is kept so its number is never reused) with its `origin` (`seed` | `screen` | `code` | `import`).
+  `retired` | `discarded`; a discarded draft is kept so its number is never
+  reused) with its `origin` (`seed` | `screen` | `code` | `import`).
 * `llm_model_config` -- the same lifecycle per `operation`, carrying the
   Azure `deployment`, the `model` family, `temperature` and the USD / M-token
   prices (NULL when unknown; approval refuses that, a later task).
