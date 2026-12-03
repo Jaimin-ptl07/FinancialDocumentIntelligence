@@ -787,6 +787,24 @@
         "title": "ApprovalRequestedPayload",
         "type": "object"
       },
+      "ApproveIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "ApproveIn",
+        "type": "object"
+      },
       "AuditEventDetailOut": {
         "properties": {
           "action": {
@@ -1093,7 +1111,8 @@
           "research",
           "extraction",
           "filings",
-          "schema"
+          "schema",
+          "registry"
         ],
         "title": "AuditPath",
         "type": "string"
@@ -2643,6 +2662,84 @@
         "title": "DraftStatusOut",
         "type": "object"
       },
+      "DraftSummaryOut": {
+        "properties": {
+          "code_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Revision"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "gate": {
+            "$ref": "#/components/schemas/GateOut"
+          },
+          "kind": {
+            "enum": [
+              "prompt",
+              "model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "version",
+          "origin",
+          "note",
+          "code_revision",
+          "created_by",
+          "updated_at",
+          "gate"
+        ],
+        "title": "DraftSummaryOut",
+        "type": "object"
+      },
       "DraftValidateIn": {
         "description": "Leave both out to validate the stored draft; send the Fields (and\ngroups) about to be saved to validate those instead. Entries are taken\nas raw objects, so every problem comes back as an issue, not a 422.",
         "properties": {
@@ -2678,6 +2775,202 @@
           }
         },
         "title": "DraftValidateIn",
+        "type": "object"
+      },
+      "EvalAcceptedOut": {
+        "properties": {
+          "estimate_inr": {
+            "title": "Estimate Inr",
+            "type": "number"
+          },
+          "eval_id": {
+            "title": "Eval Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "eval_id",
+          "estimate_inr"
+        ],
+        "title": "EvalAcceptedOut",
+        "type": "object"
+      },
+      "EvalIn": {
+        "properties": {
+          "include_judge": {
+            "default": false,
+            "title": "Include Judge",
+            "type": "boolean"
+          }
+        },
+        "title": "EvalIn",
+        "type": "object"
+      },
+      "EvalRunOut": {
+        "description": "One eval run of a draft: what it ran, its outcome and its spend.",
+        "properties": {
+          "cost_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Inr"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "draft_row_id": {
+            "title": "Draft Row Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "estimate_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimate Inr"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "include_judge": {
+            "title": "Include Judge",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "prompt",
+              "model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "plan": {
+            "additionalProperties": true,
+            "title": "Plan",
+            "type": "object"
+          },
+          "report_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Key"
+          },
+          "scores": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scores"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "draft_row_id",
+          "operation",
+          "status",
+          "include_judge",
+          "plan",
+          "versions",
+          "verdict",
+          "scores",
+          "error",
+          "estimate_inr",
+          "cost_inr",
+          "report_key",
+          "created_by",
+          "created_at",
+          "finished_at"
+        ],
+        "title": "EvalRunOut",
         "type": "object"
       },
       "EvidenceKind": {
@@ -4124,6 +4417,74 @@
         "title": "GapOut",
         "type": "object"
       },
+      "GateOut": {
+        "description": "Where a draft stands at the gate now (`gate_status`): `approvable`\nwhen approve would let it through; `problems` say why not.",
+        "properties": {
+          "approvable": {
+            "title": "Approvable",
+            "type": "boolean"
+          },
+          "eval_needed": {
+            "title": "Eval Needed",
+            "type": "boolean"
+          },
+          "fresh": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fresh"
+          },
+          "latest_eval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Eval Id"
+          },
+          "latest_eval_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Eval Status"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "problems": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Problems",
+            "type": "array"
+          }
+        },
+        "required": [
+          "approvable",
+          "problems",
+          "eval_needed",
+          "latest_eval_id",
+          "latest_eval_status",
+          "passed",
+          "fresh"
+        ],
+        "title": "GateOut",
+        "type": "object"
+      },
       "GroupIn": {
         "additionalProperties": false,
         "properties": {
@@ -4495,6 +4856,81 @@
           "version"
         ],
         "title": "LineageOut",
+        "type": "object"
+      },
+      "LiveModelOut": {
+        "properties": {
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "input_usd_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Mtok"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_usd_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Mtok"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deployment",
+          "model",
+          "version",
+          "temperature",
+          "input_usd_per_mtok",
+          "output_usd_per_mtok"
+        ],
+        "title": "LiveModelOut",
+        "type": "object"
+      },
+      "LivePromptOut": {
+        "properties": {
+          "hash": {
+            "title": "Hash",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "version",
+          "hash"
+        ],
+        "title": "LivePromptOut",
         "type": "object"
       },
       "MessageContext": {
@@ -4874,6 +5310,297 @@
         "title": "MetricResultOut",
         "type": "object"
       },
+      "ModelConfigOut": {
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "deployment": {
+            "title": "Deployment",
+            "type": "string"
+          },
+          "eval_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Run Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "input_usd_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Mtok"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "output_usd_per_mtok": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Mtok"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "version",
+          "deployment",
+          "model",
+          "temperature",
+          "input_usd_per_mtok",
+          "output_usd_per_mtok",
+          "status",
+          "origin",
+          "note",
+          "created_by",
+          "approved_by",
+          "approved_at",
+          "eval_run_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ModelConfigOut",
+        "type": "object"
+      },
+      "ModelDetailOut": {
+        "properties": {
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelConfigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/ModelConfigOut"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelConfigOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "review_only": {
+            "title": "Review Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation",
+          "review_only",
+          "live",
+          "draft",
+          "gate",
+          "history"
+        ],
+        "title": "ModelDetailOut",
+        "type": "object"
+      },
+      "ModelDraftIn": {
+        "description": "Prices are USD per 1M tokens; omitted, the known list prices of\n`model` are used (an unknown model must be priced).",
+        "properties": {
+          "deployment": {
+            "maxLength": 64,
+            "title": "Deployment",
+            "type": "string"
+          },
+          "input_usd_per_mtok": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Mtok"
+          },
+          "model": {
+            "maxLength": 64,
+            "title": "Model",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "output_usd_per_mtok": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Mtok"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
+          }
+        },
+        "required": [
+          "deployment",
+          "model",
+          "temperature"
+        ],
+        "title": "ModelDraftIn",
+        "type": "object"
+      },
+      "ModelDraftSavedOut": {
+        "description": "The saved model draft; `prices_as_of` is the date of the known list\nprices it was given, None when the prices were the caller's.",
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/ModelConfigOut"
+          },
+          "prices_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices As Of"
+          }
+        },
+        "required": [
+          "draft",
+          "prices_as_of"
+        ],
+        "title": "ModelDraftSavedOut",
+        "type": "object"
+      },
       "ObservationOut": {
         "properties": {
           "column": {
@@ -5064,6 +5791,68 @@
           "inputs"
         ],
         "title": "ObservationOut",
+        "type": "object"
+      },
+      "OperationOut": {
+        "description": "One Operation: its live prompt(s) and model config, its drafts, and\nwhether an eval gates it (`review_only` False) or review alone does.",
+        "properties": {
+          "drafts": {
+            "items": {
+              "$ref": "#/components/schemas/DraftSummaryOut"
+            },
+            "title": "Drafts",
+            "type": "array"
+          },
+          "eval_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "s1",
+                  "fog"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Kind"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LiveModelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "prompts": {
+            "items": {
+              "$ref": "#/components/schemas/LivePromptOut"
+            },
+            "title": "Prompts",
+            "type": "array"
+          },
+          "review_only": {
+            "title": "Review Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation",
+          "review_only",
+          "eval_kind",
+          "prompts",
+          "model",
+          "drafts"
+        ],
+        "title": "OperationOut",
         "type": "object"
       },
       "PathOutcomeOut": {
@@ -5277,6 +6066,251 @@
         "title": "PostedOut",
         "type": "object"
       },
+      "PromptDetailOut": {
+        "description": "A prompt's live version, draft and history, and the draft's line\ndiff against live (unified, None when there is no draft).",
+        "properties": {
+          "diff": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Diff"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptVersionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/PromptVersionOut"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PromptVersionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "review_only": {
+            "title": "Review Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "operation",
+          "review_only",
+          "live",
+          "draft",
+          "diff",
+          "gate",
+          "history"
+        ],
+        "title": "PromptDetailOut",
+        "type": "object"
+      },
+      "PromptDraftIn": {
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "text": {
+            "maxLength": 100000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PromptDraftIn",
+        "type": "object"
+      },
+      "PromptVersionOut": {
+        "description": "A prompt version. `text` is given for the live version and the draft;\nhistory rows leave it out.",
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "code_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Revision"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "eval_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eval Run Id"
+          },
+          "hash": {
+            "title": "Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "prompt_name": {
+            "title": "Prompt Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "prompt_name",
+          "version",
+          "hash",
+          "status",
+          "origin",
+          "note",
+          "code_revision",
+          "created_by",
+          "approved_by",
+          "approved_at",
+          "eval_run_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "PromptVersionOut",
+        "type": "object"
+      },
       "PublishIn": {
         "properties": {
           "notes": {
@@ -5297,6 +6331,39 @@
           "notes"
         ],
         "title": "PublishIn",
+        "type": "object"
+      },
+      "RegistryChangeOut": {
+        "description": "The version that is live now.",
+        "properties": {
+          "kind": {
+            "enum": [
+              "prompt",
+              "model"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "version",
+          "status"
+        ],
+        "title": "RegistryChangeOut",
         "type": "object"
       },
       "ReportAccepted": {
@@ -5768,6 +6835,20 @@
           "revision"
         ],
         "title": "RevisionIn",
+        "type": "object"
+      },
+      "RollbackIn": {
+        "properties": {
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "RollbackIn",
         "type": "object"
       },
       "RunAccepted": {
@@ -8274,6 +9355,521 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/admin/llm-registry/evals/{eval_id}": {
+      "get": {
+        "operationId": "get_eval_api_v1_admin_llm_registry_evals__eval_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "eval_id",
+            "required": true,
+            "schema": {
+              "title": "Eval Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Eval",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/models/{op}": {
+      "get": {
+        "description": "An operation's model config history, live config and draft.",
+        "operationId": "get_model_api_v1_admin_llm_registry_models__op__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "title": "Op",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Model",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/models/{op}/draft": {
+      "put": {
+        "description": "Create the operation's model draft, or replace the one the screen\nholds. Prices omitted are pre-filled from the known list prices.",
+        "operationId": "save_model_draft_api_v1_admin_llm_registry_models__op__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "title": "Op",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDraftSavedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Model Draft",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/operations": {
+      "get": {
+        "description": "Every Operation: live prompt(s) and model config, each pending draft\nwith where it stands at the gate (read without locks), and whether the\noperation is review-only.",
+        "operationId": "list_operations_api_v1_admin_llm_registry_operations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OperationOut"
+                  },
+                  "title": "Response List Operations Api V1 Admin Llm Registry Operations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Operations",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/prompts/{name}": {
+      "get": {
+        "description": "A prompt's history, its live text and draft text, and the draft's\nunified line diff against live.",
+        "operationId": "get_prompt_api_v1_admin_llm_registry_prompts__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Prompt",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/prompts/{name}/draft": {
+      "put": {
+        "description": "Create the prompt's draft, or replace the text of the one the screen\nholds (409 when a draft from code holds the slot).",
+        "operationId": "save_prompt_draft_api_v1_admin_llm_registry_prompts__name__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptDraftIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PromptVersionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Prompt Draft",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft": {
+      "delete": {
+        "description": "Discard the draft (kept as `discarded`; its number is never reused).",
+        "operationId": "discard_draft_api_v1_admin_llm_registry__kind___name__draft_delete",
+        "parameters": [
+          {
+            "description": "`prompt` or `model`",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "`prompt` or `model`",
+              "enum": [
+                "prompt",
+                "model"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Draft",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/approve": {
+      "post": {
+        "description": "Make the draft live: refused (409, with the reason) unless its latest\neval passed on fresh evidence, or the operation is review-only.",
+        "operationId": "approve_draft_api_v1_admin_llm_registry__kind___name__draft_approve_post",
+        "parameters": [
+          {
+            "description": "`prompt` or `model`",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "`prompt` or `model`",
+              "enum": [
+                "prompt",
+                "model"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Draft",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval": {
+      "post": {
+        "description": "Queue the eval of the draft (one at a time; 409 for a review-only\noperation, over the spend cap, or in prod). Follow it at\n`/evals/{eval_id}`.",
+        "operationId": "start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post",
+        "parameters": [
+          {
+            "description": "`prompt` or `model`",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "`prompt` or `model`",
+              "enum": [
+                "prompt",
+                "model"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalAcceptedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Draft Eval",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
+    "/api/v1/admin/llm-registry/{kind}/{name}/rollback": {
+      "post": {
+        "description": "Make a retired version live again, without an eval (it was live\nbefore). Allowed in prod.",
+        "operationId": "rollback_version_api_v1_admin_llm_registry__kind___name__rollback_post",
+        "parameters": [
+          {
+            "description": "`prompt` or `model`",
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "description": "`prompt` or `model`",
+              "enum": [
+                "prompt",
+                "model"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegistryChangeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback Version",
+        "tags": [
+          "llm-registry"
+        ]
+      }
+    },
     "/api/v1/agent-runs": {
       "get": {
         "operationId": "list_runs_api_v1_agent_runs_get",

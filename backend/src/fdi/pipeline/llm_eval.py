@@ -401,7 +401,7 @@ async def start_eval(
         TOPIC_API_JOB, api_job_message(job_id, eval_id))
     name = row.prompt_name if kind == "prompt" else row.operation
     record_audit(
-        session, action=EVAL_STARTED, path=AuditPath.RESEARCH,
+        session, action=EVAL_STARTED, path=AuditPath.REGISTRY,
         subject_type=PROMPT_SUBJECT if kind == "prompt" else MODEL_SUBJECT,
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Started the {covering.kind.upper()} eval of {kind} {name} "
@@ -1171,7 +1171,7 @@ async def _fail(services: EvalServices, eval_id: str, error: str, *,
 
 def _audit_finished(session: AsyncSession, row: LlmEvalRun, outcome: str) -> None:
     record_audit(
-        session, action=EVAL_FINISHED, path=AuditPath.RESEARCH,
+        session, action=EVAL_FINISHED, path=AuditPath.REGISTRY,
         subject_type=PROMPT_SUBJECT if row.kind == "prompt" else MODEL_SUBJECT,
         subject_id=row.draft_row_id, user_id=row.created_by, actor_kind=ActorKind.SYSTEM,
         summary=f"The {row.operation} eval of a {row.kind} draft {outcome}",

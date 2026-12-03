@@ -9,12 +9,13 @@ import type { AuditEvent } from "./api/schema";
 
 export type AuditPath = AuditEvent["path"];
 
-/** The four execution paths, in the order the filter offers them. */
+/** The execution paths, in the order the filter offers them. */
 export const PATHS: readonly { value: AuditPath; label: string }[] = [
   { value: "research", label: "Research" },
   { value: "extraction", label: "Extraction" },
   { value: "filings", label: "Filings" },
   { value: "schema", label: "Schema" },
+  { value: "registry", label: "Prompts & models" },
 ];
 
 const PATH_VALUES = new Set<string>(PATHS.map((p) => p.value));
@@ -64,6 +65,14 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "extraction_run.started": "Started an Extraction run",
   "extraction_run.retried": "Retried an Extraction run",
   "extracted_value.reviewed": "Reviewed an Extracted value",
+  "llm_registry.draft_saved": "Saved a prompt or model draft",
+  "llm_registry.code_draft": "Drafted a prompt changed in code",
+  "llm_registry.draft_discarded": "Replaced a draft with a code change",
+  "llm_registry.eval_started": "Started a registry eval",
+  "llm_registry.eval_finished": "Finished a registry eval",
+  "llm_registry.approved": "Approved a prompt or model version",
+  "llm_registry.discarded": "Discarded a prompt or model draft",
+  "llm_registry.rolled_back": "Rolled back a prompt or model version",
 };
 
 /** `company.identifier_added` -> "Company identifier added" when unknown. */

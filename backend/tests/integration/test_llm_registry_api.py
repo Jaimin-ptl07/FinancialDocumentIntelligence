@@ -1,0 +1,371 @@
+"""The registry's admin API, `/api/v1/admin/llm-registry` (registry R5 Task
+5.1, #121; spec docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md
+sec 5.5 to 5.8) through the real app against real PostgreSQL.
+
+Admin only: every route answers 403 to an Invitee who is not an admin. A
+prompt draft's text is refused (422, never stored) when empty, whitespace or
+over 100,000 characters. A model draft without prices takes the known list
+prices (and says as of when); an unknown model must be priced. Every change
+is an Audit event on the `registry` path. `FDI_ENV=prod` refuses drafting,
+evals, approval and discard (409) but allows rollback.
+
+The registry tables are shared with other modules, so each test seeds them."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import AsyncIterator
+
+import pytest
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+
+from fdi.core.model_prices import PRICES_AS_OF
+from fdi.pipeline.llm_registry import PROD_REFUSAL, seed_registry
+from fdi.platform.config import get_settings
+from fdi.platform.db.engine import make_session_factory
+from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+from fdi.platform.db.models import AuditEventRow, LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.repository import UserRepository
+
+pytestmark = pytest.mark.integration
+
+BASE = "/api/v1/admin/llm-registry"
+MAX_TEXT = 100_000
+
+
+@pytest.fixture
+async def session_factory(
+    migrated_engine: AsyncEngine, stub_fdi_env: None
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """The registry as a fresh deploy leaves it: every code prompt live, every
+    operation's model config v1 live, no eval runs."""
+    factory = make_session_factory(migrated_engine)
+
+    async def clear() -> None:
+        async with factory() as s:
+            await s.execute(delete(LlmEvalRun))
+            await s.execute(delete(PromptVersionRow))
+            await s.execute(delete(ModelConfigRow))
+            await s.commit()
+
+    await clear()
+    async with factory() as s:
+        await seed_registry(s, get_settings(), code_revision=None)
+        await s.commit()
+    yield factory
+    await clear()  # leave no odd live config or queued eval for the next module
+
+
+@pytest.fixture
+async def admin(session_factory: async_sessionmaker[AsyncSession],
+                invitee: tuple[str, str]) -> tuple[str, str]:
+    async with session_factory() as s:
+        repo = UserRepository(s)
+        user = await repo.get_by_email(invitee[0])
+        assert user is not None
+        await repo.set_admin(user.id, admin=True)
+        await s.commit()
+    return invitee
+
+
+async def _draft(factory: async_sessionmaker[AsyncSession], name: str) -> PromptVersionRow | None:
+    async with factory() as s:
+        return await LlmRegistryRepository(s).draft_prompt(name)
+
+
+async def _live_prompt(factory: async_sessionmaker[AsyncSession], name: str) -> PromptVersionRow:
+    async with factory() as s:
+        return (await LlmRegistryRepository(s).live_prompts())[name]
+
+
+async def _registry_events(factory: async_sessionmaker[AsyncSession],
+                           creds: tuple[str, str]) -> list[AuditEventRow]:
+    """`creds`' registry Audit events (the table is append-only and shared)."""
+    async with factory() as s:
+        user = await UserRepository(s).get_by_email(creds[0])
+        assert user is not None
+        return list((await s.scalars(
+            select(AuditEventRow).where(AuditEventRow.action.like("llm_registry.%"),
+                                        AuditEventRow.user_id == user.id)
+            .order_by(AuditEventRow.occurred_at))).all())
+
+
+def _operation(body: list[dict[str, object]], op: str) -> dict[str, object]:
+    return next(o for o in body if o["operation"] == op)
+
+
+# --------------------------------------------------------------------------
+# Admin only
+# --------------------------------------------------------------------------
+
+ROUTES: list[tuple[str, str, dict[str, object] | None]] = [
+    ("GET", "/operations", None),
+    ("GET", "/prompts/{name}", None),
+    ("PUT", "/prompts/{name}/draft", {"text": "x", "note": None}),
+    ("GET", "/models/{op}", None),
+    ("PUT", "/models/{op}/draft", {"deployment": "d", "model": "gpt-4.1", "temperature": 0}),
+    ("POST", "/{kind}/{name}/draft/eval", {"include_judge": False}),
+    ("GET", "/evals/{eval_id}", None),
+    ("POST", "/{kind}/{name}/draft/approve", {"note": None}),
+    ("DELETE", "/{kind}/{name}/draft", None),
+    ("POST", "/{kind}/{name}/rollback", {"version": 1}),
+]
+
+
+def _concrete(path: str) -> str:
+    return (path.replace("{kind}", "prompt").replace("{name}", "synthesize")
+            .replace("{op}", "synthesize").replace("{eval_id}", str(uuid.uuid4())))
+
+
+def test_every_registry_route_is_in_the_403_matrix() -> None:
+    from fdi.api.v1.llm_registry import router
+
+    declared = {(m, r.path.removeprefix(router.prefix))
+                for r in router.routes for m in getattr(r, "methods", set())}
+    assert declared == {(m, p) for m, p, _ in ROUTES}
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ROUTES,
+                         ids=[f"{m} {p}" for m, p, _ in ROUTES])
+async def test_non_admin_gets_403_everywhere(
+    make_client, session_factory, invitee, method: str, path: str,
+    body: dict[str, object] | None,
+) -> None:
+    async with make_client(invitee) as client:
+        r = await client.request(method, BASE + _concrete(path), json=body)
+    assert r.status_code == 403, r.text
+    assert await _draft(session_factory, "synthesize") is None
+
+
+# --------------------------------------------------------------------------
+# Draft validation and prices
+# --------------------------------------------------------------------------
+
+
+async def test_draft_text_validation(make_client, session_factory, admin) -> None:
+    async with make_client(admin) as client:
+        for text in ("", "   \n\t  ", "x" * (MAX_TEXT + 1)):
+            r = await client.put(f"{BASE}/prompts/synthesize/draft",
+                                 json={"text": text, "note": "bad"})
+            assert r.status_code == 422, (len(text), r.text)
+        assert await _draft(session_factory, "synthesize") is None
+
+        r = await client.put(f"{BASE}/prompts/synthesize/draft",
+                             json={"text": "y" * MAX_TEXT, "note": "at the limit"})
+        assert r.status_code == 200, r.text
+    stored = await _draft(session_factory, "synthesize")
+    assert stored is not None and len(stored.text) == MAX_TEXT
+
+
+async def test_model_draft_prefills_known_prices(make_client, session_factory, admin) -> None:
+    async with make_client(admin) as client:
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "gpt41mini", "model": "gpt-4.1-mini-2025-04-14",
+            "temperature": 0, "note": "cheaper"})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["prices_as_of"] == PRICES_AS_OF
+        assert (body["draft"]["input_usd_per_mtok"], body["draft"]["output_usd_per_mtok"]) \
+            == (0.4, 1.6)
+        assert body["draft"]["status"] == "draft"
+
+        # Given prices are kept, and nothing was pre-filled.
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "gpt41mini", "model": "gpt-4.1-mini", "temperature": 0,
+            "input_usd_per_mtok": 0.5, "output_usd_per_mtok": 2.0, "note": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["prices_as_of"] is None
+        assert r.json()["draft"]["input_usd_per_mtok"] == 0.5
+
+        # An unknown model must be priced; a bad config is refused whole.
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "x", "model": "mystery-model", "temperature": 0})
+        assert r.status_code == 422
+        assert "prices are required for an unknown model" in r.text
+        r = await client.put(f"{BASE}/models/synthesize/draft", json={
+            "deployment": "x", "model": "gpt-4.1", "temperature": 3})
+        assert r.status_code == 422
+        assert "temperature must be between 0 and 2" in r.text
+
+        r = await client.get(f"{BASE}/models/synthesize")
+        assert r.status_code == 200
+        model = r.json()
+        assert model["draft"]["input_usd_per_mtok"] == 0.5  # the refused saves stored nothing
+        assert model["live"]["version"] == 1
+        assert model["review_only"] is False
+
+
+# --------------------------------------------------------------------------
+# The flow
+# --------------------------------------------------------------------------
+
+
+async def test_full_flow_review_only_operation(make_client, session_factory, admin) -> None:
+    name, op = "semantic_classify", "semantic.classify"
+    seeded = await _live_prompt(session_factory, name)
+    new_text = seeded.text + "\nBe terse."
+    async with make_client(admin) as client:
+        r = await client.put(f"{BASE}/prompts/{name}/draft",
+                             json={"text": new_text, "note": "terser"})
+        assert r.status_code == 200, r.text
+        draft = r.json()
+        assert draft["status"] == "draft" and draft["origin"] == "screen"
+
+        r = await client.get(f"{BASE}/operations")
+        assert r.status_code == 200, r.text
+        row = _operation(r.json(), op)
+        assert row["review_only"] is True
+        assert [p["name"] for p in row["prompts"]] == [name]
+        assert row["prompts"][0]["version"] == seeded.version
+        assert row["prompts"][0]["hash"] == seeded.hash
+        assert row["model"]["version"] == 1
+        (summary,) = row["drafts"]
+        assert summary["kind"] == "prompt" and summary["version"] == draft["version"]
+        assert summary["gate"]["approvable"] is True
+        assert summary["gate"]["eval_needed"] is False
+
+        r = await client.get(f"{BASE}/prompts/{name}")
+        assert r.status_code == 200, r.text
+        detail = r.json()
+        assert detail["draft"]["text"] == new_text
+        assert "+Be terse." in detail["diff"]
+        assert detail["diff"].startswith("--- live v")
+
+        r = await client.post(f"{BASE}/prompt/{name}/draft/approve", json={"note": "ok"})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"kind": "prompt", "name": name,
+                            "version": draft["version"], "status": "live"}
+
+        r = await client.get(f"{BASE}/operations")
+        row = _operation(r.json(), op)
+        assert row["prompts"][0]["version"] == draft["version"]
+        assert row["drafts"] == []
+
+        r = await client.post(f"{BASE}/prompt/{name}/rollback",
+                              json={"version": seeded.version})
+        assert r.status_code == 200, r.text
+        assert r.json()["version"] == seeded.version
+
+        r = await client.get(f"{BASE}/prompts/{name}")
+        statuses = {h["version"]: h["status"] for h in r.json()["history"]}
+        assert statuses == {draft["version"]: "retired", seeded.version: "live"}
+        assert r.json()["draft"] is None and r.json()["diff"] is None
+
+    events = await _registry_events(session_factory, admin)
+    assert [e.action for e in events] == [
+        "llm_registry.draft_saved", "llm_registry.approved", "llm_registry.rolled_back"]
+    assert {e.path for e in events} == {"registry"}
+
+
+async def test_approval_without_a_passed_eval_is_409_with_the_reason(
+    make_client, session_factory, admin
+) -> None:
+    async with make_client(admin) as client:
+        r = await client.put(f"{BASE}/prompts/synthesize/draft",
+                             json={"text": "Synthesize, briefly.", "note": None})
+        assert r.status_code == 200, r.text
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/approve", json={"note": None})
+        assert r.status_code == 409
+        assert "no eval of this draft" in r.json()["detail"]
+
+        r = await client.get(f"{BASE}/operations")
+        (summary,) = _operation(r.json(), "synthesize")["drafts"]
+        assert summary["gate"]["approvable"] is False
+        assert summary["gate"]["eval_needed"] is True
+
+        r = await client.delete(f"{BASE}/prompt/synthesize/draft")
+        assert r.status_code == 204, r.text
+        r = await client.delete(f"{BASE}/prompt/synthesize/draft")
+        assert r.status_code == 404
+    assert await _draft(session_factory, "synthesize") is None
+
+
+async def test_eval_start_returns_202_and_the_run_reads_back(
+    make_client, session_factory, admin
+) -> None:
+    async with make_client(admin) as client:
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 404  # no draft yet
+
+        await client.put(f"{BASE}/prompts/synthesize/draft",
+                         json={"text": "Synthesize, briefly.", "note": None})
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 202, r.text
+        started = r.json()
+        assert isinstance(started["estimate_inr"], float)
+
+        r = await client.get(f"{BASE}/evals/{started['eval_id']}")
+        assert r.status_code == 200, r.text
+        run = r.json()
+        assert run["status"] == "queued" and run["operation"] == "synthesize"
+        assert run["kind"] == "prompt"
+
+        # One at a time; a review-only operation has no eval.
+        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 409 and "one at a time" in r.json()["detail"]
+        await client.put(f"{BASE}/prompts/semantic_classify/draft",
+                         json={"text": "Classify.", "note": None})
+        r = await client.post(f"{BASE}/prompt/semantic_classify/draft/eval",
+                              json={"include_judge": False})
+        assert r.status_code == 409 and "review alone" in r.json()["detail"]
+
+        r = await client.get(f"{BASE}/evals/{uuid.uuid4()}")
+        assert r.status_code == 404
+
+
+async def test_unknown_kind_names_and_versions(make_client, session_factory, admin) -> None:
+    async with make_client(admin) as client:
+        assert (await client.get(f"{BASE}/prompts/no_such_prompt")).status_code == 404
+        assert (await client.get(f"{BASE}/models/no.such")).status_code == 404
+        r = await client.put(f"{BASE}/prompts/no_such_prompt/draft",
+                             json={"text": "x", "note": None})
+        assert r.status_code == 404
+        r = await client.put(f"{BASE}/models/no.such/draft",
+                             json={"deployment": "d", "model": "gpt-4.1", "temperature": 0})
+        assert r.status_code == 404
+        r = await client.post(f"{BASE}/widget/synthesize/rollback", json={"version": 1})
+        assert r.status_code in (404, 422)
+        r = await client.post(f"{BASE}/prompt/synthesize/rollback", json={"version": 99})
+        assert r.status_code == 404
+        r = await client.post(f"{BASE}/model/synthesize/rollback", json={"version": 1})
+        assert r.status_code == 409  # v1 is live, not retired
+
+
+async def test_prod_refuses_drafting_evals_approve_and_discard_but_rolls_back(
+    make_client, session_factory, admin, monkeypatch
+) -> None:
+    name = "semantic_classify"
+    seeded = await _live_prompt(session_factory, name)
+    async with make_client(admin) as client:
+        await client.put(f"{BASE}/prompts/{name}/draft",
+                         json={"text": seeded.text + "\nv2", "note": None})
+        r = await client.post(f"{BASE}/prompt/{name}/draft/approve", json={"note": None})
+        assert r.status_code == 200, r.text
+        await client.put(f"{BASE}/prompts/{name}/draft",
+                         json={"text": seeded.text + "\nv3", "note": None})
+
+        monkeypatch.setenv("FDI_ENV", "prod")
+        get_settings.cache_clear()
+        refused = [
+            await client.put(f"{BASE}/prompts/{name}/draft",
+                             json={"text": "edited in prod", "note": None}),
+            await client.put(f"{BASE}/models/synthesize/draft",
+                             json={"deployment": "d", "model": "gpt-4.1", "temperature": 0}),
+            await client.post(f"{BASE}/prompt/{name}/draft/eval", json={"include_judge": False}),
+            await client.post(f"{BASE}/prompt/{name}/draft/approve", json={"note": None}),
+            await client.delete(f"{BASE}/prompt/{name}/draft"),
+        ]
+        assert [r.status_code for r in refused] == [409] * 5, [r.text for r in refused]
+        assert all(PROD_REFUSAL in r.json()["detail"] for r in refused)
+
+        r = await client.post(f"{BASE}/prompt/{name}/rollback", json={"version": seeded.version})
+        assert r.status_code == 200, r.text
+        r = await client.get(f"{BASE}/operations")
+        assert r.status_code == 200
+    draft = await _draft(session_factory, name)
+    assert draft is not None and draft.text.endswith("\nv3")  # untouched by prod
+    assert (await _live_prompt(session_factory, name)).version == seeded.version

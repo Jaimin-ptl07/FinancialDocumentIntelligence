@@ -1447,7 +1447,7 @@ class AuditEventRow(Base):
     __table_args__ = (
         CheckConstraint("actor_kind IN ('user','agent','system')",
                         name="ck_audit_event_actor_kind"),
-        CheckConstraint("path IN ('research','extraction','filings','schema')",
+        CheckConstraint("path IN ('research','extraction','filings','schema','registry')",
                         name="ck_audit_event_path"),
         CheckConstraint("octet_length(details::text) <= 16384",
                         name="ck_audit_event_details_size"),

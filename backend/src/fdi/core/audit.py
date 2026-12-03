@@ -50,6 +50,8 @@ class AuditPath(StrEnum):
     EXTRACTION = "extraction"  # Extraction runs, Extracted value reviews
     FILINGS = "filings"        # Companies and their Reports
     SCHEMA = "schema"          # Extraction schemas, drafts and versions
+    REGISTRY = "registry"      # The prompt and model registry: drafts, evals, approvals,
+    #                            rollbacks, discards and code drafts (admin only)
 
 
 MAX_DETAILS_BYTES: Final = 8_192

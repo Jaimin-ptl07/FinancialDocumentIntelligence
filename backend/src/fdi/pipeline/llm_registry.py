@@ -132,7 +132,7 @@ async def _code_draft(
         await repo.discard_draft("prompt", existing.id)
         note = f"replaces {existing.origin} draft v{existing.version}"
         record_audit(
-            session, action=DRAFT_DISCARDED, path=AuditPath.RESEARCH,
+            session, action=DRAFT_DISCARDED, path=AuditPath.REGISTRY,
             subject_type=PROMPT_SUBJECT, subject_id=existing.id, user_id=None,
             actor_kind=ActorKind.SYSTEM,
             summary=f"Discarded the {existing.origin} draft v{existing.version} of "
@@ -145,7 +145,7 @@ async def _code_draft(
         prompt.name, prompt.text, origin="code", user_id=None, note=note,
         code_revision=code_revision)
     record_audit(
-        session, action=CODE_DRAFT, path=AuditPath.RESEARCH,
+        session, action=CODE_DRAFT, path=AuditPath.REGISTRY,
         subject_type=PROMPT_SUBJECT, subject_id=row.id, user_id=None,
         actor_kind=ActorKind.SYSTEM,
         summary=f"Prompt {prompt.name} changed in code: draft v{row.version} "
@@ -860,7 +860,7 @@ async def approve(
     await _swap(session, lambda: repo.make_live(
         kind, row.id, user_id=user_id, eval_run_id=eval_run_id))
     record_audit(
-        session, action=APPROVED, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=APPROVED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Approved {kind} {name} v{row.version}"
                 + (f" (was v{previous})" if previous is not None else "")
@@ -916,7 +916,7 @@ async def rollback(
     target = row.id
     await _swap(session, lambda: repo.rollback(kind, target, user_id=user_id))
     record_audit(
-        session, action=ROLLED_BACK, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=ROLLED_BACK, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Rolled {kind} {name_or_op} back to v{version}"
                 + (f" (was v{previous})" if previous is not None else ""),
@@ -952,7 +952,7 @@ async def discard(
     await LlmRegistryRepository(session).discard_draft(kind, row.id)
     name = _name(kind, row)
     record_audit(
-        session, action=DISCARDED, path=AuditPath.RESEARCH, subject_type=_subject(kind),
+        session, action=DISCARDED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Discarded the {kind} {name} draft v{row.version}",
         details={"kind": kind, "name": name, "version": row.version, "origin": row.origin},
