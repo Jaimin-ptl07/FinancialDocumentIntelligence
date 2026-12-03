@@ -260,7 +260,8 @@ class ReportWriter:
 
     def _env(self, ctx: RunContext, s: AsyncSession, session_id: str, key: str) -> ToolEnv:
         return ToolEnv(session=s, store=ctx.deps.store, user_id=ctx.user_id,
-                       run_id=ctx.run_id, write_key=key, research_session_id=session_id)
+                       run_id=ctx.run_id, write_key=key, research_session_id=session_id,
+                       eval_run=ctx.eval_run)
 
     async def write(self, ctx: RunContext, *, session_id: str, task_id: str | None,
                     step_base: int, instructions: str = "") -> Written:

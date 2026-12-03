@@ -9,6 +9,7 @@ it needs this directory's real checkpointer and selector loop. Nothing calls
 Azure -- the model is a RoleAgent script and the FOG mapper a fake extractor.
 The registry tables are shared with other modules, so each test seeds them."""
 
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
@@ -25,6 +26,7 @@ from fdi.core.llm_call import Operation
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
+from fdi.pipeline.agent_tool_registry import eval_refusal
 from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import EvalServices, run_eval, start_eval
 from fdi.pipeline.llm_registry import LlmRegistry, Overrides, fallback_versions, seed_registry
@@ -34,6 +36,7 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     AgentRunRow,
+    AuditEventRow,
     Document,
     LlmEvalRun,
     LlmUsageEvent,
@@ -114,8 +117,10 @@ class Dispatcher:
                 row.published_at = func.now()
                 await s.commit()
             self.runs.append(str(payload["run_id"]))
-            await self._runtime.execute(str(payload["run_id"]),
-                                        int(str(payload["dispatch_version"])))
+            # A worker: a run that crashes is failed, and the worker goes on.
+            with contextlib.suppress(Exception):
+                await self._runtime.execute(str(payload["run_id"]),
+                                            int(str(payload["dispatch_version"])))
 
 
 def _services(session_factory, store, registry, benchmark_dir: Path,  # type: ignore[no-untyped-def]
@@ -152,7 +157,7 @@ async def _acme_doc_key(session_factory, acme: Acme) -> str:  # type: ignore[no-
         return doc.doc_key
 
 
-def _s1_benchmark(root: Path, acme: Acme, doc_key: str) -> Path:
+def _s1_benchmark(root: Path, acme: Acme, doc_key: str, *, items: int = 2) -> Path:
     directory = root / "groundtruth" / "benchmark" / "v0"
     directory.mkdir(parents=True)
     gold = {"answerable": True,
@@ -161,7 +166,7 @@ def _s1_benchmark(root: Path, acme: Acme, doc_key: str) -> Path:
     items = [{"id": f"fact_lookup:acme:revenue:{n}", "kind": "fact_lookup",
               "question": f"({n}) What was {acme.name}'s revenue from operations in "
                           "FY2025-26?", "doc_keys": [doc_key], "gold": gold}
-             for n in (1, 2)]
+             for n in range(1, items + 1)]
     (directory / "fact_lookup.json").write_text(
         json.dumps({"version": "v0", "kind": "fact_lookup", "items": items}), encoding="utf-8")
     return directory
@@ -461,20 +466,23 @@ async def test_eval_writes_nothing_live(
     assert {r.user_id for r in fog_rows} == {admin}
     assert all(r.stage_run_id is None for r in fog_rows)
 
-    # S1, through the job runner: the child runs bill under `eval_` sources,
-    # owned by the admin who started the eval.
+    # S1, through the job runner: a run that TRIES to write -- add a Field,
+    # run an extraction, write a report -- is refused every write, records no
+    # Research session, bills only `eval_` sources and is the admin's.
     acme = await seed_acme(session_factory, store)
     s1_benchmark = _s1_benchmark(tmp_path / "s1", acme,
-                                 await _acme_doc_key(session_factory, acme))
-    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                                 await _acme_doc_key(session_factory, acme), items=1)
+    runtime = make_runtime(_writing_agent(sides=2), registry=registry,
                            graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
     dispatcher = Dispatcher(session_factory, runtime)
     s1 = await _start(session_factory, await _synthesize_draft(session_factory), "prompt",
                       admin, s1_benchmark)
     assert s1.api_job_id
+    tables = await _live_rows(session_factory)
     await execute_job(s1.api_job_id, job_services(
         session_factory, store, llm_eval=_services(session_factory, store, registry,
                                                    s1_benchmark, publish=dispatcher)))
+    assert await _live_rows(session_factory) == tables
     async with session_factory() as s:
         job = await JobRepository(s).get(s1.api_job_id)
         assert job is not None and job.status == "succeeded", job.error if job else None
@@ -482,11 +490,55 @@ async def test_eval_writes_nothing_live(
             AgentRunRow.id.in_(dispatcher.runs)))).all())
         ledger = list((await s.scalars(select(LlmUsageEvent).where(
             LlmUsageEvent.agent_run_id.in_(dispatcher.runs)))).all())
-    assert len(runs) == 4 and {r.user_id for r in runs} == {admin}
+        writes = [i for r in dispatcher.runs
+                  for i in await AgentRunRepository(s).invocations(r)
+                  if i.tool in ("add_extraction_field", "run_extraction")]
+    assert len(runs) == 2 and {r.user_id for r in runs} == {admin}
+    assert all(r.research_session_id is None for r in runs)
+    assert sorted(i.tool for i in writes) == ["add_extraction_field"] * 2 \
+        + ["run_extraction"] * 2
+    for i in writes:
+        assert i.status == "failed" and i.result == {"error": eval_refusal(i.tool)}, i.result
     assert ledger and all(r.source.startswith("eval_") for r in ledger), \
         sorted({r.source for r in ledger})
     assert {r.user_id for r in ledger} == {admin}
     assert (await _eval_row(session_factory, s1.id)).cost_inr is not None
+
+
+_LIVE_TABLES = ("research_session", "research_finding", "research_report", "extraction_run",
+                "field_read", "extraction_schema", "extraction_schema_version")
+
+
+async def _live_rows(session_factory) -> dict[str, int]:  # type: ignore[no-untyped-def]
+    async with session_factory() as s:
+        return {t: int((await s.execute(text(f"SELECT count(*) FROM {t}"))).scalar_one())
+                for t in _LIVE_TABLES}
+
+
+def _writing_agent(*, sides: int) -> RoleAgent:
+    """An investigation whose plan adds a Field, runs an extraction and asks
+    for a report -- every write an Agent run can make."""
+    understand = reply({"intent": "investigation", "company_names": [],
+                        "fiscal_years": [], "basis": "consolidated"})
+    plan = reply({"tasks": [
+        {"key": "t1", "specialist": "extraction",
+         "description": "Add Capital expenditure and extract it"},
+        {"key": "t2", "specialist": "reporting", "depends_on": ["t1"],
+         "description": "Write a short financial analysis",
+         "report_kind": "financial_analysis"}]})
+    extraction = [
+        call("add_extraction_field", schema_id="schema1", field_name="Capital expenditure",
+             tag="CAPEXP", group="pl"),
+        call("run_extraction", call_id="c2", schema_id="schema1", report_ids=["report1"],
+             field_ids=["CAPEXP"]),
+        reply({"summary": "Could not extract", "claims": [
+            {"text": "Capital expenditure could not be extracted", "kind": "qualitative",
+             "evidence_ids": []}]})]
+    verify = reply({"verdicts": [{"claim_id": "t1.1", "verdict": "unsupported"}]})
+    return RoleAgent({"understand": [understand] * sides, "plan": [plan] * sides,
+                      "extraction": extraction * sides, "verify": [verify] * sides,
+                      "synthesize": [say("No verified figure.")] * sides,
+                      "reporting": []})
 
 
 async def test_eval_records_versions_on_both_sides(
@@ -546,6 +598,16 @@ async def test_eval_refuses_a_degraded_live_side(
     assert row.status == "failed" and row.verdict is None
     assert row.error == "live side degraded"
     assert extractor.calls == []
+    async with session_factory() as s:
+        audits = list((await s.scalars(select(AuditEventRow).where(
+            AuditEventRow.subject_id == row.draft_row_id).order_by(
+                AuditEventRow.occurred_at))).all())
+    mine = [a for a in audits if a.details.get("eval_run_id") == row.id]
+    assert [a.action for a in mine] == ["llm_registry.eval_started",
+                                        "llm_registry.eval_finished"]
+    assert mine[0].user_id == admin and mine[0].actor_kind == "user"
+    assert mine[1].details["status"] == "failed"
+    assert mine[1].details["error"] == "live side degraded"
 
 
 async def test_override_registry_errors_reject_the_run(
@@ -575,3 +637,116 @@ async def test_override_registry_errors_reject_the_run(
         run = await AgentRunRepository(s).get(run_id)
     assert run is not None and run.error is not None
     assert "registry" in run.error and "OSError" in run.error
+
+
+# --------------------------------------------------------------------------
+# Waiting, failures and redelivery
+# --------------------------------------------------------------------------
+
+
+async def test_a_child_that_never_finishes_is_cancelled_and_fails_the_eval(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme))
+    started = await _start(session_factory, await _synthesize_draft(session_factory),
+                           "prompt", admin, benchmark)
+    # Nobody executes the runs: the bounded wait gives up.
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=None, poll_interval=0.02,
+                                         child_timeout_seconds=0.3))
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed" and row.verdict is None
+    assert row.error == ("timed out after 0.3s waiting for the runs of item "
+                         "fact_lookup:acme:revenue:1")
+    async with session_factory() as s:
+        runs = list((await s.execute(text(
+            "SELECT r.status FROM agent_run r JOIN api_job j ON j.id = r.api_job_id "
+            "WHERE j.kind = 'llm_eval' AND j.params->>'eval_id' = :e"),
+            {"e": row.id})).scalars())
+    assert sorted(runs) == ["cancelled", "cancelled"]  # only item 1 was ever submitted
+
+
+async def test_a_failed_draft_run_is_a_regression_not_a_crash(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme),
+                              items=1)
+
+    def synthesize(messages: list[dict[str, object]]):  # type: ignore[no-untyped-def]
+        if messages[0]["content"] == DRAFT_SYNTHESIZE:
+            raise RuntimeError("the draft broke the model call")
+        return say("Revenue was ₹2,67,021 crore [1].")
+
+    understand = reply({"intent": "lookup", "company_names": [acme.name],
+                        "fiscal_years": ["FY2025-26"], "basis": "consolidated"})
+    research = [call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2025-26"),
+                reply({"summary": "found", "claims": [_revenue(acme)]})]
+    agent = RoleAgent({"understand": [understand] * 2, "research": research * 2,
+                       "synthesize": [synthesize] * 2})
+    runtime = make_runtime(agent, registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    started = await _start(session_factory, await _synthesize_draft(session_factory),
+                           "prompt", admin, benchmark)
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=Dispatcher(session_factory, runtime)))
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "failed" and row.error is None
+    assert row.verdict is not None
+    assert row.verdict["regressed_items"] == ["fact_lookup:acme:revenue:1"]
+    assert "failed" in row.scores["draft"]["reasons"]["fact_lookup:acme:revenue:1"] \
+        or row.scores["draft"]["per_kind"]["fact_lookup"]["failed"] == 1
+    assert row.scores["live"]["items"] == {"fact_lookup:acme:revenue:1": True}
+
+
+async def test_a_redelivered_eval_reuses_its_item_runs(
+    session_factory, store, make_runtime, admin, registry, tmp_path
+) -> None:
+    acme = await seed_acme(session_factory, store)
+    benchmark = _s1_benchmark(tmp_path, acme, await _acme_doc_key(session_factory, acme))
+    runtime = make_runtime(_s1_agent(acme), registry=registry,
+                           graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+    first = Dispatcher(session_factory, runtime)
+    started = await _start(session_factory, await _synthesize_draft(session_factory),
+                           "prompt", admin, benchmark)
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=first))
+    verdict = (await _eval_row(session_factory, started.id)).verdict
+    assert len(first.runs) == 4
+    # A redelivery of a job its lost worker left `running`: every item side
+    # has its child run already, so nothing is submitted (or paid) again.
+    async with session_factory() as s:
+        row = await s.get(LlmEvalRun, started.id)
+        assert row is not None
+        row.status = "running"
+        await s.commit()
+    again = Dispatcher(session_factory, runtime)
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         publish=again))
+    row = await _eval_row(session_factory, started.id)
+    assert again.runs == [] and row.status == "failed" and row.verdict == verdict
+    assert set(row.scores["runs"]["fact_lookup:acme:revenue:1"].values()) <= set(first.runs)
+
+
+async def test_a_lost_lease_stops_the_eval_without_writing(
+    session_factory, store, admin, registry, tmp_path
+) -> None:
+    from fdi.pipeline.leases import LeaseKeeper
+
+    benchmark, doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
+    started = await _start(session_factory, await _fog_prompt_draft(session_factory),
+                           "prompt", admin, benchmark)
+
+    async def renew() -> None:
+        return None
+
+    lease = LeaseKeeper(renew, interval=60.0)
+    lease.lost = True  # another worker holds the job now
+    extractor = SidedExtractor()
+    await run_eval(started.id, _services(session_factory, store, registry, benchmark,
+                                         extractor=extractor, schema=_FOG_SCHEMA,
+                                         fog_reports=doc_keys), lease=lease)
+    row = await _eval_row(session_factory, started.id)
+    assert row.status == "running" and row.verdict is None and row.error is None
+    assert extractor.calls == []

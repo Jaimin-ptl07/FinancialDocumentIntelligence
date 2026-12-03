@@ -35,7 +35,7 @@ the cause (workers/tasks.py rule 5).
 
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, cast, get_args
 
 import structlog
@@ -146,6 +146,9 @@ class JobRef:
 
     job_id: str
     correlation_id: str
+    # The job's lease keeper while the handler runs: a long handler (an
+    # `llm_eval`) checks `lost` between steps and stops writing once it is.
+    lease: LeaseKeeper | None = None
 
 
 async def execute_job(job_id: str, services: JobServices) -> None:
@@ -182,8 +185,10 @@ async def execute_job(job_id: str, services: JobServices) -> None:
 
     log.info("job.running", job_id=job_id, kind=kind)
     try:
-        async with LeaseKeeper(renew, interval=renewal_interval(services.lease_seconds)):
-            result = await _HANDLERS[cast(JobKind, kind)](params, services, ref)
+        async with LeaseKeeper(renew,
+                               interval=renewal_interval(services.lease_seconds)) as keeper:
+            result = await _HANDLERS[cast(JobKind, kind)](params, services,
+                                                          replace(ref, lease=keeper))
     except JobRejected as exc:
         await _record_failure(services, job_id, str(exc))
         return
@@ -381,7 +386,7 @@ async def _llm_eval(params: dict[str, object], services: JobServices, ref: JobRe
     if services.llm_eval is None:
         raise JobRejected("llm_eval is not configured on this worker")
     eval_id = str(params["eval_id"])
-    await run_eval(eval_id, services.llm_eval)
+    await run_eval(eval_id, services.llm_eval, lease=ref.lease)
     async with services.session_factory() as s:
         row = await s.get(LlmEvalRun, eval_id)
         status, error = (row.status, row.error) if row is not None else (None, None)

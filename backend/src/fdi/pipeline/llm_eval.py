@@ -20,7 +20,13 @@ Two evals (`fdi.core.llm_gate.EVAL_FOR`):
   harness reads it (`fdi.core.ask_result`), then `score_run` per side. The
   runs are owned by the admin who started the eval, so their spend counts
   against that admin's daily cap and shows in `fdi-agent costs`; their ledger
-  rows carry `eval_`-prefixed sources (`agent_runs.EVAL_SOURCE_PREFIX`).
+  rows carry `eval_`-prefixed sources (`usage.EVAL_SOURCE_PREFIX`). The runs
+  are READ-ONLY: every write tool answers "not available in an eval run"
+  (`agent_tool_registry.eval_refusal`), and the supervisor records no Research
+  session, Findings or report -- an eval compares answers, it never changes
+  FDI's data. A child run is submitted with what `/ask` submits
+  (`{"question": ...}`), plus the draft's overrides on the draft side, and is
+  keyed by (eval, side, item): a redelivered eval reuses it, never pays twice.
   Item by item, both sides together; the job waits by polling `agent_run`
   status every `poll_interval` seconds (5 s) for at most
   `child_timeout_seconds` per item -- the worker sets twice the agent's wall
@@ -95,25 +101,25 @@ from fdi.core.llm_gate import (
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
-    EVAL_SOURCE_PREFIX,
     LLM_EVAL_JOB,
     AgentRunService,
     GraphSpec,
     RunRejected,
 )
 from fdi.pipeline.keys import artifact_key, derived_input_hash
+from fdi.pipeline.leases import LeaseKeeper
 from fdi.pipeline.llm_registry import PROMPT_SUBJECT, LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_API_JOB, api_job_message
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.pipeline.usage import UsageAccumulator
+from fdi.pipeline.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AgentRunRow, AppUser, LlmEvalRun, LlmUsageEvent
+from fdi.platform.db.models import AgentRunRow, ApiJob, AppUser, LlmEvalRun, LlmUsageEvent
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 from fdi.platform.obs import tracing
@@ -147,6 +153,11 @@ class EvalRejected(ValueError):
 
 class EvalFailed(Exception):
     """The eval could not produce a verdict; the message is its `error`."""
+
+
+class _LeaseGone(Exception):
+    """The job's lease was lost: another worker runs this eval now, so this
+    one stops and writes nothing more."""
 
 
 @dataclass(frozen=True)
@@ -384,7 +395,12 @@ class _Eval:
     live: PinnedVersions
     draft_pin: PinnedVersions
     overrides: Overrides
+    lease: LeaseKeeper | None = None
     job_ids: list[str] = field(default_factory=list)
+
+    def check_lease(self) -> None:
+        if self.lease is not None and self.lease.lost:
+            raise _LeaseGone(self.id)
 
 
 @dataclass
@@ -393,12 +409,19 @@ class _SideResult:
     detail: dict[str, object]
 
 
-async def run_eval(eval_id: str, services: EvalServices) -> None:
+async def run_eval(eval_id: str, services: EvalServices, *,
+                   lease: LeaseKeeper | None = None) -> None:
     """The job body: run the eval to `passed` or `failed`. An eval that
     cannot produce a verdict is `failed` with its `error` (never raised); an
     unexpected exception is recorded the same way, then re-raised so the job
     and Sentry see it. A row already finished is left alone (at-least-once
-    delivery); one left `running` by a lost worker is run again in full."""
+    delivery).
+
+    Redelivery is idempotent per item: one left `running` by a lost worker is
+    run again, but an S1 item side whose child run exists already (its child
+    job is keyed by eval, side and item) is waited for, never submitted
+    twice. `lease` is the job's: when it is lost between items (another
+    worker holds the job), this delivery stops and writes nothing more."""
     async with services.session_factory() as s:
         row = await s.get(LlmEvalRun, eval_id)
         if row is None:
@@ -416,12 +439,16 @@ async def run_eval(eval_id: str, services: EvalServices) -> None:
             raise EvalFailed("the admin who started the eval no longer exists")
         ev = await _prepare(services, eval_id, kind, draft_row_id, op, plan, include_judge,
                             owner, api_job_id)
+        ev.lease = lease
         if plan.get("kind") == "s1":
             live, draft, extra = await _run_s1(services, ev)
         else:
             live, draft, extra = await _run_fog(services, ev)
         verdict = regression(live.side, draft.side)
+        ev.check_lease()
         await _finish(services, ev, verdict=verdict, live=live, draft=draft, extra=extra)
+    except _LeaseGone:
+        log.warning("llm_eval.lease_lost", eval_id=eval_id)
     except EvalFailed as exc:
         await _fail(services, eval_id, str(exc))
     except Exception as exc:
@@ -506,6 +533,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
     trace_ids: dict[str, dict[str, str | None]] = {}
     run_ids: dict[str, dict[str, str]] = {}
     for item in (by_id[i] for i in ids):
+        ev.check_lease()
         pair = await _answer_pair(services, ev, item)
         trace_ids[item.id] = {side: pair[side][2] for side in SIDES}
         run_ids[item.id] = {side: pair[side][3] for side in SIDES}
@@ -540,15 +568,50 @@ def _s1_side(report: EvalReport) -> _SideResult:
     return _SideResult(EvalSide(per_kind=per_kind, items=items), detail)
 
 
+async def _existing_child(s: AsyncSession, ev: _Eval, side: Side, item_id: str
+                         ) -> tuple[str, str, str | None] | None:
+    """(run id, job id, trace id) of the child run an earlier delivery of
+    this eval already submitted for (side, item), or None."""
+    job = (await s.scalars(select(ApiJob).where(
+        ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == ev.id,
+        ApiJob.params["side"].astext == side, ApiJob.params["item_id"].astext == item_id,
+    ).order_by(ApiJob.created_at).limit(1))).first()
+    if job is None:
+        return None
+    run_id = (await s.scalars(select(AgentRunRow.id).where(
+        AgentRunRow.api_job_id == job.id))).first()
+    if run_id is None:
+        return None
+    trace_id = job.params.get("trace_id")
+    return run_id, job.id, trace_id if isinstance(trace_id, str) else None
+
+
+def _child_params(ev: _Eval, side: Side, item: BenchmarkItem) -> dict[str, object]:
+    """What the child run is submitted with: what `/ask` submits (its
+    validated body, `question` included), plus the draft's overrides on the
+    draft side -- so both sides run exactly the path live traffic runs."""
+    params: dict[str, object] = {"question": item.question}
+    if side == "draft":
+        params["llm_overrides"] = _overrides_param(ev.overrides)
+    return params
+
+
 async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
                        ) -> dict[Side, tuple[EndpointAnswer, tuple[str, ...], str | None, str]]:
     """Both sides' answers to one item: (answer, cited evidence, trace id,
     run id) per side. Each side is its own trace root, its run's own child
-    `llm_eval` job, owned by the eval's admin."""
+    `llm_eval` job, owned by the eval's admin. A side an earlier delivery
+    already submitted is reused, never submitted again."""
     submitted: dict[Side, tuple[str, str, str | None]] = {}
     outbox: list[str] = []
     async with services.session_factory() as s:
         for side in SIDES:
+            existing = await _existing_child(s, ev, side, item.id)
+            if existing is not None:
+                log.info("llm_eval.item_reused", eval_id=ev.id, side=side, item=item.id)
+                submitted[side] = existing
+                ev.job_ids.append(existing[1])
+                continue
             with tracing.span("llm_eval.item", {"fdi.eval_item": item.id,
                                                 "fdi.draft": side == "draft"},
                               parent=tracing.root_context()) as span:
@@ -557,12 +620,11 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
                 await JobRepository(s).create(
                     job_id=job_id, user_id=ev.owner, kind=LLM_EVAL_JOB, correlation_id=ev.id,
                     params={"eval_id": ev.id, "parent_job_id": ev.api_job_id, "side": side,
-                            "item_id": item.id})
+                            "item_id": item.id, "trace_id": trace_id})
                 try:
                     sub = await AgentRunService.submit(
                         s, services.supervisor, user_id=ev.owner, request=item.question,
-                        params={} if side == "live"
-                        else {"llm_overrides": _overrides_param(ev.overrides)},
+                        params=_child_params(ev, side, item),
                         base_budget=services.base_budget, correlation_id=ev.id,
                         api_job_id=job_id, spend_cap=services.spend_cap)
                 except DailySpendExceeded as exc:
@@ -573,7 +635,7 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
             submitted[side] = (sub.run_id, job_id, trace_id)
             outbox.append(sub.outbox_id)
         await s.commit()
-    if services.publish is not None:
+    if services.publish is not None and outbox:
         await services.publish(outbox)
     await _wait(services, ev, item, [submitted[side][0] for side in SIDES])
     out: dict[Side, tuple[EndpointAnswer, tuple[str, ...], str | None, str]] = {}
@@ -582,7 +644,8 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
             run_id, job_id, trace_id = submitted[side]
             run = await AgentRunRepository(s).get(run_id)
             job = await JobRepository(s).get(job_id)
-            assert run is not None and job is not None
+            if run is None or job is None:
+                raise EvalFailed(f"the {side} run of item {item.id} no longer exists")
             _check_pin(ev, side, run)
             answer, evidence = _answer(item, run, job.status, job.result, job.error)
             out[side] = (answer, evidence, trace_id, run_id)
@@ -591,19 +654,33 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
 
 
 def _check_pin(ev: _Eval, side: Side, run: AgentRunRow) -> None:
-    """The child pinned what its side is: live from the registry itself,
-    the draft at the draft's version. Anything else invalidates the eval."""
-    versions = run.versions if isinstance(run.versions, Mapping) else {}
+    """The child pinned what its side is, or the eval fails (closed: a pin
+    the run did not record counts as wrong):
+
+    * live -- from the registry itself (`source` "registry"; anything else,
+      or none, is degraded), at exactly the versions the eval recorded for
+      the operation (else live moved during the eval);
+    * the draft -- at the draft's version."""
+    versions = run.versions
+    if not isinstance(versions, Mapping):
+        raise EvalFailed(f"the {side} side's run {run.id} recorded no pinned versions")
     if side == "live":
-        if versions.get("source") not in (None, "registry"):
+        if versions.get("source") != "registry":
             raise EvalFailed("live side degraded")
+        recorded = _side_versions(ev.live, ev.operation)
+        for key in ("prompts", "models"):
+            pinned = versions.get(key)
+            for name, version in recorded[key].items():
+                if not isinstance(pinned, Mapping) or pinned.get(name) != version:
+                    raise EvalFailed("live moved during eval")
         return
     key = "prompts" if ev.kind == "prompt" else "models"
     name = ev.draft.prompt_name if ev.kind == "prompt" else ev.draft.operation
     pinned = versions.get(key)
-    if isinstance(pinned, Mapping) and pinned.get(name) != ev.draft.version:
+    if not isinstance(pinned, Mapping) or pinned.get(name) != ev.draft.version:
+        got = pinned.get(name) if isinstance(pinned, Mapping) else None
         raise EvalFailed(f"the draft side's run {run.id} did not run the draft "
-                         f"({key} {name} v{pinned.get(name)})")
+                         f"({key} {name} v{got})")
 
 
 def _answer(item: BenchmarkItem, run: AgentRunRow, job_status: str, result: object,
@@ -629,9 +706,12 @@ async def _wait(services: EvalServices, ev: _Eval, item: BenchmarkItem,
     while True:
         async with services.session_factory() as s:
             repo = AgentRunRepository(s)
-            statuses = {r.id: r.status for r in [await repo.get(i) for i in run_ids]
-                        if r is not None}
+            rows = {i: await repo.get(i) for i in run_ids}
+            statuses = {i: r.status for i, r in rows.items() if r is not None}
             await s.rollback()
+        gone = [i for i in run_ids if i not in statuses]
+        if gone:
+            raise EvalFailed(f"the run(s) {gone} of item {item.id} no longer exist")
         parked = [r for r, st in statuses.items() if st == RunStatus.AWAITING_APPROVAL.value]
         if parked:
             await _cancel(services, ev, parked)
@@ -641,6 +721,7 @@ async def _wait(services: EvalServices, ev: _Eval, item: BenchmarkItem,
             await _cancel(services, ev, [r for r, st in statuses.items() if st not in done])
             raise EvalFailed(f"timed out after {services.child_timeout_seconds:g}s waiting "
                              f"for the runs of item {item.id}")
+        ev.check_lease()
         await asyncio.sleep(services.poll_interval)
 
 
@@ -726,6 +807,7 @@ async def _run_fog(services: EvalServices, ev: _Eval
     keys: dict[Side, dict[str, str]] = {"live": {}, "draft": {}}
     trace_ids: dict[str, dict[str, str | None]] = {}
     for issuer in (str(i) for i in cast(list[object], ev.plan.get("items") or [])):
+        ev.check_lease()
         gts = [g for g in truths if g.issuer == issuer]
         if not gts:
             raise EvalFailed(f"no ground truth for {issuer}")

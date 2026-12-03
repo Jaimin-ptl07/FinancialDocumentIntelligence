@@ -114,6 +114,9 @@ class ToolEnv:
     # an extraction the run makes plans and reads with these, not with the
     # client's settings. None: the in-code prompts and the client's model.
     pinned: "PinnedVersions | None" = None
+    # Registry R4: the call is made by an `llm_eval` job's run. Such a run is
+    # read-only (every write tool refuses) and bills under `eval_` sources.
+    eval_run: bool = False
 
     def retrieval(self) -> RetrievalService:
         return RetrievalService(session=self.session, store=self.store, embedder=self.embedder,
@@ -249,6 +252,8 @@ class ToolRegistry:
         if isinstance(admitted, ToolOutcome):
             return None
         tool, args = admitted
+        if env.eval_run and tool.write_class is not WriteClass.READ_ONLY:
+            return None  # refused by `call`: an eval run never asks for an Approval
         if tool.write_class is WriteClass.CONSEQUENTIAL_WRITE:
             return Gate(action=name, write_class=WriteClass.CONSEQUENTIAL_WRITE,
                         summary=args.model_dump(mode="json"),
@@ -295,6 +300,8 @@ class ToolRegistry:
             return admitted
         tool, args = admitted
         validated = args.model_dump(mode="json")
+        if env.eval_run and tool.write_class is not WriteClass.READ_ONLY:
+            return ToolOutcome({"error": eval_refusal(name)}, validated, tool.write_class)
         if not approved:
             try:
                 gated = tool.write_class is WriteClass.CONSEQUENTIAL_WRITE or (
@@ -314,6 +321,13 @@ class ToolRegistry:
             return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: {exc}"},
                                validated, tool.write_class)
         return ToolOutcome(result.data, validated, tool.write_class, result.evidence_ids)
+
+
+def eval_refusal(name: str) -> str:
+    """What a write tool answers in an eval run (registry R4): an eval
+    compares answers; it never changes FDI's data (spec sec 2)."""
+    return (f"tool {name!r} is not available in an eval run: it writes data, and an "
+            "eval only reads")
 
 
 def tool_provenance(result: object, evidence_ids: Sequence[str]) -> dict[str, object]:

@@ -74,6 +74,7 @@ from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
 from fdi.pipeline.spend import SpendCap, admit_spend
+from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
@@ -95,10 +96,11 @@ log = structlog.get_logger(__name__)
 # The one API job kind whose runs may carry `llm_overrides` (registry R4 adds
 # the kind; spec sec 2: no other path serves a draft).
 LLM_EVAL_JOB: Final = "llm_eval"
-# An `llm_eval` job's runs bill the ledger under `eval_<source>` (migration
-# 0035), so eval spend is never read as product spend -- and, being owned by
-# the admin who started the eval, still counts against their daily cap.
-EVAL_SOURCE_PREFIX: Final = "eval_"
+# An `llm_eval` job's runs bill the ledger under `eval_<source>`
+# (`fdi.pipeline.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
+# product spend -- and, being owned by the admin who started the eval, still
+# counts against their daily cap. They are also READ-ONLY: every write tool
+# refuses, and the supervisor records no Research session (spec sec 2).
 
 
 def code_versions() -> PinnedVersions:

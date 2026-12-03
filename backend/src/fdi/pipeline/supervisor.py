@@ -832,7 +832,7 @@ class SupervisorGraph:
             research_session_id=session_id if isinstance(session_id, str) else None,
             session_factory=ctx.deps.session_factory, extractor=ctx.deps.extractor,
             extraction_approval_cells=ctx.deps.extraction_approval_cells,
-            pinned=ctx.pinned)
+            pinned=ctx.pinned, eval_run=ctx.eval_run)
 
     async def _call_tool(self, ctx: RunContext, state: SupervisorState,
                          t: Mapping[str, object], step: int, ordinal: int,
@@ -1108,7 +1108,10 @@ class SupervisorGraph:
     async def _record(self, ctx: RunContext, state: SupervisorState) -> dict[str, object]:
         """Save the run's Findings, Evidence snapshots and results into its
         Research session (one is created when a report was asked for and the
-        run has none). Idempotent: every row is keyed."""
+        run has none). Idempotent: every row is keyed. An eval run records
+        nothing (registry R4: it is read-only), so it never writes a report."""
+        if ctx.eval_run:
+            return {}
         outcome = state.get("outcome") or {}
         session_id = state.get("research_session_id")
         wanted = bool(state.get("report")) and outcome.get("kind") == "answer"
@@ -1166,6 +1169,8 @@ class SupervisorGraph:
     # ------------------------------------------------------------ report
 
     async def _report(self, ctx: RunContext, state: SupervisorState) -> dict[str, object]:
+        if ctx.eval_run:
+            return {}  # unreachable: `_record` gave it no session; never write one
         request = state.get("report") or {}
         session_id = state.get("research_session_id")
         assert isinstance(session_id, str)

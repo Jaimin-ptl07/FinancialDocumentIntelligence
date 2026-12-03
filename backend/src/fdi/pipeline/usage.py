@@ -18,9 +18,15 @@ the model-call policy gave up on is an entry too (`record_failed`): a
 `failed` row with no tokens, its attempts and `error_kind`."""
 
 from dataclasses import dataclass, field
+from typing import Final
 
 from fdi.core.llm_call import CallMeta
 from fdi.core.pricing import LlmCallUsage
+
+# Registry R4: the ledger source prefix of every model call an `llm_eval`
+# job's work makes (migration 0035), so eval spend is never read as product
+# spend. Here, in a leaf module, so every caller that bills can reach it.
+EVAL_SOURCE_PREFIX: Final = "eval_"
 
 
 @dataclass(frozen=True)
