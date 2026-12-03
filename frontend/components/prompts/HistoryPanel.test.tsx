@@ -215,6 +215,25 @@ describe("HistoryPanel model rollback", () => {
     expect(screen.getByText(/re-classifies every document/)).toBeInTheDocument();
   });
 
+  it("warns for an extract.field rollback to another deployment", async () => {
+    serveModel("extract.field", { deployment: "gpt41-old" });
+    const user = userEvent.setup();
+    renderWithQuery(<HistoryPanel kind="model" name="extract.field" />);
+
+    await user.click(await screen.findByRole("button", { name: "Roll back extract.field to v0" }));
+    expect(screen.getByText(/re-reads every Field/)).toBeInTheDocument();
+  });
+
+  it("does not warn for an extract.field rollback on the same deployment", async () => {
+    serveModel("extract.field", { model: "gpt-4.1-mini", temperature: 0.3, input_usd_per_mtok: 0.4, output_usd_per_mtok: 1.6 });
+    const user = userEvent.setup();
+    renderWithQuery(<HistoryPanel kind="model" name="extract.field" />);
+
+    await user.click(await screen.findByRole("button", { name: "Roll back extract.field to v0" }));
+    expect(screen.getByText("Make v0 live again? v1 is retired.")).toBeInTheDocument();
+    expect(screen.queryByText(/re-reads every Field/)).not.toBeInTheDocument();
+  });
+
   it("says nothing more for an operation whose stage is not re-keyed", async () => {
     serveModel("research.turn", { model: "gpt-4.1-mini" });
     const user = userEvent.setup();

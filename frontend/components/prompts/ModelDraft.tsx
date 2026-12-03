@@ -58,10 +58,12 @@ const BOTH_PRICES = "Enter both prices, or use the list prices.";
 const SERVER_CHANGED = "The model config changed on the server. Reload it? (your edits will be lost)";
 
 /** Changing these operations' configs re-keys a stage: what the next run
- *  pays for again. extract.field keys on the model; semantic.classify and
- *  fog.mapping on the whole config, prices included (R2). */
+ *  pays for again. extract.field's read cache keys on the deployment (with
+ *  the prompt hash; pipeline/extractor `engine_versions`), not on the
+ *  model, temperature or prices; semantic.classify and fog.mapping key on
+ *  the whole config, prices included (R2). */
 export const REKEY = {
-  "extract.field": "Changing the model re-reads every Field: the next extraction run pays to read each Field again.",
+  "extract.field": "Changing the deployment re-reads every Field: the next extraction run pays to read each Field again.",
   "semantic.classify": "Any change to this config, even to the prices only, re-keys the stage: the next run re-classifies every document, and pays for it again.",
   "fog.mapping": "Any change to this config, even to the prices only, re-keys the stage: the next run re-maps every document, and pays for it again.",
 } as const;
@@ -76,10 +78,12 @@ export type RekeyConfig = Pick<RegistryModelConfig,
  *  goes live). */
 export function rekeyWarning(operation: string, live: RekeyConfig | null, next: RekeyConfig): string | null {
   if (live === null) return null;
-  const modelChanged = modelKey(next.model) !== modelKey(live.model);
-  if (operation === "extract.field") return modelChanged ? REKEY["extract.field"] : null;
+  // Deployments are exact Azure names: compared as written, trimmed only.
+  const deploymentChanged = next.deployment.trim() !== live.deployment.trim();
+  if (operation === "extract.field") return deploymentChanged ? REKEY["extract.field"] : null;
   if (operation !== "semantic.classify" && operation !== "fog.mapping") return null;
-  const configChanged = modelChanged || next.deployment !== live.deployment
+  const modelChanged = modelKey(next.model) !== modelKey(live.model);
+  const configChanged = modelChanged || deploymentChanged
     || next.temperature !== live.temperature
     || next.input_usd_per_mtok !== live.input_usd_per_mtok || next.output_usd_per_mtok !== live.output_usd_per_mtok;
   return configChanged ? REKEY[operation] : null;

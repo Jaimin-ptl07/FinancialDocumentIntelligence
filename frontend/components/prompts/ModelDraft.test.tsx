@@ -184,15 +184,17 @@ describe("ModelDraft", () => {
     expect(asked).toEqual(["gpt41", "gone"]);
   });
 
-  it("warns that an extract.field model change re-reads every Field", async () => {
+  // The extraction read-cache keys on the deployment (pipeline/extractor
+  // `engine_versions`), not on the model, temperature or prices.
+  it("warns that an extract.field deployment change re-reads every Field", async () => {
     serve(detail("extract.field"));
     const user = userEvent.setup();
     renderWithQuery(<ModelDraft operation="extract.field" />);
 
-    const model = await modelField();
+    const deployment = await field("Deployment");
     expect(screen.queryByText(/re-reads every Field/)).not.toBeInTheDocument();
-    await user.clear(model);
-    await user.type(model, "gpt-4.1-mini");
+    await user.clear(deployment);
+    await user.type(deployment, "gpt41-eu");
     expect(screen.getByText(/re-reads every Field/)).toBeInTheDocument();
   });
 
@@ -357,10 +359,17 @@ describe("ModelDraft prices never go stale", () => {
     await waitFor(() => expect(sent).toEqual({ deployment: "gpt41", model: "gpt-4.1", temperature: 0, note: "same" }));
   });
 
-  it("an extract.field model under another spelling is no model change", async () => {
+  it("an extract.field model, temperature or price change on the same deployment does not warn", async () => {
     serve(detail("extract.field"));
+    const user = userEvent.setup();
     renderWithQuery(<ModelDraft operation="extract.field" />);
-    await pick("GPT-4.1-2025-04-14");
+    await pick("gpt-4.1-mini");
+    expect(price("Input")).toHaveValue("0.4");
+    const temperature = screen.getByRole("spinbutton", { name: "Temperature" });
+    await user.clear(temperature);
+    await user.type(temperature, "0.5");
+    await user.clear(price("Output"));
+    await user.type(price("Output"), "3");
     expect(screen.queryByText(/re-reads every Field/)).not.toBeInTheDocument();
   });
 });
