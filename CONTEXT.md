@@ -106,7 +106,7 @@ The limits an Agent run is held to by the runtime, never by the model — model 
 _Avoid_: "max rounds" (that is `/ask`'s name for its step limit), "quota" (a quota is the per-Invitee rate limit)
 
 **Daily spend cap**:
-The most an Invitee's Agent runs and Extraction runs may spend on the model in one UTC day, in INR at the configured token prices. Checked when work is submitted (refused with a 429 once it is spent) and enforced inside a run, which stops with what it has found when its share runs out. An Invitee can see what they have spent and what is left.
+The most an Invitee's Agent runs and Extraction runs may spend on the model in one UTC day, in INR. Each call is priced at the Model config it used. An admin's eval runs and model test calls count toward the admin's own cap. Checked when work is submitted (refused with a 429 once it is spent) and enforced inside a run, which stops with what it has found when its share runs out. An Invitee can see what they have spent and what is left.
 _Avoid_: "quota" (a quota counts requests, not money), "budget" (an Execution budget is one run's)
 
 **Failure matrix**:
@@ -173,3 +173,37 @@ _Avoid_: "log" (a log line is diagnostics, not a record), "history" (each change
 **Workspace**:
 An Invitee's working set of Companies — a view for focusing research, never an access boundary. Two Workspaces holding the same Company see the same reports and facts.
 _Avoid_: "tenant", "organization", "account"
+
+## Prompts and models
+
+**Prompt version**:
+One numbered text of one of FDI's prompts (`research`, `synthesize`, `semantic_classify`, …), identified by its name, version and hash. It is a Draft, Live, retired or discarded; once approved, its text never changes. Every model call records the Prompt version it used (ADR-0025).
+_Avoid_: "template", "prompt" alone when a specific version is meant
+
+**Model config**:
+One numbered choice of the model for one kind of call (an operation such as `research.turn` or `extract.field`): the Azure deployment, the model family, the temperature and the prices per million tokens. Every call is priced at its Model config's prices, in the ledger and against the Daily spend cap. It is versioned and gated separately from Prompt versions.
+_Avoid_: "deployment" (the Azure name it points at), "model settings" (`FDI_GPT_*` only seed new operations and serve an outage)
+
+**Draft** (of a Prompt version or Model config):
+The one editable candidate for a prompt name or operation, made by the admin on the Prompts & models screen or from code. It is never served to an Invitee's work. Only an eval runs it, and the model test call sends one request to a draft config's deployment. It becomes Live only when the admin approves it through the Eval gate, or it is discarded.
+_Avoid_: "Approval" for approving a Draft (an Approval is an Agent run's question to an Invitee); confusing it with an Extraction schema's draft, which an Invitee owns and publishes
+
+**Live**:
+The Prompt version or Model config that new work uses now. There is exactly one per prompt name and per operation. A run uses the versions that were Live when it started, for its whole life, so an approval affects only work that starts after it. One exception: a redelivered Extraction run pins again, to what is Live then.
+_Avoid_: "production" (an environment, not a version), "current", "active"
+
+**Eval gate**:
+The rule a Draft must pass before the admin may approve it: the eval that covers its operation, run on the same items for Live and for the Draft, must show no drop in any per-kind score and no item Live got right that the Draft gets wrong. There is no tolerance and no override. The evidence goes stale once Live or the Draft changes. The optional LLM judge never gates.
+_Avoid_: "test", "benchmark" (the benchmark is what the S1 eval runs)
+
+**Review-only operation**:
+An operation no eval covers yet (`semantic.classify`, `extract.field`, `eval.judge`, `report.write`, `ask.turn`), whose Drafts the admin approves on review alone. Here, "review" means the admin's reading of a Draft. It is not the review of Extracted values.
+_Avoid_: "ungated" (the admin's review is the gate)
+
+**Code draft**:
+A Draft made by the deploy step when a prompt's text in code differs from every Prompt version of its name. Live is unchanged until the admin approves it. Only `local` makes them; prod logs the drift instead.
+_Avoid_: "migration", "auto-update"
+
+**Promotion**:
+Copying the versions approved on `local`, with their eval evidence, to `prod` (`fdi-agent registry-export` / `registry-import`). Each keeps its name, number and hash. Prod does not re-run the eval, and does no drafting or evals of its own; it may roll back.
+_Avoid_: "deploy" (a deploy ships code), "sync"
