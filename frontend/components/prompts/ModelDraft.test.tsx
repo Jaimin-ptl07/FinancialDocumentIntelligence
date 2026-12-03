@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -409,5 +410,85 @@ describe("ModelDraft unsaved edits", () => {
 
     unmount();
     expect(confirmLeave()).toBe(true);
+  });
+});
+
+describe("ModelDraft operation switch", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a dirty form on A shows B's config after a switch, and saves B's state to B", async () => {
+    const synth = detail("synthesize", {
+      live: config({ id: "s1", operation: "synthesize", deployment: "synth", model: "gpt-4.1-mini",
+        input_usd_per_mtok: 0.4, output_usd_per_mtok: 1.6 }),
+    });
+    serve(detail());
+    serve(synth);
+    const puts: { url: string; body: Record<string, unknown> }[] = [];
+    server.use(http.put(`${REGISTRY}/models/:op/draft`, async ({ request }) => {
+      puts.push({ url: new URL(request.url).pathname, body: (await request.json()) as Record<string, unknown> });
+      return HttpResponse.json({ draft: config({ id: "s2", operation: "synthesize", version: 2, status: "draft" }),
+        prices_as_of: "2026-12-02" });
+    }));
+    const user = userEvent.setup();
+    const { client, rerender } = renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    // Dirty on A: another deployment and a note.
+    const deployment = await field("Deployment");
+    await user.clear(deployment);
+    await user.type(deployment, "edited-for-a");
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "for A");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+
+    // Switch to B (the admin accepted leaving, or went back/forward).
+    rerender(<QueryClientProvider client={client}><ModelDraft operation="synthesize" /></QueryClientProvider>);
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Deployment" })).toHaveValue("synth"));
+    expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-4.1-mini");
+    expect(screen.getByRole("textbox", { name: "Note" })).toHaveValue("");
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    // A's dirty entry is gone with A's form.
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    expect(confirmLeave()).toBe(true);
+    expect(confirm).not.toHaveBeenCalled();
+
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "for B");
+    await user.click(screen.getByRole("button", { name: "Save model draft" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).toEqual({
+      url: "/api/v1/admin/llm-registry/models/synthesize/draft",
+      body: { deployment: "synth", model: "gpt-4.1-mini", temperature: 0, note: "for B" },
+    });
+  });
+});
+
+describe("ModelDraft accessibility and test-call control", () => {
+  it("ties the price note to the price inputs", async () => {
+    serve(detail());
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    const output = await field("Output $ per 1M tokens");
+    await user.clear(output);
+    await user.type(output, "9");
+    expect(output).toHaveAccessibleDescription(/prices differ from the list for gpt-4\.1/);
+    expect(screen.getByRole("textbox", { name: "Input $ per 1M tokens" }))
+      .toHaveAccessibleDescription(/prices differ from the list for gpt-4\.1/);
+  });
+
+  it("shows a slow answer while the tested deployment is unchanged", async () => {
+    serve(detail());
+    let answer: (() => void) | null = null;
+    server.use(http.post(`${REGISTRY}/models/research.turn/test-call`, async () => {
+      await new Promise<void>((resolve) => { answer = resolve; });
+      return HttpResponse.json({ ok: true, model_build: "gpt-4.1-2025-04-14", error_kind: null });
+    }));
+    const user = userEvent.setup();
+    renderWithQuery(<ModelDraft operation="research.turn" />);
+
+    await user.click(await screen.findByRole("button", { name: "Test call" }));
+    await waitFor(() => expect(answer).not.toBeNull());
+    await user.type(screen.getByRole("textbox", { name: "Note" }), "unrelated edit");
+    answer!();
+    expect(await screen.findByText("gpt41: served by gpt-4.1-2025-04-14")).toBeInTheDocument();
   });
 });

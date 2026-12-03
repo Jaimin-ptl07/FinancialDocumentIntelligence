@@ -115,7 +115,15 @@ const summary = (c: RegistryModelConfig) =>
 const openedOn = (d: RegistryModelDetail) =>
   `${d.draft?.id ?? "live"}:${d.draft?.updated_at ?? d.live?.id ?? ""}`;
 
+/** Keyed by operation: a switch unmounts the old operation's form (and its
+ *  unsaved-edits entry and pin) whole, so its edits can never be shown on,
+ *  or saved to, the next operation. Leaving dirty edits is confirmLeave's
+ *  question; back/forward does not ask, and then the edits go. */
 export function ModelDraft({ operation }: { operation: string }) {
+  return <OperationModelDraft key={operation} operation={operation} />;
+}
+
+function OperationModelDraft({ operation }: { operation: string }) {
   const generation = useSessionGeneration();
   const access = useRegistryAccess();
   const client = useQueryClient();
