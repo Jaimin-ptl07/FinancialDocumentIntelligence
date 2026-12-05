@@ -1,0 +1,110 @@
+# Laptop overlay: the whole application stack in a few GB of RAM.
+#
+# Pass it AFTER compose.yml and the local override (and before compose.obs.yml
+# when Langfuse is up):
+#
+#   docker compose -f docker/compose.yml -f docker/compose.override.yml \
+#                  -f docker/compose.laptop.yml --env-file .env up -d
+#
+# What it changes, and why each is safe ONLY for a single-user laptop
+# (docs/operations/laptop-stack.md has the measurements):
+#
+#   * ONE Celery worker serves both queues. The agent-worker split (ADR-0008)
+#     keeps research from starving ingestion under load; one person on a
+#     laptop is not load. Task time limits are per task (fdi.workers.app), so
+#     agent runs keep theirs. `--profile split-workers` brings the split back.
+#   * Milvus runs with its BUILT-IN etcd and local disk storage, so the etcd
+#     service does not start and Milvus no longer writes into MinIO. Its data
+#     is a SEPARATE volume (milvus-embedded): the external-etcd data is left
+#     untouched, and the first boot is an empty index. Fill it once with
+#     `docker compose ... exec api fdi-mirror replay`: it re-runs the `index`
+#     stage from the stored embeddings (no Azure calls). NOT
+#     `fdi-retrieval reindex` -- that one sees the existing index receipts as
+#     cache hits and writes nothing into the new, empty Milvus.
+#   * Every service gets a memory ceiling, so one runaway container cannot
+#     swallow the Docker VM. Values sit at or below compose.prod.yml's.
+#   * RabbitMQ's schedulers stop busy-waiting when idle (Erlang +sbwt none).
+#
+# Never use this file for a reachable host: it inherits compose.yml's
+# published ports (ADR-0001).
+
+services:
+  postgres:
+    mem_limit: 768m
+
+  minio:
+    mem_limit: 384m
+
+  redis:
+    mem_limit: 128m
+
+  rabbitmq:
+    mem_limit: 512m
+    environment:
+      # Erlang's schedulers spin for a while before sleeping; on an idle
+      # laptop that is steady CPU for nothing. Throughput cost is irrelevant here.
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "+sbwt none +sbwtdcpu none +sbwtdio none"
+
+  api:
+    mem_limit: 1536m
+
+  # The pipeline worker also consumes the agent queue (see header).
+  worker:
+    command:
+      - celery
+      - -A
+      - fdi.workers.app
+      - worker
+      - -Q
+      - celery,fdi.agent
+      - --pool=prefork
+      - --loglevel=INFO
+    mem_limit: 2560m
+    cpus: 2.0
+
+  agent-worker:
+    profiles: [split-workers]
+
+  outbox-relay:
+    # Measured 236 MiB once warm (it imports the whole backend), so prod's
+    # 256M leaves no headroom on a laptop that also runs everything else.
+    mem_limit: 384m
+
+  neo4j:
+    # Neo4j sizes its heap and page cache from the HOST's RAM when unset --
+    # ~860 MiB resident for a 19 MB graph. Bounded until #133 moves the
+    # structure graph into Postgres and this service goes away.
+    environment:
+      NEO4J_server_memory_heap_initial__size: 256m
+      NEO4J_server_memory_heap_max__size: 384m
+      NEO4J_server_memory_pagecache_size: 64m
+    # Heap + page cache are only part of it: the JVM's own overhead and the
+    # healthcheck's cypher-shell (a second JVM) live in the same cgroup. At
+    # 768m the healthcheck took 8s against its 10s timeout.
+    mem_limit: 1g
+
+  etcd:
+    profiles: [milvus-external-etcd]
+
+  milvus:
+    environment:
+      ETCD_USE_EMBED: "true"
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      ETCD_ENDPOINTS: 127.0.0.1:2379
+      COMMON_STORAGETYPE: local
+      DEPLOY_MODE: STANDALONE
+    volumes: !override
+      - milvus-embedded:/var/lib/milvus
+      - ./milvus/embedEtcd.yaml:/milvus/configs/embedEtcd.yaml:ro
+    depends_on: !reset []
+    mem_limit: 2g
+    cpus: 1.5
+
+  frontend:
+    mem_limit: 1g
+
+volumes:
+  # Docker-managed (not bound under COMPOSE_DATA_ROOT like the others): there
+  # is no directory to create first, and it is rebuildable by reindex.
+  milvus-embedded:

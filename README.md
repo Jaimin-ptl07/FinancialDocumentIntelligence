@@ -33,21 +33,22 @@ Invoke-RestMethod "http://localhost:8000/jobs/$($r.job_id)"   # poll until statu
 
 Add the UI with `--profile core --profile ui` and open http://localhost:3000.
 
-## Profiles
+## Running on a laptop
 
-Run only what the current sub-project needs. The Docker VM on this machine caps at
-~9.6 GB, and the `vector` profile (Milvus) is the memory-heavy one that can
-exhaust it — so profiles keep everything else off until a sub-project needs it.
+`docker/compose.laptop.yml` fits the whole stack into a laptop's Docker VM:
+one Celery worker serving both queues, Milvus with its built-in etcd (no etcd
+container), and a memory limit on every service.
 
-| Profile | Services | Container RAM | From |
-|---|---|---|---|
-| `core` | postgres, minio, redis, rabbitmq, api, worker | **~0.42 GB measured** (424 MiB idle, ≈460 MiB under a job) | now |
-| `graph` | + neo4j | +~2 GB (est.) | SP-9 |
-| `vector` | + etcd, milvus | +~5 GB (est., OOM risk) | SP-13 |
-| `ui` | + frontend | +~0.5 GB (next dev) | now |
+```powershell
+docker compose -f docker/compose.yml -f docker/compose.override.yml `
+  -f docker/compose.laptop.yml --env-file .env up -d
+docker compose -f docker/compose.yml -f docker/compose.override.yml `
+  -f docker/compose.laptop.yml --env-file .env exec api fdi-mirror replay   # once: fill the new Milvus
+```
 
-Per-container at idle (measured `docker stats`, core): rabbitmq 122 · worker 128 ·
-api 72 · minio 69 · postgres 26 · redis 7 MiB.
+Measured idle (2026-12-05, 5 Reports): **~2.4 GiB** for the app, plus **~1.3 GiB**
+for the optional Langfuse stack (`observability/compose.yml`). Measurements,
+trade-offs and WSL2 settings: `docs/operations/laptop-stack.md`.
 
 ## Tests
 

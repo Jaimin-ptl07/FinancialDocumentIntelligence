@@ -1,0 +1,11 @@
+# Milvus's built-in etcd, for docker/compose.laptop.yml only.
+#
+# Mirrors the file Milvus's own standalone_embed.sh writes: metadata lives in
+# an etcd running INSIDE the milvus container, under ETCD_DATA_DIR, so the
+# laptop stack needs no separate etcd service. Production keeps the external
+# etcd (docker/compose.prod.yml).
+listen-client-urls: http://0.0.0.0:2379
+advertise-client-urls: http://0.0.0.0:2379
+quota-backend-bytes: 4294967296
+auto-compaction-mode: revision
+auto-compaction-retention: '1000'
