@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # The structure graph lives in Postgres; a graph engine returns only for a concrete multi-hop need
@@ -19,7 +19,9 @@ The data was also wrong. It predates #59, so it has no id constraint, and 10,024
   - Node and edge types are closed by CHECK constraints. They replace the Cypher label allowlist, and an unknown type still fails loudly.
   - Both tables reference `document(id) ON DELETE CASCADE`. Erasing a Report removes its graph in the same transaction as its row.
 - **Reading order stays in `fdi.core.graph.order_reading_chain`.** It is not flattened into a stored sort order, so the fake store and the Postgres store share one ordering authority.
-- **The `GraphStore` protocol becomes async.** `PostgresGraphStore` lives in `fdi.platform`, uses asyncpg like all application data, and owns a session factory, because stages have no session.
+- **The `GraphStore` protocol becomes async.** `PostgresGraphStore` lives in `fdi.platform`, uses asyncpg like all application data, and owns a session factory, because stages have no session. The production wiring (API and workers) always supplies one. The agent and job context objects keep `graph_store` optional, so tests that never touch the graph need no store and the agent tool still reports "not configured" cleanly.
+- **A missing label stays `None`.** `graph_node.label` is nullable rather than `NOT NULL DEFAULT ''`, so the Postgres store returns exactly what the fake store and Neo4j did.
+- **Existing `.env` files keep booting.** `FDI_NEO4J_*` are listed as retired variables, which the unknown-`FDI_` check ignores; a typo of a live variable still fails.
 - **Existing Reports are reloaded from their stored `graph` artifacts:** a `graph_load` version bump plus `fdi-graph backfill`. There is no OCR and no Azure.
 - **Neo4j is removed:** compose (dev and prod), Settings, the env allowlist, the `neo4j` dependency and test marker, and `fdi-graph setup/repair`. `fdi-mirror replay` no longer replays `graph_load`, because the graph travels in the Postgres dump.
 - **Postgres stays the source of truth for anything graph-shaped.** A future need climbs this ladder one rung at a time, each rung on a concrete requirement and with its own ADR:

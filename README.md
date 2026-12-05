@@ -11,7 +11,7 @@ AST → graph → ontology → embeddings → retrieval.
 ```powershell
 uv python install 3.13
 Copy-Item .env.example .env
-"postgres","minio","redis","rabbitmq","neo4j","etcd","milvus" | ForEach-Object {
+"postgres","minio","redis","rabbitmq","etcd","milvus" | ForEach-Object {
     New-Item -ItemType Directory -Force "F:/fdi-data/$_" | Out-Null
 }
 docker compose -f docker/compose.yml --env-file .env --profile core up -d

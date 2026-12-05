@@ -176,26 +176,15 @@ class Settings(BaseSettings):
     # embed_model, and only to a value that model actually produces.
     embed_model: str = "BAAI/bge-small-en-v1.5"
     embed_dim: int = 384
-    # Neo4j (graph loader, SP-9b). URI/password default to None so the stack boots
-    # without Neo4j configured (the `graph` Compose profile is opt-in, never part
-    # of `core`); the graph_load stage using them is wired separately. See
-    # docker/compose.yml x-backend-env, the `neo4j` service's NEO4J_AUTH, and
-    # .env.example. Unlike FDI_AZURE_DI_*/FDI_GPT_* (external SaaS, blank by
-    # default), .env.example ships REAL working values here: this var also drives
-    # the self-hosted `neo4j` Compose service's own bootstrap credential.
-    neo4j_uri: str | None = None
-    neo4j_user: str = "neo4j"
-    neo4j_password: str | None = None
-
     # Milvus (vector index, SP-14). URI defaults to None so the stack boots
     # without Milvus configured (the `vector` Compose profile is opt-in, never
     # part of `core`); the index stage and the /search route using it are wired
-    # separately. See docker/compose.yml x-backend-env and .env.example. Like
-    # FDI_NEO4J_* (self-hosted via Compose), .env.example ships a REAL working
-    # value here -- but unlike Neo4j, Milvus standalone has no bootstrap
-    # credential of its own to keep in sync, so there is no auth pairing to get
-    # wrong. Dimension is deliberately NOT a separate Milvus-specific field: the
-    # collection is created with FDI_EMBED_DIM (SP-13) -- the same
+    # separately. See docker/compose.yml x-backend-env and .env.example.
+    # .env.example ships a REAL working value here (self-hosted via Compose);
+    # Milvus standalone has no bootstrap credential of its own to keep in sync,
+    # so there is no auth pairing to get wrong. Dimension is deliberately NOT
+    # a separate Milvus-specific field: the collection is created with
+    # FDI_EMBED_DIM (SP-13) -- the same
     # dimensionality the embedder actually produces -- so a second,
     # independently-set "Milvus dim" can never silently disagree with it.
     milvus_uri: str | None = None
@@ -464,7 +453,9 @@ class Settings(BaseSettings):
         known = {f"FDI_{name}".upper() for name in type(self).model_fields}
         stray = sorted(
             k for k in os.environ
-            if k.upper().startswith("FDI_") and k.upper() not in known
+            if k.upper().startswith("FDI_")
+            and k.upper() not in known
+            and k.upper() not in RETIRED_FDI_ENV_VARS
         )
         if stray:
             raise ValueError(
@@ -472,6 +463,15 @@ class Settings(BaseSettings):
                 f"Known: {sorted(known)}. Fix the typo, or remove the variable."
             )
         return self
+
+
+# Variables of settings that were REMOVED, tolerated (ignored) by the unknown-
+# variable check so an existing .env keeps booting after the upgrade. Delete
+# the lines from .env at leisure; a typo'd LIVE variable still fails loudly.
+RETIRED_FDI_ENV_VARS: frozenset[str] = frozenset({
+    # Neo4j, replaced by Postgres for the structure graph (ADR-0026, #133).
+    "FDI_NEO4J_URI", "FDI_NEO4J_USER", "FDI_NEO4J_PASSWORD",
+})
 
 
 @lru_cache(maxsize=1)

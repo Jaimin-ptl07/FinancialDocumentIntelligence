@@ -41,9 +41,6 @@ x-backend-env: &backend-env
   FDI_GPT_API_VERSION: ${FDI_GPT_API_VERSION}
   FDI_EMBED_MODEL: ${FDI_EMBED_MODEL}
   FDI_EMBED_DIM: ${FDI_EMBED_DIM}
-  FDI_NEO4J_URI: ${FDI_NEO4J_URI}
-  FDI_NEO4J_USER: ${FDI_NEO4J_USER}
-  FDI_NEO4J_PASSWORD: ${FDI_NEO4J_PASSWORD}
   FDI_MILVUS_URI: ${FDI_MILVUS_URI}
   FDI_MILVUS_COLLECTION: ${FDI_MILVUS_COLLECTION}
   FDI_ENTITY_SIM_THRESHOLD: ${FDI_ENTITY_SIM_THRESHOLD}
@@ -330,35 +327,6 @@ services:
       migrate: {condition: service_completed_successfully}
       rabbitmq: {condition: service_healthy}
 
-  neo4j:
-    # Pinned exactly: neo4j:latest is the CalVer line, a DIFFERENT lineage from
-    # 5.26 LTS. Wired at SP-9b: NEO4J_AUTH derives from the same FDI_NEO4J_USER/
-    # FDI_NEO4J_PASSWORD the app connects with -- one source of truth, not a
-    # hardcoded credential that happens to agree with Settings by coincidence.
-    image: neo4j:5.26.28
-    environment:
-      NEO4J_AUTH: ${FDI_NEO4J_USER}/${FDI_NEO4J_PASSWORD}
-      # Re-exposed so the healthcheck below can expand them INSIDE the
-      # container via $$ -- NEO4J_AUTH alone only reaches the neo4j process's
-      # own bootstrap, it is not itself a shell-visible var to split on ``/``.
-      # Same reasoning as postgres's own POSTGRES_USER/POSTGRES_PASSWORD lines
-      # above, which exist for their healthcheck for the identical reason.
-      FDI_NEO4J_USER: ${FDI_NEO4J_USER}
-      FDI_NEO4J_PASSWORD: ${FDI_NEO4J_PASSWORD}
-    volumes:
-      - neo4jdata:/data
-    ports: ["7474:7474", "7687:7687"]
-    healthcheck:
-      # $$ escapes compose interpolation so the shell expands it in-container,
-      # same discipline as the postgres/worker healthchecks above. cypher-shell
-      # ships in the official neo4j image (no curl needed, same reasoning as
-      # minio's `mc`-based healthcheck).
-      test: ["CMD-SHELL", "cypher-shell -u $${FDI_NEO4J_USER} -p $${FDI_NEO4J_PASSWORD} 'RETURN 1'"]
-      interval: 15s
-      timeout: 10s
-      retries: 5
-      start_period: 30s
-
   etcd:
     image: quay.io/coreos/etcd:v3.5.25
     command:
@@ -374,8 +342,8 @@ services:
     # compose: it points at v3.0-beta. Defined at project setup; wired at
     # SP-14 (FDI_MILVUS_* added to x-backend-env at SP-14 Task 3) -- standalone
     # Milvus has no bootstrap credential of its own to thread through this
-    # service block, unlike neo4j's NEO4J_AUTH, so no environment:/healthcheck
-    # change was needed here, only the config wiring above app-side.
+    # service block, so no environment:/healthcheck change was needed here,
+    # only the config wiring above app-side.
     image: milvusdb/milvus:v2.6.20
     command: ["milvus", "run", "standalone"]
     environment:
@@ -404,8 +372,6 @@ volumes:
     driver_opts: {type: none, o: bind, device: "${COMPOSE_DATA_ROOT}/redis"}
   rabbitdata:
     driver_opts: {type: none, o: bind, device: "${COMPOSE_DATA_ROOT}/rabbitmq"}
-  neo4jdata:
-    driver_opts: {type: none, o: bind, device: "${COMPOSE_DATA_ROOT}/neo4j"}
   etcddata:
     driver_opts: {type: none, o: bind, device: "${COMPOSE_DATA_ROOT}/etcd"}
   milvusdata:

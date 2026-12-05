@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-05
 - **Decided with:** the project owner, 2026-12-05. They chose Postgres after a profile of the live Neo4j data. A graph engine comes back only when a concrete multi-hop need appears (§9).
-- **ADR:** [ADR-0026](../../adr/0026-structure-graph-lives-in-postgres.md) (proposed).
+- **ADR:** [ADR-0026](../../adr/0026-structure-graph-lives-in-postgres.md) (accepted).
 - **Related:** SP-9 / SP-9b (graph build and Neo4j loader), RT-5 (graph retrieval), #59 (indexed, serialised loads), ADR-0006 (rebuildable projections).
 
 ## 1. Problem
@@ -241,7 +241,11 @@ Each rung is its own ADR that supersedes or extends ADR-0026.
 - Erasing a Report leaves no `graph_node` or `graph_edge` rows for it.
 - `lint-imports`, ruff, mypy, unit and integration suites are green, and the OpenAPI snapshot is unchanged.
 
-## 11. Open questions (owner's call)
+## 11. Open questions — decided 2026-12-05 (owner took every default)
+
+As built, three details differ from §4: `graph_node.label` is nullable (a missing label stays `None`, as in the fake store); the reads are two index ranges per Report (its nodes, its edges) rather than five queries; and `AgentContext` / `RuntimeDeps` / `JobServices` keep `graph_store` optional (16 test sites pass `None`; production always wires one). `FDI_NEO4J_*` are tolerated as retired variables so existing `.env` files keep booting. `fdi-graph backfill` also takes `--force`.
+
+The questions, with the decisions taken:
 
 1. **Keep `POST /graph/neighbors` and `GET …/graph/reading-order`?** Only the API exposes them, and only for debugging; the agent uses `document_structure` alone. *Default: keep (parity, cheap).*
 2. **When should the Neo4j data directory be deleted?** *Default: one release after merge, by hand, per the runbook.*

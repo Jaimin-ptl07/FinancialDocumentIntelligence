@@ -22,7 +22,6 @@ from fdi.api.auth import CurrentUserDep
 from fdi.api.deps import (
     CorrelationIdDep,
     DispatcherDep,
-    GraphStoreDep,
     RateLimitsDep,
     SessionDep,
     SessionFactoryDep,
@@ -534,7 +533,6 @@ async def delete_report(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
-    graph_store: GraphStoreDep,
     vector_store: VectorStoreDep,
     invitee_id: CurrentUserDep,
 ) -> Response:
@@ -548,9 +546,7 @@ async def delete_report(
         )
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
-    await erase_report(
-        session, doc=doc, store=store, graph_store=graph_store, vector_store=vector_store
-    )
+    await erase_report(session, doc=doc, store=store, vector_store=vector_store)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=invitee_id,

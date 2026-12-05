@@ -89,7 +89,7 @@ async def neighbors(
     doc = await repo.get_document(doc_id)
     prov = await _read_provenance(repo, store, doc_id)
 
-    raw = graph_store.neighbors(node_id)
+    raw = await graph_store.neighbors(node_id)
     return {
         "schema_version": 1,
         "node_id": node_id,
@@ -107,7 +107,7 @@ async def document_structure(
     doc = await repo.get_document(doc_id)
     prov = await _read_provenance(repo, store, doc_id)
 
-    raw = graph_store.document_structure(doc_id)
+    raw = await graph_store.document_structure(doc_id)
     document_node = raw.get("document")
     document = (
         _cite(cast(Mapping[str, object], document_node), doc, prov)
@@ -145,7 +145,7 @@ async def reading_order(
     doc = await repo.get_document(doc_id)
     prov = await _read_provenance(repo, store, doc_id)
 
-    raw = graph_store.reading_order(doc_id)
+    raw = await graph_store.reading_order(doc_id)
     return {
         "schema_version": 1,
         "doc_id": doc_id,

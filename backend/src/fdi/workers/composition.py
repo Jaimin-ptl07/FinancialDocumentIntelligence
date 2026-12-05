@@ -29,7 +29,7 @@ from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
-from fdi.platform.graphstore import Neo4jGraphStore
+from fdi.platform.graphstore import PostgresGraphStore
 from fdi.platform.ocr import AzureOcrClient
 from fdi.platform.semantic import AzureOpenAIClient
 from fdi.platform.storage.artifact_store import ArtifactStore
@@ -47,23 +47,27 @@ def make_minio(settings: Settings) -> Minio:
 
 @dataclass(frozen=True)
 class Clients:
-    """Every external client a task may use; None when unconfigured."""
+    """Every external client a task may use; None when unconfigured. The
+    graph store is never None: it lives in Postgres (ADR-0026), which every
+    task already has."""
 
     ocr: object | None
     semantic: object | None
     embedder: EmbeddingClient | None
-    graph_store: GraphStore | None
+    graph_store: GraphStore
     vector_store: VectorStore | None
     agent: AgentClient | None
     extractor: ExtractorClient | None
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> "Clients":
+    def from_settings(
+        cls, settings: Settings, session_factory: "async_sessionmaker[AsyncSession]"
+    ) -> "Clients":
         return cls(
             ocr=AzureOcrClient.from_settings(settings),
             semantic=AzureOpenAIClient.from_settings(settings),
             embedder=BgeEmbeddingClient.from_settings(settings),
-            graph_store=Neo4jGraphStore.from_settings(settings),
+            graph_store=PostgresGraphStore(session_factory),
             vector_store=MilvusVectorStore.from_settings(settings),
             agent=AzureOpenAIAgentClient.from_settings(settings),
             extractor=AzureOpenAIExtractorClient.from_settings(settings),
@@ -108,9 +112,11 @@ async def task_runtime(
                               bucket=store_bucket or settings.s3_bucket)
         if ensure_bucket:
             await store.ensure_bucket()
+        session_factory = make_session_factory(engine)
         yield TaskRuntime(
-            settings=settings, engine=engine, session_factory=make_session_factory(engine),
-            store=store, clients=Clients.from_settings(settings), database_url=database_url,
+            settings=settings, engine=engine, session_factory=session_factory,
+            store=store, clients=Clients.from_settings(settings, session_factory),
+            database_url=database_url,
         )
     finally:
         await engine.dispose()

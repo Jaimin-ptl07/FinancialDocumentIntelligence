@@ -56,7 +56,6 @@ forever; extraction is cheap to re-run against a new schema.
 | `rabbitmq` | 4.3.2 | Celery broker |
 | `redis` | 8.8.0 | Celery result backend |
 | `milvus` (+`etcd`) | v2.6.20 | Vector + BM25 index over chunks |
-| `neo4j` | 5.26.28 LTS | Graph projection (optional; `graph_load` skips cleanly if absent) |
 | `api` | backend image | FastAPI, port 8000 |
 | `worker` | backend image | Celery prefork worker |
 | `migrate` | backend image | `alembic upgrade head`, runs to completion first |
@@ -71,7 +70,7 @@ extraction). Embeddings are **local** — BGE-small via fastembed, 384-dim, CPU.
 ```
 fdi.core      pure algorithms — no I/O, no config, no clock/RNG, never raises
 fdi.pipeline  orchestration — may import core + platform
-fdi.platform  I/O adapters — Azure, MinIO, Postgres, Milvus, Neo4j, fastembed
+fdi.platform  I/O adapters — Azure, MinIO, Postgres, Milvus, fastembed
 fdi.api       FastAPI routes      ─┐ siblings; neither may import the other
 fdi.workers   Celery tasks        ─┘ (one exemption: api/app.py → workers.tasks)
 ```
@@ -261,7 +260,7 @@ discarded. `attach_table_refs` then adds `table_refs: [int]` and `figure_refs`
 to each section, derived from Azure's own `sections[].elements` hierarchy.
 
 **The `s{i}` identity is born here.** Section *i* in the AST is node `s{i}` in
-the graph, chunk `s{i}` in retrieval, and `{doc_id}:s{i}` in Milvus and Neo4j.
+the graph, chunk `s{i}` in retrieval, and `{doc_id}:s{i}` in Milvus and the structure graph.
 One identity across four stores.
 
 ---
@@ -430,7 +429,7 @@ reportable outcome, not a KeyError.**
 | `ontology` | 2 | `ast, structure` | heading→CanonicalConcept mappings + concept values off table grids |
 | `quality` | 3 | `ast, structure, ontology` | AST defects, table shape defects, BS/PL/CF reconciliation checks |
 | `knowledge` | 2 | `semantic, ontology, quality` | one consolidated per-document record |
-| `graph_load` | 2 | `graph` | Neo4j MERGE; ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) |
+| `graph_load` | 3 | `graph` | Replaces the Report's rows in Postgres `graph_node`/`graph_edge` (ADR-0026; v3 moved it off Neo4j); ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) |
 
 The design doc §6.3 proposes removing `linking`, `graph_load`, and the
 `ontology → quality → knowledge` loop from the default DAG (verified by grep:
@@ -455,9 +454,10 @@ Postgres  document row (id, checksum, doc_key, version, filename, byte_size)
           stage_run rows (stage, version, input_hash, output_hash,
                           artifact_key, status, error, correlation_id)
           ocr_usage_event / llm_usage_event rows
+          graph_node / graph_edge: the structure graph, namespaced ids
+            (ON DELETE CASCADE from document, ADR-0026)
 
 Milvus    fdi_chunks_v2: one row per chunk, dense + BM25 sparse
-Neo4j     namespaced nodes/edges (if configured)
 ```
 
 Inspect any of it: `GET /documents/{doc_id}/stages`,
@@ -862,7 +862,7 @@ child concept tags`, one formula per concept, no duplicate tags).
   `None` → `index` returns `{skipped: "vector_store not configured"}` and
   extraction retrieval finds nothing. Set it (`http://milvus:19530`) for any
   real run. Same for `FDI_EXTRACTION_SCHEMA_PATH` if you want a non-default seed.
-* `graph_load` fails or skips whenever Neo4j is down; nothing reads its output.
+* The structure graph's only agent reader, `document_structure`, was called 0 times in the 5 recorded runs (2026-12-05).
 * Duplicate taxonomy tag `WCL` (working-capital loans at sr 1.2, Buyers Credit at
   sr 1.3) — whichever loads second is unreachable. Needs a taxonomy decision.
 * `RIL` has no note column on its P&L face at all, so note-following cannot

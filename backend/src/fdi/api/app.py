@@ -31,7 +31,7 @@ from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
-from fdi.platform.graphstore import Neo4jGraphStore
+from fdi.platform.graphstore import PostgresGraphStore
 from fdi.platform.obs.logging import configure_logging
 from fdi.platform.obs.sentry import init_sentry
 from fdi.platform.obs.tracing import instrument_fastapi, setup_process_tracing
@@ -95,7 +95,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             )
     app.state.embedder = BgeEmbeddingClient.from_settings(settings)
     app.state.vector_store = MilvusVectorStore.from_settings(settings)
-    app.state.graph_store = Neo4jGraphStore.from_settings(settings)
+    app.state.graph_store = PostgresGraphStore(app.state.session_factory)
     app.state.entity_threshold = settings.entity_sim_threshold
     app.state.agent_client = AzureOpenAIAgentClient.from_settings(settings)
     app.state.extractor_client = AzureOpenAIExtractorClient.from_settings(settings)

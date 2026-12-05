@@ -164,8 +164,8 @@ def get_entity_threshold(request: Request) -> float:
     return threshold
 
 
-def get_graph_store(request: Request) -> GraphStore | None:
-    graph_store: GraphStore | None = request.app.state.graph_store
+def get_graph_store(request: Request) -> GraphStore:
+    graph_store: GraphStore = request.app.state.graph_store
     return graph_store
 
 
@@ -226,7 +226,7 @@ CandidatesDep = Annotated[CandidateRegistry, Depends(get_candidates)]
 EmbedderDep = Annotated[EmbeddingClient | None, Depends(get_embedder)]
 VectorStoreDep = Annotated[VectorStore | None, Depends(get_vector_store)]
 EntityThresholdDep = Annotated[float, Depends(get_entity_threshold)]
-GraphStoreDep = Annotated[GraphStore | None, Depends(get_graph_store)]
+GraphStoreDep = Annotated[GraphStore, Depends(get_graph_store)]
 AgentClientDep = Annotated[AgentClient | None, Depends(get_agent_client)]
 ExtractorClientDep = Annotated[ExtractorClient | None, Depends(get_extractor_client)]
 LlmRegistryDep = Annotated[LlmRegistry | None, Depends(get_llm_registry)]
