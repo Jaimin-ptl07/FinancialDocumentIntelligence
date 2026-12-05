@@ -103,16 +103,25 @@ services:
     volumes:
       - obs_clickhouse_data:/var/lib/clickhouse
       - obs_clickhouse_logs:/var/log/clickhouse-server
+      # Low-memory sizing: no self-diagnostic log tables, small caches, 4
+      # background threads. Read the file's header before changing mem_limit.
+      - ./clickhouse/fdi-low-memory.xml:/etc/clickhouse-server/config.d/fdi-low-memory.xml:ro
+    # Probe every 2s only while starting, then every 30s: a 1-3s probe for
+    # the stack's whole life keeps a laptop's CPU awake for nothing.
     healthcheck:
       test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      retries: 10
-      start_period: 1s
-    mem_limit: 2g
+      retries: 5
+      start_period: 60s
+      start_interval: 2s
+    mem_limit: 1g
+    cpus: 1.0
 
   obs-minio:
-    image: cgr.dev/chainguard/minio
+    # Chainguard publishes only :latest for free, so the DIGEST is the pin
+    # (RELEASE.2026-11-23T00-10-37Z). Bump it deliberately, not on every pull.
+    image: cgr.dev/chainguard/minio@sha256:3d31f083d667321d205e35b7aa3cb924677b65428b52843d158a38c2a204070a
     restart: unless-stopped
     entrypoint: sh
     # create the 'langfuse' bucket before starting the service
@@ -124,14 +133,15 @@ services:
       - obs_minio_data:/data
     healthcheck:
       test: ["CMD", "mc", "ready", "local"]
-      interval: 1s
+      interval: 30s
       timeout: 5s
       retries: 5
-      start_period: 1s
-    mem_limit: 512m
+      start_period: 30s
+      start_interval: 1s
+    mem_limit: 384m
 
   obs-redis:
-    image: docker.io/redis:7
+    image: docker.io/redis:7.4.12@sha256:6b645a37f49b0546582468706b32e71a8b7fbb5ba4583d0f9e27a8004716b738
     restart: unless-stopped
     command: >
       --requirepass ${OBS_REDIS_PASSWORD:?}
@@ -140,13 +150,15 @@ services:
       - obs_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "-a", "${OBS_REDIS_PASSWORD:?}", "ping"]
-      interval: 3s
+      interval: 30s
       timeout: 10s
-      retries: 10
-    mem_limit: 256m
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+    mem_limit: 128m
 
   obs-postgres:
-    image: docker.io/postgres:17
+    image: docker.io/postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
     restart: unless-stopped
     environment:
       POSTGRES_USER: langfuse
@@ -158,10 +170,12 @@ services:
       - obs_postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U langfuse -d langfuse"]
-      interval: 3s
+      interval: 30s
       timeout: 3s
-      retries: 10
-    mem_limit: 512m
+      retries: 5
+      start_period: 30s
+      start_interval: 1s
+    mem_limit: 384m
 
 networks:
   # The bridge the application joins (docker/compose.obs.yml) to reach

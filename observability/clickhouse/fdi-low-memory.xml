@@ -1,0 +1,79 @@
+<!--
+  fdi-obs ClickHouse, sized for Langfuse on one machine (a laptop or a small VM).
+
+  Langfuse's own tables hold a few MiB. Measured before this file
+  (2026-12-05): 1.22 GiB resident and ~410 MiB on disk, nearly all of it
+  ClickHouse's OWN diagnostics: system.trace_log (9.6M rows), text_log (2.0M,
+  a copy of the server log at the image's default `trace` level),
+  asynchronous_metric_log (72M), metric_log, part_log. Every one of those is
+  written continuously and merged in the background, which is the idle CPU too.
+
+  Mounted into /etc/clickhouse-server/config.d/ by observability/compose.yml.
+  Disabling a log stops new writes; tables that already exist stay on disk
+  until dropped (docs/operations/llm-observability.md, "Reclaim disk").
+-->
+<clickhouse>
+    <!-- Server log: warnings and errors only, and bounded. -->
+    <logger>
+        <level>warning</level>
+        <size>50M</size>
+        <count>2</count>
+    </logger>
+
+    <!-- ClickHouse's self-diagnostics, written forever. query_log and
+         error_log are KEPT, but each is small and expires after 7 days: they
+         are what explains a slow or failing Langfuse query. -->
+    <trace_log remove="1"/>
+    <text_log remove="1"/>
+    <metric_log remove="1"/>
+    <asynchronous_metric_log remove="1"/>
+    <part_log remove="1"/>
+    <processors_profile_log remove="1"/>
+    <opentelemetry_span_log remove="1"/>
+    <query_thread_log remove="1"/>
+    <query_views_log remove="1"/>
+    <query_metric_log remove="1"/>
+    <background_schedule_pool_log remove="1"/>
+    <asynchronous_insert_log remove="1"/>
+    <session_log remove="1"/>
+    <latency_log remove="1"/>
+    <blob_storage_log remove="1"/>
+    <query_log replace="1">
+        <database>system</database>
+        <table>query_log</table>
+        <engine>ENGINE = MergeTree PARTITION BY event_date ORDER BY event_time TTL event_date + INTERVAL 7 DAY DELETE</engine>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </query_log>
+    <error_log replace="1">
+        <database>system</database>
+        <table>error_log</table>
+        <engine>ENGINE = MergeTree PARTITION BY event_date ORDER BY event_time TTL event_date + INTERVAL 7 DAY DELETE</engine>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    </error_log>
+
+    <!-- Memory. The ratio applies to the container's cgroup limit
+         (mem_limit in compose), not the host's RAM. The caches default to
+         GiB-scale sizes meant for dedicated servers. -->
+    <max_server_memory_usage_to_ram_ratio>0.75</max_server_memory_usage_to_ram_ratio>
+    <mark_cache_size>67108864</mark_cache_size>               <!-- 64 MiB -->
+    <index_mark_cache_size>33554432</index_mark_cache_size>   <!-- 32 MiB -->
+    <uncompressed_cache_size>0</uncompressed_cache_size>
+    <primary_index_cache_size>33554432</primary_index_cache_size>
+    <query_condition_cache_size>16777216</query_condition_cache_size>
+
+    <!-- Background work. 4 merge/mutation threads instead of 16. The
+         merge_tree thresholds below must fit inside
+         background_pool_size x background_merges_mutations_concurrency_ratio
+         (4 x 2 = 8), or ClickHouse refuses to start its MergeTree tables. -->
+    <background_pool_size>4</background_pool_size>
+    <background_merges_mutations_concurrency_ratio>2</background_merges_mutations_concurrency_ratio>
+    <background_schedule_pool_size>32</background_schedule_pool_size>
+    <background_common_pool_size>4</background_common_pool_size>
+    <background_move_pool_size>2</background_move_pool_size>
+    <background_fetches_pool_size>2</background_fetches_pool_size>
+    <merge_tree>
+        <number_of_free_entries_in_pool_to_execute_mutation>4</number_of_free_entries_in_pool_to_execute_mutation>
+        <number_of_free_entries_in_pool_to_lower_max_size_of_merge>4</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>4</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+    </merge_tree>
+</clickhouse>
