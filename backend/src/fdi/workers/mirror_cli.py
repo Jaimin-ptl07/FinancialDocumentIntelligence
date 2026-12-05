@@ -6,7 +6,7 @@ and this tool does the two things neither copy can do on its own
 (docs/operations/deploy-day-runbook.md):
 
     fdi-mirror check             every recorded artifact is in the store?
-    fdi-mirror replay [--dry-run]  rebuild Milvus + Neo4j from the mirror
+    fdi-mirror replay [--dry-run]  rebuild Milvus from the mirror
 
 `check` is the stage-run/artifact consistency check. Every `done` stage_run row
 names the object its stage wrote, and every document's source PDF sits at its
@@ -15,14 +15,15 @@ host will fail to read from (a dependency read raises, a preview 404s) long
 after anyone would think to blame the mirror. Exit 1 lists each gap.
 
 `replay` exists because a restored database plus a synced bucket is NOT a
-rebuilt graph/vector tier. `index` and `graph_load` are the only stages whose
-point is a side effect -- the Milvus upsert and the Neo4j load -- and their
-artifact is a small receipt. `run_stage` treats an existing artifact as a cache
-hit and skips the body, so re-dispatching them onto the mirrored bucket would
-"succeed" in milliseconds and write nothing. Replay deletes each document's
-latest receipt first, then publishes the stage, so the worker sees a miss and
-performs the write. Only those two receipts are touched: every other artifact
-is the corpus itself, and deleting it would re-pay Azure for it.
+rebuilt vector tier. `index` is the only stage whose point is a side effect --
+the Milvus upsert -- and its artifact is a small receipt. `run_stage` treats an
+existing artifact as a cache hit and skips the body, so re-dispatching it onto
+the mirrored bucket would "succeed" in milliseconds and write nothing. Replay
+deletes each document's latest receipt first, then publishes the stage, so the
+worker sees a miss and performs the write. Only that receipt is touched: every
+other artifact is the corpus itself, and deleting it would re-pay Azure for it.
+(`graph_load` used to be replayed too, for Neo4j. The structure graph now lives
+in Postgres -- ADR-0026 -- so it travels inside the database dump.)
 
 Lives in `workers`, not beside `fdi-admin` in `platform`: replay publishes the
 worker's own stage task, and `platform` may not import upward. Run it in the
@@ -51,10 +52,9 @@ from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.obs.logging import new_correlation_id
 from fdi.platform.storage.artifact_store import ArtifactStore
 
-# The stages whose artifact is a receipt for a write into Milvus (`index`) or
-# Neo4j (`graph_load`). Neither store is mirrored -- both are rebuilt from the
-# artifacts that are.
-SIDE_EFFECT_STAGES = ("index", "graph_load")
+# The stages whose artifact is a receipt for a write into a store that is not
+# mirrored: Milvus (`index`), rebuilt from the artifacts that are.
+SIDE_EFFECT_STAGES = ("index",)
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,7 @@ async def amain(argv: list[str]) -> None:
         "check", help="Verify every recorded artifact and source file is in the store."
     )
     replay = sub.add_parser(
-        "replay", help="Rebuild Milvus and Neo4j by re-running index and graph_load."
+        "replay", help="Rebuild Milvus by re-running index."
     )
     replay.add_argument(
         "--dry-run", action="store_true", help="List what would be replayed; change nothing."

@@ -41,7 +41,7 @@ Two evals (`fdi.core.llm_gate.EVAL_FOR`):
   rows (spec sec 2). The stage body is pure over its context, so it is
   called directly and its output stored under `eval/<eval id>/<side>/...`
   only. Nothing after it runs: no `fog_reason`, no fact projection, no
-  Neo4j or Milvus. Scored with `score_document` against the hand-keyed
+  graph load or Milvus. Scored with `score_document` against the hand-keyed
   statements, one item per ground-truth value.
 
 The optional LLM judge never gates: it runs only when `include_judge`, on

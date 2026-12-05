@@ -1,11 +1,14 @@
 """An optional backend that is not configured is a REPORTED outcome, not a crash.
 
-Neo4j and Milvus are both opt-in: `workers/tasks.py` registers `graph_store` /
-`vector_store` only when `from_settings` returns a client, and both return None
-when the backend is unconfigured. Reading `ctx.services[...]` directly then
-raised a bare KeyError -- which is how every `graph_load` run in this deployment
-failed (2 of 2, `KeyError('graph_store')`), reading in the stage_run table as a
-pipeline defect when the truth was simply that Neo4j was absent.
+Milvus is opt-in: `workers/tasks.py` registers `vector_store` only when
+`from_settings` returns a client, and it returns None when unconfigured.
+Reading `ctx.services[...]` directly once raised a bare KeyError -- which is how
+every `graph_load` run failed back when Neo4j was the optional graph backend
+(2 of 2, `KeyError('graph_store')`), reading as a pipeline defect when the truth
+was simply that the backend was absent.
+
+The graph store is no longer optional (it lives in Postgres, ADR-0026), so a
+missing one is a composition bug and says so -- still never a bare KeyError.
 """
 
 import pytest
@@ -30,13 +33,9 @@ def _ctx(**services: object) -> StageContext:
 
 
 @pytest.mark.asyncio
-async def test_graph_load_without_neo4j_reports_a_skip_instead_of_raising():
-    receipt = await GraphLoadStage().run(_ctx())
-
-    assert receipt == {
-        "schema_version": 1, "loaded_nodes": 0, "loaded_edges": 0,
-        "skipped": "graph_store not configured",
-    }
+async def test_graph_load_without_a_graph_store_names_the_composition_bug():
+    with pytest.raises(RuntimeError, match="no graph_store in the stage services"):
+        await GraphLoadStage().run(_ctx())
 
 
 @pytest.mark.asyncio
@@ -55,7 +54,7 @@ async def test_a_configured_backend_is_still_used():
     loaded: list[tuple[int, int]] = []
 
     class Store:
-        def load(self, nodes, edges):
+        async def load(self, nodes, edges):
             loaded.append((len(nodes), len(edges)))
             return {"loaded_nodes": len(nodes), "loaded_edges": len(edges)}
 

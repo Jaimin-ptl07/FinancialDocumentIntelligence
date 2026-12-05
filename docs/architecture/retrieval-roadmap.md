@@ -1,5 +1,7 @@
 # Financial Document Intelligence — Retrieval Layer Roadmap
 
+> **2026-12-05:** the structure graph moved from Neo4j to Postgres (`graph_node`/`graph_edge`, ADR-0026, #133). Neo4j mentions below are history.
+
 - **Status:** ✅ **COMPLETE 2026-07-18 (RT-1…RT-8 all done).** The **second half** of the system: retrieval tools over the artifacts,
   vectors, graph, tables, and cross-document entities the ingestion layer (SP-1…SP-18, complete)
   produced. **User-selected shape:** (1) each tool is BOTH an HTTP retrieval endpoint AND an

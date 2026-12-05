@@ -57,7 +57,7 @@ Multi-agent reasoning + deterministic financial services + hybrid retrieval + st
 | FastAPI                | Extend   | Agent, research, schema and analytics APIs             |
 | Next.js                | Extend   | Workspace, chat, execution timeline                    |
 | Existing `/ask` agent  | Evolve   | Migrate tools and logic into LangGraph workflows       |
-| Neo4j                  | Optional | Introduce when graph traversal has a concrete use case |
+| Neo4j                  | Removed  | Structure graph lives in Postgres (ADR-0026); a graph engine returns only on a concrete multi-hop need |
 
 Your existing implementation already has dense and BM25 retrieval with RRF, a schema-driven extraction engine and a seven-tool `/ask` agent. We should reuse these capabilities instead of implementing parallel versions.&#x20;
 

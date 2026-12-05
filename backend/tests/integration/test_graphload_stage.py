@@ -102,8 +102,8 @@ async def test_graph_load_chains_off_graph_and_caches(session_factory, store) ->
     async with session_factory() as s:
         facts = await RegistryRepository(s).runs_for_document(doc.id)
 
-    # version bumps 1 -> 2 for the namespacing fix
-    key = artifact_key(doc.id, "graph_load", 2, derived_input_hash([facts["graph"].output_hash]))
+    # version 1 -> 2 namespaced the ids; 2 -> 3 moved the store to Postgres (ADR-0026)
+    key = artifact_key(doc.id, "graph_load", 3, derived_input_hash([facts["graph"].output_hash]))
     body = await store.get_json(key)
     assert body == {"schema_version": 1, "loaded_nodes": 3, "loaded_edges": 2}
 

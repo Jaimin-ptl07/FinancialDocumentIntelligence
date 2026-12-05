@@ -125,7 +125,6 @@ from fdi.pipeline.graphquery import (
 from fdi.pipeline.graphquery import (
     reading_order as reading_order_query,
 )
-from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.intake import document_key, intake_document
 from fdi.pipeline.jobs import (
     DocumentNotFound,
@@ -546,7 +545,6 @@ async def delete_document(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
-    graph_store: GraphStoreDep,
     vector_store: VectorStoreDep,
     user_id: CurrentUserDep,
 ) -> None:
@@ -556,7 +554,8 @@ async def delete_document(
 
     Fans out to every store a document can leave data in: Postgres (this
     row + its stage_run history), the artifact store (both the DAG-stage
-    artifacts and any persisted extraction records), Neo4j, and Milvus. The
+    artifacts and any persisted extraction records), and Milvus; the
+    structure graph goes with the row (ON DELETE CASCADE, ADR-0026). The
     two doc-scoped MinIO prefixes are deleted before the Postgres row, so a
     crash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)
     rather than a Postgres row with no artifacts behind it.
@@ -569,9 +568,7 @@ async def delete_document(
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
 
-    await erase_report(
-        session, doc=doc, store=store, graph_store=graph_store, vector_store=vector_store
-    )
+    await erase_report(session, doc=doc, store=store, vector_store=vector_store)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -1087,25 +1084,12 @@ async def hybrid_search_route(
 # --------------------------------------------------------------------------
 
 
-def _require_graph_store(graph_store: GraphStore | None) -> GraphStore:
-    if graph_store is None:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "graph retrieval is not configured: missing graph_store "
-                "(set FDI_NEO4J_URI/FDI_NEO4J_PASSWORD)"
-            ),
-        )
-    return graph_store
-
-
 @router.post("/graph/neighbors", response_model=GraphNeighborsView)
 async def graph_neighbors(
     body: GraphNeighborsRequest, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
 ) -> GraphNeighborsView:
-    gs = _require_graph_store(graph_store)
     result = await neighbors_query(
-        session=session, store=store, graph_store=gs, node_id=body.node_id
+        session=session, store=store, graph_store=graph_store, node_id=body.node_id
     )
     return GraphNeighborsView.model_validate(result)
 
@@ -1114,11 +1098,10 @@ async def graph_neighbors(
 async def document_structure_route(
     doc_id: str, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
 ) -> DocumentStructureView:
-    gs = _require_graph_store(graph_store)
     if await RegistryRepository(session).get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     result = await document_structure_query(
-        session=session, store=store, graph_store=gs, doc_id=doc_id
+        session=session, store=store, graph_store=graph_store, doc_id=doc_id
     )
     return DocumentStructureView.model_validate(result)
 
@@ -1127,11 +1110,10 @@ async def document_structure_route(
 async def reading_order_route(
     doc_id: str, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
 ) -> ReadingOrderView:
-    gs = _require_graph_store(graph_store)
     if await RegistryRepository(session).get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     result = await reading_order_query(
-        session=session, store=store, graph_store=gs, doc_id=doc_id
+        session=session, store=store, graph_store=graph_store, doc_id=doc_id
     )
     return ReadingOrderView.model_validate(result)
 

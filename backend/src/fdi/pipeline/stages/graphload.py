@@ -1,23 +1,20 @@
 """GraphLoadStage: a DERIVED stage that projects the SP-9 graph artifact
-(nodes/edges) into a Neo4j-shaped GraphStore via an injected client.
-Auto-chains off GraphStage via `deps=("graph",)`. The artifact is a small
-deterministic receipt (node/edge counts) -- Neo4j is the side effect and the
-actual point.
+(nodes/edges) into the GraphStore -- Postgres `graph_node`/`graph_edge` since
+v3 (ADR-0026; Neo4j before). Its artifact is a small, deterministic receipt
+(node/edge counts); the load is the side effect and the point.
 
-RT-5 (version 1 -> 2): every node id and every edge's source/target is
-namespaced `{doc_id}:{bare_id}` before reaching `GraphStore.load` -- the fix
-for the pre-RT-5 bug where every document's graph reused the identical bare
-ids ("doc", "s0", "s0p1", ...) and a second document's load collided onto
-the first's (MERGE last-writer-wins). Section nodes' namespaced id
-(`{doc_id}:s{i}`) is therefore byte-identical to a Milvus hit id (SP-14) and
-RT-1's `chunks[...].chunk_id` join key -- the unifying identity across
-stores. Each node also gets a `doc_id` property (not just a namespaced id)
-so `GraphStore.document_structure`/`reading_order` can scope a read by exact
-property match rather than an unindexed id-prefix scan.
+Every node/edge id is namespaced `{doc_id}:{bare_id}` before reaching
+`GraphStore.load` -- the fix for the corpus-graph collision where every
+document's `s0` collapsed into one node (retrieval-roadmap "Cross-store join
+contract"). That id is the same `{doc_id}:s{i}` identity Milvus/RT-1 use for
+sections, so a vector hit maps to its graph node with no translation. Every
+node also carries a `doc_id` property, so `GraphStore.document_structure`/
+`reading_order` can scope a read by exact match.
 
-A cache hit (unchanged input_hash) does not re-run the load; a version bump
-forces a real reload for every previously-loaded document (see spec §2
-decision 12) -- `GraphStore.load` is idempotent MERGE either way."""
+Version history: v2 (RT-5) namespaced ids; v3 moved the store to Postgres --
+the bump makes every Report's old receipt a cache miss, so its next
+`graph_load` (or `fdi-graph backfill`) really writes the new tables.
+`GraphStore.load` replaces a Report's graph, so a re-run is harmless."""
 
 from collections.abc import Mapping
 from typing import cast
@@ -50,25 +47,18 @@ def _namespace_edge(doc_id: str, edge: Mapping[str, object]) -> dict[str, object
 
 class GraphLoadStage:
     name = "graph_load"
-    version = 2
+    version = 3
     deps: tuple[str, ...] = ("graph",)
 
     async def run(self, ctx: StageContext) -> object:
         graph = cast(Mapping[str, object], await ctx.read("graph"))
 
-        # Neo4j is OPTIONAL: `tasks.py` only registers `graph_store` when
-        # Neo4jGraphStore.from_settings returns a client, and it returns None
-        # when no Neo4j is configured. Indexing straight into ctx.services then
-        # raised a bare KeyError('graph_store') -- which is how every graph_load
-        # run in this deployment failed, reading as a pipeline defect when the
-        # truth was simply that an optional backend was absent. "Not configured"
-        # is a legitimate outcome and says so in the receipt.
+        # Always wired since v3: the store lives in Postgres, which every
+        # worker has (workers/composition.py). Missing means a composition bug,
+        # and it says so instead of surfacing as a bare KeyError.
         raw = ctx.services.get("graph_store")
         if raw is None:
-            return {
-                "schema_version": 1, "loaded_nodes": 0, "loaded_edges": 0,
-                "skipped": "graph_store not configured",
-            }
+            raise RuntimeError("graph_load: no graph_store in the stage services")
         store = cast(GraphStore, raw)
 
         nodes: list[Mapping[str, object]] = [
@@ -78,7 +68,7 @@ class GraphLoadStage:
             _namespace_edge(ctx.doc_id, e) for e in _list_of_dicts(graph.get("edges"))
         ]
 
-        receipt = store.load(nodes, edges)
+        receipt = await store.load(nodes, edges)
         return {
             "schema_version": 1,
             "loaded_nodes": receipt["loaded_nodes"],

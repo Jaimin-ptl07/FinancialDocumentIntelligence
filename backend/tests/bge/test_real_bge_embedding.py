@@ -1,7 +1,7 @@
 """Opt-in smoke test that actually loads the real BAAI/bge-small-en-v1.5
 model via fastembed and embeds text.
 
-Skipped unless FDI_RUN_BGE_TEST=1 is set. Unlike the azure/neo4j/milvus
+Skipped unless FDI_RUN_BGE_TEST=1 is set. Unlike the azure/milvus
 opt-in tests, BGE needs no endpoint/key/URI -- BgeEmbeddingClient.from_settings
 never returns None, so there is no "unconfigured" signal to gate on.
 FDI_RUN_BGE_TEST is a test-selection-only flag (not a Settings field, never
@@ -9,7 +9,7 @@ reaches the app) that exists purely so this test's real cost -- a ~130 MB
 one-time model download on first run plus real CPU inference -- stays opt-in
 and never runs unattended in CI. Also excluded from the default suite via
 `-m "not ... and not bge"`; this skipif is defense-in-depth in case that flag
-is ever forgotten (same shape as the azure/neo4j/milvus opt-in tests' skipif).
+is ever forgotten (same shape as the azure/milvus opt-in tests' skipif).
 """
 
 import os

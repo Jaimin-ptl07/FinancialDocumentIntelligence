@@ -1,5 +1,5 @@
 """execute_tool against real Postgres/MinIO with Fake embedder/vector_store/
-graph_store -- no live Azure/Milvus/Neo4j. Reuses fixture patterns from
+graph_store -- no live Azure/Milvus. Reuses fixture patterns from
 test_hybrid_search.py (search), test_tables_lookup.py (get_tables/
 concept_lookup), test_graphquery.py (document_structure), test_resolve_
 entities.py (resolve_entities), test_compare_concept.py/test_entity_
@@ -210,7 +210,7 @@ async def test_document_structure_happy_path(session_factory, store) -> None:
         doc_key=str(uuid.uuid4()), content_type="application/pdf",
         session_factory=session_factory, store=store,
     )
-    graph_store.load(
+    await graph_store.load(
         [
             {"id": f"{doc.id}:doc", "type": "document", "label": "ACME", "doc_id": doc.id},
             {"id": f"{doc.id}:s0", "type": "section", "label": "Balance Sheet", "doc_id": doc.id},

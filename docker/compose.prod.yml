@@ -195,21 +195,6 @@ services:
   # ---- graph/vector tier: `--profile graph`. It is the demo's headline, but
   # behind a profile so a trimmed deployment stays possible.
 
-  neo4j:
-    <<: *service
-    extends: {file: compose.yml, service: neo4j}
-    profiles: [graph]
-    ports: !reset []
-    environment:
-      # Explicit memory, or Neo4j sizes itself from HOST RAM and blows through
-      # the container limit below.
-      NEO4J_server_memory_heap_initial__size: 512m
-      NEO4J_server_memory_heap_max__size: 1g
-      NEO4J_server_memory_pagecache_size: 512m
-    deploy:
-      resources:
-        limits: {cpus: "1.0", memory: 2G}
-
   etcd:
     <<: *service
     extends: {file: compose.yml, service: etcd}
@@ -243,7 +228,6 @@ volumes:
   miniodata:
   redisdata:
   rabbitdata:
-  neo4jdata:
   etcddata:
   milvusdata:
   caddydata:

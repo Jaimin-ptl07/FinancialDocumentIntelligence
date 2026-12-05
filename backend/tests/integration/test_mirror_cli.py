@@ -215,13 +215,13 @@ async def test_replay_clears_side_effect_receipts_and_redispatches_them(
     await amain(["replay"])
 
     left = _objects(minio_client, bucket)
-    # A cache hit on these receipts is what would skip the Milvus/Neo4j write.
+    # A cache hit on this receipt is what would skip the Milvus write.
     assert not any(f"/{doc_id}/index/" in k for k in left)
-    assert not any(f"/{doc_id}/graph_load/" in k for k in left)
-    # Everything else is the mirrored corpus and must be untouched.
-    for stage in ("embedding", "chunks", "graph"):
+    # The structure graph lives in Postgres (ADR-0026) and travels in the
+    # database dump: its receipt is corpus like any other, never replayed.
+    for stage in ("embedding", "chunks", "graph", "graph_load"):
         assert any(f"/{doc_id}/{stage}/" in k for k in left)
-    assert sorted(dispatched) == [(doc_id, "graph_load"), (doc_id, "index")]
+    assert dispatched == [(doc_id, "index")]
 
 
 async def test_replay_only_dispatches_stages_the_document_had_reached(

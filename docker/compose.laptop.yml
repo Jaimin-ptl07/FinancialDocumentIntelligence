@@ -70,19 +70,6 @@ services:
     # 256M leaves no headroom on a laptop that also runs everything else.
     mem_limit: 384m
 
-  neo4j:
-    # Neo4j sizes its heap and page cache from the HOST's RAM when unset --
-    # ~860 MiB resident for a 19 MB graph. Bounded until #133 moves the
-    # structure graph into Postgres and this service goes away.
-    environment:
-      NEO4J_server_memory_heap_initial__size: 256m
-      NEO4J_server_memory_heap_max__size: 384m
-      NEO4J_server_memory_pagecache_size: 64m
-    # Heap + page cache are only part of it: the JVM's own overhead and the
-    # healthcheck's cypher-shell (a second JVM) live in the same cgroup. At
-    # 768m the healthcheck took 8s against its 10s timeout.
-    mem_limit: 1g
-
   etcd:
     profiles: [milvus-external-etcd]
 

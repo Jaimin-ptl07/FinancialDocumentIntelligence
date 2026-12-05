@@ -127,7 +127,8 @@ async def run_stage(
     # same stage for the same document routinely arrive together (#59:
     # tcs-2024-25 ran `ast` twice, `graph` three times and `graph_load` twice,
     # the two graph_loads side by side for 22 minutes each, writing duplicate
-    # Neo4j nodes). Only one may work on a given artifact key at a time; a
+    # graph nodes into the Neo4j store of the time). Only one may work on a
+    # given artifact key at a time; a
     # delivery that finds the key claimed exits -- no run row, no successors --
     # because the holder dispatches them when it finishes. The claim is a
     # transaction-scoped advisory lock held by `claim` for the whole run, so a

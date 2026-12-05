@@ -1,71 +1,98 @@
-"""`fdi-graph` (#59) with the graph store and the repair step faked: what the
-operator sees, and which Reports a repair would reload."""
+"""`fdi-graph backfill` (ADR-0026) with the database plan, the stage task and
+the artifact store faked: what the operator sees, what is dispatched, and when a
+receipt is deleted."""
 
 import asyncio
+import sys
+import types
+from typing import Any
 
 import pytest
 
-from fdi.platform.graphstore import GraphSchemaStatus
 from fdi.workers import graph_cli
 
 
-class _Store:
-    def __init__(self, status: GraphSchemaStatus) -> None:
-        self.status = status
-        self.closed = False
+class _Task:
+    def __init__(self) -> None:
+        self.calls: list[tuple[list[str], dict[str, Any]]] = []
 
-    def ensure_schema(self) -> GraphSchemaStatus:
-        return self.status
-
-    def close(self) -> None:
-        self.closed = True
+    def apply_async(self, *, args: list[str], kwargs: dict[str, Any]) -> None:
+        self.calls.append((args, kwargs))
 
 
-def _patch(monkeypatch: pytest.MonkeyPatch, status: GraphSchemaStatus) -> _Store:
-    store = _Store(status)
-    monkeypatch.setattr(graph_cli, "get_settings", lambda: object())
-    monkeypatch.setattr(graph_cli, "_graph_store", lambda settings: store)
-    return store
+class _Artifacts:
+    deleted: list[str] = []
+
+    def __init__(self, *_a: object, **_k: object) -> None:
+        pass
+
+    async def delete(self, key: str) -> None:
+        _Artifacts.deleted.append(key)
 
 
-def test_setup_reports_a_clean_graph_and_exits_zero(
+class _Settings:
+    s3_endpoint = "minio:9000"
+    s3_access_key = "a"
+    s3_secret_key = "b"
+    s3_secure = False
+    s3_bucket = "bucket"
+
+
+def _patch(
+    monkeypatch: pytest.MonkeyPatch, plan: list[tuple[str, str | None]]
+) -> _Task:
+    task = _Task()
+
+    async def fake_plan(_settings: object) -> list[tuple[str, str | None]]:
+        return plan
+
+    monkeypatch.setattr(graph_cli, "_plan", fake_plan)
+    monkeypatch.setattr(graph_cli, "get_settings", lambda: _Settings())
+    monkeypatch.setattr(graph_cli, "Minio", lambda *a, **k: object())
+    monkeypatch.setattr(graph_cli, "ArtifactStore", _Artifacts)
+    # The real module builds the Celery app at import; the CLI imports it lazily.
+    monkeypatch.setitem(sys.modules, "fdi.workers.tasks",
+                        types.SimpleNamespace(run_stage_task=task))
+    _Artifacts.deleted = []
+    return task
+
+
+def test_dry_run_lists_reports_and_dispatches_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    store = _patch(monkeypatch, GraphSchemaStatus(unique=True, duplicate_doc_ids=(), labelled=7))
-    asyncio.run(graph_cli.amain(["setup"]))
+    task = _patch(monkeypatch, [("d1", "artifacts/d1/graph_load/v2/x.json"), ("d2", None)])
+    asyncio.run(graph_cli.amain(["backfill", "--dry-run"]))
     out = capsys.readouterr().out
-    assert "labelled 7 nodes" in out
-    assert "graph_node_id constraint: present" in out
-    assert store.closed
+    assert "d1\tgraph_load" in out and "d2\tgraph_load" in out
+    assert "would dispatch graph_load for 2 reports" in out
+    assert task.calls == []
 
 
-def test_setup_names_duplicated_reports_and_exits_one(
+def test_backfill_dispatches_graph_load_per_report_and_keeps_receipts(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _patch(monkeypatch, GraphSchemaStatus(unique=False, duplicate_doc_ids=("d1", "d2"), labelled=0))
-    with pytest.raises(SystemExit) as exc:
-        asyncio.run(graph_cli.amain(["setup"]))
-    assert exc.value.code == 1
-    out = capsys.readouterr().out
-    assert "DUPLICATED\td1" in out and "DUPLICATED\td2" in out
-    assert "fdi-graph repair" in out
+    task = _patch(monkeypatch, [("d1", "artifacts/d1/graph_load/v2/x.json"), ("d2", None)])
+    asyncio.run(graph_cli.amain(["backfill"]))
+    assert [args for args, _ in task.calls] == [["d1", "graph_load"], ["d2", "graph_load"]]
+    correlation_ids = {kw["correlation_id"] for _, kw in task.calls}
+    assert len(correlation_ids) == 1  # one operator action, one correlation id
+    assert _Artifacts.deleted == []  # the v3 bump already makes each a cache miss
+    assert "dispatched graph_load for 2 reports" in capsys.readouterr().out
 
 
-def test_repair_reloads_only_the_duplicated_reports(
+def test_force_deletes_each_existing_receipt_before_dispatch(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task = _patch(monkeypatch, [("d1", "artifacts/d1/graph_load/v3/x.json"), ("d2", None)])
+    asyncio.run(graph_cli.amain(["backfill", "--force"]))
+    assert _Artifacts.deleted == ["artifacts/d1/graph_load/v3/x.json"]
+    assert len(task.calls) == 2
+
+
+def test_nothing_to_backfill_dispatches_nothing(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _patch(monkeypatch, GraphSchemaStatus(
-        unique=False, duplicate_doc_ids=(None, "d1"), labelled=0
-    ))
-    seen: list[tuple[list[str], bool]] = []
-
-    async def fake_repair(settings: object, doc_ids: list[str], *, dry_run: bool) -> int:
-        seen.append((doc_ids, dry_run))
-        return len(doc_ids)
-
-    monkeypatch.setattr(graph_cli, "_repair", fake_repair)
-    asyncio.run(graph_cli.amain(["repair", "--dry-run"]))
-    captured = capsys.readouterr()
-    assert seen == [(["d1"], True)]
-    assert "would reload 1 reports" in captured.out
-    assert "no doc_id" in captured.err
+    task = _patch(monkeypatch, [])
+    asyncio.run(graph_cli.amain(["backfill"]))
+    assert task.calls == []
+    assert "dispatched graph_load for 0 reports" in capsys.readouterr().out
