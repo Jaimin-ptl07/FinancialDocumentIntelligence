@@ -85,13 +85,24 @@ def test_embed_settings_default(monkeypatch: pytest.MonkeyPatch) -> None:
     assert s.embed_dim == 384
 
 
-def test_neo4j_settings_default(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_retired_neo4j_vars_are_tolerated_not_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neo4j left with ADR-0026 (#133). An existing .env still carries
+    FDI_NEO4J_*: it must keep booting, and the values must reach nothing."""
     for k, v in REQUIRED.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setenv("FDI_NEO4J_URI", "bolt://neo4j:7687")
+    monkeypatch.setenv("FDI_NEO4J_USER", "neo4j")
+    monkeypatch.setenv("FDI_NEO4J_PASSWORD", "x")
     s = Settings()
-    assert s.neo4j_uri is None
-    assert s.neo4j_user == "neo4j"
-    assert s.neo4j_password is None
+    assert not any(name.startswith("neo4j") for name in type(s).model_fields)
+
+
+def test_retired_var_tolerance_does_not_hide_typos(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k, v in REQUIRED.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("FDI_NEO4J_URL", "bolt://neo4j:7687")  # not a retired name
+    with pytest.raises(ValueError, match="FDI_NEO4J_URL"):
+        Settings()
 
 
 def test_milvus_settings_default(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -20,7 +20,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.pipeline.companies import CompanyRegistry, UnknownCompany
 from fdi.pipeline.financial_facts import FinancialFactService
-from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.intake import intake_document
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.models import Document
@@ -111,19 +110,18 @@ async def erase_report(
     *,
     doc: Document,
     store: ArtifactStore,
-    graph_store: GraphStore | None,
     vector_store: VectorStore | None,
 ) -> None:
     """Erase a Report from every store it can leave data in: the artifact
-    store (its stage artifacts and extraction records), Neo4j, Milvus, and
-    its Postgres row with its stage history. The caller records the Audit
+    store (its stage artifacts and extraction records), Milvus, and its
+    Postgres row with its stage history -- its structure graph goes with the
+    row (graph_node/graph_edge ON DELETE CASCADE, ADR-0026), inside the
+    caller's transaction. The caller records the Audit
     event and commits. The two MinIO prefixes go before the row, so a crash
     mid-way leaves an orphaned prefix (harmless, re-deletable) rather than a
     row with no artifacts behind it."""
     await store.delete_prefix(f"artifacts/{doc.id}/")
     await store.delete_prefix(f"extractions/{doc.id}/")
-    if graph_store is not None:
-        graph_store.delete_document(doc.id)
     if vector_store is not None:
         vector_store.delete_document(doc.id)
     await DocumentRepository(session).delete(doc.id)

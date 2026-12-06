@@ -1461,32 +1461,19 @@ async def test_entity_timeline_route_404_unknown_doc_key(
 
 
 # --------------------------------------------------------------------------
-# RT-5: graph retrieval routes -- 503 when graph_store is unconfigured.
+# RT-5: graph retrieval routes are always served -- the store lives in
+# Postgres (ADR-0026), so there is no "not configured" 503 any more.
 # --------------------------------------------------------------------------
 
 
-async def test_graph_neighbors_503_when_graph_store_unconfigured(
-    client: AsyncClient, _alembic_applied
-) -> None:
-    r = await client.post("/graph/neighbors", json={"node_id": "d1:s0"})
-    assert r.status_code == 503
-    assert "graph_store" in r.json()["detail"]
-
-
-async def test_document_structure_503_when_graph_store_unconfigured(
-    client: AsyncClient, _alembic_applied
-) -> None:
-    r = await client.get("/documents/no-such-doc/graph/structure")
-    assert r.status_code == 503
-    assert "graph_store" in r.json()["detail"]
-
-
-async def test_reading_order_503_when_graph_store_unconfigured(
-    client: AsyncClient, _alembic_applied
-) -> None:
-    r = await client.get("/documents/no-such-doc/graph/reading-order")
-    assert r.status_code == 503
-    assert "graph_store" in r.json()["detail"]
+async def test_graph_routes_need_no_configuration(client: AsyncClient, _alembic_applied) -> None:
+    """The real app, its real PostgresGraphStore: an unknown node has no
+    neighbours and an unknown Report is a 404, never a 503."""
+    r = await client.post("/graph/neighbors", json={"node_id": f"{uuid.uuid4()}:s0"})
+    assert r.status_code == 200
+    assert r.json()["neighbors"] == []
+    assert (await client.get("/documents/no-such-doc/graph/structure")).status_code == 404
+    assert (await client.get("/documents/no-such-doc/graph/reading-order")).status_code == 404
 
 
 # --------------------------------------------------------------------------
@@ -1499,7 +1486,7 @@ async def test_graph_neighbors_returns_cited_hits(make_client, _alembic_applied)
     from fdi.pipeline.graphstore import FakeGraphStore
 
     fake_store = FakeGraphStore()
-    fake_store.load(
+    await fake_store.load(
         [
             {"id": "d1:doc", "type": "document", "label": "ACME", "doc_id": "d1"},
             {"id": "d1:s0", "type": "section", "label": "Balance Sheet", "doc_id": "d1"},
@@ -1538,7 +1525,7 @@ async def test_document_structure_route_returns_tree(
         pdf=b"%PDF-1.7\n%fake\n", filename="a.pdf", doc_key="k",
         content_type="application/pdf", session_factory=session_factory, store=store,
     )
-    fake_store.load(
+    await fake_store.load(
         [
             {"id": f"{doc.id}:doc", "type": "document", "label": "ACME", "doc_id": doc.id},
             {"id": f"{doc.id}:s0", "type": "section", "label": "S0", "doc_id": doc.id},
@@ -1572,7 +1559,7 @@ async def test_reading_order_route_returns_sections_without_paragraphs(
         pdf=b"%PDF-1.7\n%fake\n", filename="a.pdf", doc_key="k",
         content_type="application/pdf", session_factory=session_factory, store=store,
     )
-    fake_store.load(
+    await fake_store.load(
         [{"id": f"{doc.id}:doc", "type": "document", "label": "ACME", "doc_id": doc.id},
          {"id": f"{doc.id}:s0", "type": "section", "label": "S0", "doc_id": doc.id}],
         [{"source": f"{doc.id}:doc", "target": f"{doc.id}:s0", "type": "CONTAINS"}],

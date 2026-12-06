@@ -49,10 +49,10 @@ ceilings in `docker/compose.prod.yml` add up to:
 
 | Service | mem limit | Service | mem limit |
 |---|---|---|---|
-| worker | 3 G | neo4j | 2 G |
-| milvus | 3 G | postgres | 1 G |
-| api (BGE in-process) | 2 G | minio, rabbitmq, frontend | 512 M each |
-| redis, etcd, edge | 256 M each | **total** | **≈ 13.3 G** |
+| worker | 3 G | postgres | 1 G |
+| milvus | 3 G | minio, rabbitmq, frontend | 512 M each |
+| api (BGE in-process) | 2 G | redis, etcd, edge | 256 M each |
+| | | **total** | **≈ 11.3 G** |
 
 Plus the OS and Docker itself ⇒ **16 GB RAM is the floor** for the full stack. Budget is
 **≤ $30/month**.
@@ -140,7 +140,6 @@ One `.env`, on the host, read by Compose at runtime, never baked into an image, 
   | `POSTGRES_PASSWORD` | new random value; **same** value inside `FDI_DATABASE_URL` |
   | `MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` | new random values; **same** values in `FDI_S3_ACCESS_KEY` / `FDI_S3_SECRET_KEY` |
   | `RABBITMQ_DEFAULT_USER` / `RABBITMQ_DEFAULT_PASS` | new random values; **same** values inside `FDI_BROKER_URL` |
-  | `FDI_NEO4J_PASSWORD` | new random value (bootstraps Neo4j on first boot — set it **before** the first `up`) |
   | `FDI_AUTH_SECRET` | `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` |
   | `FDI_AZURE_DI_ENDPOINT` / `FDI_AZURE_DI_KEY` | from Azure |
   | `FDI_GPT_ENDPOINT` / `FDI_GPT_KEY` / `FDI_GPT_DEPLOYMENT` / `FDI_GPT_MODEL` | from Azure. `FDI_GPT_DEPLOYMENT` / `FDI_GPT_MODEL` only seed the model config of an operation the registry does not have yet and serve a registry outage; once seeded, change the live model through the prompt & model registry, not here (workers log `llm_registry.settings_drift` when they disagree) |
@@ -181,8 +180,9 @@ packages are private, the VM needs a read-only token.
 ## 5. Data mirror
 
 The demo ships the dev corpus instead of re-paying Azure to re-extract it. Three parts:
-**database dump**, **object-store sync**, then **rebuild the graph/vector tier** from what was
-copied (Milvus and Neo4j are not copied — they are derived). Finish with the **consistency check**.
+**database dump**, **object-store sync**, then **rebuild the vector tier** from what was
+copied (Milvus is not copied — it is derived; the structure graph lives in Postgres since
+ADR-0026, so it arrives with the dump). Finish with the **consistency check**.
 
 ### 5a. Dev box: quiesce and export
 
@@ -270,14 +270,14 @@ its checksum key. This verifies every one of those objects made it across:
       sync is incomplete: re-run the import `mc mirror` in 5b (it is idempotent) and check again. If
       the key is missing on the dev box too, it was never there — fix it on dev, re-export.
 
-### 5d. Rebuild the graph and vector tier
+### 5d. Rebuild the vector tier
 
-The restored rows say `index` and `graph_load` are done, and their receipts are in the bucket —
-so simply re-dispatching them would be a cache hit that writes nothing into the new, empty Milvus
-and Neo4j. `fdi-mirror replay` deletes just those receipts and re-dispatches the two stages,
-reusing the mirrored embeddings and graphs (no Azure cost). Those two are the only stages that
-write outside the bucket, and nothing in the DAG runs after them, so re-running `embedding` /
-`graph` themselves is unnecessary. Replay is safe to repeat: if it stops partway (e.g. the broker
+The restored rows say `index` is done, and its receipts are in the bucket — so simply
+re-dispatching it would be a cache hit that writes nothing into the new, empty Milvus.
+`fdi-mirror replay` deletes just those receipts and re-dispatches `index`, reusing the mirrored
+embeddings (no Azure cost). It is the only stage that writes outside the bucket and Postgres, and
+nothing in the DAG runs after it, so re-running `embedding` itself is unnecessary. (The
+structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway (e.g. the broker
 is unreachable), `check` reports the receipts it already deleted as `MISSING` — run `replay`
 again and it re-dispatches every one of them.
 
@@ -352,7 +352,7 @@ The dump carried over the dev box's accounts.
 ## 8. Fresh-document validation
 
 Proves the deployed pipeline end to end on the new host — real Azure calls, real worker, the new
-Milvus and Neo4j — rather than only serving mirrored results.
+Milvus and the Postgres structure graph — rather than only serving mirrored results.
 
 - [ ] Log in at `https://DOMAIN` with your operator account.
 - [ ] Upload the Public filing chosen in §0 (Ingest page). Watch its stages progress until every
@@ -364,8 +364,8 @@ Milvus and Neo4j — rather than only serving mirrored results.
 - [ ] On the new document's report view, click **Read figures** (the extraction job): the job goes queued → running →
       succeeded and fields fill in with page citations.
 - [ ] Ask the corpus a question through the API (the UI has no Ask page; this is `POST /ask`,
-      which retrieves over Milvus and Neo4j — so an answer citing a **mirrored** filing proves 5d
-      rebuilt them). On any machine with `curl` and `python3`:
+      which retrieves over Milvus and the structure graph — so an answer citing a **mirrored**
+      filing proves 5d rebuilt the vector tier). On any machine with `curl` and `python3`:
       ```bash
       D=https://DOMAIN; read -rp 'email: ' EM; read -rsp 'password: ' PW; echo
       T=$(curl -fsS "$D/api/auth/login" -H 'content-type: application/json'         -d "{\"email\":\"$EM\",\"password\":\"$PW\"}" |
@@ -437,8 +437,24 @@ When every box is ticked, send the invitations.
 | Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d` |
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
-| Graph schema / duplicated graphs (#59) | `dc exec api fdi-graph setup` (exit 1 lists duplicated Reports); `dc exec api fdi-graph repair` reloads them |
+| Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; `--force` re-runs Reports that already have a v3 receipt) |
 | Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
+
+## Upgrading a host that ran Neo4j (ADR-0026, #133)
+
+The structure graph moved from Neo4j into Postgres (`graph_node` / `graph_edge`, migration 0039).
+On a host deployed before that change:
+
+1. Deploy as usual. `migrate` creates the two empty tables; there is no `neo4j` service any more,
+   so its container simply stops existing. `FDI_NEO4J_*` lines left in `.env` are ignored.
+2. Reload every Report's graph from its stored `graph` artifact (no Azure):
+   ```bash
+   dc exec worker fdi-graph backfill --dry-run   # lists one line per Report
+   dc exec worker fdi-graph backfill
+   ```
+3. Check: `GET /documents/<id>/graph/structure` returns sections for a Report.
+4. **One release later**, delete the old Neo4j data by hand (the `neo4jdata` volume in prod;
+   `${COMPOSE_DATA_ROOT}/neo4j` on a dev box). Until then a revert can still bring Neo4j back.
 
 ## Agent system (S6–S10)
 
