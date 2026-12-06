@@ -163,6 +163,33 @@ The image is **pinned** (`4.91.0` in `observability/compose.yml`). Langfuse rele
 2. Check the OpenTelemetry property mapping (`langfuse.com/integrations/native/opentelemetry`) against `backend/src/fdi/platform/obs/langfuse.py`. The unit test `backend/tests/unit/test_langfuse.py` locks the keys FDI sends.
 3. Raise the tag, run `up -d`, and send one question as a canary.
 
+The stores are pinned too: `postgres:17.12`, `redis:7.4.12` and Chainguard MinIO, each by digest. Chainguard publishes only `:latest` for free, so its digest is the only pin. To bump one, pull the new image, take its digest (`docker image inspect <image> --format '{{index .RepoDigests 0}}'`), and replace the pin.
+
+## ClickHouse sizing
+
+`observability/clickhouse/fdi-low-memory.xml` is mounted into `config.d/`. Langfuse's tables hold a few MiB. Without this file, ClickHouse's own diagnostics grew to 1.22 GiB resident and ~410 MiB on disk (measured 2026-12-05): `trace_log` had 9.6M rows, `text_log` 2.0M (a copy of the server log at the image's default `trace` level), and `asynchronous_metric_log` 72M.
+
+What the file does:
+- **Turns off the self-diagnostic log tables.** It keeps `query_log` and `error_log`, each expiring after 7 days, because they explain a slow or failing Langfuse query.
+- **Lowers the server log level** to `warning`, with log files capped at 2 × 50 MB.
+- **Shrinks the caches** (marks, primary index, query condition). Their defaults are GiB-sized, meant for dedicated servers.
+- **Caps memory** at 75% of the container's `mem_limit` (1g).
+- **Cuts background merge threads** from 16 to 4. The `merge_tree` thresholds in the file must stay within 4 × 2 = 8, or ClickHouse refuses to start its tables.
+
+Result: about 160–260 MiB resident, with no idle CPU from log merges.
+
+**Reclaim disk.** Turning off a log stops new writes, but the existing table stays on disk. Drop the old tables once, after the first start with the file:
+
+```sh
+docker exec fdi-obs-obs-clickhouse-1 sh -c 'clickhouse-client -u clickhouse --password "$CLICKHOUSE_PASSWORD" -q "SELECT name FROM system.tables WHERE database = \$\$system\$\$ AND name LIKE \$\$%_log%\$\$"'
+# then, for each disabled log listed (trace_log, text_log, metric_log, ... and any query_log_N left after the TTL change):
+docker exec fdi-obs-obs-clickhouse-1 sh -c 'clickhouse-client -u clickhouse --password "$CLICKHOUSE_PASSWORD" -q "DROP TABLE system.trace_log SYNC"'
+```
+
+Only `system.*` tables are dropped this way, never anything in `default`, which is Langfuse's data.
+
+**Healthchecks** probe every 1–2 s while a store starts, then every 30 s (`start_interval`, Docker Engine 25+). Before this change they probed every 1–5 s for the stack's whole life.
+
 ## Backups
 
 - **Locally:** none. Losing traces on a laptop is acceptable.
