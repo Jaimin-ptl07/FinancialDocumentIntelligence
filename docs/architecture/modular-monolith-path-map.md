@@ -43,7 +43,7 @@ from the spec's map, with its reason).
 | `fdi.core.audit` | `fdi.modules.audit.domain.events` | `src/fdi/core/audit.py` |
 | `fdi.pipeline.audit` | `fdi.modules.audit.repositories.log` | `src/fdi/pipeline/audit.py` |
 | `fdi.platform.db.audit_repository` | `fdi.modules.audit.repositories.events` | `src/fdi/platform/db/audit_repository.py` |
-| `fdi.api.audit` | `fdi.modules.audit.route_events` | `src/fdi/api/audit.py` |
+| `fdi.api.audit` | `fdi.modules.audit.dependencies` | `src/fdi/api/audit.py` |
 | `fdi.api.v1.audit_events` | `fdi.modules.audit.router` | `src/fdi/api/v1/audit_events.py` |
 | `fdi.pipeline.spend` | `fdi.modules.usage.service` | `src/fdi/pipeline/spend.py` |
 | `fdi.platform.ratelimit` | `fdi.modules.usage.infrastructure.redis_counters` | `src/fdi/platform/ratelimit.py` |
@@ -73,7 +73,7 @@ from the spec's map, with its reason).
 | `fdi.core.schema` | `fdi.modules.documents.domain.schema` | `src/fdi/core/schema.py` |
 | `fdi.core.unified` | `fdi.modules.documents.domain.unified` | `src/fdi/core/unified.py` |
 | `fdi.pipeline.intake` | `fdi.modules.documents.services.intake` | `src/fdi/pipeline/intake.py` |
-| `fdi.pipeline.keys` | `fdi.modules.documents.keys` | `src/fdi/pipeline/keys.py` |
+| `fdi.pipeline.keys` | `fdi.modules.documents.domain.keys` | `src/fdi/pipeline/keys.py` |
 | `fdi.pipeline.ocr` | `fdi.modules.documents.ports.ocr` | `src/fdi/pipeline/ocr.py` |
 | `fdi.pipeline.semantic` | `fdi.modules.documents.ports.semantic` | `src/fdi/pipeline/semantic.py` |
 | `fdi.platform.semantic` | `fdi.modules.documents.infrastructure.azure_semantic` | `src/fdi/platform/semantic.py` |
@@ -181,7 +181,7 @@ from the spec's map, with its reason).
 | `fdi.core.agent_runtime` | `fdi.modules.agents.domain.runtime` | `src/fdi/core/agent_runtime.py` |
 | `fdi.core.claims` | `fdi.modules.agents.domain.claims` | `src/fdi/core/claims.py` |
 | `fdi.core.answer_policy` | `fdi.modules.agents.domain.answer_policy` | `src/fdi/core/answer_policy.py` |
-| `fdi.core.research_chat` | `fdi.modules.agents.domain.chat` | `src/fdi/core/research_chat.py` |
+| `fdi.core.research_chat` | `fdi.modules.agents.domain.conversations` | `src/fdi/core/research_chat.py` |
 | `fdi.pipeline.agent` | `fdi.modules.agents.ports` | `src/fdi/pipeline/agent.py` |
 | `fdi.platform.agent` | `fdi.modules.agents.infrastructure.azure_agent` | `src/fdi/platform/agent.py` |
 | `fdi.platform.checkpoint` | `fdi.modules.agents.infrastructure.checkpointer` | `src/fdi/platform/checkpoint.py` |
@@ -205,7 +205,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.supervisor` | `fdi.modules.research.supervisor.graph` | `src/fdi/pipeline/supervisor.py` |
 | `fdi.pipeline.verification` | `fdi.modules.research.supervisor.verification` | `src/fdi/pipeline/verification.py` |
 | `fdi.pipeline.agent_graphs` | `fdi.modules.research.graphs` | `src/fdi/pipeline/agent_graphs.py` |
-| `fdi.pipeline.agent_registry` | `fdi.modules.research.tools.registry` | `src/fdi/pipeline/agent_registry.py` |
+| `fdi.pipeline.agent_registry` | `fdi.modules.research.tools.specialists` | `src/fdi/pipeline/agent_registry.py` |
 | `fdi.pipeline.agent_tools_extraction` | `fdi.modules.research.tools.extraction` | `src/fdi/pipeline/agent_tools_extraction.py` |
 | `fdi.pipeline.research` | `fdi.modules.research.services.sessions` | `src/fdi/pipeline/research.py` |
 | `fdi.pipeline.research_reports` | `fdi.modules.research.services.reports` | `src/fdi/pipeline/research_reports.py` |
@@ -225,7 +225,7 @@ from the spec's map, with its reason).
 | `fdi.core.retrieval_scoring` | `fdi.modules.evaluation.domain.retrieval_scoring` | `src/fdi/core/retrieval_scoring.py` |
 | `fdi.pipeline.evaluation` | `fdi.modules.evaluation.services.runner` | `src/fdi/pipeline/evaluation.py` |
 | `fdi.pipeline.eval_service` | `fdi.modules.evaluation.services.eval_run` | `src/fdi/pipeline/eval_service.py` |
-| `fdi.pipeline.dataset_store` | `fdi.modules.evaluation.datasets` | `src/fdi/pipeline/dataset_store.py` |
+| `fdi.pipeline.dataset_store` | `fdi.modules.evaluation.repositories.datasets` | `src/fdi/pipeline/dataset_store.py` |
 | `fdi.pipeline.llm_eval` | `fdi.modules.evaluation.services.llm_eval` | `src/fdi/pipeline/llm_eval.py` |
 
 ## Split or moved by hand, and package markers (27 files)
@@ -270,7 +270,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.llm_registry` | R3.3: seed_registry and fallback_versions take the prompt catalogue (no import of agent_prompts) |
 | `fdi.pipeline.agent_runs` | R3.3: code_versions takes the catalogue; R3.8: LLM_EVAL_JOB -> llmops domain |
 | `fdi.pipeline.agent_prompts` | R3.3: ALL_PROMPTS is built by composition from each module's prompts |
-| `fdi.api.v1.llm_registry` | R3.3: POST /{kind}/{name}/draft/eval and GET .../estimate -> an evaluation router included at their original position; PROPOSED (no ruling yet): _items_done's api_job count (used by GET /evals/{eval_id}) -> llmops' repository (Option 1) |
+| `fdi.api.v1.llm_registry` | R3.3: POST /{kind}/{name}/draft/eval and GET .../estimate -> an evaluation router included at their original position; R3.10: _items_done's api_job count (used by GET /evals/{eval_id}) -> llmops' repository (Option 1; Task 21) |
 | `fdi.pipeline.filings` | R3.4: ReportEraseHook registry (register_erase_hook); retrieval (vector delete) and facts (rebuild_after_erase) register at boot, same call order |
 | `fdi.pipeline.financial_facts` | R3.5: the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository (Option 1) |
 | `fdi.pipeline.spend` | R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1) |
@@ -279,3 +279,4 @@ from the spec's map, with its reason).
 | `fdi.platform.agent` | R3.8: chat_reply, effective_model, call_usage -> fdi.infrastructure.llm (beside model_policy) |
 | `fdi.pipeline.agent` | R3.8: require_meta -> fdi.shared.llm.call |
 | `fdi.pipeline.crossdoc` | R3.8: read_artifact -> documents |
+| `fdi.api.auth` | R3.11: CurrentUserDep and the auth gate -> fdi.modules.identity.dependencies; the login/token routes stay in fdi.modules.identity.routers.auth (Task 23 splits it) |

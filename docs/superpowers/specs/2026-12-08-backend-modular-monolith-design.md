@@ -468,6 +468,18 @@ module graph is **acyclic, with no edge against this order**.
   - `api/dependencies.py` keeps only composition glue.
 - **R3.8** The pure function and constant moves listed below are hand edits.
 - **R3.9** accepts the whole-file deviations below and the order above.
+- **R3.10** `llmops.router`'s `_items_done` count of `api_job` rows (used by
+  `GET /evals/{eval_id}`) moves into llmops' repository as an Option-1 read
+  join (Task 21).
+- **R3.11** Names: `p/keys` → `documents.domain.keys`; `api/audit` (the
+  route→event table and `audited` dependency) → `audit.dependencies`;
+  `p/dataset_store` → `evaluation.repositories.datasets`; the specialist
+  registry → `research.tools.specialists`; `c/research_chat` →
+  `agents.domain.conversations`. `api/auth` is split by hand: `CurrentUserDep`
+  and the auth gate → `identity.dependencies`, and the login and token routes
+  stay in `identity.routers.auth` (Task 23). There is no
+  `infrastructure/cache/` package: the Redis counters live in
+  `usage.infrastructure.redis_counters`.
 
 ### Every whole-file deviation from the "File → module map"
 | File | Spec | Now | Reason |
@@ -485,9 +497,9 @@ module graph is **acyclic, with no edge against this order**.
 | `pl/obs/langfuse_api` | `llmops/infrastructure` | `agents.infrastructure.langfuse_api` | Returns agents' `StopReason`. Its callers are the agents CLI and the worker. |
 | `p/supervisor`, `p/verification` | `agents/supervisor` | `research.supervisor.graph`, `.verification` | R3.1. |
 | `p/agent_graphs` | `agents/runtime` | `research.graphs` | R3.1: the graph catalogue includes the supervisor and report graphs. |
-| `p/agent_registry`, `p/agent_tools_extraction` | `agents/tools` | `research.tools.registry`, `.extraction` | R3.1: they use the research reports' tools and `ResearchRepository`. |
+| `p/agent_registry`, `p/agent_tools_extraction` | `agents/tools` | `research.tools.specialists`, `.extraction` | R3.1: they use the research reports' tools and `ResearchRepository`. |
 | `p/ask` | `agents/supervisor` | `agents.runtime.ask` | R3.1: the generic RT-8 tool loop. `agents.prompts` holds its `ASK_PROMPT`. |
-| `c/research_chat`, `db/conversation_repository` | research | `agents.domain.chat`, `agents.repositories.conversations` | R3.1: conversations belong to agents. The conversation repository needs the chat paging rules. |
+| `c/research_chat`, `db/conversation_repository` | research | `agents.domain.conversations`, `agents.repositories.conversations` | R3.1: conversations belong to agents. The conversation repository needs the chat paging rules. |
 | `db/agent_repository` | `agents/repository` | `agents.repositories.runs` | agents now has two repositories. The jobs task cuts its lease and outbox classes out into jobs. |
 | `pl/admin_cli`, `w/*_cli` | module `cli.py` | `fdi.cli.<name>` | R3.7. `fdi.cli.retrieval_graph` merges into `fdi.cli.retrieval` in Task 19. |
 | `api/limits` | usage | `jobs.limits` | R3.6. |
@@ -529,6 +541,6 @@ Each one removes residual edges measured with the final map:
   - `jobs.limits` and `llmops.router` → `agents.runtime.runs.LLM_EVAL_JOB`;
     it moves to the llmops domain.
   - `read_artifact` → documents.
-- **Not covered by a ruling:** `llmops.router` (`GET /evals/{eval_id}`, via
-  `_items_done`) → `ApiJob` (jobs' model). The proposed fix follows R3.5/R3.6:
-  move that count query into llmops' repository, where Option 1 covers it.
+- **R3.10** `llmops.router` (`GET /evals/{eval_id}`, via `_items_done`) →
+  `ApiJob` (jobs' model). The count query moves into llmops' repository,
+  where Option 1 covers it (Task 21).
