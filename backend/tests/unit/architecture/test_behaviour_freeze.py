@@ -13,8 +13,9 @@ Regenerate ONLY in the task that creates them:
 import importlib
 import json
 import os
+import re
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ def _check(name: str, live: Any) -> None:
 
 
 @pytest.fixture
-def app_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def app_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The settings `create_app()` needs at import (it runs at module import)."""
     for key, value in {
         "FDI_DATABASE_URL": "postgresql+asyncpg://u:p@h:5432/db",
@@ -84,6 +85,18 @@ def app_env(monkeypatch: pytest.MonkeyPatch) -> None:
     }.items():
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
+_MODULE_PREFIX = re.compile(r"\b(?:[A-Za-z_]\w*\.)+([A-Za-z_]\w*)")
+
+
+def _bare(value: object) -> str:
+    """A type/annotation rendered without module paths, so moving a class
+    between modules does not change a snapshot."""
+    text = str(value).replace("<class '", "").replace("'>", "")
+    return _MODULE_PREFIX.sub(r"\1", text)
 
 
 def _flatten(routes: Any, prefix: str = "", gates: tuple[str, ...] = ()) -> list[list[Any]]:
@@ -107,9 +120,7 @@ def _flatten(routes: Any, prefix: str = "", gates: tuple[str, ...] = ()) -> list
                 prefix + getattr(r, "path", ""),
                 getattr(r, "name", ""),
                 getattr(r, "operation_id", None) or getattr(r, "unique_id", ""),
-                str(model).replace("<class '", "").replace("'>", "")
-                if model is not None
-                else "None",
+                _bare(model) if model is not None else "None",
                 list(gates),
             ]
         )
@@ -129,6 +140,67 @@ def test_full_openapi_is_unchanged(app_env: None) -> None:
     _check("openapi_full.json", app.openapi())
 
 
+def _py_default(d: Any) -> Any:
+    """A Python-side default/onupdate without addresses or module paths."""
+    if d is None:
+        return None
+    arg = getattr(d, "arg", None)
+    if callable(arg):
+        return "callable:" + getattr(arg, "__name__", type(arg).__name__)
+    # SQL expressions (func.now()) repr with an address; their SQL text is stable.
+    return str(arg) if hasattr(arg, "compile") else repr(arg)
+
+
+def _constraint(c: Any) -> list[Any]:
+    row: list[Any] = [
+        type(c).__name__,
+        c.name,
+        sorted(col.name for col in getattr(c, "columns", [])),
+    ]
+    if hasattr(c, "sqltext"):  # CheckConstraint
+        row.append(str(c.sqltext))
+    elements = getattr(c, "elements", None)
+    if elements is not None and hasattr(c, "ondelete"):  # ForeignKeyConstraint
+        row.append(
+            [
+                sorted(fk.target_fullname for fk in elements),
+                c.ondelete,
+                c.onupdate,
+                c.deferrable,
+                c.initially,
+            ]
+        )
+    return row
+
+
+def _index(i: Any) -> list[Any]:
+    return [
+        i.name,
+        [str(e) for e in i.expressions],
+        bool(i.unique),
+        json.dumps({k: str(v) for k, v in sorted(i.dialect_kwargs.items())}, sort_keys=True),
+    ]
+
+
+def _mappers(base: Any) -> list[Any]:
+    rows: list[Any] = []
+    for m in base.registry.mappers:
+        for rel in m.relationships:
+            sec = rel.secondary
+            rows.append(
+                [
+                    m.class_.__name__,
+                    rel.key,
+                    rel.mapper.class_.__name__,
+                    rel.back_populates,
+                    str(rel.cascade),
+                    bool(rel.uselist),
+                    getattr(sec, "name", None) if sec is not None else None,
+                ]
+            )
+    return sorted(rows, key=repr)
+
+
 def test_orm_metadata_is_unchanged(app_env: None) -> None:
     _load("api_app")
     _load("worker_tasks")
@@ -144,30 +216,15 @@ def test_orm_metadata_is_unchanged(app_env: None) -> None:
                     bool(c.nullable),
                     bool(c.primary_key),
                     str(c.server_default.arg) if c.server_default is not None else None,
+                    _py_default(c.default),
+                    _py_default(c.onupdate),
                 ]
                 for c in t.columns
             ],
-            "indexes": sorted(
-                ([i.name, [c.name for c in i.columns], bool(i.unique)] for i in t.indexes), key=repr
-            ),
-            "constraints": sorted(
-                (
-                    [
-                        type(c).__name__,
-                        c.name,
-                        sorted(col.name for col in getattr(c, "columns", [])),
-                        sorted(
-                            fk.target_fullname
-                            for fk in getattr(c, "elements", [])
-                            if hasattr(fk, "target_fullname")
-                        ),
-                    ]
-                    for c in t.constraints
-                ),
-                key=repr,
-            ),
+            "indexes": sorted((_index(i) for i in t.indexes), key=repr),
+            "constraints": sorted((_constraint(c) for c in t.constraints), key=repr),
         }
-    _check("metadata.json", out)
+    _check("metadata.json", {"tables": out, "relationships": _mappers(base)})
 
 
 def test_stage_registry_is_unchanged() -> None:

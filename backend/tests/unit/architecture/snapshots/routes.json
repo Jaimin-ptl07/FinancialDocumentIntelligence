@@ -6,7 +6,7 @@
     "/auth/login",
     "login",
     "login_auth_login_post",
-    "fdi.api.schemas.TokenView",
+    "TokenView",
     []
   ],
   [
@@ -16,7 +16,7 @@
     "/auth/refresh",
     "refresh",
     "refresh_auth_refresh_post",
-    "fdi.api.schemas.TokenView",
+    "TokenView",
     []
   ],
   [
@@ -46,7 +46,7 @@
     "/ready",
     "ready",
     "ready_ready_get",
-    "fdi.api.schemas.ReadyView",
+    "ReadyView",
     []
   ],
   [
@@ -56,7 +56,7 @@
     "/ping-job",
     "create_ping_job",
     "create_ping_job_ping_job_post",
-    "fdi.api.schemas.JobAccepted",
+    "JobAccepted",
     [
       "require_access_token"
     ]
@@ -68,7 +68,7 @@
     "/jobs",
     "list_jobs",
     "list_jobs_jobs_get",
-    "fdi.api.schemas.JobListView",
+    "JobListView",
     [
       "require_access_token"
     ]
@@ -80,7 +80,7 @@
     "/jobs/{job_id}",
     "get_job",
     "get_job_jobs__job_id__get",
-    "fdi.api.schemas.JobView",
+    "JobView",
     [
       "require_access_token"
     ]
@@ -104,7 +104,7 @@
     "/docs/{doc_id}/stale",
     "get_stale",
     "get_stale_docs__doc_id__stale_get",
-    "fdi.api.schemas.StaleView",
+    "StaleView",
     [
       "require_access_token"
     ]
@@ -116,7 +116,7 @@
     "/docs/{doc_id}/reprocess",
     "reprocess",
     "reprocess_docs__doc_id__reprocess_post",
-    "fdi.api.schemas.ReprocessView",
+    "ReprocessView",
     [
       "require_access_token"
     ]
@@ -128,7 +128,7 @@
     "/eval",
     "run_eval_endpoint",
     "run_eval_endpoint_eval_post",
-    "fdi.api.schemas.JobAccepted",
+    "JobAccepted",
     [
       "require_access_token"
     ]
@@ -140,7 +140,7 @@
     "/datasets/{name}/leaderboard",
     "leaderboard_endpoint",
     "leaderboard_endpoint_datasets__name__leaderboard_get",
-    "fdi.api.schemas.LeaderboardView",
+    "LeaderboardView",
     [
       "require_access_token"
     ]
@@ -152,7 +152,7 @@
     "/documents",
     "upload_document",
     "upload_document_documents_post",
-    "fdi.api.schemas.DocumentView",
+    "DocumentView",
     [
       "require_access_token"
     ]
@@ -164,7 +164,7 @@
     "/documents/{doc_id}",
     "get_document",
     "get_document_documents__doc_id__get",
-    "fdi.api.schemas.DocumentView",
+    "DocumentView",
     [
       "require_access_token"
     ]
@@ -200,7 +200,7 @@
     "/documents/{doc_id}/ocr",
     "trigger_ocr",
     "trigger_ocr_documents__doc_id__ocr_post",
-    "fdi.api.schemas.OcrTriggerView",
+    "OcrTriggerView",
     [
       "require_access_token"
     ]
@@ -212,7 +212,7 @@
     "/documents/{doc_id}/semantic",
     "trigger_semantic",
     "trigger_semantic_documents__doc_id__semantic_post",
-    "fdi.api.schemas.SemanticTriggerView",
+    "SemanticTriggerView",
     [
       "require_access_token"
     ]
@@ -224,7 +224,7 @@
     "/documents/{doc_id}/embedding",
     "trigger_embedding",
     "trigger_embedding_documents__doc_id__embedding_post",
-    "fdi.api.schemas.EmbeddingTriggerView",
+    "EmbeddingTriggerView",
     [
       "require_access_token"
     ]
@@ -236,7 +236,7 @@
     "/documents/{doc_id}/graph_load",
     "trigger_graph_load",
     "trigger_graph_load_documents__doc_id__graph_load_post",
-    "fdi.api.schemas.GraphLoadTriggerView",
+    "GraphLoadTriggerView",
     [
       "require_access_token"
     ]
@@ -248,7 +248,7 @@
     "/documents/{doc_id}/stages",
     "document_stages",
     "document_stages_documents__doc_id__stages_get",
-    "fdi.api.schemas.StagesView",
+    "StagesView",
     [
       "require_access_token"
     ]
@@ -272,7 +272,7 @@
     "/documents/{doc_id}/cost",
     "document_cost",
     "document_cost_documents__doc_id__cost_get",
-    "fdi.api.schemas.DocumentCostView",
+    "DocumentCostView",
     [
       "require_access_token"
     ]
@@ -284,7 +284,7 @@
     "/jobs/{job_id}/usage",
     "get_job_usage",
     "get_job_usage_jobs__job_id__usage_get",
-    "fdi.api.schemas.JobUsageView",
+    "JobUsageView",
     [
       "require_access_token"
     ]
@@ -296,7 +296,7 @@
     "/documents/{doc_id}/cost/events",
     "document_cost_events",
     "document_cost_events_documents__doc_id__cost_events_get",
-    "fdi.api.schemas.DocumentUsageEventsView",
+    "DocumentUsageEventsView",
     [
       "require_access_token"
     ]
@@ -320,7 +320,7 @@
     "/search",
     "search",
     "search_search_post",
-    "fdi.api.schemas.SearchResultsView",
+    "SearchResultsView",
     [
       "require_access_token"
     ]
@@ -332,7 +332,7 @@
     "/retrieve/vector",
     "retrieve_vector",
     "retrieve_vector_retrieve_vector_post",
-    "fdi.api.schemas.VectorSearchResultsView",
+    "VectorSearchResultsView",
     [
       "require_access_token"
     ]
@@ -344,7 +344,7 @@
     "/entities/resolve",
     "resolve_entities_route",
     "resolve_entities_route_entities_resolve_post",
-    "fdi.api.schemas.EntitiesView",
+    "EntitiesView",
     [
       "require_access_token"
     ]
@@ -356,7 +356,7 @@
     "/entities/{doc_key}/timeline",
     "entity_timeline_route",
     "entity_timeline_route_entities__doc_key__timeline_get",
-    "fdi.api.schemas.EntityTimelineView",
+    "EntityTimelineView",
     [
       "require_access_token"
     ]
@@ -368,7 +368,7 @@
     "/entities/compare",
     "compare_concept_route",
     "compare_concept_route_entities_compare_post",
-    "fdi.api.schemas.ConceptComparisonView",
+    "ConceptComparisonView",
     [
       "require_access_token"
     ]
@@ -380,7 +380,7 @@
     "/documents/{doc_id}/tables",
     "get_tables_route",
     "get_tables_route_documents__doc_id__tables_get",
-    "fdi.api.schemas.TablesView",
+    "TablesView",
     [
       "require_access_token"
     ]
@@ -392,7 +392,7 @@
     "/documents/{doc_id}/concepts/{concept}",
     "concept_lookup_route",
     "concept_lookup_route_documents__doc_id__concepts__concept__get",
-    "fdi.api.schemas.ConceptLookupView",
+    "ConceptLookupView",
     [
       "require_access_token"
     ]
@@ -404,7 +404,7 @@
     "/retrieve/keyword",
     "keyword_search_route",
     "keyword_search_route_retrieve_keyword_post",
-    "fdi.api.schemas.KeywordSearchResultsView",
+    "KeywordSearchResultsView",
     [
       "require_access_token"
     ]
@@ -416,7 +416,7 @@
     "/retrieve",
     "hybrid_search_route",
     "hybrid_search_route_retrieve_post",
-    "fdi.api.schemas.HybridSearchResultsView",
+    "HybridSearchResultsView",
     [
       "require_access_token"
     ]
@@ -428,7 +428,7 @@
     "/graph/neighbors",
     "graph_neighbors",
     "graph_neighbors_graph_neighbors_post",
-    "fdi.api.schemas.GraphNeighborsView",
+    "GraphNeighborsView",
     [
       "require_access_token"
     ]
@@ -440,7 +440,7 @@
     "/documents/{doc_id}/graph/structure",
     "document_structure_route",
     "document_structure_route_documents__doc_id__graph_structure_get",
-    "fdi.api.schemas.DocumentStructureView",
+    "DocumentStructureView",
     [
       "require_access_token"
     ]
@@ -452,7 +452,7 @@
     "/documents/{doc_id}/graph/reading-order",
     "reading_order_route",
     "reading_order_route_documents__doc_id__graph_reading_order_get",
-    "fdi.api.schemas.ReadingOrderView",
+    "ReadingOrderView",
     [
       "require_access_token"
     ]
@@ -464,7 +464,7 @@
     "/ask",
     "ask",
     "ask_ask_post",
-    "fdi.api.schemas.JobAccepted",
+    "JobAccepted",
     [
       "require_access_token"
     ]
@@ -476,7 +476,7 @@
     "/extract/document",
     "extract_document_route",
     "extract_document_route_extract_document_post",
-    "fdi.api.schemas.JobAccepted",
+    "JobAccepted",
     [
       "require_access_token"
     ]
@@ -488,7 +488,7 @@
     "/factsheet/document",
     "factsheet_document_route",
     "factsheet_document_route_factsheet_document_post",
-    "fdi.api.schemas.JobAccepted",
+    "JobAccepted",
     [
       "require_access_token"
     ]
@@ -500,7 +500,7 @@
     "/schema",
     "get_schema",
     "get_schema_schema_get",
-    "fdi.api.schemas.SchemaView",
+    "SchemaView",
     [
       "require_access_token"
     ]
@@ -512,7 +512,7 @@
     "/schema",
     "put_schema",
     "put_schema_schema_put",
-    "fdi.api.schemas.SchemaView",
+    "SchemaView",
     [
       "require_access_token"
     ]
@@ -524,7 +524,7 @@
     "/schema/validate",
     "validate_schema_route",
     "validate_schema_route_schema_validate_post",
-    "fdi.api.schemas.SchemaValidationView",
+    "SchemaValidationView",
     [
       "require_access_token"
     ]
@@ -536,7 +536,7 @@
     "/analytics",
     "analytics",
     "analytics_analytics_get",
-    "fdi.api.schemas.AnalyticsView",
+    "AnalyticsView",
     [
       "require_access_token"
     ]
@@ -548,7 +548,7 @@
     "/costing",
     "costing",
     "costing_costing_get",
-    "fdi.api.schemas.CorpusCostView",
+    "CorpusCostView",
     [
       "require_access_token"
     ]
@@ -560,7 +560,7 @@
     "/api/v1/companies",
     "list_companies",
     "list_companies_companies_get",
-    "fdi.api.v1.companies.CompanyListOut",
+    "CompanyListOut",
     [
       "require_access_token"
     ]
@@ -572,7 +572,7 @@
     "/api/v1/companies",
     "create_company",
     "create_company_companies_post",
-    "fdi.api.v1.companies.CompanyOut",
+    "CompanyOut",
     [
       "require_access_token"
     ]
@@ -584,7 +584,7 @@
     "/api/v1/companies/{company_id}",
     "update_company",
     "update_company_companies__company_id__patch",
-    "fdi.api.v1.companies.CompanyOut",
+    "CompanyOut",
     [
       "require_access_token"
     ]
@@ -596,7 +596,7 @@
     "/api/v1/companies/{company_id}/identifiers",
     "list_identifiers",
     "list_identifiers_companies__company_id__identifiers_get",
-    "fdi.api.v1.companies.IdentifierListOut",
+    "IdentifierListOut",
     [
       "require_access_token"
     ]
@@ -608,7 +608,7 @@
     "/api/v1/companies/{company_id}/identifiers",
     "add_identifier",
     "add_identifier_companies__company_id__identifiers_post",
-    "fdi.api.v1.companies.IdentifierOut",
+    "IdentifierOut",
     [
       "require_access_token"
     ]
@@ -632,7 +632,7 @@
     "/api/v1/companies/{company_id}/changes",
     "list_changes",
     "list_changes_companies__company_id__changes_get",
-    "fdi.api.v1.companies.ChangeListOut",
+    "ChangeListOut",
     [
       "require_access_token"
     ]
@@ -644,7 +644,7 @@
     "/api/v1/companies/{company_id}",
     "get_company",
     "get_company_companies__company_id__get",
-    "fdi.api.v1.companies.CompanyOut",
+    "CompanyOut",
     [
       "require_access_token"
     ]
@@ -656,7 +656,7 @@
     "/api/v1/companies/{company_id}/reports",
     "company_reports",
     "company_reports_companies__company_id__reports_get",
-    "fdi.api.v1.companies.ReportListOut",
+    "ReportListOut",
     [
       "require_access_token"
     ]
@@ -668,7 +668,7 @@
     "/api/v1/companies/{company_id}/reports",
     "upload_report",
     "upload_report_companies__company_id__reports_post",
-    "fdi.api.v1.companies.CompanyUploadOut",
+    "CompanyUploadOut",
     [
       "require_access_token"
     ]
@@ -692,7 +692,7 @@
     "/api/v1/reports/awaiting-confirmation",
     "reports_awaiting_confirmation",
     "reports_awaiting_confirmation_reports_awaiting_confirmation_get",
-    "fdi.api.v1.companies.ReportListOut",
+    "ReportListOut",
     [
       "require_access_token"
     ]
@@ -704,7 +704,7 @@
     "/api/v1/reports/{doc_id}",
     "get_report",
     "get_report_reports__doc_id__get",
-    "fdi.api.v1.companies.ReportOut",
+    "ReportOut",
     [
       "require_access_token"
     ]
@@ -716,7 +716,7 @@
     "/api/v1/reports/{doc_id}/company",
     "link_report",
     "link_report_reports__doc_id__company_put",
-    "fdi.api.v1.companies.ReportOut",
+    "ReportOut",
     [
       "require_access_token"
     ]
@@ -728,7 +728,7 @@
     "/api/v1/reports/{doc_id}/fiscal-year",
     "correct_fiscal_year",
     "correct_fiscal_year_reports__doc_id__fiscal_year_put",
-    "fdi.api.v1.companies.ReportOut",
+    "ReportOut",
     [
       "require_access_token"
     ]
@@ -740,7 +740,7 @@
     "/api/v1/reports/{doc_id}/changes",
     "report_changes",
     "report_changes_reports__doc_id__changes_get",
-    "fdi.api.v1.companies.ChangeListOut",
+    "ChangeListOut",
     [
       "require_access_token"
     ]
@@ -752,7 +752,7 @@
     "/api/v1/workspaces",
     "create_workspace",
     "create_workspace_workspaces_post",
-    "fdi.api.v1.workspaces.WorkspaceOut",
+    "WorkspaceOut",
     [
       "require_access_token"
     ]
@@ -764,7 +764,7 @@
     "/api/v1/workspaces",
     "list_workspaces",
     "list_workspaces_workspaces_get",
-    "fdi.api.v1.workspaces.WorkspaceListOut",
+    "WorkspaceListOut",
     [
       "require_access_token"
     ]
@@ -776,7 +776,7 @@
     "/api/v1/workspaces/{workspace_id}",
     "get_workspace",
     "get_workspace_workspaces__workspace_id__get",
-    "fdi.api.v1.workspaces.WorkspaceOut",
+    "WorkspaceOut",
     [
       "require_access_token"
     ]
@@ -788,7 +788,7 @@
     "/api/v1/workspaces/{workspace_id}",
     "rename_workspace",
     "rename_workspace_workspaces__workspace_id__patch",
-    "fdi.api.v1.workspaces.WorkspaceOut",
+    "WorkspaceOut",
     [
       "require_access_token"
     ]
@@ -812,7 +812,7 @@
     "/api/v1/workspaces/{workspace_id}/companies/{company_id}",
     "add_company",
     "add_company_workspaces__workspace_id__companies__company_id__put",
-    "fdi.api.v1.workspaces.WorkspaceOut",
+    "WorkspaceOut",
     [
       "require_access_token"
     ]
@@ -824,7 +824,7 @@
     "/api/v1/workspaces/{workspace_id}/companies/{company_id}",
     "remove_company",
     "remove_company_workspaces__workspace_id__companies__company_id__delete",
-    "fdi.api.v1.workspaces.WorkspaceOut",
+    "WorkspaceOut",
     [
       "require_access_token"
     ]
@@ -836,7 +836,7 @@
     "/api/v1/extraction-schemas",
     "list_schemas",
     "list_schemas_extraction_schemas_get",
-    "fdi.api.v1.extraction_schemas.SchemaListOut",
+    "SchemaListOut",
     [
       "require_access_token"
     ]
@@ -848,7 +848,7 @@
     "/api/v1/extraction-schemas",
     "create_schema",
     "create_schema_extraction_schemas_post",
-    "fdi.api.v1.extraction_schemas.SchemaOut",
+    "SchemaOut",
     [
       "require_access_token"
     ]
@@ -860,7 +860,7 @@
     "/api/v1/extraction-schemas/{schema_id}/fork",
     "fork_schema",
     "fork_schema_extraction_schemas__schema_id__fork_post",
-    "fdi.api.v1.extraction_schemas.SchemaOut",
+    "SchemaOut",
     [
       "require_access_token"
     ]
@@ -872,7 +872,7 @@
     "/api/v1/extraction-schemas/{schema_id}",
     "get_schema",
     "get_schema_extraction_schemas__schema_id__get",
-    "fdi.api.v1.extraction_schemas.SchemaOut",
+    "SchemaOut",
     [
       "require_access_token"
     ]
@@ -884,7 +884,7 @@
     "/api/v1/extraction-schemas/{schema_id}",
     "rename_schema",
     "rename_schema_extraction_schemas__schema_id__patch",
-    "fdi.api.v1.extraction_schemas.SchemaOut",
+    "SchemaOut",
     [
       "require_access_token"
     ]
@@ -896,7 +896,7 @@
     "/api/v1/extraction-schemas/{schema_id}/versions",
     "list_versions",
     "list_versions_extraction_schemas__schema_id__versions_get",
-    "fdi.api.v1.extraction_schemas.VersionListOut",
+    "VersionListOut",
     [
       "require_access_token"
     ]
@@ -908,7 +908,7 @@
     "/api/v1/extraction-schemas/{schema_id}/versions/latest",
     "get_latest_version",
     "get_latest_version_extraction_schemas__schema_id__versions_latest_get",
-    "fdi.api.v1.extraction_schemas.VersionOut",
+    "VersionOut",
     [
       "require_access_token"
     ]
@@ -920,7 +920,7 @@
     "/api/v1/extraction-schemas/{schema_id}/versions/{version}",
     "get_version",
     "get_version_extraction_schemas__schema_id__versions__version__get",
-    "fdi.api.v1.extraction_schemas.VersionOut",
+    "VersionOut",
     [
       "require_access_token"
     ]
@@ -932,7 +932,7 @@
     "/api/v1/extraction-schemas/{schema_id}/versions/{version}/diff",
     "diff_versions",
     "diff_versions_extraction_schemas__schema_id__versions__version__diff_get",
-    "fdi.api.v1.extraction_schemas.VersionDiffOut",
+    "VersionDiffOut",
     [
       "require_access_token"
     ]
@@ -944,7 +944,7 @@
     "/api/v1/extraction-schemas/{schema_id}/versions/{version}/restore",
     "restore_version",
     "restore_version_extraction_schemas__schema_id__versions__version__restore_post",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -956,7 +956,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft",
     "get_draft",
     "get_draft_extraction_schemas__schema_id__draft_get",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -968,7 +968,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft",
     "replace_draft",
     "replace_draft_extraction_schemas__schema_id__draft_put",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -980,7 +980,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/validate",
     "validate_draft",
     "validate_draft_extraction_schemas__schema_id__draft_validate_post",
-    "fdi.api.v1.extraction_schemas.ValidationOut",
+    "ValidationOut",
     [
       "require_access_token"
     ]
@@ -992,7 +992,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/discard",
     "discard_draft",
     "discard_draft_extraction_schemas__schema_id__draft_discard_post",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -1004,7 +1004,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/fields",
     "add_field",
     "add_field_extraction_schemas__schema_id__draft_fields_post",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -1016,7 +1016,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/fields/{field_id}",
     "update_field",
     "update_field_extraction_schemas__schema_id__draft_fields__field_id__patch",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -1028,7 +1028,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/fields/{field_id}",
     "delete_field",
     "delete_field_extraction_schemas__schema_id__draft_fields__field_id__delete",
-    "fdi.api.v1.extraction_schemas.DraftOut",
+    "DraftOut",
     [
       "require_access_token"
     ]
@@ -1040,7 +1040,7 @@
     "/api/v1/extraction-schemas/{schema_id}/draft/publish",
     "publish_draft",
     "publish_draft_extraction_schemas__schema_id__draft_publish_post",
-    "fdi.api.v1.extraction_schemas.VersionOut",
+    "VersionOut",
     [
       "require_access_token"
     ]
@@ -1052,7 +1052,7 @@
     "/api/v1/extractions/plan",
     "plan_extraction",
     "plan_extraction_extractions_plan_post",
-    "fdi.api.v1.extractions.PlanOut",
+    "PlanOut",
     [
       "require_access_token"
     ]
@@ -1064,7 +1064,7 @@
     "/api/v1/extractions",
     "create_extraction",
     "create_extraction_extractions_post",
-    "fdi.api.v1.extractions.RunAccepted",
+    "RunAccepted",
     [
       "require_access_token"
     ]
@@ -1076,7 +1076,7 @@
     "/api/v1/extractions",
     "list_extractions",
     "list_extractions_extractions_get",
-    "fdi.api.v1.extractions.RunListOut",
+    "RunListOut",
     [
       "require_access_token"
     ]
@@ -1088,7 +1088,7 @@
     "/api/v1/extractions/compare",
     "compare_extractions",
     "compare_extractions_extractions_compare_get",
-    "fdi.api.v1.extractions.CompareOut",
+    "CompareOut",
     [
       "require_access_token"
     ]
@@ -1100,7 +1100,7 @@
     "/api/v1/extractions/{run_id}",
     "get_extraction",
     "get_extraction_extractions__run_id__get",
-    "fdi.api.v1.extractions.RunOut",
+    "RunOut",
     [
       "require_access_token"
     ]
@@ -1112,7 +1112,7 @@
     "/api/v1/extractions/{run_id}/retry",
     "retry_extraction",
     "retry_extraction_extractions__run_id__retry_post",
-    "fdi.api.v1.extractions.RunAccepted",
+    "RunAccepted",
     [
       "require_access_token"
     ]
@@ -1160,7 +1160,7 @@
     "/api/v1/reports/{doc_id}/extracted-values",
     "report_extracted_values",
     "report_extracted_values_reports__doc_id__extracted_values_get",
-    "fdi.api.v1.extractions.ResultTableOut",
+    "ResultTableOut",
     [
       "require_access_token"
     ]
@@ -1172,7 +1172,7 @@
     "/api/v1/extracted-values/{read_id}/review",
     "review_value",
     "review_value_extracted_values__read_id__review_post",
-    "fdi.api.v1.extractions.ValueOut",
+    "ValueOut",
     [
       "require_access_token"
     ]
@@ -1184,7 +1184,7 @@
     "/api/v1/extracted-values/{read_id}/reviews",
     "value_reviews",
     "value_reviews_extracted_values__read_id__reviews_get",
-    "fdi.api.v1.extractions.ReviewListOut",
+    "ReviewListOut",
     [
       "require_access_token"
     ]
@@ -1196,7 +1196,7 @@
     "/api/v1/retrieval",
     "retrieve",
     "retrieve_retrieval_post",
-    "fdi.api.v1.retrieval.EvidencePackageOut",
+    "EvidencePackageOut",
     [
       "require_access_token"
     ]
@@ -1208,7 +1208,7 @@
     "/api/v1/evidence/{evidence_id}",
     "inspect_evidence",
     "inspect_evidence_evidence__evidence_id__get",
-    "fdi.api.v1.retrieval.InspectedEvidenceOut",
+    "InspectedEvidenceOut",
     [
       "require_access_token"
     ]
@@ -1220,7 +1220,7 @@
     "/api/v1/companies/{company_id}/financial-facts",
     "financial_facts",
     "financial_facts_companies__company_id__financial_facts_get",
-    "fdi.api.v1.financial.FactsOut",
+    "FactsOut",
     [
       "require_access_token"
     ]
@@ -1232,7 +1232,7 @@
     "/api/v1/companies/{company_id}/financial-facts/{concept}/{fiscal_year}",
     "financial_fact",
     "financial_fact_companies__company_id__financial_facts__concept___fiscal_year__get",
-    "fdi.api.v1.financial.FactOut",
+    "FactOut",
     [
       "require_access_token"
     ]
@@ -1244,7 +1244,7 @@
     "/api/v1/companies/{company_id}/financial-history",
     "financial_history",
     "financial_history_companies__company_id__financial_history_get",
-    "fdi.api.v1.financial.HistoryOut",
+    "HistoryOut",
     [
       "require_access_token"
     ]
@@ -1256,7 +1256,7 @@
     "/api/v1/analytics/metrics",
     "metrics",
     "metrics_analytics_metrics_get",
-    "list[fdi.api.v1.financial.MetricOut]",
+    "list[MetricOut]",
     [
       "require_access_token"
     ]
@@ -1268,7 +1268,7 @@
     "/api/v1/analytics/calculate",
     "calculate_metric",
     "calculate_metric_analytics_calculate_post",
-    "fdi.api.v1.financial.CalculationOut",
+    "CalculationOut",
     [
       "require_access_token"
     ]
@@ -1280,7 +1280,7 @@
     "/api/v1/analytics/compare-periods",
     "compare_periods",
     "compare_periods_analytics_compare_periods_post",
-    "fdi.api.v1.financial.ComparisonOut",
+    "ComparisonOut",
     [
       "require_access_token"
     ]
@@ -1292,7 +1292,7 @@
     "/api/v1/analytics/compare-companies",
     "compare_companies",
     "compare_companies_analytics_compare_companies_post",
-    "fdi.api.v1.financial.ComparisonOut",
+    "ComparisonOut",
     [
       "require_access_token"
     ]
@@ -1304,7 +1304,7 @@
     "/api/v1/agent-runs",
     "list_runs",
     "list_runs_agent_runs_get",
-    "fdi.api.v1.agent_runs.AgentRunListOut",
+    "AgentRunListOut",
     [
       "require_access_token"
     ]
@@ -1316,7 +1316,7 @@
     "/api/v1/agent-runs/{run_id}",
     "get_run",
     "get_run_agent_runs__run_id__get",
-    "fdi.api.v1.agent_runs.AgentRunOut",
+    "AgentRunOut",
     [
       "require_access_token"
     ]
@@ -1328,7 +1328,7 @@
     "/api/v1/agent-runs/{run_id}/tasks",
     "get_tasks",
     "get_tasks_agent_runs__run_id__tasks_get",
-    "fdi.api.v1.agent_runs.AgentTaskListOut",
+    "AgentTaskListOut",
     [
       "require_access_token"
     ]
@@ -1352,7 +1352,7 @@
     "/api/v1/agent-runs/{run_id}/cancel",
     "cancel_run",
     "cancel_run_agent_runs__run_id__cancel_post",
-    "fdi.api.v1.agent_runs.AgentRunOut",
+    "AgentRunOut",
     [
       "require_access_token"
     ]
@@ -1364,7 +1364,7 @@
     "/api/v1/agent-runs/{run_id}/resume",
     "resume_run",
     "resume_run_agent_runs__run_id__resume_post",
-    "fdi.api.v1.agent_runs.AgentRunOut",
+    "AgentRunOut",
     [
       "require_access_token"
     ]
@@ -1376,7 +1376,7 @@
     "/api/v1/agent-runs/{run_id}/approvals/{approval_id}",
     "decide_approval",
     "decide_approval_agent_runs__run_id__approvals__approval_id__post",
-    "fdi.api.v1.agent_runs.AgentRunOut",
+    "AgentRunOut",
     [
       "require_access_token"
     ]
@@ -1388,7 +1388,7 @@
     "/api/v1/conversations",
     "create_conversation",
     "create_conversation_conversations_post",
-    "fdi.api.v1.conversations.ConversationOut",
+    "ConversationOut",
     [
       "require_access_token"
     ]
@@ -1400,7 +1400,7 @@
     "/api/v1/conversations",
     "list_conversations",
     "list_conversations_conversations_get",
-    "fdi.api.v1.conversations.ConversationListOut",
+    "ConversationListOut",
     [
       "require_access_token"
     ]
@@ -1412,7 +1412,7 @@
     "/api/v1/conversations/{conversation_id}",
     "get_conversation",
     "get_conversation_conversations__conversation_id__get",
-    "fdi.api.v1.conversations.ConversationOut",
+    "ConversationOut",
     [
       "require_access_token"
     ]
@@ -1424,7 +1424,7 @@
     "/api/v1/conversations/{conversation_id}",
     "update_conversation",
     "update_conversation_conversations__conversation_id__patch",
-    "fdi.api.v1.conversations.ConversationOut",
+    "ConversationOut",
     [
       "require_access_token"
     ]
@@ -1448,7 +1448,7 @@
     "/api/v1/conversations/{conversation_id}/messages",
     "post_message",
     "post_message_conversations__conversation_id__messages_post",
-    "fdi.api.v1.conversations.PostedOut",
+    "PostedOut",
     [
       "require_access_token"
     ]
@@ -1460,7 +1460,7 @@
     "/api/v1/conversations/{conversation_id}/messages",
     "list_messages",
     "list_messages_conversations__conversation_id__messages_get",
-    "fdi.api.v1.conversations.MessageListOut",
+    "MessageListOut",
     [
       "require_access_token"
     ]
@@ -1484,7 +1484,7 @@
     "/api/v1/research",
     "create_session",
     "create_session_research_post",
-    "fdi.api.v1.research.SessionOut",
+    "SessionOut",
     [
       "require_access_token"
     ]
@@ -1496,7 +1496,7 @@
     "/api/v1/research",
     "list_sessions",
     "list_sessions_research_get",
-    "fdi.api.v1.research.SessionListOut",
+    "SessionListOut",
     [
       "require_access_token"
     ]
@@ -1508,7 +1508,7 @@
     "/api/v1/companies/{company_id}/research",
     "company_sessions",
     "company_sessions_companies__company_id__research_get",
-    "fdi.api.v1.research.SessionListOut",
+    "SessionListOut",
     [
       "require_access_token"
     ]
@@ -1520,7 +1520,7 @@
     "/api/v1/research/{session_id}",
     "get_session",
     "get_session_research__session_id__get",
-    "fdi.api.v1.research.SessionOut",
+    "SessionOut",
     [
       "require_access_token"
     ]
@@ -1532,7 +1532,7 @@
     "/api/v1/research/{session_id}",
     "update_session",
     "update_session_research__session_id__patch",
-    "fdi.api.v1.research.SessionOut",
+    "SessionOut",
     [
       "require_access_token"
     ]
@@ -1556,7 +1556,7 @@
     "/api/v1/research/{session_id}/findings",
     "list_findings",
     "list_findings_research__session_id__findings_get",
-    "fdi.api.v1.research.FindingListOut",
+    "FindingListOut",
     [
       "require_access_token"
     ]
@@ -1568,7 +1568,7 @@
     "/api/v1/research/{session_id}/findings/{finding_id}",
     "get_finding",
     "get_finding_research__session_id__findings__finding_id__get",
-    "fdi.api.v1.research.FindingOut",
+    "FindingOut",
     [
       "require_access_token"
     ]
@@ -1580,7 +1580,7 @@
     "/api/v1/research/{session_id}/evidence",
     "list_evidence",
     "list_evidence_research__session_id__evidence_get",
-    "fdi.api.v1.research.SnapshotListOut",
+    "SnapshotListOut",
     [
       "require_access_token"
     ]
@@ -1592,7 +1592,7 @@
     "/api/v1/research/{session_id}/results",
     "list_results",
     "list_results_research__session_id__results_get",
-    "fdi.api.v1.research.ResultsOut",
+    "ResultsOut",
     [
       "require_access_token"
     ]
@@ -1604,7 +1604,7 @@
     "/api/v1/research/{session_id}/messages",
     "extend_session",
     "extend_session_research__session_id__messages_post",
-    "fdi.api.v1.conversations.PostedOut",
+    "PostedOut",
     [
       "require_access_token"
     ]
@@ -1616,7 +1616,7 @@
     "/api/v1/analytics/results/{result_id}",
     "get_analytics_result",
     "get_analytics_result_analytics_results__result_id__get",
-    "fdi.api.v1.research.AnalyticsResultOut",
+    "AnalyticsResultOut",
     [
       "require_access_token"
     ]
@@ -1628,7 +1628,7 @@
     "/api/v1/comparisons/results/{result_id}",
     "get_comparison_result",
     "get_comparison_result_comparisons_results__result_id__get",
-    "fdi.api.v1.research.ComparisonResultOut",
+    "ComparisonResultOut",
     [
       "require_access_token"
     ]
@@ -1640,7 +1640,7 @@
     "/api/v1/research-reports",
     "generate_report",
     "generate_report_research_reports_post",
-    "fdi.api.v1.research.ReportAccepted",
+    "ReportAccepted",
     [
       "require_access_token"
     ]
@@ -1652,7 +1652,7 @@
     "/api/v1/research-reports",
     "list_reports",
     "list_reports_research_reports_get",
-    "fdi.api.v1.research.ReportListOut",
+    "ReportListOut",
     [
       "require_access_token"
     ]
@@ -1664,7 +1664,7 @@
     "/api/v1/research-reports/{report_id}",
     "get_report",
     "get_report_research_reports__report_id__get",
-    "fdi.api.v1.research.ReportOut",
+    "ReportOut",
     [
       "require_access_token"
     ]
@@ -1688,7 +1688,7 @@
     "/api/v1/usage/today",
     "my_spend_today",
     "my_spend_today_usage_today_get",
-    "fdi.api.v1.usage.SpendTodayOut",
+    "SpendTodayOut",
     [
       "require_access_token"
     ]
@@ -1700,7 +1700,7 @@
     "/api/v1/audit-events",
     "list_audit_events",
     "list_audit_events_audit_events_get",
-    "fdi.api.v1.audit_events.AuditEventListOut",
+    "AuditEventListOut",
     [
       "require_access_token"
     ]
@@ -1724,7 +1724,7 @@
     "/api/v1/audit-events/{event_id}",
     "get_audit_event",
     "get_audit_event_audit_events__event_id__get",
-    "fdi.api.v1.audit_events.AuditEventDetailOut",
+    "AuditEventDetailOut",
     [
       "require_access_token"
     ]
@@ -1736,7 +1736,7 @@
     "/api/v1/admin/llm-registry/context",
     "get_context",
     "get_context_admin_llm_registry_context_get",
-    "fdi.api.v1.llm_registry.ContextOut",
+    "ContextOut",
     [
       "require_access_token"
     ]
@@ -1748,7 +1748,7 @@
     "/api/v1/admin/llm-registry/operations",
     "list_operations",
     "list_operations_admin_llm_registry_operations_get",
-    "list[fdi.api.v1.llm_registry.OperationOut]",
+    "list[OperationOut]",
     [
       "require_access_token"
     ]
@@ -1760,7 +1760,7 @@
     "/api/v1/admin/llm-registry/prompts/{name}",
     "get_prompt",
     "get_prompt_admin_llm_registry_prompts__name__get",
-    "fdi.api.v1.llm_registry.PromptDetailOut",
+    "PromptDetailOut",
     [
       "require_access_token"
     ]
@@ -1772,7 +1772,7 @@
     "/api/v1/admin/llm-registry/prompts/{name}/versions/{version}",
     "get_prompt_version",
     "get_prompt_version_admin_llm_registry_prompts__name__versions__version__get",
-    "fdi.api.v1.llm_registry.PromptVersionOut",
+    "PromptVersionOut",
     [
       "require_access_token"
     ]
@@ -1784,7 +1784,7 @@
     "/api/v1/admin/llm-registry/models/{op}",
     "get_model",
     "get_model_admin_llm_registry_models__op__get",
-    "fdi.api.v1.llm_registry.ModelDetailOut",
+    "ModelDetailOut",
     [
       "require_access_token"
     ]
@@ -1796,7 +1796,7 @@
     "/api/v1/admin/llm-registry/evals/{eval_id}",
     "get_eval",
     "get_eval_admin_llm_registry_evals__eval_id__get",
-    "fdi.api.v1.llm_registry.EvalRunOut",
+    "EvalRunOut",
     [
       "require_access_token"
     ]
@@ -1808,7 +1808,7 @@
     "/api/v1/admin/llm-registry/prompts/{name}/draft",
     "save_prompt_draft",
     "save_prompt_draft_admin_llm_registry_prompts__name__draft_put",
-    "fdi.api.v1.llm_registry.PromptVersionOut",
+    "PromptVersionOut",
     [
       "require_access_token"
     ]
@@ -1820,7 +1820,7 @@
     "/api/v1/admin/llm-registry/models/{op}/draft",
     "save_model_draft",
     "save_model_draft_admin_llm_registry_models__op__draft_put",
-    "fdi.api.v1.llm_registry.ModelDraftSavedOut",
+    "ModelDraftSavedOut",
     [
       "require_access_token"
     ]
@@ -1832,7 +1832,7 @@
     "/api/v1/admin/llm-registry/models/{op}/test-call",
     "test_call",
     "test_call_admin_llm_registry_models__op__test_call_post",
-    "fdi.api.v1.llm_registry.TestCallOut",
+    "TestCallOut",
     [
       "require_access_token"
     ]
@@ -1844,7 +1844,7 @@
     "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval",
     "start_draft_eval",
     "start_draft_eval_admin_llm_registry__kind___name__draft_eval_post",
-    "fdi.api.v1.llm_registry.EvalAcceptedOut",
+    "EvalAcceptedOut",
     [
       "require_access_token"
     ]
@@ -1856,7 +1856,7 @@
     "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval/estimate",
     "estimate_draft_eval",
     "estimate_draft_eval_admin_llm_registry__kind___name__draft_eval_estimate_get",
-    "fdi.api.v1.llm_registry.EvalEstimateOut",
+    "EvalEstimateOut",
     [
       "require_access_token"
     ]
@@ -1868,7 +1868,7 @@
     "/api/v1/admin/llm-registry/{kind}/{name}/draft/approve",
     "approve_draft",
     "approve_draft_admin_llm_registry__kind___name__draft_approve_post",
-    "fdi.api.v1.llm_registry.RegistryChangeOut",
+    "RegistryChangeOut",
     [
       "require_access_token"
     ]
@@ -1892,7 +1892,7 @@
     "/api/v1/admin/llm-registry/{kind}/{name}/rollback",
     "rollback_version",
     "rollback_version_admin_llm_registry__kind___name__rollback_post",
-    "fdi.api.v1.llm_registry.RegistryChangeOut",
+    "RegistryChangeOut",
     [
       "require_access_token"
     ]
