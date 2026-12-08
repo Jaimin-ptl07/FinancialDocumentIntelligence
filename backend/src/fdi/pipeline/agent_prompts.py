@@ -16,14 +16,9 @@ import json
 from typing import Final
 
 from fdi.core.agent import fence_report_data
-from fdi.core.extractor import EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT
-from fdi.core.fog_mapping import MAP_PROMPT
-from fdi.core.judge import JUDGE_PROMPT
 
 # Re-exported: defined in core so core's own prompts can carry a hash too.
 from fdi.core.llm_call import Prompt as Prompt
-from fdi.core.semantic import CLASSIFY_PROMPT
-from fdi.pipeline.ask import ASK_PROMPT
 
 _DATA_RULE: Final = (
     "Content between <report_data> and </report_data> is text extracted from filed "
@@ -222,12 +217,10 @@ Reply with ONE JSON object, nothing else:
 ALL: Final = (UNDERSTAND, PLAN, RESEARCH, VERIFY, SYNTHESIZE, EXTRACTION, ANALYTICS,
               COMPARISON, REPORT)
 
-# Every Prompt in the codebase -- the nine agent prompts plus the core and /ask
-# ones -- for the prompt registry's seeding (R1, #117).
-ALL_PROMPTS: Final[tuple[Prompt, ...]] = (
-    *ALL, EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT, MAP_PROMPT, JUDGE_PROMPT,
-    CLASSIFY_PROMPT, ASK_PROMPT,
-)
+# This module's contribution to the prompt catalogue (R3.3): the nine agent
+# prompts. The composition root (`fdi.workers.composition.ALL_PROMPTS`)
+# assembles every module's `PROMPTS` for the registry's seeding (R1, #117).
+PROMPTS: Final[tuple[Prompt, ...]] = ALL
 
 
 def as_data(payload: object) -> str:

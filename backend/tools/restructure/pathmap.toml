@@ -317,11 +317,14 @@
 # consumed by all of them for pinned versions and must stay low).
 # 1,249 lines: its module task splits it into services/llm_eval/{job,scoring}.py
 "fdi.pipeline.llm_eval" = "fdi.modules.evaluation.services.llm_eval"
+# R3.3 (Task 21): the registry's two draft-eval routes, cut out of v1/llm_registry.
+# fdi.api.v1 includes this router between llmops' `router` and `gate_router`.
+"fdi.api.v1.llm_registry_eval" = "fdi.modules.evaluation.routers.registry_eval"
 
 [manual]
 # god files: each module task cuts its slice (module-move recipe steps 2-4)
 "fdi.platform.db.models" = "Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks)"
-"fdi.platform.db.repository" = "each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3)"
+"fdi.platform.db.repository" = "each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost)"
 "fdi.api.routes" = "each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks)"
 "fdi.api.schemas" = "each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks)"
 # entrypoints

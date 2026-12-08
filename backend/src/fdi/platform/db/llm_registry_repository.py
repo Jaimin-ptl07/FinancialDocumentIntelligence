@@ -27,7 +27,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.llm_call import prompt_hash
-from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import ApiJob, ModelConfigRow, PromptVersionRow
 
 RegistryKind = Literal["prompt", "model"]
 Origin = Literal["seed", "screen", "code", "import"]
@@ -345,6 +345,23 @@ class LlmRegistryRepository:
         self._s.add(row)
         await self._s.flush()
         return row
+
+    # --- an eval's progress (R3.10) --------------------------------------
+
+    async def finished_eval_items(self, eval_id: str, *, job_kind: str) -> int:
+        """How many of eval `eval_id`'s plan items have both their live AND
+        draft child jobs (API jobs of kind `job_kind`) finished: one aggregate
+        over the eval's child jobs. A read join on `api_job` (Option 1)."""
+        item = ApiJob.params["item_id"].astext
+        side = ApiJob.params["side"].astext
+        finished = (
+            select(item).where(
+                ApiJob.kind == job_kind, ApiJob.params["eval_id"].astext == eval_id,
+                side.is_not(None), ApiJob.status.in_(("succeeded", "failed")))
+            .group_by(item).having(func.count(func.distinct(side)) == 2)
+            .subquery())
+        done = await self._s.scalar(select(func.count()).select_from(finished))
+        return int(done or 0)
 
     # --- promotion between environments (R5 Task 5.3, spec sec 5.8) ------
 

@@ -40,6 +40,10 @@ ASK_SYSTEM_PROMPT = (
 # The /ask loop's identity in the usage ledger (unversioned until Phase 2).
 ASK_PROMPT = Prompt("ask", 0, ASK_SYSTEM_PROMPT)
 
+# This module's contribution to the prompt catalogue (R3.3): the composition
+# root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.
+PROMPTS: tuple[Prompt, ...] = (ASK_PROMPT,)
+
 
 def exhausted_answer(max_rounds: int) -> str:
     """The answer when the rounds run out -- shared with the `ask` Agent run

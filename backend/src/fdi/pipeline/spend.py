@@ -54,7 +54,6 @@ from decimal import Decimal
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
@@ -63,8 +62,8 @@ from fdi.core.pricing import llm_cost_inr
 from fdi.pipeline.llm_registry import RETIRED_PRICE_WINDOW_SECONDS
 from fdi.platform.config import Settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
-from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
+from fdi.platform.db.models import LlmUsageEvent
+from fdi.platform.db.usage_cost import UsagePrices, UsageRepository, usage_cost_usd
 
 log = structlog.get_logger(__name__)
 
@@ -192,21 +191,8 @@ async def spend_today(session: AsyncSession, user_id: str, cap: SpendCap, *,
     with them (S10 onward) plus older rows reached through their Agent run or
     API job."""
     start, reset = cap.window(now or datetime.now(UTC))
-    e = LlmUsageEvent
-    owner = or_(
-        e.user_id == user_id,
-        and_(e.user_id.is_(None), or_(AgentRunRow.user_id == user_id,
-                                      ApiJob.user_id == user_id)),
-    )
-    row = (await session.execute(
-        select(func.coalesce(func.sum(e.input_tokens), 0),
-               func.coalesce(func.sum(e.output_tokens), 0), func.count(e.id),
-               func.coalesce(func.sum(cost_usd_expr(e, cap)), 0))
-        .select_from(e)
-        .outerjoin(AgentRunRow, AgentRunRow.id == e.agent_run_id)
-        .outerjoin(ApiJob, ApiJob.id == e.api_job_id)
-        .where(e.created_at >= start, owner)
-    )).one()
+    row = await UsageRepository(session).owner_usage_since(
+        user_id, start, prices=cap.usage_prices)
     input_tokens, output_tokens, calls = int(row[0]), int(row[1]), int(row[2])
     spent_inr = round(float(row[3]) * cap.usd_to_inr, 4)
     return SpendToday(cap_inr=cap.cap_inr, spent_inr=spent_inr,

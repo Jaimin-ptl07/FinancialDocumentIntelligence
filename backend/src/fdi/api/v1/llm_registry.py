@@ -5,10 +5,15 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5 to
 
 Admin only: every route takes `AdminUserDep` (403 unless `app_user.is_admin`).
 The routes are thin: the gate (`fdi.pipeline.llm_registry`: approve, discard,
-rollback, `gate_status`) and the eval (`fdi.pipeline.llm_eval.start_eval`)
-decide; a route maps their refusals to HTTP -- `NotAdmin` 403, `LookupError`
-404, `GateRefused` / `InvalidTransition` / `DraftConflict` / `EvalRejected`
-409 with the reason as the detail -- and commits.
+rollback, `gate_status`) decides; a route maps its refusals to HTTP --
+`NotAdmin` 403, `LookupError` 404, `GateRefused` / `InvalidTransition` /
+`DraftConflict` 409 with the reason as the detail -- and commits.
+
+The draft's eval routes (`POST /{kind}/{name}/draft/eval` and its
+`/estimate`) live in `fdi.api.v1.llm_registry_eval` (R3.3: the eval runs
+the stages, the supervisor and the scoring, so it sits above the registry).
+`fdi.api.v1` includes this module's `router`, then that eval router, then
+`gate_router`: the order the routes were always registered in.
 
 * A prompt draft's text must hold something other than whitespace and be at
   most `MAX_PROMPT_CHARS` characters (422, never stored).
@@ -36,26 +41,18 @@ from types import SimpleNamespace
 from typing import Annotated, Any, Literal
 
 import openai
-from fastapi import APIRouter, HTTPException, Path, Query, Response, status
+from fastapi import APIRouter, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from fdi.api.audit import audited
-from fdi.api.deps import AdminUserDep, AgentClientDep, JobDispatcherDep, SessionDep
+from fdi.api.deps import AdminUserDep, AgentClientDep, SessionDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import CallMeta, ModelChoice, Operation
 from fdi.core.llm_gate import EVAL_FOR, MAX_PROMPT_CHARS, PROMPT_OPERATION, prompts_of
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent_runs import LLM_EVAL_JOB
-from fdi.pipeline.llm_eval import (
-    EVAL_STARTED,
-    EvalRejected,
-    operation_of,
-    plan_and_estimate,
-    remaining_cap_inr,
-    start_eval,
-)
 from fdi.pipeline.llm_registry import (
     APPROVED,
     DEPLOYMENT_PATTERN,
@@ -81,16 +78,20 @@ from fdi.platform.db.llm_registry_repository import (
     LlmRegistryRepository,
 )
 from fdi.platform.db.models import (
-    ApiJob,
     AppUser,
     LlmEvalRun,
     ModelConfigRow,
     PromptVersionRow,
 )
-from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.model_policy import ModelCallFailed, error_kind
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
+# The gate's routes (approve, discard, rollback). A separate router only so
+# that `fdi.api.v1` can include the eval routes (`llm_registry_eval`, which
+# sat between them and the draft routes) at their original position: routes
+# match in registration order (R3.3).
+gate_router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 
 DRAFT_SAVED = "llm_registry.draft_saved"
 TEST_CALLED = "llm_registry.test_call"
@@ -114,8 +115,7 @@ UNKNOWN_MODEL = "prices are required for an unknown model"
 Kind = Literal["prompt", "model"]
 KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 _REVIEW_ONLY = frozenset(op.value for op, plan in EVAL_FOR.items() if plan is None)
-_Refusal = (NotAdmin, LookupError, GateRefused, InvalidTransition, DraftConflict,
-            EvalRejected)
+_Refusal = (NotAdmin, LookupError, GateRefused, InvalidTransition, DraftConflict)
 
 
 # --------------------------------------------------------------------------
@@ -281,15 +281,6 @@ class ModelDraftIn(BaseModel):
     note: str | None = Field(default=None, max_length=MAX_NOTE_CHARS)
 
 
-class EvalIn(BaseModel):
-    include_judge: bool = False
-
-
-class EvalAcceptedOut(BaseModel):
-    eval_id: str
-    estimate_inr: float
-
-
 class EvalRunOut(BaseModel):
     """One eval run of a draft: what it ran, its outcome and its spend."""
 
@@ -314,18 +305,6 @@ class EvalRunOut(BaseModel):
     # S1 eval's child runs; a FOG eval reports all or nothing).
     items_total: int
     items_done: int
-
-
-class EvalEstimateOut(BaseModel):
-    """What an eval of the draft would cost, before it is started:
-    `estimate_inr` (0 with no recent history to average -- unknown, not
-    free), what is left of the caller's daily spend cap (None: no cap), and
-    the plan's item count. `eval_needed` False: a review-only operation."""
-
-    estimate_inr: float
-    remaining_cap_inr: float | None
-    eval_needed: bool
-    items: int
 
 
 class ContextOut(BaseModel):
@@ -649,58 +628,7 @@ async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: Adm
     return out
 
 
-@router.post("/{kind}/{name}/draft/eval", response_model=EvalAcceptedOut,
-             status_code=status.HTTP_202_ACCEPTED)
-@audited(EVAL_STARTED)
-async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: SessionDep,
-                           user_id: AdminUserDep,
-                           dispatcher: JobDispatcherDep) -> EvalAcceptedOut:
-    """Queue the eval of the draft (one at a time; 409 for a review-only
-    operation, over the spend cap, or in prod). Follow it at
-    `/evals/{eval_id}`."""
-    settings = get_settings()
-    _refuse_in_prod(settings)
-    try:
-        row = await _draft_of(session, kind, name)
-        started = await start_eval(session, draft_row_id=row.id, kind=kind,
-                                   include_judge=body.include_judge, user_id=user_id,
-                                   settings=settings)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
-    accepted = EvalAcceptedOut(eval_id=started.run.id,
-                               estimate_inr=float(started.run.estimate_inr or 0))
-    await session.commit()
-    await dispatcher.flush([started.outbox_id])
-    return accepted
-
-
-@router.get("/{kind}/{name}/draft/eval/estimate", response_model=EvalEstimateOut)
-async def estimate_draft_eval(
-    kind: KindPath, name: str, session: SessionDep, user_id: AdminUserDep,
-    include_judge: Annotated[bool, Query()] = False,
-) -> EvalEstimateOut:
-    """The eval's cost estimate and the caller's remaining spend cap, as
-    `start_eval` computes them (no eval is started)."""
-    settings = get_settings()
-    try:
-        row = await _draft_of(session, kind, name)
-        covering = EVAL_FOR.get(operation_of(kind, row))
-        remaining = await remaining_cap_inr(session, user_id, settings)
-        if covering is None:
-            return EvalEstimateOut(estimate_inr=0.0, remaining_cap_inr=_round(remaining),
-                                   eval_needed=False, items=0)
-        plan, estimate = await plan_and_estimate(session, covering,
-                                                 include_judge=include_judge,
-                                                 settings=settings)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
-    items = plan.get("items")
-    return EvalEstimateOut(estimate_inr=round(estimate, 2),
-                           remaining_cap_inr=_round(remaining), eval_needed=True,
-                           items=len(items) if isinstance(items, list) else 0)
-
-
-@router.post("/{kind}/{name}/draft/approve", response_model=RegistryChangeOut)
+@gate_router.post("/{kind}/{name}/draft/approve", response_model=RegistryChangeOut)
 @audited(APPROVED)
 async def approve_draft(kind: KindPath, name: str, body: ApproveIn, session: SessionDep,
                         user_id: AdminUserDep) -> RegistryChangeOut:
@@ -719,7 +647,7 @@ async def approve_draft(kind: KindPath, name: str, body: ApproveIn, session: Ses
     return RegistryChangeOut(kind=kind, name=name, version=version, status="live")
 
 
-@router.delete("/{kind}/{name}/draft", status_code=status.HTTP_204_NO_CONTENT)
+@gate_router.delete("/{kind}/{name}/draft", status_code=status.HTTP_204_NO_CONTENT)
 @audited(DISCARDED)
 async def discard_draft(kind: KindPath, name: str, session: SessionDep,
                         user_id: AdminUserDep) -> Response:
@@ -735,7 +663,7 @@ async def discard_draft(kind: KindPath, name: str, session: SessionDep,
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/{kind}/{name}/rollback", response_model=RegistryChangeOut)
+@gate_router.post("/{kind}/{name}/rollback", response_model=RegistryChangeOut)
 @audited(ROLLED_BACK)
 async def rollback_version(kind: KindPath, name: str, body: RollbackIn, session: SessionDep,
                            user_id: AdminUserDep) -> RegistryChangeOut:
@@ -762,7 +690,7 @@ async def _record_test_call(session: SessionDep, usage: LlmCallUsage, meta: Call
     config's, so no `model_config_version` is stamped."""
     if not as_stored:
         usage = replace(usage, model_config_version=None)
-    await RegistryRepository(session).record_llm_usage(
+    await UsageRepository(session).record_llm_usage(
         str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=TEST_CALL_SOURCE,
         correlation_id=None, model=usage.model,
         input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,
@@ -787,7 +715,7 @@ def _refused(exc: Exception) -> HTTPException:
         return HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
     if isinstance(exc, GateRefused):
         return HTTPException(status.HTTP_409_CONFLICT, exc.reason)
-    if isinstance(exc, (InvalidTransition, DraftConflict, EvalRejected)):
+    if isinstance(exc, (InvalidTransition, DraftConflict)):
         return HTTPException(status.HTTP_409_CONFLICT, str(exc))
     return HTTPException(status.HTTP_404_NOT_FOUND, str(exc).strip("'\""))
 
@@ -845,20 +773,9 @@ async def _items_done(session: SessionDep, row: LlmEvalRun) -> int:
         return total
     if row.plan.get("kind") != "s1" or row.status not in ("queued", "running"):
         return 0
-    item = ApiJob.params["item_id"].astext
-    side = ApiJob.params["side"].astext
-    finished = (
-        select(item).where(
-            ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == row.id,
-            side.is_not(None), ApiJob.status.in_(("succeeded", "failed")))
-        .group_by(item).having(func.count(func.distinct(side)) == 2)
-        .subquery())
-    done = await session.scalar(select(func.count()).select_from(finished))
-    return min(int(done or 0), total)
-
-
-def _round(value: float | None) -> float | None:
-    return None if value is None else round(value, 2)
+    done = await LlmRegistryRepository(session).finished_eval_items(
+        row.id, job_kind=LLM_EVAL_JOB)
+    return min(done, total)
 
 
 def _prompt_out(row: PromptVersionRow, emails: Mapping[str, str], *,

@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.pipeline.agent_prompts import ALL_PROMPTS
 from fdi.pipeline.llm_registry import (
     LlmRegistry,
     fallback_versions,
@@ -20,6 +19,7 @@ from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -32,7 +32,7 @@ async def factory(
     async with f() as s:
         await s.execute(delete(PromptVersionRow))
         await s.execute(delete(ModelConfigRow))
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield f
 
@@ -44,7 +44,8 @@ async def test_notify_invalidates_cache(
     AFTER its LISTEN connection is up (connecting invalidates once on its
     own), and lives 300 s."""
     name = ALL_PROMPTS[0].name
-    b = LlmRegistry(factory, refresh_seconds=300.0, fallback=fallback_versions(get_settings()),
+    b = LlmRegistry(factory, refresh_seconds=300.0,
+                    fallback=fallback_versions(get_settings(), ALL_PROMPTS),
                     listen_dsn=raw_dsn(postgres_url))
     try:
         await b.pin()  # starts the listener in the background

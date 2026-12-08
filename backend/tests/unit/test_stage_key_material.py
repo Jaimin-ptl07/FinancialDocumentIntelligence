@@ -181,6 +181,7 @@ def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
     from fdi.pipeline.agent_runs import code_versions
     from fdi.pipeline.llm_registry import degraded_versions, fallback_versions
     from fdi.platform.config import Settings
+    from fdi.workers.composition import ALL_PROMPTS
 
     settings = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",
@@ -188,9 +189,10 @@ def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
         s3_endpoint="h:9000", s3_access_key="ak", s3_secret_key="sk", auth_secret="x" * 40)
     stage = cls()
     today = stage.key_material({"schema": _SCHEMA})
-    degraded = degraded_versions(fallback_versions(settings))
+    degraded = degraded_versions(fallback_versions(settings, ALL_PROMPTS))
     material = stage.key_material({"schema": _SCHEMA, "llm_pinned": degraded})
     assert material != today and f"{code.hash}:0" in material
-    assert stage.key_material({"schema": _SCHEMA, "llm_pinned": code_versions()}) == today
     assert stage.key_material({"schema": _SCHEMA,
-                               "llm_pinned": fallback_versions(settings)}) == today
+                               "llm_pinned": code_versions(ALL_PROMPTS)}) == today
+    assert stage.key_material({"schema": _SCHEMA,
+                               "llm_pinned": fallback_versions(settings, ALL_PROMPTS)}) == today

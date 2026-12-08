@@ -51,6 +51,7 @@ from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AuditEventRow, LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import UserRepository
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -65,7 +66,7 @@ async def _reset_and_seed(factory: async_sessionmaker[AsyncSession]) -> None:
         await s.execute(delete(LlmEvalRun))
         await s.execute(delete(PromptVersionRow))
         await s.execute(delete(ModelConfigRow))
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
 
 

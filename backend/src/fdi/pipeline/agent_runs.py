@@ -64,7 +64,6 @@ from fdi.core.agent_runtime import (
 from fdi.core.llm_call import CallMeta, Prompt
 from fdi.core.pricing import LlmCallUsage
 from fdi.core.run_quality import Score
-from fdi.pipeline import agent_prompts
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
@@ -104,11 +103,11 @@ LLM_EVAL_JOB: Final = "llm_eval"
 # refuses, and the supervisor records no Research session (spec sec 2).
 
 
-def code_versions() -> PinnedVersions:
-    """The pin of a runtime without a registry: the in-code prompts, and no
-    model config, so every client calls its own deployment -- exactly as
-    before the registry existed."""
-    return PinnedVersions(prompts={p.name: p for p in agent_prompts.ALL_PROMPTS}, models={},
+def code_versions(prompts: Sequence[Prompt]) -> PinnedVersions:
+    """The pin of a runtime without a registry: the in-code prompts
+    (`prompts`, the composed catalogue), and no model config, so every client
+    calls its own deployment -- exactly as before the registry existed."""
+    return PinnedVersions(prompts={p.name: p for p in prompts}, models={},
                           source="code_fallback")
 
 
@@ -200,6 +199,9 @@ class RuntimeDeps:
     store: ArtifactStore
     checkpointer: Callable[[], AbstractAsyncContextManager[BaseCheckpointSaver]]  # type: ignore[type-arg]
     agent_client: AgentClient | None
+    # R3.3: the prompt catalogue (`fdi.workers.composition.ALL_PROMPTS`), the
+    # in-code prompts a run pins when there is no registry (`code_versions`).
+    prompts: Sequence[Prompt]
     embedder: EmbeddingClient | None = None
     vector_store: VectorStore | None = None
     graph_store: GraphStore | None = None
@@ -214,7 +216,7 @@ class RuntimeDeps:
     # Called after the run's commit, off the event loop; it never raises.
     score_sink: Callable[[str, Sequence[Score]], None] | None = None
     # Registry R2 (#118): what a run pins its prompt and model versions from
-    # at claim; None runs on `code_versions()`.
+    # at claim; None runs on `code_versions(prompts)`.
     registry: LlmRegistry | None = None
 
 
@@ -262,7 +264,7 @@ class RunContext:
         self.keeper = keeper
         # The versions this run pinned at claim (spec sec 5.2): every model
         # call it makes, resumes included, uses these and nothing else.
-        self.pinned = pinned or code_versions()
+        self.pinned = pinned or code_versions(deps.prompts)
         # A child run of an `llm_eval` job (registry R4): its ledger rows
         # carry the `eval_` source prefix.
         self.eval_run = eval_run
@@ -747,7 +749,7 @@ class AgentRunService:
             try:
                 pinned = await self._pin(s, run, job_kind)
             except RunRejected as exc:
-                pinned, pin_error = code_versions(), str(exc)
+                pinned, pin_error = code_versions(self._deps.prompts), str(exc)
             await s.commit()
 
         log.info("agent_run.claimed", run_id=run_id, dispatch_version=dispatch_version,
@@ -834,7 +836,7 @@ class AgentRunService:
         draft's."""
         registry = self._deps.registry
         if run.versions is not None and _is_pin_record(run.versions):
-            return code_versions() if registry is None \
+            return code_versions(self._deps.prompts) if registry is None \
                 else await registry.pin_from_record(run.versions)
         overrides = _overrides(run.params.get("llm_overrides"))
         pinned: PinnedVersions | None = None
@@ -853,7 +855,8 @@ class AgentRunService:
                         "the prompt and model registry could not be read for llm_overrides: "
                         f"{type(exc).__name__}: {exc}") from exc
         if pinned is None:
-            pinned = code_versions() if registry is None else await registry.pin()
+            pinned = (code_versions(self._deps.prompts) if registry is None
+                      else await registry.pin())
         run.versions = {**pinned.as_record(), "graph": run.graph}
         return pinned
 

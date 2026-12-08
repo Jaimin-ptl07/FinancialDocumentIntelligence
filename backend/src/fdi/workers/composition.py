@@ -16,6 +16,11 @@ kind's handler with the job runner, every outbox topic's stale sweeper with
 the relay (in today's order: agent runs, then API jobs) and the built-in eval
 candidates. The worker, the relay CLI and the API (through `fdi.workers.tasks`)
 all import it, so the registries are filled once per process.
+
+It also assembles the prompt catalogue (R3.3), `ALL_PROMPTS`: every module's
+`PROMPTS`, in the order the registry has always seeded them. The registry
+(`seed_registry`, `fallback_versions`) and the agent runtime
+(`code_versions`) take it as an argument instead of importing it.
 """
 
 from collections.abc import AsyncIterator
@@ -25,7 +30,11 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core import extractor as core_extractor
+from fdi.core import fog_mapping, judge, semantic
+from fdi.core.llm_call import Prompt
 from fdi.pipeline import (
+    agent_prompts,
     agent_runs,
     ask,
     eval_service,
@@ -59,6 +68,18 @@ from fdi.platform.ocr import AzureOcrClient
 from fdi.platform.semantic import AzureOpenAIClient
 from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.platform.vectorstore import MilvusVectorStore
+
+# Every Prompt in the codebase -- the nine agent prompts, then extraction's,
+# the FOG mapping's, the judge's, semantic classification's and /ask's -- for
+# the prompt registry's seeding (R1, #117) and the in-code fallback pin.
+ALL_PROMPTS: tuple[Prompt, ...] = (
+    *agent_prompts.PROMPTS,
+    *core_extractor.PROMPTS,
+    *fog_mapping.PROMPTS,
+    *judge.PROMPTS,
+    *semantic.PROMPTS,
+    *ask.PROMPTS,
+)
 
 
 def make_minio(settings: Settings) -> Minio:

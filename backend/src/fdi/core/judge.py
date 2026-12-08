@@ -60,6 +60,10 @@ _SYSTEM_PROMPT = (
 # The judge call's identity in the usage ledger (unversioned until Phase 2).
 JUDGE_PROMPT = Prompt("eval_judge", 0, _SYSTEM_PROMPT)
 
+# This module's contribution to the prompt catalogue (R3.3): the composition
+# root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.
+PROMPTS: tuple[Prompt, ...] = (JUDGE_PROMPT,)
+
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(?P<body>.*?)\s*```\s*$", re.DOTALL)
 
 

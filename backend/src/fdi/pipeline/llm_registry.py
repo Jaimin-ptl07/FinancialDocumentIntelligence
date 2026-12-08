@@ -39,7 +39,7 @@ import json
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -63,7 +63,6 @@ from fdi.core.llm_gate import (
     is_stale,
     prompts_of,
 )
-from fdi.pipeline import agent_prompts
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.listener import PgListener
@@ -97,11 +96,13 @@ def resolve_code_revision(option: str | None, settings: Settings) -> str | None:
 async def seed_registry(
     session: AsyncSession,
     settings: Settings,
+    prompts: Sequence[Prompt],
     *,
     code_revision: str | None,
 ) -> SeedReport:
     """Seed the live versions from code and turn changed code prompts into
-    drafts (every in-code Prompt, read from `agent_prompts.ALL_PROMPTS` at call time).
+    drafts (every in-code Prompt: `prompts`, the catalogue the composition
+    root assembles from each module's `PROMPTS`).
 
     In prod (spec sec 5.8: no drafting there; promoted versions keep their
     name, number and hash) only missing names/operations are seeded; a prompt
@@ -109,7 +110,7 @@ async def seed_registry(
     await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
     repo = LlmRegistryRepository(session)
     report = SeedReport()
-    for prompt in agent_prompts.ALL_PROMPTS:
+    for prompt in prompts:
         history = await repo.prompt_history(prompt.name)
         if not history:
             await repo.seed_live_prompt(
@@ -359,14 +360,15 @@ SessionFactory = Callable[[], AbstractAsyncContextManager[Any]]
 SourceFactory = Callable[[Any], RegistrySource]
 
 
-def fallback_versions(settings: Settings) -> PinnedVersions:
-    """The in-code prompts and the settings model: what the seed writes."""
+def fallback_versions(settings: Settings, prompts: Sequence[Prompt]) -> PinnedVersions:
+    """The in-code prompts (`prompts`, the composed catalogue) and the
+    settings model: what the seed writes."""
     choice = ModelChoice(
         version=1, deployment=settings.gpt_deployment, model=settings.gpt_model,
         temperature=0.0, input_usd_per_mtok=settings.llm_input_cost_per_mtok_usd,
         output_usd_per_mtok=settings.llm_output_cost_per_mtok_usd)
     return PinnedVersions(
-        prompts={p.name: p for p in agent_prompts.ALL_PROMPTS},
+        prompts={p.name: p for p in prompts},
         models={op.value: choice for op in Operation},
         source="code_fallback",
     )

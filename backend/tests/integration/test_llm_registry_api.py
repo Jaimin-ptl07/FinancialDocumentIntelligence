@@ -39,6 +39,7 @@ from fdi.platform.db.models import (
     PromptVersionRow,
 )
 from fdi.platform.db.repository import UserRepository
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -63,7 +64,7 @@ async def session_factory(
 
     await clear()
     async with factory() as s:
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield factory
     await clear()  # leave no odd live config or queued eval for the next module
@@ -136,10 +137,12 @@ def _concrete(path: str) -> str:
 
 
 def test_every_registry_route_is_in_the_403_matrix() -> None:
-    from fdi.api.v1.llm_registry import router
+    from fdi.api.v1.llm_registry import gate_router, router
+    from fdi.api.v1.llm_registry_eval import router as eval_router
 
-    declared = {(m, r.path.removeprefix(router.prefix))
-                for r in router.routes for m in getattr(r, "methods", set())}
+    declared = {(m, r.path.removeprefix(rt.prefix))
+                for rt in (router, eval_router, gate_router)
+                for r in rt.routes for m in getattr(r, "methods", set())}
     assert declared == {(m, p) for m, p, _ in ROUTES}
 
 

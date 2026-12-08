@@ -144,6 +144,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
     from fdi.pipeline.outbox import OutboxDispatcher, OutboxPublisher
     from fdi.workers.tasks import (
+        ALL_PROMPTS,
         project_facts_task,
         run_agent_task,
         run_job_task,
@@ -194,7 +195,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # long-lived loop, so it LISTENs -- an approval's NOTIFY reaches it at
     # once. Routes that plan or judge extraction reads pin from it.
     app.state.llm_registry = LlmRegistry(
-        app.state.session_factory, fallback=fallback_versions(settings),
+        app.state.session_factory, fallback=fallback_versions(settings, ALL_PROMPTS),
         listen_dsn=raw_dsn(settings.database_url))
     app.state.llm_registry.start_listening()
     # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.

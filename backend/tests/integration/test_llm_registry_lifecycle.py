@@ -54,6 +54,7 @@ from fdi.platform.db.models import (
     PromptVersionRow,
 )
 from fdi.platform.db.repository import UserRepository
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -70,7 +71,7 @@ async def session_factory(
     async with factory() as s:
         await s.execute(delete(PromptVersionRow))
         await s.execute(delete(ModelConfigRow))
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield factory
     async with factory() as s:  # leave no odd live config for the next module

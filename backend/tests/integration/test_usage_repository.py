@@ -1,4 +1,5 @@
-"""RegistryRepository's OCR/LLM usage-event read/write methods, against
+"""The OCR/LLM usage-event read/write methods (RegistryRepository; the LLM
+row's writer is UsageRepository), against
 real Postgres. Costing feature."""
 
 import uuid
@@ -8,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
+from fdi.platform.db.usage_cost import UsagePrices, UsageRepository
 
 pytestmark = pytest.mark.integration
 
@@ -53,7 +54,7 @@ async def test_record_ocr_usage_persists_a_row(session_factory) -> None:
 async def test_record_llm_usage_persists_a_row(session_factory) -> None:
     doc_id, run_id = await _make_document_and_stage_run(session_factory)
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
@@ -71,7 +72,7 @@ async def test_record_llm_usage_persists_a_row(session_factory) -> None:
 async def test_llm_usage_with_no_doc_or_stage_run_is_allowed(session_factory) -> None:
     """/ask's untethered rows: doc_id=None, stage_run_id=None."""
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=None, stage_run_id=None,
             source="ask_agent", correlation_id="corr2",
@@ -99,7 +100,7 @@ async def test_document_delete_removes_usage_events_too(session_factory) -> None
             correlation_id="corr1", page_count=3,
             azure_model="prebuilt-layout", duration_ms=100,
         )
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=10, output_tokens=5, duration_ms=50,
@@ -127,12 +128,12 @@ async def test_document_usage_events_returns_raw_per_call_rows_newest_first(
             correlation_id="corr1", page_count=4,
             azure_model="prebuilt-layout", duration_ms=1000,
         )
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=10, output_tokens=5, duration_ms=50,
         )
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=20, output_tokens=8, duration_ms=60,
@@ -183,7 +184,7 @@ async def test_corpus_cost_by_source_aggregates_across_documents(session_factory
             correlation_id="corr1", page_count=7,
             azure_model="prebuilt-layout", duration_ms=100,
         )
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=30, output_tokens=6, duration_ms=50,
@@ -211,7 +212,7 @@ async def test_corpus_cost_by_document_lists_this_document_with_its_totals(
             correlation_id="corr1", page_count=5,
             azure_model="prebuilt-layout", duration_ms=100,
         )
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=15, output_tokens=3, duration_ms=50,
@@ -232,7 +233,7 @@ async def test_corpus_cost_by_document_excludes_ask_agents_untethered_rows(
     """/ask rows (doc_id=None) belong to no single document -- they must
     never appear in the per-document listing."""
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=None, stage_run_id=None,
             source="ask_agent", correlation_id="corr3",
@@ -253,7 +254,7 @@ async def test_fog_mapping_is_an_accepted_llm_usage_source(session_factory) -> N
     stage and killed a run whose LLM calls had already been paid for."""
     doc_id, run_id = await _make_document_and_stage_run(session_factory)
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="fog_mapping", correlation_id="corr-fog",
@@ -291,7 +292,7 @@ async def test_stage_cost_totals_attributes_spend_to_the_stage_that_ran(
 
     async with session_factory() as s:
         repo = RegistryRepository(s)
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="fog_mapping", correlation_id="corr-fog",
             model="gpt-4o", input_tokens=120, output_tokens=25, duration_ms=90,
@@ -313,7 +314,7 @@ async def test_stage_cost_totals_ignores_calls_with_no_stage_run(
         before = await RegistryRepository(s).stage_cost_totals(prices=PRICES)
 
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=None, stage_run_id=None,
             source="ask_agent", correlation_id="corr-ask",
@@ -335,7 +336,7 @@ async def test_eval_judge_is_an_accepted_llm_usage_source_read_back_newest_first
     so eval spend never reads as product spend; the eval's spend estimate
     averages the most recent judge calls."""
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         for n, tokens in enumerate([(100, 10), (200, 20), (300, 30)]):
             await repo.record_llm_usage(
                 str(uuid.uuid4()), doc_id=None, stage_run_id=None,
@@ -406,7 +407,7 @@ async def test_spend_mixes_priced_and_legacy_rows(session_factory) -> None:
                       usd_to_inr=95.0)
     doc_id, run_id = await _make_document_and_stage_run(session_factory)
     async with session_factory() as s:
-        repo = RegistryRepository(s)
+        repo = UsageRepository(s)
         await repo.record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr-priced", model="gpt-4.1-mini",

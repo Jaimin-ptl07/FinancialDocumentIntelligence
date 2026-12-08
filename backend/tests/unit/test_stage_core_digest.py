@@ -58,7 +58,9 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # registry R2 (#118) sends the pinned `fog_mapping` prompt and model and
     # keys on them off-seed; the seeded prompt is MAP_PROMPT's own text, so
     # the body is unchanged.
-    "fog_mapping": (11, "6dc1da4a900d1710"),
+    # R3.3 (restructure Task 21) added the module's `PROMPTS` tuple for the
+    # composed prompt catalogue; a constant no stage reads, body unchanged.
+    "fog_mapping": (11, "7c9c3fa93d932397"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (218 files)
+## Moved by the tool (219 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -228,13 +228,14 @@ from the spec's map, with its reason).
 | `fdi.pipeline.eval_service` | `fdi.modules.evaluation.services.eval_run` | `src/fdi/pipeline/eval_service.py` |
 | `fdi.pipeline.dataset_store` | `fdi.modules.evaluation.repositories.datasets` | `src/fdi/pipeline/dataset_store.py` |
 | `fdi.pipeline.llm_eval` | `fdi.modules.evaluation.services.llm_eval` | `src/fdi/pipeline/llm_eval.py` |
+| `fdi.api.v1.llm_registry_eval` | `fdi.modules.evaluation.routers.registry_eval` | `src/fdi/api/v1/llm_registry_eval.py` |
 
 ## Split or moved by hand, and package markers (27 files)
 
 | Old module | Where it goes |
 |---|---|
 | `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks) |
-| `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3) |
+| `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost) |
 | `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks) |
 | `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks) |
 | `fdi.api.app` | fdi.main (create_app, app) + fdi.lifespan (Task 19) |
