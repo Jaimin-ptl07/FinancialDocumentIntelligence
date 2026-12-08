@@ -415,3 +415,120 @@ These replace today's single `fdi-layers` contract.
 - The final module dependency order, as measured in phase 0.
 - Where individual tests land when a test covers two modules (by the module
   under test).
+
+## Appendix: Measured module order (phase 0, Task 3)
+
+The import graph was measured with the path map applied virtually: every grimp
+edge was mapped through `backend/tools/restructure/pathmap.toml`. Imports from
+the god files (`models.py`, `repository.py`) were attributed by the name
+imported, so each ORM class or repository class counts toward its module. A
+repository's import of another module's models counts as the Option-1
+exemption. The controller's rulings R3.1–R3.9 (in
+`.superpowers/sdd/2026-12-08-backend-modular-monolith/rulings-task3.md`)
+settled the findings. The order is:
+
+**identity → audit → llmops → usage → jobs → documents → companies → facts →
+retrieval → extraction → agents → research → evaluation** (lowest first)
+
+Below the modules sit `infrastructure | observability`, then `core | shared`.
+Above them sit `api | workers`, then `cli` (R3.7). The order is a chain. The
+graph allows `documents` beside `usage`/`jobs`, but the chain is stricter
+and nothing contradicts it. Once the decouplings below are made, the measured
+module graph is **acyclic, with no edge against this order**.
+
+### Rulings, summarised
+- **R3.1** `agents` is the generic agent runtime: runs, tool registry and
+  toolbox, generic tools, prompts, the AgentClient port and its adapter, the
+  checkpointer, the claims domain, and conversations. `research` is the
+  agentic-research application: `research/supervisor/` (split by graph node),
+  the graph catalogue, the specialist registry, verification, specialist
+  tools that use research, sessions and reports. The owner's trace is
+  `research/routers` → `research/supervisor` → `agents/runtime` + `agents/tools`
+  → `retrieval`/`facts`.
+- **R3.2** `jobs` sits low. Every job kind registers its handler. `JobServices`
+  leaves `jobs`. The outbox stale-sweep calls sweepers registered per topic.
+- **R3.3** llmops stays low. The prompt catalogue is injected:
+  `seed_registry`, `fallback_versions` and `code_versions` receive it, and
+  composition builds `ALL_PROMPTS`. `llm_eval` moves to evaluation. The two
+  eval endpoints move to an evaluation router, included at their original
+  position. `record_llm_usage` moves to usage.
+- **R3.4** companies owns `filings` and a `ReportEraseHook` registry.
+  retrieval and facts register their hooks, in today's call order.
+- **R3.5** facts' reviewed-value reads move into facts' repository (Option 1).
+- **R3.6** `api/limits` → `jobs.limits`. spend's joins → usage's repository
+  (Option 1).
+- **R3.7** Every console-script module lives in `fdi/cli/<name>.py`; no module
+  has a `cli.py`. Rule 1 becomes `cli` > `api | workers` > `modules` >
+  `infrastructure | observability` > `core | shared`. `fdi-retrieval` and
+  `fdi-graph` become `fdi.cli.retrieval:main_retrieval` / `main_graph`, which
+  supersedes Ruling 3. The request-scoped deps are split up:
+  - `CurrentUserDep` and the auth gate → identity's public API;
+  - the session dep → `fdi.infrastructure.db`;
+  - store and client deps → each module's `dependencies.py`;
+  - `api/dependencies.py` keeps only composition glue.
+- **R3.8** The pure function and constant moves listed below are hand edits.
+- **R3.9** accepts the whole-file deviations below and the order above.
+
+### Every whole-file deviation from the "File → module map"
+| File | Spec | Now | Reason |
+|---|---|---|---|
+| `p/workspaces`, `db/workspace_repository`, `v1/workspaces` | identity | `companies.services.workspaces`, `.repositories.workspaces`, `.routers.workspaces` | A Workspace is a set of Companies: it uses the Company registry and records audit events. identity must sit below both, because every router needs `CurrentUserDep`. |
+| `p/audit` | `audit/service` | `audit.repositories.log` | Read-only SELECTs over every module's tables (subject summaries, backfill), so Option 1 covers them. `db/audit_repository` → `audit.repositories.events`. |
+| `db/notify` | `infrastructure/db` | `agents.infrastructure.notify` | Imports agents' `EVENT_CHANNEL` (Run-event wake-ups). |
+| `c/unified` | retrieval | `documents.domain.unified` | OCR role normalisation, used by the normalize and structure stages only. |
+| `stages/note_index`, `stages/statement_index` | documents | `facts.stages.*` | They compute FOG indexes (`fog_build`). |
+| `stages/chunks` | documents | `retrieval.stages.chunks` | Builds the retrieval chunks. |
+| `stages/index`, `graphload`, `embedding` | documents | `retrieval.stages.*` | Foreseen by the spec. |
+| `p/entities`, `c/entities` | companies | `retrieval.services.entities`, `retrieval.domain.entities` | RT-7 cross-document entity retrieval over `pipeline.tables`. |
+| `c/evidence` | retrieval | `facts.domain.evidence` | A pure type that facts' projection needs; facts sits below retrieval (R3.8). |
+| `p/llm_eval` | llmops | `evaluation.services.llm_eval` | It runs the supervisor, the stages and the scoring, so it sits above all of them (R3.3). |
+| `pl/obs/langfuse_api` | `llmops/infrastructure` | `agents.infrastructure.langfuse_api` | Returns agents' `StopReason`. Its callers are the agents CLI and the worker. |
+| `p/supervisor`, `p/verification` | `agents/supervisor` | `research.supervisor.graph`, `.verification` | R3.1. |
+| `p/agent_graphs` | `agents/runtime` | `research.graphs` | R3.1: the graph catalogue includes the supervisor and report graphs. |
+| `p/agent_registry`, `p/agent_tools_extraction` | `agents/tools` | `research.tools.registry`, `.extraction` | R3.1: they use the research reports' tools and `ResearchRepository`. |
+| `p/ask` | `agents/supervisor` | `agents.runtime.ask` | R3.1: the generic RT-8 tool loop. `agents.prompts` holds its `ASK_PROMPT`. |
+| `c/research_chat`, `db/conversation_repository` | research | `agents.domain.chat`, `agents.repositories.conversations` | R3.1: conversations belong to agents. The conversation repository needs the chat paging rules. |
+| `db/agent_repository` | `agents/repository` | `agents.repositories.runs` | agents now has two repositories. The jobs task cuts its lease and outbox classes out into jobs. |
+| `pl/admin_cli`, `w/*_cli` | module `cli.py` | `fdi.cli.<name>` | R3.7. `fdi.cli.retrieval_graph` merges into `fdi.cli.retrieval` in Task 19. |
+| `api/limits` | usage | `jobs.limits` | R3.6. |
+| `p/ocr`, `p/semantic` seams | `documents/ports.py` | `documents.ports.{ocr,semantic}` | Two seams make a `ports/` package. Retrieval does the same: `ports.{graph,vector,embeddings}`. |
+
+The new names of the remaining files follow the naming rules. The full
+old → new list is in `docs/architecture/modular-monolith-path-map.md`.
+
+### Hand-edit decouplings (the next task, before any move)
+Each one removes residual edges measured with the final map:
+
+- **R3.2** `jobs.service` must stop importing the handlers, ports and types of
+  agents, documents, evaluation, extraction, facts and retrieval.
+  - `jobs.outbox` → agents' run repository and runtime events, via
+    per-topic sweepers.
+  - `jobs.leases` → `LeaseLost`, which moves with the lease and outbox
+    repositories into jobs.
+  - Also: `candidates/uppercase` → evaluation.
+- **R3.3**
+  - `llmops.services.registry` → `agents.prompts` (`ALL_PROMPTS`), and
+    `agents.prompts` → `evaluation.domain.judge` and the other modules'
+    prompts. Composition builds the catalogue instead.
+  - `llmops.router` → `evaluation.services.llm_eval`: the two eval endpoints
+    move to evaluation.
+  - `llmops.router` → `RegistryRepository.record_llm_usage`: moves to usage.
+- **R3.4** `companies.services.filings` → `facts.service` and
+  `retrieval.ports.vector`, through erase hooks.
+- **R3.5** `facts.service` → extraction's repository and models.
+- **R3.6** `usage.service` → `AgentRunRow` and `ApiJob` joins.
+- **R3.8**
+  - `infrastructure.llm.model_policy` → `agents.domain.plan.json_object`;
+    it moves to `shared.llm`.
+  - `documents.infrastructure.azure_semantic` and
+    `extraction.infrastructure.azure_extractor` → `agents.infrastructure.azure_agent`
+    (`chat_reply`, `effective_model`, `call_usage`); these move to
+    `infrastructure.llm`.
+  - `documents.ports.semantic` and `extraction.services.extractor` →
+    `agents.ports.require_meta`; it moves to `shared.llm.call`.
+  - `jobs.limits` and `llmops.router` → `agents.runtime.runs.LLM_EVAL_JOB`;
+    it moves to the llmops domain.
+  - `read_artifact` → documents.
+- **Not covered by a ruling:** `llmops.router` (`GET /evals/{eval_id}`, via
+  `_items_done`) → `ApiJob` (jobs' model). The proposed fix follows R3.5/R3.6:
+  move that count query into llmops' repository, where Option 1 covers it.
