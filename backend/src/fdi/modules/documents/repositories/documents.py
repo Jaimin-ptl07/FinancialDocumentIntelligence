@@ -11,7 +11,7 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import Document, StageRun
-from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
+from fdi.modules.usage import UsageRepository
 
 
 class CorpusTotals(TypedDict):
@@ -192,12 +192,8 @@ class DocumentRepository:
         parents -- usage events (costing feature) before stage_run (they FK
         to it), stage_run before document (deleting document first would
         violate every one of these FKs)."""
-        await self._s.execute(
-            sqlalchemy.delete(OcrUsageEvent).where(OcrUsageEvent.doc_id == doc_id)
-        )
-        await self._s.execute(
-            sqlalchemy.delete(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
-        )
+        # Usage's rows go through usage's repository (R10.1), still first.
+        await UsageRepository(self._s).delete_for_document(doc_id)
         await self._s.execute(
             sqlalchemy.delete(StageRun).where(StageRun.doc_id == doc_id)
         )

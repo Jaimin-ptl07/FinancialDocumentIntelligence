@@ -220,14 +220,12 @@ class RegistryRepository:
         azure_model: str,
         duration_ms: int,
     ) -> None:
-        self._s.add(
-            OcrUsageEvent(
-                id=id, doc_id=doc_id, stage_run_id=stage_run_id,
-                correlation_id=correlation_id, page_count=page_count,
-                azure_model=azure_model, duration_ms=duration_ms,
-            )
+        """Usage's ledger writes the row (R10.1): same statement, same flush,
+        on this session."""
+        await UsageRepository(self._s).record_ocr_usage(
+            id, doc_id=doc_id, stage_run_id=stage_run_id, correlation_id=correlation_id,
+            page_count=page_count, azure_model=azure_model, duration_ms=duration_ms,
         )
-        await self._s.flush()
 
     async def record_llm_call(
         self,

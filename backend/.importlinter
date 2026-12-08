@@ -536,3 +536,19 @@ allowed_importers =
     fdi.pipeline.retrieval_service
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
     fdi.pipeline.supervisor
+
+# R10.1 (Task 10 fix round 1): documents writes usage's ledger only through usage's
+# public repository (UsageRepository.record_ocr_usage / delete_for_document). Its one
+# remaining reader of usage's models is the stage-run registry's costing reads, an
+# Option-1 read join; anything else in documents naming them fails here.
+[importlinter:contract:documents-no-usage-models]
+name = documents reads usage's models only in its costing registry
+type = forbidden
+source_modules =
+    fdi.modules.documents
+forbidden_modules =
+    fdi.modules.usage.models
+ignore_imports =
+    fdi.modules.documents.repositories.registry -> fdi.modules.usage.models
+# Indirect paths (documents -> fdi.modules.usage -> its own models) are usage's business.
+allow_indirect_imports = True
