@@ -53,13 +53,20 @@ def _resolve(target: str) -> Any:
     return getattr(importlib.import_module(module), attr)
 
 
+# Endpoint docstrings in the OpenAPI document mention module paths; the codemod
+# rewrites those on a legitimate move, so compare them masked.
+_MODULE_TOKEN = re.compile(r"\bfdi(?:\.[A-Za-z_]\w*)+")
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, indent=2, sort_keys=True, default=str) + "\n"
 
 
-def _check(name: str, live: Any) -> None:
+def _check(name: str, live: Any, *, mask_modules: bool = False) -> None:
     path = SNAPSHOTS / name
     text = _dump(live)
+    if mask_modules:
+        text = _MODULE_TOKEN.sub("fdi.<module>", text)
     if UPDATE:
         path.write_text(text, encoding="utf-8", newline="\n")
         return
@@ -137,7 +144,7 @@ def test_route_table_is_unchanged(app_env: None) -> None:
 def test_full_openapi_is_unchanged(app_env: None) -> None:
     app = _load("api_app")
     app.openapi_schema = None
-    _check("openapi_full.json", app.openapi())
+    _check("openapi_full.json", app.openapi(), mask_modules=True)
 
 
 def _py_default(d: Any) -> Any:

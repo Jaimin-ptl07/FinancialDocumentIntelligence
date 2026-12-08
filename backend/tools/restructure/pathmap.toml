@@ -1,0 +1,3 @@
+# Path map for the modular-monolith restructure (Task 3 fills it).
+# "old.dotted.module" = "new.dotted.module", in spec order. Keys only are rewritten.
+[moves]

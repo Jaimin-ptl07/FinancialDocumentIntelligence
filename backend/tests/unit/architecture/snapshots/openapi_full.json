@@ -16160,7 +16160,7 @@
     },
     "/api/v1/extractions/compare": {
       "get": {
-        "description": "Run A against run B, Field by Field, over the Reports both covered:\nper Field and Report `changed`, `new` (only B found a value), `lost`\n(only A did) or `unchanged`, with counts. Fields match by their stable\nField id, else by tag when the tag is unique on both sides\n(`fdi.core.extraction_compare`). Values compare as read. A read: not\naudited.",
+        "description": "Run A against run B, Field by Field, over the Reports both covered:\nper Field and Report `changed`, `new` (only B found a value), `lost`\n(only A did) or `unchanged`, with counts. Fields match by their stable\nField id, else by tag when the tag is unique on both sides\n(`fdi.<module>`). Values compare as read. A read: not\naudited.",
         "operationId": "compare_extractions_api_v1_extractions_compare_get",
         "parameters": [
           {
@@ -18032,7 +18032,7 @@
     },
     "/docs/{doc_id}/stale": {
       "get": {
-        "description": "Which stages are stale for this document, per the resolver's topology.\n\nStaleness is decided from recorded facts (stage_run rows), never by\nreading artifact bodies -- see `fdi.pipeline.resolver`.",
+        "description": "Which stages are stale for this document, per the resolver's topology.\n\nStaleness is decided from recorded facts (stage_run rows), never by\nreading artifact bodies -- see `fdi.<module>`.",
         "operationId": "get_stale_docs__doc_id__stale_get",
         "parameters": [
           {
@@ -19280,7 +19280,7 @@
     },
     "/ping-job": {
       "post": {
-        "description": "Persist the document, publish a \"ping\" stage run. The worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.\n\nPublishing goes through an injected `StageDispatcher` rather than an inline\n`from fdi.workers.tasks import run_stage_task`. That import was a real\nlayering violation, not a formality: `api` and `workers` are independent\nsiblings, and a function-local import evades the eye but not the import\ngraph -- lint-imports reported it at this line. The seam lives in\n`fdi.pipeline.dispatch`, below both, and the concrete task is chosen in\n`api/app.py`'s lifespan.",
+        "description": "Persist the document, publish a \"ping\" stage run. The worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.\n\nPublishing goes through an injected `StageDispatcher` rather than an inline\n`from fdi.<module> import run_stage_task`. That import was a real\nlayering violation, not a formality: `api` and `workers` are independent\nsiblings, and a function-local import evades the eye but not the import\ngraph -- lint-imports reported it at this line. The seam lives in\n`fdi.<module>`, below both, and the concrete task is chosen in\n`api/app.py`'s lifespan.",
         "operationId": "create_ping_job_ping_job_post",
         "responses": {
           "202": {
