@@ -189,6 +189,7 @@ containers =
     fdi.modules.llmops
     fdi.modules.usage
     fdi.modules.jobs
+    fdi.modules.documents
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -211,6 +212,7 @@ source_modules =
     fdi.shared
     fdi.modules.audit.domain
     fdi.modules.llmops.domain
+    fdi.modules.documents.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -440,8 +442,6 @@ allowed_importers =
     fdi.pipeline.agent_ops
 # Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
     fdi.pipeline.llm_eval
-# Deleted by the tasks that move each fdi.platform.db repository (documents, companies).
-    fdi.platform.db
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -481,3 +481,58 @@ allowed_importers =
     fdi.pipeline.agent_ops
 # Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
     fdi.pipeline.llm_eval
+
+[importlinter:contract:fdi-public-api-documents]
+name = documents is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.documents.router
+    fdi.modules.documents.dependencies
+    fdi.modules.documents.services
+    fdi.modules.documents.pipeline
+    fdi.modules.documents.stages
+    fdi.modules.documents.repositories
+    fdi.modules.documents.infrastructure
+    fdi.modules.documents.ports
+    fdi.modules.documents.schemas
+allowed_importers =
+    fdi.modules.documents
+    fdi.api
+    fdi.workers
+    fdi.cli
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 19 deletes this entry (the stage collector imports documents' stages package to
+# register them; fdi.workers.composition collects every module's stages from Task 19).
+    fdi.pipeline.stages
+
+[importlinter:contract:fdi-public-api-documents-models]
+name = documents' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.documents.models
+allowed_importers =
+    fdi.modules.documents
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 11 (companies) deletes this entry (the company registry reads Reports and their stage status).
+    fdi.pipeline.companies
+# Task 11 (companies) deletes this entry (erase_report deletes a Report).
+    fdi.pipeline.filings
+# Task 11 (companies) deletes this entry (CompanyRepository reads and links Reports).
+    fdi.platform.db
+# Task 12 (facts) deletes this entry (the projection reads a Report's metadata).
+    fdi.pipeline.financial_facts
+# Task 13 (extraction) deletes this entry (indexed_document reads a Report).
+    fdi.pipeline.extractor
+# Task 14 (retrieval) deletes this entry (graph queries read a Report's metadata).
+    fdi.pipeline.graphquery
+# Task 14 (retrieval) deletes this entry (the retrieval service scopes by Report).
+    fdi.pipeline.retrieval_service
+# Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
+    fdi.pipeline.supervisor

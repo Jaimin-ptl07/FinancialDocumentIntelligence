@@ -19,12 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import DagResolver, intake_document, run_stage
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.pipeline.registry import StageRegistry
-from fdi.modules.documents.pipeline.resolver import DagResolver
-from fdi.modules.documents.pipeline.run import run_stage
 from fdi.modules.documents.ports.ocr import FakeOcrClient
-from fdi.modules.documents.services.intake import intake_document
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.structure import StructureStage
 from fdi.pipeline.tables import concept_lookup, get_tables

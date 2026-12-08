@@ -9,7 +9,7 @@ import uuid
 
 import pytest
 
-from fdi.modules.documents.services.intake import intake_document
+from fdi.modules.documents import intake_document
 from fdi.pipeline.companies import CompanyRegistry
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 

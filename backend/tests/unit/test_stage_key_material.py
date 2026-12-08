@@ -7,8 +7,8 @@ import re
 import pytest
 
 from fdi.core.fog_mapping import MAP_PROMPT
+from fdi.modules.documents import REGISTRY
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
-from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.llmops.services.registry.resolver import PinnedVersions
 from fdi.pipeline.stages.fog_mapping import FogMappingStage

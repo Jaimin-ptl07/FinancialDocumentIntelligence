@@ -13,8 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.crossdoc import cluster, consolidate_entity, document_vector
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents.services.artifacts import read_artifact
-from fdi.platform.db.repository import RegistryRepository
+from fdi.modules.documents import RegistryRepository, read_artifact
 
 
 async def resolve_entities(

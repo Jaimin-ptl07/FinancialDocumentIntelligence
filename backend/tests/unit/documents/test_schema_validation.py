@@ -44,7 +44,7 @@ def test_a_valid_document_has_no_errors() -> None:
 
 
 def test_the_committed_schema_file_is_valid() -> None:
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = Path(__file__).resolve().parents[4]
     path = repo_root / "docs" / "architecture" / "field-extraction-schema.json"
     with open(path, encoding="utf-8") as f:
         doc = json.load(f)

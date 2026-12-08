@@ -89,17 +89,16 @@ from fdi.core.financial_facts import Observation, Source
 from fdi.core.fog_reason import fact_claims
 from fdi.core.statements import STATEMENT_ANCHORS
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import DocumentRepository, RegistryRepository, read_artifact
 from fdi.modules.documents.domain.basis import page_basis
 from fdi.modules.documents.domain.semantic import SectionType
-from fdi.modules.documents.services.artifacts import read_artifact
+from fdi.modules.documents.models import Document
 from fdi.observability import tracing
 from fdi.pipeline.companies import CompanyRegistry
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.financial_facts import FinancialFactService
 from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search
 from fdi.pipeline.vectorstore import VectorStore
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
 log = structlog.get_logger(__name__)
 

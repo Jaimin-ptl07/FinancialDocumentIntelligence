@@ -54,8 +54,7 @@ from fdi.core.fog_mapping import (
 )
 from fdi.core.memory import MemoryStore
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.shared.llm.usage import UsageAccumulator

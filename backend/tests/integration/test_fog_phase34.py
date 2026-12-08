@@ -4,7 +4,7 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import StageContext
 from fdi.pipeline.extractor import FakeExtractorClient
 from fdi.pipeline.stages.fog_mapping import FogMappingStage
 from fdi.pipeline.stages.fog_reason import FogReasonStage

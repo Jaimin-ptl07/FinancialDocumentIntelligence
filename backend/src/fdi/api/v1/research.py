@@ -41,7 +41,7 @@ from fdi.core.research_report import ReportKind
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
-from fdi.modules.documents.dependencies import StoreDep
+from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.observability.correlation import CorrelationIdDep

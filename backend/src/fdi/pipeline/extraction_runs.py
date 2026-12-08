@@ -66,6 +66,7 @@ from fdi.core.extraction_schema import (
 from fdi.core.extractor import build_extraction_record
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
+from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
@@ -92,7 +93,6 @@ from fdi.platform.db.models import (
     FieldRead,
     ValueReview,
 )
-from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
 if TYPE_CHECKING:
     from fdi.modules.llmops import LlmRegistry, PinnedVersions

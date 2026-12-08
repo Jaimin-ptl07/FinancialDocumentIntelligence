@@ -16,8 +16,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import DocumentRepository
+from fdi.modules.documents.models import Document
+from fdi.modules.documents.repositories.documents import DocumentRepository
 from fdi.shared.hashing import sha256_hex
 
 

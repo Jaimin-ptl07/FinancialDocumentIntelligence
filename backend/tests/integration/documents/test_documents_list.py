@@ -51,7 +51,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
 async def _seed(session_factory, doc_key: str, versions: int) -> list[str]:
     """`versions` document rows sharing one doc_key, versions 1..n."""
-    from fdi.platform.db.repository import DocumentRepository
+    from fdi.modules.documents import DocumentRepository
 
     ids: list[str] = []
     async with session_factory() as s:
@@ -70,7 +70,7 @@ async def _seed(session_factory, doc_key: str, versions: int) -> list[str]:
 async def _seed_runs(session_factory, doc_id: str) -> None:
     """ocr: two runs (failed then done -- only `done` must be counted),
     normalize: one running run."""
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
 
     async with session_factory() as s:
         repo = RegistryRepository(s)

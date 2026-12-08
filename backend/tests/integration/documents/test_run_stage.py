@@ -10,11 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import DagResolver, StageContext, run_stage
 from fdi.modules.documents.domain.keys import artifact_key, root_input_hash
 from fdi.modules.documents.pipeline.registry import StageRegistry
-from fdi.modules.documents.pipeline.resolver import DagResolver
-from fdi.modules.documents.pipeline.run import run_stage
-from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.serialization import canonical_json_bytes
 
@@ -57,7 +55,7 @@ async def test_cache_miss_then_hit(session_factory, store) -> None:  # fixtures 
     doc = str(uuid.uuid4())
 
     async with session_factory() as s:
-        from fdi.platform.db.repository import RegistryRepository
+        from fdi.modules.documents import RegistryRepository
         await RegistryRepository(s).create_document(doc)
         await s.commit()
 
@@ -80,8 +78,7 @@ async def test_cache_miss_then_hit(session_factory, store) -> None:  # fixtures 
 async def test_read_source_and_services_reach_the_stage(session_factory, store) -> None:
     """StageContext.read_source loads the doc's source PDF via the store, and
     ctx.services carries the caller-supplied services bag through to the stage."""
-    from fdi.modules.documents.services.intake import document_key
-    from fdi.platform.db.repository import DocumentRepository
+    from fdi.modules.documents import DocumentRepository, document_key
 
     doc = str(uuid.uuid4())
     checksum = str(uuid.uuid4())
@@ -150,7 +147,7 @@ async def test_a_service_derived_schema_change_busts_the_cache(session_factory, 
     doc = str(uuid.uuid4())
 
     async with session_factory() as s:
-        from fdi.platform.db.repository import RegistryRepository
+        from fdi.modules.documents import RegistryRepository
         await RegistryRepository(s).create_document(doc)
         await s.commit()
 
@@ -213,8 +210,8 @@ async def test_a_duplicate_delivery_while_the_same_run_is_in_flight_exits(
 
     import sqlalchemy
 
-    from fdi.platform.db.models import StageRun
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
+    from fdi.modules.documents.models import StageRun
 
     stage = _Gated()
     reg = StageRegistry()
@@ -259,7 +256,7 @@ async def test_in_flight_runs_of_other_documents_do_not_block_each_other(
     long run must not turn another document's run into a skipped duplicate."""
     import asyncio
 
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
 
     stage = _Gated()
     reg = StageRegistry()

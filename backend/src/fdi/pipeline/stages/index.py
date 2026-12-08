@@ -41,9 +41,8 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.core.evidence import chunk_kind
+from fdi.modules.documents import REGISTRY, StageContext
 from fdi.modules.documents.domain.basis import page_basis
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.pipeline.vectorstore import VectorStore
 
 

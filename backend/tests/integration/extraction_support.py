@@ -10,14 +10,11 @@ import uuid
 from collections.abc import Callable, Mapping
 
 from fdi.core.extractor import ExtractResult
+from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
 from fdi.modules.documents.pipeline.registry import StageRegistry
-from fdi.modules.documents.pipeline.resolver import DagResolver
-from fdi.modules.documents.pipeline.run import run_stage
 from fdi.modules.documents.ports.ocr import FakeOcrClient
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
-from fdi.modules.documents.services.intake import intake_document
 from fdi.modules.documents.stages.ast import AstStage
-from fdi.modules.documents.stages.basis import BasisStage
 from fdi.modules.documents.stages.graph import GraphStage
 from fdi.modules.documents.stages.normalize import NormalizeStage
 from fdi.modules.documents.stages.ocr import OcrStage

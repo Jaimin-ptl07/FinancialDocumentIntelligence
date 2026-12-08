@@ -14,8 +14,9 @@ PATHMAP = Path(__file__).resolve().parents[3] / "tools" / "restructure" / "pathm
 def _usage_modules() -> set[str]:
     moves = tomllib.loads(PATHMAP.read_text(encoding="utf-8"))["moves"]
     # Both names: a usage file is imported under its old path until its task moved it.
+    # And the bare public package: a re-export from `fdi.modules.usage` counts too.
     return {name for old, new in moves.items() if new.startswith("fdi.modules.usage")
-            for name in (old, new)}
+            for name in (old, new)} | {"fdi.modules.usage"}
 
 
 def test_the_llmops_router_imports_nothing_from_usage() -> None:

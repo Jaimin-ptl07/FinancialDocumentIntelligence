@@ -1,22 +1,15 @@
-"""Importing this package registers every built-in stage."""
+"""Importing this package registers every built-in stage.
 
-from fdi.modules.documents.stages import ast as ast
-from fdi.modules.documents.stages import basis as basis
-from fdi.modules.documents.stages import graph as graph
-from fdi.modules.documents.stages import knowledge as knowledge
-from fdi.modules.documents.stages import linking as linking
-from fdi.modules.documents.stages import normalize as normalize
-from fdi.modules.documents.stages import (
-    ocr as ocr,  # noqa: F401 - import for its registration side effect
+Documents' stages register from their own package (`fdi.modules.documents.stages`,
+imported first below); the rest still live here until their module tasks move
+them (Tasks 11-14). Task 19 hands the collecting to `fdi.workers.composition`.
+Registration order does not reach behaviour: `DagResolver` orders stages by
+(depth, name), never by registration.
+"""
+
+from fdi.modules.documents import (
+    stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )
-from fdi.modules.documents.stages import ontology as ontology
-from fdi.modules.documents.stages import (
-    ping as ping,  # noqa: F401 - import for its registration side effect
-)
-from fdi.modules.documents.stages import provenance as provenance
-from fdi.modules.documents.stages import quality as quality
-from fdi.modules.documents.stages import semantic as semantic
-from fdi.modules.documents.stages import structure as structure
 from fdi.pipeline.stages import (
     chunks as chunks,  # noqa: F401 - import for its registration side effect
 )

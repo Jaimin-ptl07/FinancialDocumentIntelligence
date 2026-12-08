@@ -17,13 +17,19 @@ import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class o
 from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
 from fdi.api.routers.job_results import router as job_results_router
-from fdi.api.routes import head_router, public_router, router
+from fdi.api.routes import erase_router, eval_router, public_router, router
 from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.resolver import DagResolver
+from fdi.modules.documents import REGISTRY, DagResolver
+from fdi.modules.documents.router import (
+    costing_router,
+    intake_router,
+    ping_router,
+    staleness_router,
+)
+from fdi.modules.documents.router import router as documents_router
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
 from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
@@ -355,13 +361,23 @@ def create_app() -> FastAPI:
     # default and has to opt OUT (public_router) to be reachable anonymously.
     app.include_router(auth_router)
     app.include_router(public_router)
-    # `router` is split around /jobs (R15.1): the routes before it, jobs' GET /jobs,
-    # the app-level job status/result routes, then the rest -- the order the
-    # single router registered them in. All four carry the same gate.
-    app.include_router(head_router, dependencies=[Depends(require_access_token)])
+    # The single protected router is split by module (R15.1, Task 10), each part
+    # included where its routes sat -- the order the single router registered
+    # them in: documents' /ping-job, jobs' GET /jobs, the app-level job
+    # status/result routes, documents' staleness routes, the eval routes,
+    # documents' intake, DELETE /documents/{id}, documents' stage and cost
+    # routes, the rest of `router`, then documents' /costing. All carry the
+    # same gate.
+    app.include_router(ping_router, dependencies=[Depends(require_access_token)])
     app.include_router(jobs_router, dependencies=[Depends(require_access_token)])
     app.include_router(job_results_router, dependencies=[Depends(require_access_token)])
+    app.include_router(staleness_router, dependencies=[Depends(require_access_token)])
+    app.include_router(eval_router, dependencies=[Depends(require_access_token)])
+    app.include_router(intake_router, dependencies=[Depends(require_access_token)])
+    app.include_router(erase_router, dependencies=[Depends(require_access_token)])
+    app.include_router(documents_router, dependencies=[Depends(require_access_token)])
     app.include_router(router, dependencies=[Depends(require_access_token)])
+    app.include_router(costing_router, dependencies=[Depends(require_access_token)])
     app.include_router(v1_router, dependencies=[Depends(require_access_token)])
     return app
 

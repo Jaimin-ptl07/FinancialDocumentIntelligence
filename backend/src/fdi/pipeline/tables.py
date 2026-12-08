@@ -19,9 +19,9 @@ from typing import cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.domain.tables import filter_tables, find_concept_rows
-from fdi.platform.db.repository import RegistryRepository
 
 
 async def _read_structure(

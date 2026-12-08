@@ -30,7 +30,7 @@ import pathlib
 import pytest
 
 import fdi.pipeline.stages  # noqa: F401  -- registers every stage
-from fdi.modules.documents.pipeline.registry import REGISTRY
+from fdi.modules.documents import REGISTRY
 
 # stage name -> (version, digest of its fdi.core closure)
 #
@@ -69,7 +69,13 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # restructure Task 9 moved the registry into fdi.modules.llmops: the stage's
     # TYPE_CHECKING import of PinnedVersions now names `fdi.modules.llmops`. Import line
     # only, body unchanged, no version bumped.
-    "fog_mapping": (11, "2b0f91a828f2f20c"),
+    # restructure Task 10 moved the stage framework and documents' fdi.core files into
+    # fdi.modules.documents: each stage's imports now name `fdi.modules.documents`
+    # (StageContext, REGISTRY) and fdi.core.basis is fdi.modules.documents.domain.basis.
+    # The closure follows the modules' `domain` packages (the old fdi.core's home), so
+    # basis stays inside it. Every digest below was re-recorded; import lines and
+    # module names only, no body changed, no version bumped.
+    "fog_mapping": (11, "9bb59499a666542b"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -80,11 +86,20 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "ee6210f7532813f3"),
-    "fog_reason": (4, "a160797489edc37f"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "102ad49ebb4beb9f"),
-    "statement_index": (4, "c71bd17629ce1658"),
+    "fog_objects": (6, "8f93e7a4a0d1bbd1"),
+    "fog_reason": (4, "ed787e4b2fd61002"),  # S4: fact_claims added; reason() body unchanged
+    "note_index": (3, "b9f745a904bf5a99"),
+    "statement_index": (4, "7028a65172d9437e"),
 }
+
+
+def _is_core(name: str) -> bool:
+    """`fdi.core` and its successors, the modules' pure `domain` packages: the
+    modular-monolith restructure moves the old `fdi.core` files there, and the
+    code that computes an artifact body must stay inside the guard."""
+    parts = name.split(".")
+    return name.startswith("fdi.core.") or (
+        len(parts) > 4 and parts[:2] == ["fdi", "modules"] and parts[3] == "domain")
 
 
 def _core_closure(module_name: str) -> set[str]:
@@ -115,7 +130,7 @@ def _core_closure(module_name: str) -> set[str]:
             elif isinstance(node, ast.Import):
                 names.extend(a.name for a in node.names)
             for name in names:
-                if name.startswith("fdi.core.") and name not in seen:
+                if _is_core(name) and name not in seen:
                     seen.add(name)
                     queue.append(name)
     return seen

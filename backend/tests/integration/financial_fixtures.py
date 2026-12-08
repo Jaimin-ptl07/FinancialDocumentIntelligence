@@ -13,8 +13,9 @@ from datetime import date
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import CompanyRepository, RegistryRepository
+from fdi.modules.documents import RegistryRepository
+from fdi.modules.documents.models import Document
+from fdi.platform.db.repository import CompanyRepository
 from fdi.shared.numbers import parse_amount
 
 ST = "st:consolidated:profit_and_loss"

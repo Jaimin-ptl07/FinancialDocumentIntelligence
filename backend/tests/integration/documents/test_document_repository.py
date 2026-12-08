@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
-from fdi.platform.db.repository import DocumentRepository
+from fdi.modules.documents import DocumentRepository
 
 pytestmark = pytest.mark.integration
 

@@ -19,8 +19,7 @@ the bump makes every Report's old receipt a cache miss, so its next
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 from fdi.pipeline.graphstore import GraphStore
 
 

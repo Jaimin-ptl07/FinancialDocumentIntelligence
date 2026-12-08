@@ -11,7 +11,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.platform.db.repository import RegistryRepository
+from fdi.modules.documents.repositories.registry import RegistryRepository
 
 
 async def read_artifact(

@@ -20,7 +20,8 @@ from fdi.api.companies_deps import EraseServicesDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents.dependencies import StoreDep
+from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.documents.models import Document
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
@@ -51,8 +52,6 @@ from fdi.pipeline.filings import (
     upload_into_company,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import DocumentRepository
 
 router = APIRouter(prefix="/companies", tags=["companies"])
 log = structlog.get_logger(__name__)

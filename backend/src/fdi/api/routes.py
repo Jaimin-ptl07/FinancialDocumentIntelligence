@@ -1,21 +1,16 @@
 """HTTP surface."""
 
 import contextlib
-import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from typing import cast
-from urllib.parse import quote
 
 import sqlalchemy
 import structlog
 from fastapi import (
     APIRouter,
-    File,
-    Form,
     HTTPException,
     Query,
     Response,
-    UploadFile,
     status,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,39 +26,25 @@ from fdi.api.schemas import (
     ConceptCompareRequest,
     ConceptComparisonView,
     ConceptLookupView,
-    CorpusCostView,
     CorpusTotalsView,
-    CostBySourceView,
-    DocumentCostSummaryView,
-    DocumentCostView,
-    DocumentListView,
     DocumentStructureView,
-    DocumentSummaryView,
-    DocumentUsageEventsView,
-    DocumentVersionsView,
-    DocumentView,
-    EmbeddingTriggerView,
     EntitiesView,
     EntityResolveRequest,
     EntityTimelineView,
     EvalRequest,
     ExtractRequest,
-    GraphLoadTriggerView,
     GraphNeighborsRequest,
     GraphNeighborsView,
     HybridSearchRequest,
     HybridSearchResultsView,
     HybridSearchResultView,
-    JobUsageView,
     KeywordHitView,
     KeywordSearchRequest,
     KeywordSearchResultsView,
     LeaderboardEntry,
     LeaderboardView,
-    OcrTriggerView,
     ReadingOrderView,
     ReadyView,
-    ReprocessView,
     SchemaValidateRequest,
     SchemaValidationView,
     SchemaView,
@@ -71,37 +52,25 @@ from fdi.api.schemas import (
     SearchRequest,
     SearchResultsView,
     SearchResultView,
-    SemanticTriggerView,
-    StageStatusView,
-    StagesView,
     StageThroughputView,
-    StaleView,
     TablesView,
-    UsageEventView,
     VectorSearchRequest,
     VectorSearchResultsView,
     VectorSearchResultView,
 )
 from fdi.core.extractor import parse_field_specs
 from fdi.infrastructure.broker.health import check_broker
-from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+from fdi.modules.documents import DocumentRepository, RegistryRepository, StoreDep
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
-from fdi.modules.documents.services.intake import document_key, intake_document
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
-    UPLOADS,
-    DispatcherDep,
     JobAccepted,
     JobDispatcherDep,
-    JobRepository,
     RateLimitsDep,
-    admit_upload,
-    refund,
-    set_quota_headers,
 )
 from fdi.modules.jobs import submit_job as _submit_job
 from fdi.modules.usage import UsagePrices
@@ -124,15 +93,8 @@ from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.tables import concept_lookup, get_tables
-from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import (
-    CostBySource,
-    DocumentRepository,
-    EvalRepository,
-    RegistryRepository,
-    UsageEventRecord,
-)
+from fdi.platform.config import get_settings
+from fdi.platform.db.repository import EvalRepository
 from fdi.shared.llm.pricing import ocr_cost_inr
 
 log = structlog.get_logger(__name__)
@@ -146,11 +108,17 @@ log = structlog.get_logger(__name__)
 # could leak.
 router = APIRouter()
 public_router = APIRouter()
-# The protected routes registered before `/jobs` (R15.1): app.py includes this,
-# then jobs' `GET /jobs`, then the app-level job status/result routes
-# (`fdi.api.routers.job_results`), then `router` -- the order the single router
-# registered them in. Gated by the same include-site dependency as `router`.
-head_router = APIRouter()
+# The protected routes were one router, interleaved with documents' routes
+# (Task 10). app.py includes, in order: documents' `ping_router` (/ping-job),
+# jobs' `GET /jobs`, the app-level job status/result routes
+# (`fdi.api.routers.job_results`), documents' `staleness_router`, then
+# `eval_router` (/eval, the leaderboard), documents' `intake_router`, then
+# `erase_router` (DELETE /documents/{id}: it fans out through companies' erase),
+# documents' `router`, then `router` (search .. analytics), then documents'
+# `costing_router` -- the order the single router registered them in. All are
+# gated by the same include-site dependency.
+eval_router = APIRouter()
+erase_router = APIRouter()
 
 
 @public_router.get("/health")
@@ -212,37 +180,6 @@ async def ready(session: SessionDep, store: StoreDep, response: Response) -> Rea
     return view
 
 
-@head_router.post("/ping-job", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
-async def create_ping_job(
-    session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
-) -> JobAccepted:
-    """Persist the document, publish a "ping" stage run. The worker picks it up.
-
-    The id arrives already bound and already validated from
-    `CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's
-    varchar(36) once the worker records a `stage_run`. Reading the header here
-    instead -- which is where it started -- put an unvalidated client string into
-    that column, and PostgreSQL raises rather than truncates: a 37-character
-    `X-Request-ID` returned a 500.
-
-    Publishing goes through an injected `StageDispatcher` rather than an inline
-    `from fdi.workers.tasks import run_stage_task`. That import was a real
-    layering violation, not a formality: `api` and `workers` are independent
-    siblings, and a function-local import evades the eye but not the import
-    graph -- lint-imports reported it at this line. The seam lives in
-    `fdi.modules.jobs.dispatch`, below both, and the concrete task is chosen in
-    `api/app.py`'s lifespan.
-    """
-    doc_id = str(uuid.uuid4())
-    await RegistryRepository(session).create_document(doc_id)
-    await session.commit()
-
-    dispatcher.dispatch(doc_id, "ping", correlation_id)
-    log.info("pipeline.queued", doc_id=doc_id, stage="ping")
-
-    return JobAccepted(job_id=doc_id, correlation_id=correlation_id, status="queued")
-
-
 async def _require_indexed(session: AsyncSession, doc_key: str) -> None:
     """Submit-time 404/409, so a request that can never succeed is refused
     now instead of queueing a job that will only fail."""
@@ -254,41 +191,7 @@ async def _require_indexed(session: AsyncSession, doc_key: str) -> None:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
-@router.get("/docs/{doc_id}/stale", response_model=StaleView)
-async def get_stale(doc_id: str, session: SessionDep, resolver: ResolverDep) -> StaleView:
-    """Which stages are stale for this document, per the resolver's topology.
-
-    Staleness is decided from recorded facts (stage_run rows), never by
-    reading artifact bodies -- see `fdi.modules.documents.pipeline.resolver`.
-    """
-    facts = await RegistryRepository(session).runs_for_document(doc_id)
-    return StaleView(stale=resolver.stale(facts))
-
-
-@router.post(
-    "/docs/{doc_id}/reprocess",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=ReprocessView,
-)
-async def reprocess(
-    doc_id: str,
-    session: SessionDep,
-    correlation_id: CorrelationIdDep,
-    dispatcher: DispatcherDep,
-    from_: str = Query(alias="from"),
-) -> ReprocessView:
-    """Dispatch `from_stage`; its successors chain themselves once it finishes.
-
-    A thin slice of `resolver.plan(from_stage)`: only the requested stage is
-    published here, not its whole downstream plan.
-    """
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, from_, correlation_id)
-    return ReprocessView(dispatched=[from_])
-
-
-@router.post("/eval", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
+@eval_router.post("/eval", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
 async def run_eval_endpoint(
     body: EvalRequest,
     session: SessionDep,
@@ -310,7 +213,7 @@ async def run_eval_endpoint(
     )
 
 
-@router.get("/datasets/{name}/leaderboard", response_model=LeaderboardView)
+@eval_router.get("/datasets/{name}/leaderboard", response_model=LeaderboardView)
 async def leaderboard_endpoint(
     name: str, session: SessionDep, metric: str = Query(default="exact_match")
 ) -> LeaderboardView:
@@ -322,127 +225,7 @@ async def leaderboard_endpoint(
     )
 
 
-# --------------------------------------------------------------------------
-# Task 6: document intake (upload + reads).
-# --------------------------------------------------------------------------
-
-
-def _view(doc: Document) -> DocumentView:
-    return DocumentView(
-        id=doc.id,
-        checksum=doc.checksum,
-        filename=doc.filename,
-        byte_size=doc.byte_size,
-        doc_key=doc.doc_key,
-        version=doc.version,
-        content_type=doc.content_type,
-    )
-
-
-@router.post("/documents", status_code=status.HTTP_201_CREATED, response_model=DocumentView)
-@audited("report.uploaded")
-async def upload_document(
-    session_factory: SessionFactoryDep,
-    store: StoreDep,
-    limits: RateLimitsDep,
-    response: Response,
-    user_id: CurrentUserDep,
-    file: UploadFile = File(...),
-    doc_key: str | None = Form(default=None),
-) -> DocumentView:
-    if file.content_type != "application/pdf":
-        raise HTTPException(status_code=415, detail="only application/pdf is accepted")
-    data = await file.read()
-    cap = get_settings().max_upload_mb * 1024 * 1024
-    if len(data) > cap:
-        raise HTTPException(
-            status_code=413, detail=f"file exceeds {get_settings().max_upload_mb} MB"
-        )
-    # Metered only once the upload is acceptable (T7): a 415/413 costs nothing.
-    quota = await admit_upload(limits, user_id)
-
-    async def audit(session: AsyncSession, doc: Document) -> None:
-        # Only a new Report version is a change; re-sending known bytes is not.
-        record_audit(
-            session, action="report.uploaded", path=AuditPath.FILINGS, subject_type="report",
-            subject_id=doc.id, user_id=user_id, actor_kind=ActorKind.USER,
-            summary=f"uploaded {doc.filename} as version {doc.version} of {doc.doc_key}",
-            details={"filename": doc.filename, "doc_key": doc.doc_key, "version": doc.version,
-                     "byte_size": doc.byte_size, "checksum": doc.checksum},
-        )
-
-    try:
-        doc = await intake_document(
-            pdf=data,
-            filename=file.filename or "upload.pdf",
-            doc_key=doc_key or file.filename or "upload.pdf",
-            content_type="application/pdf",
-            session_factory=session_factory,
-            store=store,
-            on_created=audit,
-        )
-    except Exception:
-        await refund(limits, UPLOADS, user_id)
-        raise
-    set_quota_headers(response, quota)
-    return _view(doc)
-
-
-@router.get("/documents/{doc_id}", response_model=DocumentView)
-async def get_document(doc_id: str, session: SessionDep) -> DocumentView:
-    doc = await DocumentRepository(session).get(doc_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    return _view(doc)
-
-
-@router.get("/documents", response_model=None)
-async def list_documents(
-    session: SessionDep,
-    doc_key: str | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-) -> DocumentVersionsView | DocumentListView:
-    """Two modes on one path.
-
-    `?doc_key=` -> every version of that key, ascending, exactly as this
-    route has always behaved (SP-17's extractor flow and the SP-18 frontend
-    both call it that way; changing the shape would break them).
-
-    No `doc_key` -> the corpus list a real UI needs: the latest version per
-    doc_key, each with a stage summary, paginated. `response_model=None` +
-    a union return annotation is what lets one path serve both: a declared
-    `response_model` would coerce one shape into the other and silently drop
-    half of each.
-    """
-    repo = DocumentRepository(session)
-    if doc_key is not None:
-        docs = await repo.list_by_doc_key(doc_key)
-        return DocumentVersionsView(versions=[_view(d) for d in docs])
-
-    rows, total = await repo.list_latest_per_doc_key(limit=limit, offset=offset)
-    counts = await RegistryRepository(session).latest_run_status_counts([d.id for d in rows])
-    return DocumentListView(
-        documents=[
-            DocumentSummaryView(
-                id=d.id,
-                checksum=d.checksum,
-                filename=d.filename,
-                byte_size=d.byte_size,
-                doc_key=d.doc_key,
-                version=d.version,
-                content_type=d.content_type,
-                stage_counts=counts.get(d.id, {}),
-            )
-            for d in rows
-        ],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
-
-
-@router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+@erase_router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
 @audited("report.deleted")
 async def delete_document(
     doc_id: str,
@@ -482,241 +265,6 @@ async def delete_document(
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
                       services=erase_services)
-
-
-@router.post(
-    "/documents/{doc_id}/ocr",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=OcrTriggerView,
-)
-async def trigger_ocr(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
-) -> OcrTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "ocr", correlation_id)
-    return OcrTriggerView(doc_id=doc_id, stage="ocr")
-
-
-@router.post(
-    "/documents/{doc_id}/semantic",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=SemanticTriggerView,
-)
-async def trigger_semantic(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
-) -> SemanticTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "semantic", correlation_id)
-    return SemanticTriggerView(doc_id=doc_id, stage="semantic")
-
-
-@router.post(
-    "/documents/{doc_id}/embedding",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=EmbeddingTriggerView,
-)
-async def trigger_embedding(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
-) -> EmbeddingTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "embedding", correlation_id)
-    return EmbeddingTriggerView(doc_id=doc_id, stage="embedding")
-
-
-@router.post(
-    "/documents/{doc_id}/graph_load",
-    status_code=status.HTTP_202_ACCEPTED,
-    response_model=GraphLoadTriggerView,
-)
-async def trigger_graph_load(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
-) -> GraphLoadTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "graph_load", correlation_id)
-    return GraphLoadTriggerView(doc_id=doc_id, stage="graph_load")
-
-
-# --------------------------------------------------------------------------
-# Task 1 (SP-18): per-document stage status + artifact-body proxy.
-# --------------------------------------------------------------------------
-
-
-@router.get("/documents/{doc_id}/stages", response_model=StagesView)
-async def document_stages(doc_id: str, session: SessionDep) -> StagesView:
-    repo = RegistryRepository(session)
-    if await repo.get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    runs = await repo.latest_runs(doc_id)
-    return StagesView(
-        stages=[
-            StageStatusView(name=name, status=run.status, error=run.error)
-            for name, run in sorted(runs.items())
-        ]
-    )
-
-
-@router.get("/documents/{doc_id}/artifacts/{stage}")
-async def document_artifact(
-    doc_id: str, stage: str, session: SessionDep, store: StoreDep
-) -> dict[str, object]:
-    # `latest_completed_run`, not `latest_run`: a re-run in flight adds a newer
-    # row with a NULL artifact_key, and answering 404 from it would hide an
-    # artifact that exists and is still the best answer available.
-    run = await RegistryRepository(session).latest_completed_run(doc_id, stage)
-    if run is None or run.artifact_key is None:
-        raise HTTPException(status_code=404, detail=f"no {stage} artifact for document {doc_id}")
-    body = await store.get_json(run.artifact_key)
-    return dict(body)
-
-
-def _priced_source(row: CostBySource, settings: Settings) -> CostBySourceView:
-    source = row["source"]
-    if source == "ocr":
-        cost = ocr_cost_inr(row["page_count"], settings.ocr_cost_per_page_inr)
-    else:
-        cost = row["cost_usd"] * settings.usd_to_inr_rate
-    return CostBySourceView(
-        source=source, call_count=row["call_count"],
-        page_count=row["page_count"], input_tokens=row["input_tokens"],
-        output_tokens=row["output_tokens"], duration_ms=row["duration_ms"],
-        cost_inr=cost,
-    )
-
-
-@router.get("/documents/{doc_id}/cost", response_model=DocumentCostView)
-async def document_cost(doc_id: str, session: SessionDep) -> DocumentCostView:
-    repo = RegistryRepository(session)
-    if await repo.get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    settings = get_settings()
-    by_source = [
-        _priced_source(r, settings)
-        for r in await repo.document_cost_by_source(
-            doc_id, prices=UsagePrices.from_settings(settings))
-    ]
-    return DocumentCostView(
-        doc_id=doc_id,
-        total_cost_inr=sum(r.cost_inr for r in by_source),
-        by_source=by_source,
-    )
-
-
-@router.get("/jobs/{job_id}/usage", response_model=JobUsageView)
-async def get_job_usage(job_id: str, session: SessionDep, user_id: CurrentUserDep) -> JobUsageView:
-    """The LLM spend one of the caller's API jobs has made so far (S1.3:
-    the eval harness's cost per item). Ownership is part of the lookup, as
-    for GET /jobs/{id}: someone else's job is the same 404 as no job. Rows
-    are read by job, not correlation id -- that is caller-supplied, so an
-    Invitee could otherwise stamp a job with someone else's and read both."""
-    job = await JobRepository(session).get_for_user(job_id, user_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"job {job_id} not found")
-    settings = get_settings()
-    by_source = [
-        _priced_source(r, settings)
-        for r in await RegistryRepository(session).job_cost_by_source(
-            job.id, prices=UsagePrices.from_settings(settings))
-    ]
-    return JobUsageView(
-        job_id=job.id,
-        correlation_id=job.correlation_id,
-        call_count=sum(s.call_count for s in by_source),
-        input_tokens=sum(s.input_tokens for s in by_source),
-        output_tokens=sum(s.output_tokens for s in by_source),
-        duration_ms=sum(s.duration_ms for s in by_source),
-        total_cost_inr=sum(s.cost_inr for s in by_source),
-        by_source=by_source,
-    )
-
-
-def _priced_event(row: UsageEventRecord, settings: Settings) -> UsageEventView:
-    if row["kind"] == "ocr":
-        cost = ocr_cost_inr(row["page_count"], settings.ocr_cost_per_page_inr)
-    else:
-        cost = row["cost_usd"] * settings.usd_to_inr_rate
-    return UsageEventView(
-        id=row["id"], kind=row["kind"], source=row["source"], model=row["model"],
-        page_count=row["page_count"], input_tokens=row["input_tokens"],
-        output_tokens=row["output_tokens"], duration_ms=row["duration_ms"],
-        stage_run_id=row["stage_run_id"], correlation_id=row["correlation_id"],
-        created_at=row["created_at"], cost_inr=cost,
-    )
-
-
-@router.get("/documents/{doc_id}/cost/events", response_model=DocumentUsageEventsView)
-async def document_cost_events(doc_id: str, session: SessionDep) -> DocumentUsageEventsView:
-    """Every individual OCR/LLM call for one document -- the raw per-call
-    detail behind GET /documents/{doc_id}/cost's per-source totals."""
-    repo = RegistryRepository(session)
-    if await repo.get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    settings = get_settings()
-    events = [
-        _priced_event(r, settings)
-        for r in await repo.document_usage_events(
-            doc_id, prices=UsagePrices.from_settings(settings))
-    ]
-    return DocumentUsageEventsView(doc_id=doc_id, events=events)
-
-
-def _content_disposition(filename: str | None) -> str:
-    """`inline` + BOTH filename forms (RFC 6266).
-
-    `filename=` must be a quoted ASCII token: a real filing named
-    "ACME -- FY24.pdf" with an em dash puts a non-latin-1 byte into a header
-    value, which the ASGI server rejects outright. So the plain form is
-    sanitized (every non-ASCII / quote / control byte -> "_") and the true
-    name is carried alongside in the RFC 5987 `filename*` form, which every
-    current browser prefers when present. Absent filename -> "document.pdf".
-    """
-    name = filename or "document.pdf"
-    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in name)
-    return f"inline; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
-
-
-@router.get("/documents/{doc_id}/file")
-async def document_file(doc_id: str, session: SessionDep, store: StoreDep) -> Response:
-    """The source PDF, proxied through this API rather than presigned.
-
-    SP-18 sec 2 decision 1: a browser fetching MinIO directly would need
-    MinIO's own CORS configured, so artifact bodies come through the
-    already-CORS'd API instead. An embedded PDF viewer is exactly that case,
-    so it keeps the same posture -- `presigned_get_url` stays available on
-    /jobs for direct downloads.
-
-    HTTP range support is DEFERRED, not forgotten: `ArtifactStore.get_raw`
-    is built around reading a whole body and then close()/release_conn()
-    (see its own comment on what leaks once the body stops being read
-    whole), so ranges need a new streaming `get_range` on the storage layer
-    plus Range/If-Range parsing and 206/416 handling. Until then this
-    deliberately emits NO `Accept-Ranges` header -- advertising `bytes` and
-    then ignoring the header is what makes a viewer render garbage.
-    """
-    doc = await DocumentRepository(session).get(doc_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    if not doc.checksum:
-        raise HTTPException(
-            status_code=404, detail=f"no source file for document {doc_id} (no checksum)"
-        )
-    key = document_key(doc.checksum)
-    if not await store.exists(key):
-        raise HTTPException(
-            status_code=404, detail=f"no source file for document {doc_id} at {key}"
-        )
-    data = await store.get_bytes(key)
-    return Response(
-        content=data,
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": _content_disposition(doc.filename),
-            "Content-Length": str(len(data)),
-        },
-    )
 
 
 # --------------------------------------------------------------------------
@@ -1353,40 +901,3 @@ async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> Analyt
     )
 
 
-@router.get("/costing", response_model=CorpusCostView)
-async def costing(session: SessionDep) -> CorpusCostView:
-    """The dedicated costing dashboard: corpus-wide total, a breakdown by
-    usage source, and a per-document listing sorted by spend descending.
-    Distinct from GET /analytics, which mixes pipeline throughput with a
-    lighter `cost_inr` column -- this route exists for "what am I actually
-    spending, and on what" as its own question, not a side note on
-    pipeline health.
-    """
-    registry = RegistryRepository(session)
-    settings = get_settings()
-
-    prices = UsagePrices.from_settings(settings)
-    by_source = [
-        _priced_source(r, settings) for r in await registry.corpus_cost_by_source(prices=prices)
-    ]
-
-    by_document = sorted(
-        (
-            DocumentCostSummaryView(
-                doc_id=d["doc_id"], doc_key=d["doc_key"], filename=d["filename"],
-                total_cost_inr=(
-                    ocr_cost_inr(d["ocr_page_count"], settings.ocr_cost_per_page_inr)
-                    + d["llm_cost_usd"] * settings.usd_to_inr_rate
-                ),
-            )
-            for d in await registry.corpus_cost_by_document(prices=prices)
-        ),
-        key=lambda v: v.total_cost_inr,
-        reverse=True,
-    )
-
-    return CorpusCostView(
-        total_cost_inr=sum(r.cost_inr for r in by_source),
-        by_source=by_source,
-        by_document=by_document,
-    )

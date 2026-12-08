@@ -334,7 +334,7 @@ async def ingest(
     """Intake a Report whose page N carries `lines[N-1]` -- preceded by the
     section heading `headings[N]`, if any -- and run the stage chain up to and
     including `through`."""
-    from fdi.modules.documents.services.intake import intake_document
+    from fdi.modules.documents import intake_document
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
@@ -361,12 +361,10 @@ async def read_through(
 ) -> None:
     """Run an already-uploaded Report's stage chain up to and including
     `through`, its page N carrying `lines[N-1]` (as `ingest`)."""
+    from fdi.modules.documents import BasisStage, DagResolver, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ast import AstStage
-    from fdi.modules.documents.stages.basis import BasisStage
     from fdi.modules.documents.stages.graph import GraphStage
     from fdi.modules.documents.stages.normalize import NormalizeStage
     from fdi.modules.documents.stages.ocr import OcrStage

@@ -18,13 +18,13 @@ from fdi.modules.documents.domain.keys import (
     root_input_hash,
 )
 from fdi.modules.documents.domain.schema import validate_finite
+from fdi.modules.documents.models import Document
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.stage import Stage, StageContext
+from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.services.intake import document_key
 from fdi.observability import tracing
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:

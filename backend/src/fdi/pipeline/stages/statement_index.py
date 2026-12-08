@@ -8,8 +8,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.core.fog_build import build_statement_index
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 
 
 class StatementIndexStage:

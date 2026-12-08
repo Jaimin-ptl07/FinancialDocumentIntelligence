@@ -14,7 +14,7 @@ Node ids are namespaced `{doc_id}:{bare_id}` (GraphLoadStage, RT-5); the
 `provenance` artifact (SP-12) is unchanged and keys on the BARE id --
 `_split` recovers `(doc_id, bare_id)` by splitting on the first ':'.
 
-Pre-check (verified against fdi/pipeline/intake.py): `intake_document`
+Pre-check (verified against fdi/modules/documents/services/intake.py): `intake_document`
 generates `doc_id` via `str(uuid.uuid4())`, which never contains ':' -- so
 splitting a namespaced node id on the FIRST ':' always correctly separates
 doc_id from bare_id, even though a bare id itself could theoretically
@@ -27,9 +27,9 @@ from typing import cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import RegistryRepository
+from fdi.modules.documents.models import Document
 from fdi.pipeline.graphstore import GraphStore
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import RegistryRepository
 
 
 def _split(node_id: str) -> tuple[str, str] | None:

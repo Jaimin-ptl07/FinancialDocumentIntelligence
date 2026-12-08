@@ -16,8 +16,8 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.domain.keys import artifact_key, root_input_hash
-from fdi.platform.db.repository import RegistryRepository
 
 # Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
 pytestmark = pytest.mark.usefixtures("reset_llm_registry")

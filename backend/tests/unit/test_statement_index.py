@@ -146,7 +146,7 @@ def test_malformed_input_never_raises():
 
 def test_the_stage_is_registered_with_the_right_deps():
     import fdi.pipeline.stages  # noqa: F401 - triggers registration
-    from fdi.modules.documents.pipeline.registry import REGISTRY
+    from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("statement_index")
     assert stage.deps == ("ocr", "structure", "basis")
@@ -156,8 +156,7 @@ def test_the_stage_is_registered_with_the_right_deps():
 def test_the_dag_still_resolves_with_the_new_stage():
     """An unknown dep or a cycle fails here, not at runtime on a real document."""
     import fdi.pipeline.stages  # noqa: F401
-    from fdi.modules.documents.pipeline.registry import REGISTRY
-    from fdi.modules.documents.pipeline.resolver import DagResolver
+    from fdi.modules.documents import REGISTRY, DagResolver
 
     resolver = DagResolver(REGISTRY.all())
     assert "statement_index" in resolver.topological_order()

@@ -31,6 +31,7 @@ from fdi.modules.audit.repositories.events import (
     AuditFilter,
     BackfillRow,
 )
+from fdi.modules.documents.models import Document
 from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import (
     AgentApprovalRow,
@@ -38,7 +39,6 @@ from fdi.platform.db.models import (
     Company,
     CompanyChange,
     ConversationRow,
-    Document,
     ExtractionRun,
     ExtractionSchema,
     ExtractionSchemaVersion,

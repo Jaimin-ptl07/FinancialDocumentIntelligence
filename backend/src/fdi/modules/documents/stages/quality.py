@@ -1,4 +1,4 @@
-# backend/src/fdi/pipeline/stages/quality.py
+# backend/src/fdi/modules/documents/stages/quality.py
 """QualityStage: a DERIVED stage that validates the AST for internal defects,
 the structure artifact's tables for shape defects, AND the ontology
 artifact's concept_values for reconciliation defects (BS balances, P&L

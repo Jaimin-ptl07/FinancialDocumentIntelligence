@@ -9,8 +9,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.core.issuer import identify_issuer
-from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 
 ISSUER_STAGE = "issuer"
 

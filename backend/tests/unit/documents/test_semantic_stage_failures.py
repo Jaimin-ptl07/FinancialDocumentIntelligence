@@ -12,8 +12,8 @@ from collections.abc import Mapping
 
 import pytest
 
+from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import ClassifyResult, SectionType
-from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.stages.semantic import SemanticClassificationError, SemanticStage
 from fdi.shared.llm.usage import UsageAccumulator
 

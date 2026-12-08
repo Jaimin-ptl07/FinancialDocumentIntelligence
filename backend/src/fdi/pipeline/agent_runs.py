@@ -68,6 +68,7 @@ from fdi.infrastructure.llm.model_policy import (
     reset_retry_budget,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.jobs import (
     TOPIC_AGENT_RUN,
     JobRepository,
@@ -93,7 +94,6 @@ from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
-from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.call import CallMeta, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX

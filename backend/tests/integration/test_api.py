@@ -479,8 +479,8 @@ async def test_correlation_id_does_not_leak_between_requests(
 async def test_stale_reflects_recorded_runs(
     client: AsyncClient, _alembic_applied, session_factory
 ) -> None:
+    from fdi.modules.documents import RegistryRepository
     from fdi.modules.documents.domain.keys import root_input_hash
-    from fdi.platform.db.repository import RegistryRepository
 
     doc_id = (await client.post("/ping-job")).json()["job_id"]
     # No run recorded yet -> every registered root stage is stale, ping among them.
@@ -724,7 +724,7 @@ async def test_trigger_graph_load_unknown_document_is_404(
 async def test_stages_and_artifact_proxy(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.platform.db.repository import DocumentRepository, RegistryRepository
+    from fdi.modules.documents import DocumentRepository, RegistryRepository
 
     doc = str(uuid.uuid4())
     checksum = str(uuid.uuid4())
@@ -834,15 +834,12 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     """One fully-processed document (real chunks artifact + a real Document
     row), for exercising the route's Postgres join / resolve_chunks path --
     NOT the raw synthetic-vector shape /search's own test uses."""
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ast import AstStage
-    from fdi.modules.documents.stages.basis import BasisStage
     from fdi.modules.documents.stages.graph import GraphStage
     from fdi.modules.documents.stages.normalize import NormalizeStage
     from fdi.modules.documents.stages.ocr import OcrStage
@@ -1052,15 +1049,12 @@ class _SequencedEmbeddingClient:
 async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     """Three fully-processed documents: A, B near-identical (cosine ~0.99),
     C orthogonal to both -- same numbers as test_resolve_entities.py."""
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ast import AstStage
-    from fdi.modules.documents.stages.basis import BasisStage
     from fdi.modules.documents.stages.graph import GraphStage
     from fdi.modules.documents.stages.knowledge import KnowledgeStage
     from fdi.modules.documents.stages.normalize import NormalizeStage
@@ -1223,11 +1217,9 @@ async def test_entities_resolve_valid_shape_with_no_corpus_setup(
 
 @pytest.fixture
 async def doc_with_numeric_table(session_factory, store) -> str:
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
 
@@ -1357,11 +1349,9 @@ async def two_version_doc_key_via_api(session_factory, store) -> str:
     version 1 revenue FY24=12,345, version 2 revenue FY25=15,000). Mirrors
     doc_with_numeric_table's OCR shape (RT-6, immediately above) but run
     TWICE under one doc_key to exercise RT-7's cross-version comparison."""
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
 
@@ -1517,7 +1507,7 @@ async def test_document_structure_route_returns_tree(
     Do not reconstruct an engine/ArtifactStore by hand; these already exist.
     """
     from fdi.api.retrieval_deps import get_graph_store
-    from fdi.modules.documents.services.intake import intake_document
+    from fdi.modules.documents import intake_document
     from fdi.pipeline.graphstore import FakeGraphStore
 
     fake_store = FakeGraphStore()
@@ -1551,7 +1541,7 @@ async def test_reading_order_route_returns_sections_without_paragraphs(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
     from fdi.api.retrieval_deps import get_graph_store
-    from fdi.modules.documents.services.intake import intake_document
+    from fdi.modules.documents import intake_document
     from fdi.pipeline.graphstore import FakeGraphStore
 
     fake_store = FakeGraphStore()
@@ -1603,14 +1593,11 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.api.agents_deps import get_agent_client
     from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.core.agent import AgentResponse, ToolCall
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ast import AstStage
-    from fdi.modules.documents.stages.basis import BasisStage
     from fdi.modules.documents.stages.graph import GraphStage
     from fdi.modules.documents.stages.normalize import NormalizeStage
     from fdi.modules.documents.stages.ocr import OcrStage
@@ -1734,7 +1721,7 @@ async def test_extract_document_409_when_index_not_done(
     import uuid
 
     from fdi.api.extraction_deps import get_extractor_client
-    from fdi.modules.documents.services.intake import intake_document
+    from fdi.modules.documents import intake_document
     from fdi.pipeline.extractor import FakeExtractorClient
 
     marker = uuid.uuid4().hex
@@ -1760,14 +1747,11 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
 
     from fdi.api.extraction_deps import get_extraction_schema_path, get_extractor_client
     from fdi.api.retrieval_deps import get_embedder, get_vector_store
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ast import AstStage
-    from fdi.modules.documents.stages.basis import BasisStage
     from fdi.modules.documents.stages.graph import GraphStage
     from fdi.modules.documents.stages.normalize import NormalizeStage
     from fdi.modules.documents.stages.ocr import OcrStage
@@ -1861,7 +1845,7 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     # represent "the pipeline finished", exactly what the real stages would
     # have left behind.
     async with session_factory() as s:
-        from fdi.platform.db.repository import RegistryRepository
+        from fdi.modules.documents import RegistryRepository
 
         repo = RegistryRepository(s)
         index_run_id = str(uuid.uuid4())
@@ -1928,11 +1912,9 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
 async def test_document_cost_endpoint_returns_priced_breakdown(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
 
     doc = await intake_document(
@@ -1980,11 +1962,9 @@ async def test_document_cost_endpoint_404s_for_unknown_document(
 async def test_document_cost_events_endpoint_returns_raw_priced_rows(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
 
     doc = await intake_document(
@@ -2034,11 +2014,9 @@ async def test_document_cost_events_endpoint_404s_for_unknown_document(
 async def test_costing_endpoint_lists_document_by_spend_descending(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
 
     reg = StageRegistry()
@@ -2094,11 +2072,9 @@ async def test_costing_endpoint_lists_document_by_spend_descending(
 async def test_analytics_reports_total_cost_inr(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
+    from fdi.modules.documents import DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
-    from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.ports.ocr import FakeOcrClient
-    from fdi.modules.documents.services.intake import intake_document
     from fdi.modules.documents.stages.ocr import OcrStage
 
     doc = await intake_document(

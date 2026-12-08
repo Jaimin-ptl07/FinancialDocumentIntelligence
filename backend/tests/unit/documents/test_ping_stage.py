@@ -1,4 +1,4 @@
-from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents import StageContext
 from fdi.modules.documents.stages.ping import PingStage
 
 

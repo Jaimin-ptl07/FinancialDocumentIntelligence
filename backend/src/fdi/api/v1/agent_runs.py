@@ -37,6 +37,7 @@ from fdi.core.agent_runtime import APPROVAL_NOTE_MAX_CHARS, TERMINAL_RUN_STATUSE
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep
 from fdi.modules.usage import UsagePrices
@@ -45,7 +46,6 @@ from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.platform.db.notify import RunEventNotifier
-from fdi.platform.db.repository import RegistryRepository
 
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
 

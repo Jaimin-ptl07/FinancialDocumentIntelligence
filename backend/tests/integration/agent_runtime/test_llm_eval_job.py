@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
 from fdi.modules.audit.models import AuditEventRow
+from fdi.modules.documents import RegistryRepository
+from fdi.modules.documents.models import Document, StageRun
 from fdi.modules.jobs import JobRepository, execute_job
 from fdi.modules.jobs.models import OutboxEventRow
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
@@ -48,8 +50,7 @@ from fdi.pipeline.llm_eval import (
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.models import AgentRunRow, Document, StageRun
-from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS
