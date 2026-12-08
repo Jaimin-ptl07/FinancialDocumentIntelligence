@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.modules.companies.services.registry import CompanyRegistry, UnknownCompany
 from fdi.modules.documents import DocumentRepository, intake_document
 from fdi.modules.documents.models import Document
@@ -103,47 +104,6 @@ async def upload_into_company(
     if doc.company_id != company_id:
         raise FiledElsewhere(doc)
     return Upload(doc=doc, created=False)
-
-
-@dataclass(frozen=True)
-class EraseContext:
-    """What an erase hook is given: the caller's session and artifact store,
-    the erased Report and its Company (None when it had none), and the
-    request's clients keyed by name (`"vector_store"`; a value may be None
-    when that backend is unconfigured)."""
-
-    session: AsyncSession
-    store: ArtifactStore
-    doc_id: str
-    company_id: str | None
-    services: Mapping[str, object]
-
-
-@dataclass(frozen=True)
-class ReportEraseHook:
-    """Another module's part of erasing a Report. `purge` runs inside the
-    caller's transaction, after the artifact prefixes and before the
-    Postgres row is deleted; `after_commit` runs once the caller has
-    committed the deletion."""
-
-    name: str
-    purge: Callable[[EraseContext], Awaitable[None]] | None = None
-    after_commit: Callable[[EraseContext], Awaitable[None]] | None = None
-
-
-class ReportEraseHooks:
-    """The erase hooks, run in registration order."""
-
-    def __init__(self) -> None:
-        self._hooks: dict[str, ReportEraseHook] = {}
-
-    def register(self, hook: ReportEraseHook) -> None:
-        if hook.name in self._hooks:
-            raise ValueError(f"erase hook {hook.name!r} is already registered")
-        self._hooks[hook.name] = hook
-
-    def hooks(self) -> tuple[ReportEraseHook, ...]:
-        return tuple(self._hooks.values())
 
 
 # The process's hooks: registered at boot by `fdi.workers.composition`, in

@@ -27,8 +27,6 @@ from fdi.api.schemas import (
     ConceptLookupView,
     CorpusTotalsView,
     DocumentStructureView,
-    EntitiesView,
-    EntityResolveRequest,
     EntityTimelineView,
     EvalRequest,
     ExtractRequest,
@@ -60,11 +58,6 @@ from fdi.api.schemas import (
 from fdi.core.extractor import parse_field_specs
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.audit import audited, record_audit
-from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.dependencies import EntityThresholdDep, EraseServicesDep
-from fdi.modules.companies.services.crossdoc import resolve_entities
-from fdi.modules.companies.services.filings import after_erase, erase_report
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StoreDep
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
@@ -108,17 +101,18 @@ log = structlog.get_logger(__name__)
 # could leak.
 router = APIRouter()
 public_router = APIRouter()
-# The protected routes were one router, interleaved with documents' routes
-# (Task 10). app.py includes, in order: documents' `ping_router` (/ping-job),
-# jobs' `GET /jobs`, the app-level job status/result routes
+# The protected routes were one router, interleaved with documents' and companies'
+# routes (Tasks 10, 11). app.py includes, in order: documents' `ping_router`
+# (/ping-job), jobs' `GET /jobs`, the app-level job status/result routes
 # (`fdi.api.routers.job_results`), documents' `staleness_router`, then
-# `eval_router` (/eval, the leaderboard), documents' `intake_router`, then
-# `erase_router` (DELETE /documents/{id}: it fans out through companies' erase),
-# documents' `router`, then `router` (search .. analytics), then documents'
+# `eval_router` (/eval, the leaderboard), documents' `intake_router`, companies'
+# erase router (DELETE /documents/{id}), documents' `router`, then `search_router`
+# (/search, /retrieve/vector), companies' entities router (POST /entities/resolve),
+# then `router` (/entities/{doc_key}/timeline .. analytics), then documents'
 # `costing_router` -- the order the single router registered them in. All are
 # gated by the same include-site dependency.
 eval_router = APIRouter()
-erase_router = APIRouter()
+search_router = APIRouter()
 
 
 @public_router.get("/health")
@@ -225,54 +219,12 @@ async def leaderboard_endpoint(
     )
 
 
-@erase_router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
-@audited("report.deleted")
-async def delete_document(
-    doc_id: str,
-    session: SessionDep,
-    store: StoreDep,
-    erase_services: EraseServicesDep,
-    user_id: CurrentUserDep,
-) -> None:
-    """Erase a filing so the same file can be re-uploaded and re-run from
-    scratch -- Document.checksum is unique, so without this a re-upload of
-    the same PDF just 404s into the old row instead of starting fresh.
-
-    Fans out to every store a document can leave data in: Postgres (this
-    row + its stage_run history), the artifact store (both the DAG-stage
-    artifacts and any persisted extraction records), and Milvus; the
-    structure graph goes with the row (ON DELETE CASCADE, ADR-0026). The
-    two doc-scoped MinIO prefixes are deleted before the Postgres row, so a
-    crash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)
-    rather than a Postgres row with no artifacts behind it.
-    """
-    repo = DocumentRepository(session)
-    doc = await repo.get(doc_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    company_id = doc.company_id
-    filename, doc_key, version, fiscal_year = (
-        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
-
-    await erase_report(session, doc=doc, store=store, services=erase_services)
-    record_audit(
-        session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
-        subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
-        summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
-        details={"filename": filename, "doc_key": doc_key, "version": version,
-                 "fiscal_year": fiscal_year},
-    )
-    await session.commit()
-    await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
-                      services=erase_services)
-
-
 # --------------------------------------------------------------------------
 # Task 6 (SP-14): POST /search -- the first synchronous, task-free route.
 # --------------------------------------------------------------------------
 
 
-@router.post("/search", response_model=SearchResultsView)
+@search_router.post("/search", response_model=SearchResultsView)
 async def search(
     body: SearchRequest, embedder: EmbedderDep, vector_store: VectorStoreDep
 ) -> SearchResultsView:
@@ -322,7 +274,7 @@ async def search(
 # --------------------------------------------------------------------------
 
 
-@router.post("/retrieve/vector", response_model=VectorSearchResultsView)
+@search_router.post("/retrieve/vector", response_model=VectorSearchResultsView)
 async def retrieve_vector(
     body: VectorSearchRequest,
     session: SessionDep,
@@ -362,27 +314,6 @@ async def retrieve_vector(
     return VectorSearchResultsView(
         results=[VectorSearchResultView.model_validate(r) for r in results]
     )
-
-
-# --------------------------------------------------------------------------
-# Task 6 (SP-16): POST /entities/resolve -- cross-document entity resolution.
-# --------------------------------------------------------------------------
-
-
-@router.post("/entities/resolve", response_model=EntitiesView)
-async def resolve_entities_route(
-    body: EntityResolveRequest,
-    session: SessionDep,
-    store: StoreDep,
-    default_threshold: EntityThresholdDep,
-) -> EntitiesView:
-    """Corpus-level cross-document entity resolution (on-demand, task-free like
-    /search). Clusters documents on embedding similarity and returns entity
-    records; body `threshold` overrides the configured default for this call.
-    """
-    threshold = body.threshold if body.threshold is not None else default_threshold
-    result = await resolve_entities(session=session, store=store, threshold=threshold)
-    return EntitiesView.model_validate(result)
 
 
 # --------------------------------------------------------------------------

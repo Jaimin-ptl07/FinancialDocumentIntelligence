@@ -8,7 +8,7 @@ Postgres row, inside the caller's transaction.
 
 from typing import cast
 
-from fdi.modules.companies.services.filings import EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.modules.companies import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.pipeline.vectorstore import VectorStore
 
 

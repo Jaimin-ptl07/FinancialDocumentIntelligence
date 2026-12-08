@@ -31,23 +31,20 @@ from fdi.modules.audit.repositories.events import (
     AuditFilter,
     BackfillRow,
 )
+from fdi.modules.companies.models import Company, CompanyChange, ReportLinkChange, Workspace
 from fdi.modules.documents.models import Document
 from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentRunRow,
-    Company,
-    CompanyChange,
     ConversationRow,
     ExtractionRun,
     ExtractionSchema,
     ExtractionSchemaVersion,
     FieldRead,
-    ReportLinkChange,
     ResearchReportRow,
     ResearchSessionRow,
     ValueReview,
-    Workspace,
 )
 
 MAX_PAGE: Final = 200

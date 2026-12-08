@@ -10,7 +10,7 @@ import uuid
 
 import pytest
 
-from fdi.modules.companies.services.registry import CompanyRegistry
+from fdi.modules.companies import CompanyRegistry
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
 pytestmark = pytest.mark.integration

@@ -30,6 +30,7 @@ from fdi.core.calculation import CATALOGUE, MetricResult, Verdict
 from fdi.core.fact_projection import line_item_evidence_id
 from fdi.core.financial_facts import FinancialFact, Observation
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.companies.models import Company
 from fdi.modules.documents import StoreDep
 from fdi.pipeline.financial_facts import (
     FactsResult,
@@ -37,7 +38,7 @@ from fdi.pipeline.financial_facts import (
     Gap,
     observation_id,
 )
-from fdi.platform.db.models import Company, FinancialValidationRow
+from fdi.platform.db.models import FinancialValidationRow
 
 router = APIRouter(tags=["financial-facts"])
 

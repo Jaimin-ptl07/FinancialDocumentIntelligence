@@ -8,9 +8,9 @@ import uuid
 
 import pytest
 
+from fdi.modules.companies import CompanyRepository
 from fdi.modules.companies.repositories.workspaces import WorkspaceRepository
 from fdi.modules.identity.models import AppUser
-from fdi.platform.db.repository import CompanyRepository
 from tests.integration.conftest import fresh_cin
 
 pytestmark = pytest.mark.integration

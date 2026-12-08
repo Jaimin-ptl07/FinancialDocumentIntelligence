@@ -66,19 +66,18 @@ from fdi.core.financial_facts import (
     select_facts,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies.services.filings import EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.modules.companies import CompanyRepository, EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.modules.companies.models import Company
 from fdi.modules.documents import RegistryRepository, read_artifact
 from fdi.modules.documents.models import Document
 from fdi.platform.db.facts_repository import reviewed_extracted_values
 from fdi.platform.db.models import (
-    Company,
     ConceptRow,
     FinancialFactRow,
     FinancialObservationRow,
     FinancialProjection,
     FinancialValidationRow,
 )
-from fdi.platform.db.repository import CompanyRepository
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.reporting_unit import ReportingUnit
 from fdi.shared.serialization import canonical_json_bytes

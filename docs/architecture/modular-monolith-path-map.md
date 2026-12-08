@@ -245,15 +245,21 @@ from the spec's map, with its reason).
 | `fdi.api.v1.llm_registry_eval` | `fdi.modules.evaluation.routers.registry_eval` | `src/fdi/api/v1/llm_registry_eval.py` |
 | `fdi.api.evaluation_deps` | `fdi.modules.evaluation.dependencies` | `src/fdi/api/evaluation_deps.py` |
 
-## Split or moved by hand, and package markers (27 files)
+## Split or moved by hand, and package markers (33 files)
 
 | Old module | Where it goes |
 |---|---|
-| `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks; Task 10: StageStatus, Document, StageRun -> fdi.modules.documents.models); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models |
-| `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost); Task 10: RegistryRepository (+ its usage-cost TypedDicts) -> fdi.modules.documents.repositories.registry, DocumentRepository (+ CorpusTotals) -> fdi.modules.documents.repositories.documents |
-| `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks). Task 15: `router` is split around /jobs -- head_router (/ping-job), then jobs' GET /jobs (fdi.modules.jobs.router), then fdi.api.routers.job_results, then `router`. Task 10: documents' routes leave in five routers of fdi.modules.documents.router -- ping_router (/ping-job, replacing head_router), jobs' GET /jobs, job_results, staleness_router, routes.eval_router (/eval, leaderboard), intake_router, routes.erase_router (DELETE /documents/{id}: companies' erase), documents' router (stage triggers/status, artifacts, costs, GET /jobs/{id}/usage (R15.3), file), routes.router (search .. analytics), costing_router (/costing) |
+| `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks; Task 10: StageStatus, Document, StageRun -> fdi.modules.documents.models; Task 11: Company, ReportLinkChange, CompanyIdentifier, CompanyChange, Workspace, WorkspaceCompany -> fdi.modules.companies.models); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models |
+| `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost); Task 10: RegistryRepository (+ its usage-cost TypedDicts) -> fdi.modules.documents.repositories.registry, DocumentRepository (+ CorpusTotals) -> fdi.modules.documents.repositories.documents; Task 11: CompanyRepository (+ CompanySummaryRow) -> fdi.modules.companies.repositories.companies, its two UPDATEs of documents' rows (set_report_link, set_report_coverage) -> DocumentRepository, delegated to (R10.1). Left: EvalRepository (evaluation, Task 18) |
+| `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks). Task 15: `router` is split around /jobs -- head_router (/ping-job), then jobs' GET /jobs (fdi.modules.jobs.router), then fdi.api.routers.job_results, then `router`. Task 10: documents' routes leave in five routers of fdi.modules.documents.router -- ping_router (/ping-job, replacing head_router), jobs' GET /jobs, job_results, staleness_router, routes.eval_router (/eval, leaderboard), intake_router, routes.erase_router (DELETE /documents/{id}: companies' erase), documents' router (stage triggers/status, artifacts, costs, GET /jobs/{id}/usage (R15.3), file), routes.router (search .. analytics), costing_router (/costing). Task 11: routes.erase_router -> fdi.modules.companies.routers.erase (same position); routes.router is split around POST /entities/resolve -- routes.search_router (/search, /retrieve/vector), fdi.modules.companies.routers.entities (R11.2), then routes.router (/entities/{doc_key}/timeline .. analytics) |
 | `fdi.api.routers.job_results` | stays: fdi.api.routers.job_results (app-level composition router, R15.1; its package marker fdi.api.routers is new too) |
-| `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks) |
+| `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks). Task 11: EntityMemberView, QualityTrendPoint, EntityView, EntityResolveRequest, EntitiesView -> fdi.modules.companies.schemas |
+| `fdi.modules.companies.services.reports` | new in Task 11, cut out of fdi.pipeline.companies: the registry's views of Reports and Companies, the link statuses/methods and the issuer-artifact readings |
+| `fdi.modules.companies.services.resolution` | new in Task 11, cut out of fdi.pipeline.companies: resolve_and_commit, backfill_companies |
+| `fdi.modules.companies.erase` | new in Task 11, cut out of fdi.pipeline.filings: EraseContext, ReportEraseHook, ReportEraseHooks |
+| `fdi.modules.companies.routers.erase` | new in Task 11, cut out of fdi.api.routes: DELETE /documents/{doc_id} |
+| `fdi.modules.companies.routers.entities` | new in Task 11, cut out of fdi.api.routes: POST /entities/resolve |
+| `fdi.modules.companies.schemas` | new in Task 11: CompanyOut, ChangeOut, CinCandidateOut, CandidatesOut, ReportOut, ReportListOut, ChangeListOut (from fdi.api.v1.companies) and the entity views (from fdi.api.schemas) |
 | `fdi.api.app` | fdi.main (create_app, app) + fdi.lifespan (Task 19) |
 | `fdi.api.v1` | package __init__ holding v1_router -> fdi.api.router (Task 19) |
 | `fdi.workers.tasks` | task bodies -> fdi.modules.<m>.tasks (Tasks 12, 16); the four pinned @app.task shims stay in fdi.workers.tasks. R15.2 (Task 15): fdi.run_job has no module task body -- its service wiring is composition and stays in fdi.workers; jobs owns execute_job (fdi.modules.jobs.service) |
@@ -262,7 +268,7 @@ from the spec's map, with its reason).
 | `fdi.platform.config` | fdi.core.config (Task 19) |
 | `fdi.platform.security` | fdi.core.security (Task 19) |
 | `fdi.platform.obs.logging` | fdi.core.logging (Task 19) |
-| `fdi.pipeline.stages` | package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19). Task 10: fdi.modules.documents.stages registers documents' stages; this package imports it first (a transitional allowed importer) until Task 19 |
+| `fdi.pipeline.stages` | package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19). Task 10: fdi.modules.documents.stages registers documents' stages; this package imports it first (a transitional allowed importer) until Task 19. Task 11: likewise fdi.modules.companies.stages (the issuer stage) |
 | `fdi.api.errors` | stays: fdi.api.errors |
 | `fdi.api.middleware` | stays: fdi.api.middleware |
 | `fdi` | stays: package root |
@@ -298,4 +304,5 @@ from the spec's map, with its reason).
 | `fdi.pipeline.crossdoc` | R3.8 (done in Task 23): read_artifact -> fdi.pipeline.artifacts (fdi.modules.documents.services.artifacts) |
 | `fdi.api.auth` | R3.11 (done in Task 23): CurrentUserDep and the auth gate -> fdi.api.auth_gate (fdi.modules.identity.dependencies); the login/token routes stay (fdi.modules.identity.routers.auth) |
 | `fdi.api.deps` | R3.7 (done in Task 23; the file is gone): the auth gate -> fdi.api.auth_gate; SessionDep/SessionFactoryDep -> fdi.platform.db.engine; store/client deps -> fdi.api.<module>_deps (each module's dependencies); usage's spend cap and llmops' model probe read app.state themselves; no composition glue was left |
+| `fdi.modules.companies.services.registry` | R11.1: row-type use of documents' Document (named allowed importer on fdi-public-api-documents-models, with services.filings and routers.companies) -- candidates for a later DTO pass that returns documents-owned read models instead of ORM rows |
 | `fdi.pipeline.candidates` | Task 23: the dead side-effect import of uppercase is gone (candidates register from fdi.workers.composition) |

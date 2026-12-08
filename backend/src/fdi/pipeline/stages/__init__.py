@@ -1,13 +1,16 @@
 """Importing this package registers every built-in stage.
 
-Documents' stages register from their own package (`fdi.modules.documents.stages`,
-imported first below); the rest still live here until their module tasks move
+Documents' and companies' stages register from their own packages
+(`fdi.modules.documents.stages`, `fdi.modules.companies.stages`, imported first
+below); the rest still live here until their module tasks move
 them (Tasks 11-14). Task 19 hands the collecting to `fdi.workers.composition`.
 Registration order does not reach behaviour: `DagResolver` orders stages by
 (depth, name), never by registration.
 """
 
-from fdi.modules.companies.stages import issuer as issuer
+from fdi.modules.companies import (
+    stages as companies_stages,  # noqa: F401 - import for its registration side effect
+)
 from fdi.modules.documents import (
     stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )

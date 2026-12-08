@@ -10,14 +10,9 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.modules.companies.services import filings
-from fdi.modules.companies.services.filings import (
-    EraseContext,
-    ReportEraseHook,
-    ReportEraseHooks,
-    after_erase,
-    erase_report,
-)
+from fdi.modules.companies.services.filings import after_erase, erase_report
 from fdi.modules.documents.models import Document
 
 
@@ -89,6 +84,30 @@ async def test_erase_refuses_before_any_effect_when_no_hook_is_registered(
         await after_erase(session, doc_id="d1", store=store, company_id=None,
                           services={}, hooks=ReportEraseHooks())
     assert log == []
+
+
+async def test_a_raising_purge_hook_aborts_before_the_row_is_deleted(
+    log: list[str],
+) -> None:
+    """A hook's purge runs inside the caller's transaction: when it raises, the
+    erase stops there -- no later hook purges and the Postgres row is never
+    deleted, so the caller's rollback leaves the Report as it was."""
+
+    async def boom(ctx: EraseContext) -> None:
+        log.append(f"boom:purge {ctx.doc_id}")
+        raise RuntimeError("vector delete failed")
+
+    hooks = ReportEraseHooks()
+    hooks.register(ReportEraseHook(name="boom", purge=boom))
+    hooks.register(_hook("later", log))
+    session = cast(AsyncSession, object())
+    store = cast(ArtifactStore, _Store(log))
+
+    with pytest.raises(RuntimeError, match="vector delete failed"):
+        await erase_report(session, doc=Document(id="d1", company_id="c1"), store=store,
+                           services={}, hooks=hooks)
+    assert log == ["prefix artifacts/d1/", "prefix extractions/d1/", "boom:purge d1"]
+    assert "row d1" not in log
 
 
 def test_registry_rejects_a_duplicate_hook_name() -> None:

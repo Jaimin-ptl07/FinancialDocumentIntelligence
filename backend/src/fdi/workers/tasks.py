@@ -47,8 +47,7 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies.services.registry import resolve_and_commit
-from fdi.modules.companies.stages.issuer import ISSUER_STAGE
+from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
 from fdi.modules.llmops import (

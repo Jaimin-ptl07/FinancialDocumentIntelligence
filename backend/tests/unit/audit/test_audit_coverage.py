@@ -98,8 +98,8 @@ def test_every_audited_route_calls_record_audit() -> None:
 
 def test_legacy_report_upload_and_delete_are_audited() -> None:
     """The unversioned Report upload (documents' router) and delete
-    (`fdi.api.routes`) are the Filings path's other two mutations."""
-    from fdi.api.routes import delete_document
+    (companies' erase router) are the Filings path's other two mutations."""
+    from fdi.modules.companies.routers.erase import delete_document
     from fdi.modules.documents.router import upload_document
 
     assert AUDITED[upload_document] == {"report.uploaded"}

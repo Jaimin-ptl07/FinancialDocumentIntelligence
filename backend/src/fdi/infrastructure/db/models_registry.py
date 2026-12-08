@@ -6,6 +6,7 @@ module moves in.
 """
 
 import fdi.modules.audit.models  # noqa: F401
+import fdi.modules.companies.models  # noqa: F401
 import fdi.modules.documents.models  # noqa: F401
 import fdi.modules.identity.models  # noqa: F401
 import fdi.modules.jobs.models  # noqa: F401

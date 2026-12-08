@@ -14,15 +14,16 @@ from pydantic import BaseModel
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_report, fiscal_year_of_report, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.routers.companies import (
+from fdi.modules.companies import (
     ChangeListOut,
+    CompanyCurationError,
+    CompanyRegistry,
     ReportListOut,
     ReportOut,
     change_out,
     refused,
     report_out,
 )
-from fdi.modules.companies.services.registry import CompanyCurationError, CompanyRegistry
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import FactProjectionDispatcher, FactsDispatcherDep

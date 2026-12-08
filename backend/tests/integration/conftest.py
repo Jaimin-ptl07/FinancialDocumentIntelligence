@@ -470,7 +470,7 @@ async def another_invitee(session_factory) -> tuple[str, str]:
 async def file_report(session_factory, store) -> dict[str, str]:
     """Ingest an Acme Report under a fresh CIN and file it under its Company
     by the real path (`CompanyRegistry.resolve_report`)."""
-    from fdi.modules.companies.services.registry import CompanyRegistry
+    from fdi.modules.companies import CompanyRegistry
 
     cin = fresh_cin()
     doc_key = f"acme-{uuid.uuid4()}"

@@ -50,7 +50,7 @@ from fdi.core.evidence import Evidence, EvidenceKind, RetrievalPath, evidence_bo
 from fdi.core.fact_projection import line_item_evidence_id
 from fdi.core.financial_facts import Column, FinancialFact
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies.services.registry import CompanyRegistry
+from fdi.modules.companies import CompanyRegistry
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extractor import ExtractorClient

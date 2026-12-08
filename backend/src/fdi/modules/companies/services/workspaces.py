@@ -15,9 +15,9 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.companies.models import Workspace
 from fdi.modules.companies.repositories.workspaces import WorkspaceRepository
-from fdi.modules.companies.services.registry import CompanyView
-from fdi.platform.db.models import Workspace
+from fdi.modules.companies.services.reports import CompanyView
 
 
 class UnknownCompany(LookupError):

@@ -38,13 +38,13 @@ from fdi.core.research import (
     result_key,
     session_memory,
 )
+from fdi.modules.companies.models import Company
 from fdi.pipeline.agent_runs import AgentRunService, RunNotFound, RunRejected
 from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import (
     AgentToolInvocationRow,
     AnalyticsResultRow,
-    Company,
     ComparisonResultRow,
     EvidenceSnapshotRow,
     ResearchFindingRow,

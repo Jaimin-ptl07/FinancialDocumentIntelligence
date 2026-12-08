@@ -17,7 +17,7 @@ import uuid
 
 import pytest
 
-from fdi.modules.companies.services.registry import CompanyRegistry
+from fdi.modules.companies import CompanyRegistry
 from fdi.modules.identity.repository import UserRepository
 from fdi.platform.security import hash_password
 from tests.integration.conftest import INVITEE_PASSWORD, acme_report, fresh_cin, ingest
@@ -159,7 +159,7 @@ async def test_a_report_no_longer_identified_confidently_leaves_its_old_company(
     """Awaiting confirmation means under no Company: a Report filed under one
     by an earlier resolution (an older issuer stage, say) that now resolves
     as awaiting confirmation is taken out of that Company's history."""
-    from fdi.platform.db.repository import CompanyRepository
+    from fdi.modules.companies import CompanyRepository
 
     name = unique_name()
     stale = await hand_company(session_factory, store, invitee_id)
@@ -213,7 +213,7 @@ async def test_two_reports_of_a_new_issuer_resolving_at_once_make_one_company(
 async def test_many_reports_of_a_new_issuer_resolving_together_make_one_company(
     session_factory, store
 ) -> None:
-    from fdi.modules.companies.services.registry import resolve_and_commit
+    from fdi.modules.companies import resolve_and_commit
 
     cin = fresh_cin()
     docs = [

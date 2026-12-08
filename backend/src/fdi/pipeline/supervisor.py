@@ -97,8 +97,8 @@ from fdi.core.claims import (
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
+from fdi.modules.companies import CompanyRegistry
 from fdi.modules.companies.domain.issuer import fiscal_year_period
-from fdi.modules.companies.services.registry import CompanyRegistry
 from fdi.modules.documents.models import Document
 from fdi.observability import tracing
 from fdi.pipeline.agent_prompts import Prompt, as_data

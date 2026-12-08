@@ -40,12 +40,9 @@ A pipeline-layer service, the same shape as `fdi.modules.companies.services.cros
 pipeline -> platform -> core.
 """
 
-import uuid
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import date, datetime
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit import record_audit
@@ -60,81 +57,44 @@ from fdi.modules.companies.domain.names import (
     normalize_cin,
     normalize_identifier,
 )
+from fdi.modules.companies.models import Company, CompanyChange, CompanyIdentifier, ReportLinkChange
+from fdi.modules.companies.repositories.companies import CompanyRepository
+from fdi.modules.companies.services.reports import (
+    AWAITING_CONFIRMATION,
+    CHANGE_ASSERT,
+    CHANGE_CIN_MISMATCH,
+    LINK_METHOD_ASSERTED,
+    LINK_METHOD_CIN,
+    LINK_METHOD_INVITEE,
+    LINKED,
+    REPORT_TYPE_ANNUAL,
+    REPORT_TYPES,
+    ChangeView,
+    CinCandidate,
+    CompanyResolution,
+    CompanySummary,
+    CompanyView,
+    IdentifierView,
+    LinkCandidates,
+    ReportLink,
+    ReportView,
+    _cin_candidates,
+    _iso_date,
+    _link_status,
+    _name_candidates,
+    _str_or_none,
+    processing_status,
+)
 from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
     REGISTRY,
     BasisStage,
-    DagResolver,
     RegistryRepository,
+    StageStatus,
     read_artifact,
-    run_stage,
 )
 from fdi.modules.documents.domain.basis import bases_present
-from fdi.modules.documents.models import Document, StageStatus
-from fdi.platform.db.models import Company, CompanyChange, CompanyIdentifier, ReportLinkChange
-from fdi.platform.db.repository import CompanyRepository
-
-REPORT_TYPE_ANNUAL = "annual_report"
-# The report types an Invitee may upload as (UX2, #83). One for now: FDI
-# reads annual reports; a new type is added here and nowhere else.
-REPORT_TYPES: tuple[str, ...] = (REPORT_TYPE_ANNUAL,)
-
-LINKED = "linked"
-AWAITING_CONFIRMATION = "awaiting_confirmation"
-UNIDENTIFIED = "unidentified"
-LINK_METHOD_CIN = "cin"
-# An Invitee confirmed or corrected it (S2.3). Used for both the Company link
-# (`link_method`) and the Fiscal year (`fiscal_year_method`); re-resolving a
-# Report never overwrites what an Invitee set.
-LINK_METHOD_INVITEE = "confirmed_by_invitee"
-# Uploaded into a Company by an Invitee (UX2, #83): filed there at once, and
-# checked against the CIN the Report prints once the issuer stage has run.
-LINK_METHOD_ASSERTED = "asserted_by_invitee"
-# The report_link_change actions an upload into a Company writes.
-CHANGE_ASSERT = "assert_company"
-CHANGE_CIN_MISMATCH = "cin_mismatch"
-
-# The stage whose completion makes a Report searchable by /ask.
-_RESEARCH_READY_STAGE = "index"
-
-
-@dataclass(frozen=True)
-class CinCandidate:
-    """A CIN printed in the Report, with the company name printed beside it
-    and the page."""
-
-    cin: str
-    name: str | None
-    page: int | None
-
-
-@dataclass(frozen=True)
-class LinkCandidates:
-    """What an Invitee chooses between for a Report awaiting confirmation:
-    the CINs it prints, the company names it prints, and the Companies
-    already in the registry that one of those CINs or names belongs to."""
-
-    cins: "tuple[CinCandidate, ...]" = ()
-    names: tuple[str, ...] = ()
-    companies: "tuple[CompanyView, ...]" = ()
-
-
-@dataclass(frozen=True)
-class ReportLink:
-    """What resolving one Report did. `company_id` is None when the Report
-    was left unfiled; `reason` says why either way. `link_status` is None only
-    when the issuer stage has not run. `candidates` are set while the Report
-    awaits confirmation."""
-
-    doc_id: str
-    company_id: str | None
-    cin: str | None
-    created_company: bool
-    reason: str
-    link_status: str | None = None
-    fiscal_year: str | None = None
-    candidates: LinkCandidates | None = None
-
+from fdi.modules.documents.models import Document
 
 # --- hand curation and finding a Company (S2.4) ------------------------------
 
@@ -153,39 +113,6 @@ class CompanyConflict(CompanyCurationError):
 
 class UnknownCompany(CompanyCurationError):
     """A Report cannot be filed under a Company that does not exist."""
-
-
-@dataclass(frozen=True)
-class IdentifierView:
-    id: str
-    kind: str
-    value: str
-
-
-@dataclass(frozen=True)
-class ChangeView:
-    """One manual change: what, by which Invitee, when."""
-
-    action: str
-    invitee_id: str
-    invitee_email: str
-    at: datetime
-    detail: dict[str, object]
-
-
-@dataclass(frozen=True)
-class CompanyResolution:
-    """What a Company name or alias resolves to. `company` is set only when
-    exactly one Company carries that name, alias, identifier or CIN; its
-    Reports are then listed as `CompanyRegistry.company_reports` lists them
-    (by Fiscal year). Otherwise `company` is None and `candidates` are the
-    Companies the caller must choose between (every exact match, or, with
-    none, what a search finds)."""
-
-    query: str
-    company: "CompanyView | None"
-    reports: "list[ReportView]" = field(default_factory=list)
-    candidates: "list[CompanyView]" = field(default_factory=list)
 
 
 def _identifier_view(row: CompanyIdentifier) -> IdentifierView:
@@ -220,74 +147,6 @@ def _clean_cin(cin: str) -> str:
     return canonical
 
 
-@dataclass(frozen=True)
-class CompanyView:
-    id: str
-    cin: str
-    name: str
-    sector: str | None = None
-
-
-@dataclass(frozen=True)
-class CompanySummary:
-    """A Company as the Companies list shows it (UX2, #83)."""
-
-    company: CompanyView
-    report_count: int
-    latest_fiscal_year: str | None
-    last_activity_at: datetime | None
-
-
-@dataclass(frozen=True)
-class ReportView:
-    """A Report as an Invitee sees it: what it covers, how it was filed, which
-    statement bases it contains (read from the basis segmentation, never
-    stored) and whether it is ready to research (`processing_status`:
-    "ready" once searchable, else "failed" if a stage failed, else
-    "processing")."""
-
-    doc_id: str
-    doc_key: str | None
-    version: int | None
-    filename: str | None
-    fiscal_year: str | None
-    # How sure the issuer stage is of `fiscal_year` ("high", "low" when the
-    # Report contradicts itself, "none" when no year is printed) and why --
-    # read from the issuer artifact, so an open Fiscal year is explained.
-    fiscal_year_confidence: str | None
-    fiscal_year_reason: str | None
-    period_start: date | None
-    period_end: date | None
-    report_type: str | None
-    link_status: str | None
-    link_method: str | None
-    bases_present: tuple[str, ...]
-    processing_status: str
-    # S2.3: the Company it is filed under (None while awaiting confirmation
-    # or unidentified, unless an Invitee filed it), why the issuer stage
-    # could or could not file it, and -- only while awaiting confirmation --
-    # what an Invitee chooses between.
-    company_id: str | None = None
-    link_reason: str | None = None
-    candidates: LinkCandidates | None = None
-    # How the Fiscal year was set: None (the issuer stage) or
-    # "confirmed_by_invitee"; and the latest manual change, who and when.
-    fiscal_year_method: str | None = None
-    last_change: "ChangeView | None" = None
-    # S9: how many pages the Report has, as OCR billed them (None before OCR).
-    page_count: int | None = None
-    # UX2 (#83): when it was uploaded, and how far ingestion has got -- the
-    # stages done out of every registered stage, and the first failed one.
-    uploaded_at: datetime | None = None
-    stages_done: int = 0
-    stages_total: int = 0
-    failed_stage: str | None = None
-
-
-def _str_or_none(value: object) -> str | None:
-    return value if isinstance(value, str) else None
-
-
 def _company_view(company: Company) -> CompanyView:
     return CompanyView(id=company.id, cin=company.cin, name=company.name, sector=company.sector)
 
@@ -302,63 +161,6 @@ class _Unset:
 
 
 UNSET = _Unset()
-
-
-def processing_status(latest_run_status: Mapping[str, str]) -> str:
-    """A Report's readiness from the status of its latest run per stage: ready
-    to research once it is searchable; otherwise failed if any stage failed;
-    otherwise still processing."""
-    if latest_run_status.get(_RESEARCH_READY_STAGE) == StageStatus.DONE:
-        return "ready"
-    if StageStatus.FAILED in latest_run_status.values():
-        return "failed"
-    return "processing"
-
-
-def _iso_date(value: object) -> date | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return date.fromisoformat(value)
-    except ValueError:
-        return None
-
-
-def _link_status(issuer: Mapping[str, object]) -> str:
-    """Linked only on a confident CIN. Anything the Report does print about
-    its issuer -- CINs with no clear winner, or company names with no CIN --
-    awaits an Invitee; a Report printing neither is unidentified."""
-    if isinstance(issuer.get("cin"), str) and isinstance(issuer.get("issuer_name"), str):
-        return LINKED
-    if issuer.get("cin_candidates") or issuer.get("name_candidates"):
-        return AWAITING_CONFIRMATION
-    return UNIDENTIFIED
-
-
-def _mappings(value: object) -> list[Mapping[str, object]]:
-    return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
-
-
-def _cin_candidates(issuer: Mapping[str, object]) -> tuple[CinCandidate, ...]:
-    out: list[CinCandidate] = []
-    for c in _mappings(issuer.get("cin_candidates")):
-        cin = c.get("cin")
-        if not isinstance(cin, str):
-            continue
-        evidence = c.get("evidence")
-        page = evidence.get("page") if isinstance(evidence, Mapping) else None
-        out.append(
-            CinCandidate(
-                cin=cin, name=_str_or_none(c.get("name")),
-                page=page if isinstance(page, int) and not isinstance(page, bool) else None,
-            )
-        )
-    return tuple(out)
-
-
-def _name_candidates(issuer: Mapping[str, object]) -> tuple[str, ...]:
-    names = (_str_or_none(n.get("name")) for n in _mappings(issuer.get("name_candidates")))
-    return tuple(n for n in names if n is not None)
 
 
 class CompanyRegistry:
@@ -971,54 +773,3 @@ def _disagreement(asserted: Company, printed_cin: str, other: Company | None) ->
     whose = f" of {other.name}" if other is not None else ", which no Company has yet"
     return (f"uploaded into {asserted.name} ({asserted.cin}), but the Report prints "
             f"the CIN {printed_cin}{whose}")
-
-
-async def resolve_and_commit(
-    *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore, doc_id: str
-) -> ReportLink:
-    """`resolve_report` in its own transaction -- what the worker runs once the
-    issuer stage completes, and what the backfill runs per Report."""
-    async with session_factory() as s:
-        link = await CompanyRegistry(s, store).resolve_report(doc_id)
-        await s.commit()
-    return link
-
-
-async def backfill_companies(
-    *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore
-) -> list[ReportLink]:
-    """File every already-ingested Report by the same path a new upload takes:
-    run the issuer stage (a cache hit when it already ran), then resolve the
-    Report against the registry. A Report whose text stages have not
-    completed is skipped -- it will be filed when its own chain reaches the
-    issuer stage. Each Report runs and commits on its own: one that fails is
-    reported as unfiled with the error, and the rest are still filed."""
-    async with session_factory() as s:
-        repo = RegistryRepository(s)
-        ready: list[str] = []
-        for doc in await repo.list_documents():
-            runs = [await repo.latest_completed_run(doc.id, dep) for dep in IssuerStage.deps]
-            if all(run is not None for run in runs):
-                ready.append(doc.id)
-    resolver = DagResolver(REGISTRY.all())
-    links: list[ReportLink] = []
-    for doc_id in ready:
-        try:
-            await run_stage(
-                doc_id=doc_id, stage_name=ISSUER_STAGE, run_id=str(uuid.uuid4()),
-                correlation_id=None, session_factory=session_factory, store=store,
-                registry=REGISTRY, resolver=resolver,
-            )
-            links.append(
-                await resolve_and_commit(
-                    session_factory=session_factory, store=store, doc_id=doc_id
-                )
-            )
-        except Exception as exc:  # noqa: BLE001 -- one Report's failure is its own outcome
-            links.append(
-                ReportLink(
-                    doc_id=doc_id, company_id=None, cin=None, created_company=False,
-                    reason=f"backfill failed: {exc!r}",
-                )
-            )
-    return links

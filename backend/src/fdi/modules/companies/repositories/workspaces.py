@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.platform.db.models import Company, Workspace, WorkspaceCompany
+from fdi.modules.companies.models import Company, Workspace, WorkspaceCompany
 
 
 class WorkspaceRepository:

@@ -8,7 +8,7 @@ added through Workspaces (#16). All reads go through
 UX2 (#83): a Company is also where Reports are uploaded (`POST
 /{company_id}/reports`, wrapping the one intake path) and deleted."""
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
 import structlog
@@ -19,7 +19,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.dependencies import (
+    EraseServicesDep,
+    _company_out,
+    change_out,
+    refused,
+    report_out,
+)
+from fdi.modules.companies.schemas import (
+    ChangeListOut,
+    CompanyOut,
+    ReportListOut,
+    ReportOut,
+)
 from fdi.modules.companies.services.filings import (
     FiledElsewhere,
     after_erase,
@@ -27,17 +39,15 @@ from fdi.modules.companies.services.filings import (
     upload_into_company,
 )
 from fdi.modules.companies.services.registry import (
-    REPORT_TYPE_ANNUAL,
     UNSET,
-    ChangeView,
-    CompanyConflict,
     CompanyCurationError,
     CompanyRegistry,
-    CompanySummary,
-    CompanyView,
-    IdentifierView,
-    ReportView,
     UnknownCompany,
+)
+from fdi.modules.companies.services.reports import (
+    REPORT_TYPE_ANNUAL,
+    CompanySummary,
+    IdentifierView,
 )
 from fdi.modules.documents import DocumentRepository, StoreDep
 from fdi.modules.documents.models import Document
@@ -57,14 +67,6 @@ router = APIRouter(prefix="/companies", tags=["companies"])
 log = structlog.get_logger(__name__)
 
 
-class CompanyOut(BaseModel):
-    id: str
-    cin: str
-    name: str
-    # Free text an Invitee entered (UX2); None until one does.
-    sector: str | None = None
-
-
 class CompanySummaryOut(CompanyOut):
     """A Company as the Companies list shows it (UX2, #83)."""
 
@@ -80,110 +82,11 @@ class CompanyListOut(BaseModel):
     companies: list[CompanySummaryOut]
 
 
-class ChangeOut(BaseModel):
-    action: str
-    invitee_id: str
-    invitee_email: str
-    at: datetime
-    detail: dict[str, object]
-
-
-class CinCandidateOut(BaseModel):
-    cin: str
-    name: str | None
-    page: int | None
-
-
-class CandidatesOut(BaseModel):
-    """What an Invitee chooses between for a Report awaiting confirmation."""
-
-    cins: list[CinCandidateOut]
-    names: list[str]
-    companies: list[CompanyOut]
-
-
-class ReportOut(BaseModel):
-    doc_id: str
-    doc_key: str | None
-    version: int | None
-    filename: str | None
-    fiscal_year: str | None
-    fiscal_year_confidence: str | None
-    fiscal_year_reason: str | None
-    # None (read by the issuer stage) or "confirmed_by_invitee".
-    fiscal_year_method: str | None
-    period_start: date | None
-    period_end: date | None
-    report_type: str | None
-    company_id: str | None
-    link_status: str | None
-    link_method: str | None
-    # Why the issuer stage could or could not file it (None once an Invitee
-    # has); `candidates` only while awaiting confirmation.
-    link_reason: str | None
-    candidates: CandidatesOut | None
-    # The latest manual change to its Company or Fiscal year: who and when.
-    last_change: ChangeOut | None
-    bases_present: list[str]
-    processing_status: str
-    # Pages as OCR read them; None before OCR has run.
-    page_count: int | None = None
-    # UX2 (#83): when it was uploaded, and how far ingestion has got.
-    uploaded_at: datetime | None = None
-    stages_done: int = 0
-    stages_total: int = 0
-    failed_stage: str | None = None
-
-
-class ReportListOut(BaseModel):
-    """Newest Fiscal year first."""
-
-    reports: list[ReportOut]
-
-
-def _company_out(c: CompanyView) -> CompanyOut:
-    return CompanyOut(id=c.id, cin=c.cin, name=c.name, sector=c.sector)
-
-
 def _summary_out(s: CompanySummary) -> CompanySummaryOut:
     c = s.company
     return CompanySummaryOut(
         id=c.id, cin=c.cin, name=c.name, sector=c.sector, report_count=s.report_count,
         latest_fiscal_year=s.latest_fiscal_year, last_activity_at=s.last_activity_at,
-    )
-
-
-def change_out(c: ChangeView) -> ChangeOut:
-    return ChangeOut(
-        action=c.action, invitee_id=c.invitee_id, invitee_email=c.invitee_email,
-        at=c.at, detail=c.detail,
-    )
-
-
-def report_out(r: ReportView) -> ReportOut:
-    candidates = r.candidates
-    return ReportOut(
-        doc_id=r.doc_id, doc_key=r.doc_key, version=r.version, filename=r.filename,
-        fiscal_year=r.fiscal_year, fiscal_year_confidence=r.fiscal_year_confidence,
-        fiscal_year_reason=r.fiscal_year_reason, fiscal_year_method=r.fiscal_year_method,
-        period_start=r.period_start, period_end=r.period_end,
-        report_type=r.report_type, company_id=r.company_id,
-        link_status=r.link_status, link_method=r.link_method, link_reason=r.link_reason,
-        candidates=(
-            CandidatesOut(
-                cins=[
-                    CinCandidateOut(cin=c.cin, name=c.name, page=c.page)
-                    for c in candidates.cins
-                ],
-                names=list(candidates.names),
-                companies=[_company_out(c) for c in candidates.companies],
-            )
-            if candidates is not None else None
-        ),
-        last_change=change_out(r.last_change) if r.last_change is not None else None,
-        bases_present=list(r.bases_present), processing_status=r.processing_status,
-        page_count=r.page_count, uploaded_at=r.uploaded_at, stages_done=r.stages_done,
-        stages_total=r.stages_total, failed_stage=r.failed_stage,
     )
 
 
@@ -239,18 +142,8 @@ class IdentifierListOut(BaseModel):
     identifiers: list[IdentifierOut]
 
 
-class ChangeListOut(BaseModel):
-    changes: list[ChangeOut]
-
-
 def _identifier_out(i: IdentifierView) -> IdentifierOut:
     return IdentifierOut(id=i.id, type=i.kind, value=i.value)
-
-
-def refused(exc: CompanyCurationError) -> HTTPException:
-    if isinstance(exc, CompanyConflict):
-        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
-    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
 
 
 def _not_found(company_id: str) -> HTTPException:

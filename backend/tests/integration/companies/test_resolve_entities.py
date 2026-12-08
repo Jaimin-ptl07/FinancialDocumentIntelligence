@@ -35,7 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies.services.crossdoc import resolve_entities
+from fdi.modules.companies import resolve_entities
 from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
 from fdi.modules.documents.domain.semantic import SectionType
 from fdi.modules.documents.pipeline.registry import StageRegistry

@@ -1,0 +1,61 @@
+"""`DELETE /documents/{doc_id}`: the legacy, unversioned Report erase. It fans out
+through companies' erase (`erase_report`, then `after_erase` once committed) --
+the same path as the Company-scoped `DELETE /api/v1/companies/{id}/reports/{doc_id}`.
+
+Moved out of `fdi.api.routes`' `erase_router` (Task 11). The composition
+root includes it at the same position, between documents' `intake_router` and
+documents' `router`, behind the same access-token gate."""
+
+from fastapi import APIRouter, HTTPException, status
+
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit import audited, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.services.filings import after_erase, erase_report
+from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.identity import CurrentUserDep
+
+router = APIRouter()
+
+
+@router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
+@audited("report.deleted")
+async def delete_document(
+    doc_id: str,
+    session: SessionDep,
+    store: StoreDep,
+    erase_services: EraseServicesDep,
+    user_id: CurrentUserDep,
+) -> None:
+    """Erase a filing so the same file can be re-uploaded and re-run from
+    scratch -- Document.checksum is unique, so without this a re-upload of
+    the same PDF just 404s into the old row instead of starting fresh.
+
+    Fans out to every store a document can leave data in: Postgres (this
+    row + its stage_run history), the artifact store (both the DAG-stage
+    artifacts and any persisted extraction records), and Milvus; the
+    structure graph goes with the row (ON DELETE CASCADE, ADR-0026). The
+    two doc-scoped MinIO prefixes are deleted before the Postgres row, so a
+    crash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)
+    rather than a Postgres row with no artifacts behind it.
+    """
+    repo = DocumentRepository(session)
+    doc = await repo.get(doc_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
+    company_id = doc.company_id
+    filename, doc_key, version, fiscal_year = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
+
+    await erase_report(session, doc=doc, store=store, services=erase_services)
+    record_audit(
+        session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
+        subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
+        summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
+        details={"filename": filename, "doc_key": doc_key, "version": version,
+                 "fiscal_year": fiscal_year},
+    )
+    await session.commit()
+    await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
+                      services=erase_services)

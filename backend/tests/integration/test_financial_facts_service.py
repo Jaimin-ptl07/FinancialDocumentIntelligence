@@ -18,6 +18,7 @@ from fdi.core.evidence import Basis, RetrievalPath
 from fdi.core.financial_facts import FactStatus, GapReason, Source
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies import CompanyRepository
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.documents.models import Document
 from fdi.modules.identity.models import AppUser
@@ -34,7 +35,6 @@ from fdi.platform.db.models import (
     FinancialValidationRow,
     ValueReview,
 )
-from fdi.platform.db.repository import CompanyRepository
 from tests.integration.financial_fixtures import (
     SCHEMA,
     ReportSpec,

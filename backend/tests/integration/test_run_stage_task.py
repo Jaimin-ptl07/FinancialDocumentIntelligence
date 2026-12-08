@@ -146,7 +146,7 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
     the issuer stage completes -- stages have no Postgres access, so the
     linking is the task's job, not the stage's."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
-    from fdi.modules.companies.services.registry import CompanyRegistry
+    from fdi.modules.companies import CompanyRegistry
     from fdi.workers.tasks import _run_stage_async
 
     store = ArtifactStore(minio_client, bucket="test-artifacts")
