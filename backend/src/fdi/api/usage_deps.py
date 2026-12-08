@@ -9,11 +9,9 @@ from fdi.pipeline.spend import SpendCap
 
 
 def get_spend_cap(request: Request) -> SpendCap | None:
-    """The per-Invitee daily spend cap (S10) of the limits lifespan built
-    (`app.state.rate_limits.spend`). None: no cap. Read off the limits
-    without naming them: they are jobs' admission rules, above usage in
-    the module order."""
-    cap: SpendCap | None = request.app.state.rate_limits.spend
+    """The per-Invitee daily spend cap (S10), `app.state.spend_cap`, which the
+    composition root sets from the limits it builds (R23.1). None: no cap."""
+    cap: SpendCap | None = request.app.state.spend_cap
     return cap
 
 

@@ -42,6 +42,7 @@
 "fdi.platform.obs.tracing" = "fdi.observability.tracing"
 "fdi.platform.obs.sentry" = "fdi.observability.sentry"
 "fdi.platform.obs.langfuse" = "fdi.observability.langfuse"
+"fdi.platform.obs.request" = "fdi.observability.correlation"
 
 # ------------------------------------------------------------- api / cli roots
 "fdi.api.v1.openapi" = "fdi.api.openapi"
@@ -339,7 +340,7 @@
 # spec R3.2 note (Task 23): the built-in eval candidate and its toy dataset are
 # evaluation's own (pure; they import evaluation's types). The documents mapping
 # left a documents -> evaluation edge.
-"fdi.pipeline.candidates.uppercase" = "fdi.modules.evaluation.domain.uppercase"
+"fdi.pipeline.candidates.uppercase" = "fdi.modules.evaluation.candidates.uppercase"
 "fdi.pipeline.evaluation" = "fdi.modules.evaluation.services.runner"
 "fdi.pipeline.eval_service" = "fdi.modules.evaluation.services.eval_run"
 "fdi.pipeline.dataset_store" = "fdi.modules.evaluation.repositories.datasets"
@@ -393,7 +394,7 @@
 # in the spec appendix "Measured module order".
 "fdi.pipeline.jobs" = "R3.2: every job kind registers its handler; JobServices leaves jobs (each handler gets its deps via composition)"
 "fdi.pipeline.outbox" = "R3.2: the stale sweep calls per-topic sweepers; agents registers its run sweep"
-"fdi.pipeline.candidates.uppercase" = "R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.domain.uppercase), which removes its documents -> evaluation edge"
+"fdi.pipeline.candidates.uppercase" = "R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.candidates.uppercase), which removes its documents -> evaluation edge"
 "fdi.pipeline.llm_registry" = "R3.3: seed_registry and fallback_versions take the prompt catalogue (no import of agent_prompts)"
 "fdi.pipeline.agent_runs" = "R3.3: code_versions takes the catalogue; R3.8 (done in Task 23): LLM_EVAL_JOB -> fdi.core.llm_gate (llmops domain)"
 "fdi.pipeline.agent_prompts" = "R3.3: ALL_PROMPTS is built by composition from each module's prompts"

@@ -233,6 +233,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         stale_job_seconds=settings.rate_limit_stale_job_seconds,
         spend=SpendCap.from_settings(settings),
     )
+    # R23.1: usage reads the cap, llmops the probe, from their own keys; the composition
+    # root is the only place that knows they are the limits' spend and the agent client.
+    app.state.spend_cap = app.state.rate_limits.spend
+    app.state.model_probe = app.state.agent_client
     try:
         yield
     finally:

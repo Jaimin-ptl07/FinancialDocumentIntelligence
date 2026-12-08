@@ -33,7 +33,7 @@ from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep, 
 from fdi.api.audit import audited
 from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.job_submit import submit_job
-from fdi.api.jobs_deps import CorrelationIdDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
 from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_chat import (
@@ -52,6 +52,7 @@ from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.notify import RunEventNotifier
+from fdi.platform.obs.request import CorrelationIdDep
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 

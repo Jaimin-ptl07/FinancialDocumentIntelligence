@@ -28,10 +28,11 @@ def get_usage_ledger(request: Request, session: SessionDep) -> UsageLedger:
 
 
 def get_model_probe(request: Request) -> ModelProbe | None:
-    """The process's model client (`app.state.agent_client`, the agent
-    runtime's), as the registry's test call sees it: a `ModelProbe`. None
-    when no Azure OpenAI client is configured."""
-    probe: ModelProbe | None = request.app.state.agent_client
+    """The process's model client as the registry's test call sees it: a
+    `ModelProbe`, `app.state.model_probe`, which the composition root sets to
+    the agent client (R23.1). None when no Azure OpenAI client is configured.
+    Tests override this function (`dependency_overrides[get_model_probe]`)."""
+    probe: ModelProbe | None = request.app.state.model_probe
     return probe
 
 

@@ -38,7 +38,7 @@ from fdi.api.audit import audited
 from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.documents_deps import StoreDep
 from fdi.api.job_submit import submit_job
-from fdi.api.jobs_deps import CorrelationIdDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
 from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.api.v1.conversations import MessageIn, PostedOut
 from fdi.core.agent_runtime import RunStatus
@@ -68,6 +68,7 @@ from fdi.platform.db.models import (
     ResearchSessionRow,
 )
 from fdi.platform.db.research_repository import ResearchRepository
+from fdi.platform.obs.request import CorrelationIdDep
 
 router = APIRouter(tags=["research"])
 

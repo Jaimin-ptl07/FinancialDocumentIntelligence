@@ -29,7 +29,7 @@ from fdi.api.documents_deps import ResolverDep, StoreDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.job_submit import submit_job as _submit_job
-from fdi.api.jobs_deps import CorrelationIdDep, DispatcherDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.jobs_deps import DispatcherDep, JobDispatcherDep, RateLimitsDep
 from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
@@ -133,6 +133,7 @@ from fdi.platform.db.repository import (
     UsageEventRecord,
 )
 from fdi.platform.db.usage_cost import UsagePrices
+from fdi.platform.obs.request import CorrelationIdDep
 
 log = structlog.get_logger(__name__)
 
