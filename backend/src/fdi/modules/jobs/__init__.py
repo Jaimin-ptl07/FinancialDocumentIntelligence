@@ -120,6 +120,11 @@ def __getattr__(name: str) -> object:
     return value
 
 
+def __dir__() -> list[str]:
+    """The public names even before first use (`dir()` would otherwise miss them)."""
+    return sorted(set(globals()) | set(__all__))
+
+
 __all__ = [
     "EXPOSED_HEADERS",
     "JOB_HANDLERS",
