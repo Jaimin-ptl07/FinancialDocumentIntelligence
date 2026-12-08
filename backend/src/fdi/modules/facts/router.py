@@ -20,152 +20,57 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from decimal import Decimal
-from enum import StrEnum
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query
-from pydantic import BaseModel, ConfigDict, Field
 
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.companies.models import Company
+from fdi.modules.companies import CompanyRepository
 from fdi.modules.documents import StoreDep
 from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult, Verdict
 from fdi.modules.facts.domain.financial_facts import FinancialFact, Observation
 from fdi.modules.facts.domain.projection import line_item_evidence_id
+from fdi.modules.facts.models import FinancialValidationRow
+from fdi.modules.facts.schemas import (
+    _FY,
+    _ID,
+    _MAX_CONCEPTS,
+    _MAX_YEARS,
+    _TAG,
+    BasisIn,
+    CalculateIn,
+    CalculationOut,
+    CheckOut,
+    CompareCompaniesIn,
+    ComparisonOut,
+    ConceptTag,
+    DifferenceOut,
+    FactOut,
+    FactsOut,
+    FiscalYear,
+    GapOut,
+    HistoryCellOut,
+    HistoryOut,
+    HistoryRowOut,
+    MetricInputOut,
+    MetricOut,
+    MetricResultOut,
+    ObservationOut,
+    UnitOut,
+    VerdictOut,
+)
 from fdi.modules.facts.service import (
     FactsResult,
     FinancialFactService,
     Gap,
     observation_id,
 )
-from fdi.platform.db.models import FinancialValidationRow
 
 router = APIRouter(tags=["financial-facts"])
-
-_FY = r"^FY\d{4}(-\d{2})?$"
-_TAG = r"^[A-Za-z0-9_]{1,64}$"
-_ID = r"^[A-Za-z0-9-]{1,64}$"
-_MAX_CONCEPTS = 50
-_MAX_YEARS = 20
-_MAX_COMPANIES = 20
-
-
-class BasisIn(StrEnum):
-    CONSOLIDATED = "consolidated"
-    STANDALONE = "standalone"
-    UNKNOWN = "unknown"
-
-
-FiscalYear = Annotated[str, Field(pattern=_FY)]
-ConceptTag = Annotated[str, Field(pattern=_TAG)]
 
 
 def _dec(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
-
-
-class UnitOut(BaseModel):
-    label: str
-    currency: str | None
-    scale: str
-    printed: str
-    # Where it was read: "table", "line_kind", or -- inherited from the note
-    # (#68) -- "note_heading" / "notes_declaration"; "" when unknown.
-    source: str
-
-
-class ObservationOut(BaseModel):
-    id: str
-    doc_id: str
-    doc_key: str | None
-    version: int | None
-    report_fiscal_year: str
-    column: str
-    source: str
-    value: str | None
-    printed: str | None
-    unit: UnitOut
-    normalised: str | None
-    period_kind: str
-    period_end: str | None
-    label: str
-    page: int | None
-    table_index: int | None
-    evidence_id: str | None
-    line_item_evidence_id: str | None
-    validation: str
-    confidence: str | None
-    inputs: list[str]
-
-
-class CheckOut(BaseModel):
-    rule_id: str
-    kind: str
-    severity: str
-    passed: bool
-    tags: list[str]
-    expected: str
-    actual: str | None
-    delta: str | None
-
-
-class DifferenceOut(BaseModel):
-    original: ObservationOut
-    difference: str | None
-
-
-class FactOut(BaseModel):
-    concept: str
-    fiscal_year: str
-    basis: str
-    status: str
-    value: str | None
-    printed: str | None
-    unit: UnitOut
-    normalised: str | None
-    period_kind: str
-    period_end: str | None
-    validation: str
-    restated: bool
-    restatement: DifferenceOut | None
-    sources_differ: DifferenceOut | None
-    derived: ObservationOut | None
-    evidence_ids: list[str]
-    selected: ObservationOut
-    observations: list[ObservationOut]
-    checks: list[CheckOut]
-
-
-class GapOut(BaseModel):
-    concept: str
-    fiscal_year: str
-    basis: str
-    reason: str
-
-
-class FactsOut(BaseModel):
-    company_id: str
-    basis: str
-    facts: list[FactOut]
-    gaps: list[GapOut]
-
-
-class HistoryCellOut(BaseModel):
-    fiscal_year: str
-    fact: FactOut | None
-    gap: str | None
-
-
-class HistoryRowOut(BaseModel):
-    concept: str
-    cells: list[HistoryCellOut]
-
-
-class HistoryOut(BaseModel):
-    company_id: str
-    basis: str
-    fiscal_years: list[str]
-    rows: list[HistoryRowOut]
 
 
 def _unit(o: Observation) -> UnitOut:
@@ -232,7 +137,8 @@ def _facts_out(result: FactsResult) -> FactsOut:
 
 
 async def _company(session: SessionDep, company_id: str) -> None:
-    if await session.get(Company, company_id) is None:
+    # companies' public repository: the same `session.get(Company, company_id)`.
+    if await CompanyRepository(session).get(company_id) is None:
         raise HTTPException(status_code=404, detail=f"company {company_id} not found")
 
 
@@ -318,74 +224,6 @@ async def financial_history(
 
 
 # -- analytics ----------------------------------------------------------------
-
-
-class MetricOut(BaseModel):
-    name: str
-    label: str
-    formula: str
-    unit: str
-    inputs: list[dict[str, object]]
-    description: str
-
-
-class MetricInputOut(BaseModel):
-    name: str
-    concept: str
-    fiscal_year: str
-    value: str | None
-    unit: str
-    normalised: str | None
-    status: str
-    evidence_ids: list[str]
-
-
-class MetricResultOut(BaseModel):
-    metric: str
-    company_id: str
-    fiscal_year: str
-    basis: str
-    status: str
-    value: str | None
-    unit: str
-    formula: str
-    inputs: list[MetricInputOut]
-    reasons: list[str]
-    warnings: list[str]
-    normalised: str | None
-    period_end: str | None
-
-
-class VerdictOut(BaseModel):
-    comparable: bool
-    reasons: list[str]
-    warnings: list[str]
-
-
-class CalculateIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    metric: str = Field(pattern=_TAG)
-    company_id: str = Field(pattern=_ID)
-    fiscal_years: list[FiscalYear] = Field(min_length=1, max_length=_MAX_YEARS)
-    basis: BasisIn = BasisIn.CONSOLIDATED
-
-
-class CompareCompaniesIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    metric: str = Field(pattern=_TAG)
-    company_ids: list[Annotated[str, Field(pattern=_ID)]] = Field(
-        min_length=2, max_length=_MAX_COMPANIES)
-    fiscal_year: FiscalYear
-    basis: BasisIn = BasisIn.CONSOLIDATED
-
-
-class CalculationOut(BaseModel):
-    results: list[MetricResultOut]
-
-
-class ComparisonOut(BaseModel):
-    results: list[MetricResultOut]
-    comparisons: list[VerdictOut]
 
 
 def result_out(r: MetricResult) -> MetricResultOut:

@@ -68,6 +68,7 @@ from fdi.modules.documents import DocumentRepository, RegistryRepository, read_a
 from fdi.modules.documents.domain.basis import page_basis
 from fdi.modules.documents.domain.semantic import SectionType
 from fdi.modules.documents.models import Document
+from fdi.modules.facts import FinancialFactService
 from fdi.modules.facts.domain.evidence import (
     Basis,
     Evidence,
@@ -94,7 +95,6 @@ from fdi.modules.facts.domain.evidence import (
 from fdi.modules.facts.domain.financial_facts import Observation, Source
 from fdi.modules.facts.domain.fog.reason import fact_claims
 from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS
-from fdi.modules.facts.service import FinancialFactService
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search

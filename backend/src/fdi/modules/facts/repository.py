@@ -3,8 +3,8 @@
 A Report's reviewed Extracted values are Observations' second source: facts
 reads extraction's `field_read`, `value_review` and `extraction_field` here,
 joined on extraction's ORM models alone, so the Financial fact service
-(`fdi.modules.facts.service`) names nothing of extraction's. Task 12 moves
-this file to `fdi.modules.facts.repository`.
+(`fdi.modules.facts.service`) names nothing of extraction's. Extraction's
+models are still in `fdi.platform.db.models` until extraction moves (Task 13).
 """
 
 from __future__ import annotations

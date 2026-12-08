@@ -11,7 +11,7 @@ from fdi.modules.facts.domain.fog.concepts import (
 )
 
 _V42 = (
-    pathlib.Path(__file__).resolve().parents[3]
+    pathlib.Path(__file__).resolve().parents[4]
     / "docs" / "architecture" / "field-extraction-schema.v4_2.json"
 )
 

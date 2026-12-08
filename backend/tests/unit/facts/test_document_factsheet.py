@@ -6,7 +6,7 @@ import pathlib
 from fdi.modules.facts.domain.factsheet import document_factsheet, rows_from_schema
 
 _SCHEMA = json.loads(
-    (pathlib.Path(__file__).resolve().parents[3]
+    (pathlib.Path(__file__).resolve().parents[4]
      / "docs" / "architecture" / "field-extraction-schema.v4.json").read_text("utf-8")
 )
 

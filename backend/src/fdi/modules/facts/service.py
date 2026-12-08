@@ -36,9 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRepository, EraseContext, ReportEraseHook, ReportEraseHooks
-from fdi.modules.companies.models import Company
 from fdi.modules.documents import RegistryRepository, read_artifact
-from fdi.modules.documents.models import Document
 from fdi.modules.facts.domain.calculation import (
     CATALOGUE,
     Metric,
@@ -70,14 +68,14 @@ from fdi.modules.facts.domain.projection import (
     ValidationResult,
     project_report,
 )
-from fdi.modules.facts.repository import reviewed_extracted_values
-from fdi.platform.db.models import (
+from fdi.modules.facts.models import (
     ConceptRow,
     FinancialFactRow,
     FinancialObservationRow,
     FinancialProjection,
     FinancialValidationRow,
 )
+from fdi.modules.facts.repository import reviewed_extracted_values
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.reporting_unit import ReportingUnit
 from fdi.shared.serialization import canonical_json_bytes
@@ -263,7 +261,9 @@ class FinancialFactService:
         """Project one Report version and re-derive its Company's facts, in one
         transaction committed here. Never raises on a missing artifact: an
         unprocessed or unlinked Report is recorded as `skipped` with why."""
-        doc = await self._s.get(Document, doc_id)
+        # documents' public repository: the same `session.get(Document, doc_id)`
+        # (R10.1/R11.1 -- facts names no documents ORM class).
+        doc = await RegistryRepository(self._s).get_document(doc_id)
         if doc is None:
             raise FinancialFactsError(f"no such document {doc_id}")
         previous = await self._s.get(FinancialProjection, doc_id)
@@ -370,9 +370,9 @@ class FinancialFactService:
         """Serialise projections that touch the same Company: re-deriving its
         facts reads every Observation it has, so two must not interleave.
         Locked in id order, so two transactions never deadlock."""
+        companies = CompanyRepository(self._s)
         for company_id in sorted(company_ids):
-            await self._s.execute(
-                sa.select(Company.id).where(Company.id == company_id).with_for_update())
+            await companies.lock_for_update(company_id)
 
     async def _rebuild_facts(self, company_id: str) -> int:
         rows = (await self._s.execute(

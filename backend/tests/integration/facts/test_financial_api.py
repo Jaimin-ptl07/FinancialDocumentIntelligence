@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.facts.service import FinancialFactService
+from fdi.modules.facts import FinancialFactService
 from tests.integration.financial_fixtures import SCHEMA, Seeded, acme_specs, seed_company
 
 pytestmark = pytest.mark.integration

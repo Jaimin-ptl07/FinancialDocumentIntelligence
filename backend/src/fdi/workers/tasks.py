@@ -49,8 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
-from fdi.modules.facts.service import project_document
-from fdi.modules.facts.stages.fog_reason import FogReasonStage
+from fdi.modules.facts import FogReasonStage, project_document
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
 from fdi.modules.llmops import (
     LlmRegistry,

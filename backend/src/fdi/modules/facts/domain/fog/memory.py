@@ -208,7 +208,8 @@ def stats(store: MemoryStore) -> dict[str, object]:
 
 
 def key_for(record: Mapping[str, object]) -> MemoryKey:
-    """Build a key from a mapped record (see fdi.modules.facts.domain.fog.line_mapping.to_records)."""
+    """Build a key from a mapped record (see
+    fdi.modules.facts.domain.fog.line_mapping.to_records)."""
     return MemoryKey.of(
         record.get("source_label"), record.get("section"), record.get("basis")
     )

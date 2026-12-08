@@ -92,7 +92,7 @@ def test_unresolvable_formula_is_flagged_not_computed():
 
 def test_against_real_taxonomy_resolves_some_subtotals():
     raw = json.loads(
-        (pathlib.Path(__file__).resolve().parents[3]
+        (pathlib.Path(__file__).resolve().parents[4]
          / "docs" / "architecture" / "taxonomy" / "taxonomy.raw.json").read_text("utf-8")
     )
     doc = parse_taxonomy(raw)

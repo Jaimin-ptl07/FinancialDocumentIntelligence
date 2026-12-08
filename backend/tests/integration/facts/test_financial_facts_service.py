@@ -19,9 +19,15 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRepository
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.documents.models import Document
+from fdi.modules.facts import FinancialFactService, project_document
 from fdi.modules.facts.domain.evidence import Basis, RetrievalPath
 from fdi.modules.facts.domain.financial_facts import FactStatus, GapReason, Source
-from fdi.modules.facts.service import FinancialFactService, project_document
+from fdi.modules.facts.models import (
+    FinancialFactRow,
+    FinancialObservationRow,
+    FinancialProjection,
+    FinancialValidationRow,
+)
 from fdi.modules.identity.models import AppUser
 from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
 from fdi.platform.db.models import (
@@ -29,10 +35,6 @@ from fdi.platform.db.models import (
     ExtractionSchema,
     ExtractionSchemaVersion,
     FieldRead,
-    FinancialFactRow,
-    FinancialObservationRow,
-    FinancialProjection,
-    FinancialValidationRow,
     ValueReview,
 )
 from tests.integration.financial_fixtures import (

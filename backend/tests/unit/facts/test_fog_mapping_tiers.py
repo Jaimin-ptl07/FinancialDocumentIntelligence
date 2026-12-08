@@ -714,7 +714,7 @@ def test_a_cash_flow_tax_expense_add_back_is_not_taxes_paid():
     from fdi.modules.facts.domain.fog.concepts import all_concepts
     from fdi.modules.facts.domain.fog.mapping import candidates_for_statement
 
-    standard = Path(__file__).resolve().parents[3] / "docs" / "architecture" / \
+    standard = Path(__file__).resolve().parents[4] / "docs" / "architecture" / \
         "field-extraction-schema.v4_3.json"
     schema = json.loads(standard.read_text(encoding="utf-8"))
     unit = MapUnit(

@@ -9,9 +9,8 @@ import pytest
 from fdi.modules.documents import REGISTRY
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.facts import FogMappingStage, FogReasonStage
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
-from fdi.modules.facts.stages.fog_mapping import FogMappingStage
-from fdi.modules.facts.stages.fog_reason import FogReasonStage
 from fdi.modules.llmops.services.registry.resolver import PinnedVersions
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 

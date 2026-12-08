@@ -25,8 +25,8 @@ from fdi.core.claims import (
     narrative_years,
     verify_figure,
 )
+from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import EvidenceKind, parse_evidence_id
-from fdi.modules.facts.service import FinancialFactsError, FinancialFactService
 from fdi.observability import tracing
 from fdi.pipeline.retrieval_service import InspectedEvidence, RetrievalService
 from fdi.shared.numbers import parse_decimal

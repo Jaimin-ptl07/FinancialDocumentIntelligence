@@ -44,6 +44,13 @@ class CompanyRepository:
     async def get(self, company_id: str) -> Company | None:
         return await self._s.get(Company, company_id)
 
+    async def lock_for_update(self, company_id: str) -> None:
+        """Row-lock one Company until the caller's transaction ends (SELECT ...
+        FOR UPDATE). Facts' projection serialises its re-derivations on it, and
+        names no companies ORM class to do so (R10.1)."""
+        await self._s.execute(
+            select(Company.id).where(Company.id == company_id).with_for_update())
+
     async def get_by_cin(self, cin: str) -> Company | None:
         found: Company | None = (
             await self._s.execute(select(Company).where(Company.cin == cin))

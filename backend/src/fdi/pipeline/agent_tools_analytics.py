@@ -17,6 +17,7 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from fdi.core.agent_runtime import WriteClass
+from fdi.modules.facts import FinancialFactsError
 from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult
 from fdi.modules.facts.domain.comparison import (
     Comparison,
@@ -28,7 +29,6 @@ from fdi.modules.facts.domain.comparison import (
     order_subjects,
 )
 from fdi.modules.facts.domain.financial_facts import FinancialFact
-from fdi.modules.facts.service import FinancialFactsError
 from fdi.pipeline.agent_tool_registry import (
     ANALYTICS,
     COMPARISON,

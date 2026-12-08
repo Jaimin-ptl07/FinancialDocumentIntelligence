@@ -75,7 +75,13 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # The closure follows the modules' `domain` packages (the old fdi.core's home), so
     # basis stays inside it. Every digest below was re-recorded; import lines and
     # module names only, no body changed, no version bumped.
-    "fog_mapping": (11, "9bb59499a666542b"),
+    # restructure Task 12 moved these five stages and their fdi.core closure into
+    # fdi.modules.facts (stages/ and domain/, path map [moves]). Each closure is the
+    # same set of files under the map (core.fog -> facts.domain.fog.objects, ...), and
+    # with import statements dropped every file is identical except docstrings and
+    # comments the codemod repointed at the new module paths (one wrapped). Every
+    # digest below was re-recorded; no body changed, no version bumped.
+    "fog_mapping": (11, "07a837a4b7ea1da9"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -86,10 +92,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "8f93e7a4a0d1bbd1"),
-    "fog_reason": (4, "ed787e4b2fd61002"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "b9f745a904bf5a99"),
-    "statement_index": (4, "7028a65172d9437e"),
+    "fog_objects": (6, "87f82b903944a958"),
+    "fog_reason": (4, "0b12090045c8a8d9"),  # S4: fact_claims added; reason() body unchanged
+    "note_index": (3, "04cb118e2fa5740f"),
+    "statement_index": (4, "b428b416412aabcf"),
 }
 
 

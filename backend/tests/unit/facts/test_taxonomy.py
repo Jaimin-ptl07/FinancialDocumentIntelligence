@@ -104,9 +104,9 @@ def test_duplicate_tag_warns():
 
 # --- Against the committed real taxonomy grid (deterministic) ---
 
-_RAW_PATH = pathlib.Path(__file__).resolve().parents[2] / "docs" if False else None
+_RAW_PATH = pathlib.Path(__file__).resolve().parents[3] / "docs" if False else None
 _REAL = (
-    pathlib.Path(__file__).resolve().parents[3]
+    pathlib.Path(__file__).resolve().parents[4]
     / "docs" / "architecture" / "taxonomy" / "taxonomy.raw.json"
 )
 

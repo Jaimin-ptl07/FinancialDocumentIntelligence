@@ -41,7 +41,7 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
-from fdi.modules.facts import service as financial_facts
+from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
 from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (
     JOB_HANDLERS,
@@ -238,7 +238,7 @@ def _register_erase_hooks() -> None:
     (inside the caller's transaction), then, once that committed, re-derives
     its Company's facts -- the order the erase always ran in."""
     vector_erase.register_erase_hooks(ERASE_HOOKS)
-    financial_facts.register_erase_hooks(ERASE_HOOKS)
+    register_facts_erase_hooks(ERASE_HOOKS)
 
 
 _register_job_handlers()

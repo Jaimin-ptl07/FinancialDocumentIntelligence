@@ -119,7 +119,7 @@ async def test_a_draft_run_is_a_dry_run_that_is_never_authoritative(
 async def test_publishing_and_rerunning_adopts_the_draft_reads_for_free(
     api, invitee, reports, session_factory, store, fakes
 ) -> None:
-    from fdi.modules.facts.service import FinancialFactService
+    from fdi.modules.facts import FinancialFactService
     from fdi.modules.identity.models import AppUser
     from fdi.platform.db.models import ValueReview
 
