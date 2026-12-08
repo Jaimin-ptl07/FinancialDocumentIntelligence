@@ -71,7 +71,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # only, body unchanged, no version bumped.
     # restructure Task 10 moved the stage framework and documents' fdi.core files into
     # fdi.modules.documents: each stage's imports now name `fdi.modules.documents`
-    # (StageContext, REGISTRY) and fdi.core.basis is fdi.modules.documents.domain.basis.
+    # (StageContext, REGISTRY), and the basis rules live in fdi.modules.documents.domain.
     # The closure follows the modules' `domain` packages (the old fdi.core's home), so
     # basis stays inside it. Every digest below was re-recorded; import lines and
     # module names only, no body changed, no version bumped.
