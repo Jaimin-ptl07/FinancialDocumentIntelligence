@@ -20,14 +20,11 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api import limits as ratelimit
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
 from fdi.api.documents_deps import ResolverDep, StoreDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
-from fdi.api.job_submit import submit_job as _submit_job
-from fdi.api.jobs_deps import DispatcherDep, JobDispatcherDep, RateLimitsDep
 from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
@@ -100,6 +97,10 @@ from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import limits as ratelimit
+from fdi.modules.jobs.dependencies import DispatcherDep, JobDispatcherDep, RateLimitsDep
+from fdi.modules.jobs.service import JobKind
+from fdi.modules.jobs.submission import submit_job as _submit_job
 from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
@@ -117,7 +118,6 @@ from fdi.pipeline.graphquery import (
     reading_order as reading_order_query,
 )
 from fdi.pipeline.intake import document_key, intake_document
-from fdi.pipeline.jobs import JobKind
 from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
@@ -224,7 +224,7 @@ async def create_ping_job(
     layering violation, not a formality: `api` and `workers` are independent
     siblings, and a function-local import evades the eye but not the import
     graph -- lint-imports reported it at this line. The seam lives in
-    `fdi.pipeline.dispatch`, below both, and the concrete task is chosen in
+    `fdi.modules.jobs.dispatch`, below both, and the concrete task is chosen in
     `api/app.py`'s lifespan.
     """
     doc_id = str(uuid.uuid4())

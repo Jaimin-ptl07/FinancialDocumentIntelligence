@@ -16,14 +16,14 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api import limits as ratelimit
 from fdi.api.companies_deps import EraseServicesDep
 from fdi.api.documents_deps import StoreDep
-from fdi.api.jobs_deps import DispatcherDep, RateLimitsDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import limits as ratelimit
+from fdi.modules.jobs.dependencies import DispatcherDep, RateLimitsDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,

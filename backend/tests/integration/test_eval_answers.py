@@ -145,7 +145,7 @@ async def test_run_eval_scores_ask_answers_end_to_end(
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
     from fdi.api.retrieval_deps import get_embedder, get_vector_store
-    from fdi.pipeline.jobs import execute_job
+    from fdi.modules.jobs.service import execute_job
 
     doc, marker, embedder, vector_store = indexed_doc
     agent = FakeAgentClient([

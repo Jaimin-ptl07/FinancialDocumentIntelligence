@@ -32,7 +32,7 @@ from typing import Final, Protocol
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.platform.db.job_repository import JobLeaseRepository, OutboxRepository
+from fdi.modules.jobs.repository import JobLeaseRepository, OutboxRepository
 
 log = structlog.get_logger(__name__)
 
@@ -45,7 +45,7 @@ _RETRY_MAX_SECONDS: Final = 300
 
 
 class MessageSender(Protocol):
-    """The slice of a Celery task the outbox needs (see fdi.pipeline.dispatch)."""
+    """The slice of a Celery task the outbox needs (see fdi.modules.jobs.dispatch)."""
 
     def apply_async(self, args: list[object], kwargs: dict[str, object]) -> object: ...
 

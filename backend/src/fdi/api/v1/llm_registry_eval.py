@@ -20,10 +20,10 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
 from fdi.modules.identity import AdminUserDep
+from fdi.modules.jobs.dependencies import JobDispatcherDep
 from fdi.modules.llmops import (
     REGISTRY_REFUSALS,
     KindPath,

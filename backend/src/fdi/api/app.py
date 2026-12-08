@@ -15,7 +15,6 @@ from sentry_sdk.integrations.starlette import StarletteIntegration
 
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
 from fdi.api.errors import install_error_handlers
-from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware
 from fdi.api.routes import public_router, router
 from fdi.api.v1 import v1_router
@@ -24,6 +23,7 @@ from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
+from fdi.modules.jobs.limits import EXPOSED_HEADERS, RateLimits
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
@@ -148,8 +148,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # built-in stages into `REGISTRY` for THIS process -- the API never resolves a
     # DAG itself, but the resolver's registry must still be populated for anything
     # downstream that inspects it.
-    from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
-    from fdi.pipeline.outbox import OutboxDispatcher, OutboxPublisher
+    from fdi.modules.jobs.dispatch import FactProjectionDispatcher, StageDispatcher
+    from fdi.modules.jobs.outbox import OutboxDispatcher, OutboxPublisher
     from fdi.workers.tasks import (
         ALL_PROMPTS,
         project_facts_task,

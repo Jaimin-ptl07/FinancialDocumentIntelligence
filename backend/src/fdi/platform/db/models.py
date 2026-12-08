@@ -261,7 +261,7 @@ class ApiJob(Base):
     correlation_id: Mapped[str] = mapped_column(String(36), nullable=False)
     # The lease the worker running this job holds (migration 0021): a
     # duplicate or redelivered message claims the job only once its holder's
-    # heartbeat has gone stale. See fdi.pipeline.leases.
+    # heartbeat has gone stale. See fdi.modules.jobs.leases.
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(

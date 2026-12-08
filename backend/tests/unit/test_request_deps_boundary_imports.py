@@ -116,10 +116,11 @@ def _all_files() -> set[str]:
     ("fdi.pipeline.semantic", ("agents",), {"fdi.pipeline.agent"}),
     ("fdi.pipeline.extractor", ("agents",), {"fdi.pipeline.agent"}),
     # R3.8: LLM_EVAL_JOB is fdi.modules.llmops.domain.gate's
-    ("fdi.api.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
+    ("fdi.modules.jobs.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
     ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
-    ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
+    ("fdi.modules.usage.router", ("jobs",),
+     {"fdi.modules.jobs.dependencies", "fdi.modules.jobs.limits"}),
     # R3.7: the erase services name nothing of retrieval
     ("fdi.api.companies_deps", ("retrieval",), {"fdi.api.retrieval_deps"}),
 ])

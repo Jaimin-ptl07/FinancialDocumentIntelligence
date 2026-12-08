@@ -1,13 +1,13 @@
 """R3.2: job kinds register their handlers; `jobs` imports no kind's module.
 
-The runner (`fdi.pipeline.jobs.execute_job`) looks a job's kind up in a
+The runner (`fdi.modules.jobs.service.execute_job`) looks a job's kind up in a
 `JobHandlerRegistry`; each kind-owning module exposes
 `register_job_handlers(registry)`, and the worker's composition root calls
 them all at boot."""
 
 import pytest
 
-from fdi.pipeline.jobs import JobHandlerRegistry
+from fdi.modules.jobs.service import JobHandlerRegistry
 
 
 async def _handler(params: dict[str, object], services: object, ref: object) -> object:
@@ -37,7 +37,7 @@ def test_unknown_kind_raises_same_error_as_before() -> None:
 def test_boot_registers_all_current_kinds() -> None:
     """The kinds hard-coded from `_HANDLERS` in jobs.py before R3.2."""
     import fdi.workers.composition  # noqa: F401 -- boot: registers every kind
-    from fdi.pipeline.jobs import JOB_HANDLERS, JOB_KINDS
+    from fdi.modules.jobs.service import JOB_HANDLERS, JOB_KINDS
 
     expected = {"ask", "extract", "factsheet", "eval", "extraction", "research_report",
                 "llm_eval"}
@@ -50,7 +50,7 @@ def test_jobs_imports_no_kind_module() -> None:
     import ast
     from pathlib import Path
 
-    import fdi.pipeline.jobs as jobs
+    import fdi.modules.jobs.service as jobs
 
     tree = ast.parse(Path(str(jobs.__file__)).read_text(encoding="utf-8"))
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}

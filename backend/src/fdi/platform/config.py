@@ -305,7 +305,7 @@ class Settings(BaseSettings):
 
     # Per-Invitee rate limits (productionization T7): they bound what one
     # Invitee can spend on Azure. Checked when a job is submitted
-    # (fdi.api.limits). Two daily quotas, kept as Redis counters in a fixed
+    # (fdi.modules.jobs.limits). Two daily quotas, kept as Redis counters in a fixed
     # window aligned to the epoch (86400 s => resets at 00:00 UTC):
     # submissions to the four expensive job routes (/ask, /extract/document,
     # /factsheet/document, /eval share one quota), and uploads. Plus a cap on

@@ -38,6 +38,13 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.jobs.outbox import (
+    STALE_SWEEPERS,
+    TOPIC_API_JOB,
+    register_stale_sweeper,
+    sweep_stale_jobs,
+)
+from fdi.modules.jobs.service import JOB_HANDLERS, JobRuntime
 from fdi.modules.llmops import LlmRegistry
 from fdi.pipeline import (
     agent_prompts,
@@ -57,14 +64,7 @@ from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_cand
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.filings import ERASE_HOOKS
 from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.jobs import JOB_HANDLERS, JobRuntime
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.pipeline.outbox import (
-    STALE_SWEEPERS,
-    TOPIC_API_JOB,
-    register_stale_sweeper,
-    sweep_stale_jobs,
-)
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
@@ -192,7 +192,7 @@ class JobServices:
     entity_threshold: float
     extraction_schema_path: str
     candidates: CandidateRegistry
-    # The job lease (see fdi.pipeline.jobs): renewed every quarter of it.
+    # The job lease (see fdi.modules.jobs.service): renewed every quarter of it.
     lease_seconds: int = 120
     # Registry R2: an Extraction run pins its prompt and model versions from
     # it at start; None reads with the in-code prompts and the client's model.

@@ -18,7 +18,7 @@ from types import TracebackType
 
 import structlog
 
-from fdi.platform.db.job_repository import LeaseLost
+from fdi.modules.jobs.repository import LeaseLost
 
 log = structlog.get_logger(__name__)
 

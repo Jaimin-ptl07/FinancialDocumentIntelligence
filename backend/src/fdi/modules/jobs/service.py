@@ -11,7 +11,7 @@ to return inline.
 
 Dispatch goes through the transactional outbox (S6, ADR-0010): the route
 writes the job row and an `outbox_event` row in one transaction, and the
-row is published after commit (`fdi.pipeline.outbox`), so no job is ever
+row is published after commit (`fdi.modules.jobs.outbox`), so no job is ever
 stranded `queued` by a crash between the two. The worker's composition root
 builds the services a job runs with from Settings (`fdi.workers.composition`)
 and the tests build them from fakes.
@@ -46,8 +46,8 @@ from typing import Any, Literal, Protocol, get_args
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.pipeline.leases import LeaseKeeper, renewal_interval
-from fdi.platform.db.job_repository import JobLeaseRepository, LeaseLost
+from fdi.modules.jobs.leases import LeaseKeeper, renewal_interval
+from fdi.modules.jobs.repository import JobLeaseRepository, LeaseLost
 from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)

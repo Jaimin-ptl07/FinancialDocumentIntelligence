@@ -55,6 +55,7 @@ from fdi.core.research_report import (
     validate_body,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.jobs.service import JobHandlerRegistry, JobRef, JobRejected
 from fdi.modules.usage import SpendCap
 from fdi.pipeline.agent_prompts import as_data
 from fdi.pipeline.agent_runs import (
@@ -76,7 +77,6 @@ from fdi.pipeline.agent_tool_registry import (
     ToolResult,
     _Args,
 )
-from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.platform.db.models import (
     AgentRunRow,
     AgentToolInvocationRow,

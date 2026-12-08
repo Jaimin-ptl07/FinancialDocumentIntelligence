@@ -68,6 +68,9 @@ from fdi.infrastructure.llm.model_policy import (
     reset_retry_budget,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.jobs.leases import LeaseKeeper, renewal_interval
+from fdi.modules.jobs.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
+from fdi.modules.jobs.repository import LeaseLost, OutboxRepository
 from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
 from fdi.modules.llmops.domain import run_quality
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
@@ -79,12 +82,9 @@ from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.leases import LeaseKeeper, renewal_interval
-from fdi.pipeline.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
-from fdi.platform.db.job_repository import LeaseLost, OutboxRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.shared.llm.call import CallMeta, Prompt
@@ -1055,7 +1055,7 @@ def _overrides(value: object) -> Overrides | None:
 
 # The relay's logger: the sweep's lines read as they did when it lived in the
 # outbox.
-_sweep_log = structlog.get_logger("fdi.pipeline.outbox")
+_sweep_log = structlog.get_logger("fdi.modules.jobs.outbox")
 
 
 async def sweep_stale_runs(s: AsyncSession, lease_seconds: int) -> int:

@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.api.limits import RateLimits
-from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
-from fdi.pipeline.outbox import OutboxDispatcher
+from fdi.modules.jobs.dispatch import FactProjectionDispatcher, StageDispatcher
+from fdi.modules.jobs.limits import RateLimits
+from fdi.modules.jobs.outbox import OutboxDispatcher
 
 
 def get_dispatcher(request: Request) -> StageDispatcher:

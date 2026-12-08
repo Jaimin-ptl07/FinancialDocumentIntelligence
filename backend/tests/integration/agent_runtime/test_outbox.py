@@ -12,14 +12,14 @@ import pytest
 from sqlalchemy import text
 
 from fdi.core.agent import AgentResponse
-from fdi.pipeline.jobs import execute_job
-from fdi.pipeline.outbox import (
+from fdi.modules.jobs.outbox import (
     OutboxDispatcher,
     OutboxPublisher,
     publish_pending,
     sweep_stale,
 )
-from fdi.platform.db.job_repository import OutboxRepository
+from fdi.modules.jobs.repository import OutboxRepository
+from fdi.modules.jobs.service import execute_job
 from fdi.platform.db.repository import JobRepository
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,
@@ -166,7 +166,7 @@ async def test_the_sweep_cancels_a_dead_run_whose_cancel_was_requested(
 async def test_a_job_held_by_a_live_worker_is_not_run_twice(
     session_factory, store, user_id
 ) -> None:
-    from fdi.pipeline.jobs import JobHandlerRegistry
+    from fdi.modules.jobs.service import JobHandlerRegistry
 
     ran: list[str] = []
 

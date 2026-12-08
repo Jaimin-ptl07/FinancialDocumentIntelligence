@@ -230,7 +230,7 @@ async def test_a_concurrency_refusal_does_not_spend_quota(make_client, _alembic_
 async def test_a_finished_job_frees_the_slot(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.pipeline.jobs import execute_job
+    from fdi.modules.jobs.service import execute_job
 
     async with make_client(max_concurrent_jobs=1) as client:
         job_id = (await _ask(client)).json()["job_id"]

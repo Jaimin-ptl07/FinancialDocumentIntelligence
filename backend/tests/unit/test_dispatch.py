@@ -5,7 +5,7 @@ object to publish it. `StageDispatcher` is the seam that keeps them apart; this
 test pins what it sends.
 """
 
-from fdi.pipeline.dispatch import StageDispatcher
+from fdi.modules.jobs.dispatch import StageDispatcher
 
 
 def test_stage_dispatcher_publishes_args_and_correlation_kwarg() -> None:

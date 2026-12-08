@@ -66,6 +66,7 @@ from fdi.core.extraction_schema import (
 from fdi.core.extractor import build_extraction_record
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
+from fdi.modules.jobs.service import JobHandlerRegistry, JobRef, JobRejected
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extraction_schemas import (
@@ -81,7 +82,6 @@ from fdi.pipeline.extractor import (
     engine_versions,
     extract_fields,
 )
-from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import (
@@ -1212,7 +1212,7 @@ async def _execute_report(
 
 # The job runner's logger: this handler's lines read as they did when it
 # lived in the runner.
-_job_log = structlog.get_logger("fdi.pipeline.jobs")
+_job_log = structlog.get_logger("fdi.modules.jobs.service")
 
 
 class ExtractionJobServices(Protocol):
