@@ -37,12 +37,12 @@ from pydantic import BaseModel, Field
 from fdi.api.extraction_deps import ExtractorClientDep
 from fdi.api.job_submit import submit_job
 from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
-from fdi.api.llmops_deps import LlmRegistryDep
 from fdi.core.extraction_schema import SchemaInputError
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
+from fdi.modules.llmops.dependencies import LlmRegistryDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.extraction_runs import (
     CompareValue,

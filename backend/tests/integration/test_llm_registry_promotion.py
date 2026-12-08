@@ -27,14 +27,14 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.llm_gate import prompts_of
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, bound_details
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline import llm_registry
-from fdi.pipeline.agent_prompts import SYNTHESIZE
-from fdi.pipeline.llm_registry import (
+from fdi.modules.llmops.domain.gate import prompts_of
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry import resolver as llm_registry
+from fdi.modules.llmops.services.registry.resolver import (
     MAX_SUMMARY_ITEMS,
     PROD_REFUSAL,
     PROMOTED,
@@ -48,8 +48,8 @@ from fdi.pipeline.llm_registry import (
     rollback,
     seed_registry,
 )
+from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.platform.config import get_settings
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS

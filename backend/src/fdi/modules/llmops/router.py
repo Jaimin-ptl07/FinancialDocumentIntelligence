@@ -4,7 +4,7 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5 to
 5.8).
 
 Admin only: every route takes `AdminUserDep` (403 unless `app_user.is_admin`).
-The routes are thin: the gate (`fdi.pipeline.llm_registry`: approve, discard,
+The routes are thin: the gate (`fdi.modules.llmops.services.registry.resolver`: approve, discard,
 rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 `NotAdmin` 403, `LookupError` 404, `GateRefused` / `InvalidTransition` /
 `DraftConflict` 409 with the reason as the detail -- and commits.
@@ -45,23 +45,28 @@ from fastapi import APIRouter, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
-from fdi.api.llmops_deps import ModelProbeDep, UsageLedgerDep
-from fdi.core.llm_gate import (
-    EVAL_FOR,
-    LLM_EVAL_JOB,
-    MAX_PROMPT_CHARS,
-    PROMPT_OPERATION,
-    prompts_of,
-)
-from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import AdminUserDep
 from fdi.modules.identity.models import AppUser
-from fdi.pipeline.llm_ports import UsageLedger
-from fdi.pipeline.llm_registry import (
+from fdi.modules.llmops.dependencies import ModelProbeDep, UsageLedgerDep
+from fdi.modules.llmops.domain.gate import (
+    EVAL_FOR,
+    LLM_EVAL_JOB,
+    MAX_PROMPT_CHARS,
+    PROMPT_OPERATION,
+    prompts_of,
+)
+from fdi.modules.llmops.domain.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
+from fdi.modules.llmops.ports import UsageLedger
+from fdi.modules.llmops.repository import (
+    DraftConflict,
+    InvalidTransition,
+    LlmRegistryRepository,
+)
+from fdi.modules.llmops.services.registry.resolver import (
     APPROVED,
     DEPLOYMENT_PATTERN,
     DISCARDED,
@@ -79,11 +84,6 @@ from fdi.pipeline.llm_registry import (
     validate_model_config,
 )
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.llm_registry_repository import (
-    DraftConflict,
-    InvalidTransition,
-    LlmRegistryRepository,
-)
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage

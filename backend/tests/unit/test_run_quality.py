@@ -1,7 +1,7 @@
-"""Run-quality scores (O5, fdi.core.run_quality): each score for hand-built
+"""Run-quality scores (O5, fdi.modules.llmops.domain.run_quality): each score for hand-built
 outcomes, and the names and types Langfuse's score configs expect."""
 
-from fdi.core.run_quality import TaskFacts, as_record, scores
+from fdi.modules.llmops.domain.run_quality import TaskFacts, as_record, scores
 from fdi.platform.obs.langfuse_api import SCORE_CONFIGS
 
 

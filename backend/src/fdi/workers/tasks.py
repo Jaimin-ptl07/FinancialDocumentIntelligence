@@ -47,6 +47,11 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.llmops.services.registry.resolver import (
+    LlmRegistry,
+    fallback_versions,
+    resolve_code_revision,
+)
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient
@@ -57,7 +62,6 @@ from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
 from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, resolve_code_revision
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver

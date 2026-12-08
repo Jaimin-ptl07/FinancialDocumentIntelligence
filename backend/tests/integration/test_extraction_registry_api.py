@@ -23,8 +23,12 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from fdi.modules.identity.repository import UserRepository
+from fdi.modules.llmops.services.registry.resolver import (
+    LlmRegistry,
+    fallback_versions,
+    seed_registry,
+)
 from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow

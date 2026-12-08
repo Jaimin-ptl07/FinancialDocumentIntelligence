@@ -5,7 +5,7 @@ to 5.7).
 
 `POST /{kind}/{name}/draft/eval` queues the eval of a draft and
 `GET /{kind}/{name}/draft/eval/estimate` prices it. They left
-`fdi.api.v1.llm_registry` (R3.3) because the eval (`fdi.pipeline.llm_eval`)
+`fdi.modules.llmops.router` (R3.3) because the eval (`fdi.pipeline.llm_eval`)
 runs the stages, the supervisor and the scoring, so it sits above the
 registry. Same prefix and tags as the registry's routers; `fdi.api.v1`
 includes this router between the registry's `router` and its `gate_router`,
@@ -21,13 +21,13 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
 from fdi.api.jobs_deps import JobDispatcherDep
-from fdi.api.v1.llm_registry import KindPath, _draft_of, _refuse_in_prod
-from fdi.api.v1.llm_registry import _Refusal as _RegistryRefusal
-from fdi.api.v1.llm_registry import _refused as _registry_refused
-from fdi.core.llm_gate import EVAL_FOR
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
 from fdi.modules.identity import AdminUserDep
+from fdi.modules.llmops.domain.gate import EVAL_FOR
+from fdi.modules.llmops.router import KindPath, _draft_of, _refuse_in_prod
+from fdi.modules.llmops.router import _Refusal as _RegistryRefusal
+from fdi.modules.llmops.router import _refused as _registry_refused
 from fdi.pipeline.llm_eval import (
     EVAL_STARTED,
     EvalRejected,

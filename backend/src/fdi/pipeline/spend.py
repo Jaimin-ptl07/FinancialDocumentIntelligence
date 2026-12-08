@@ -27,7 +27,7 @@ Two enforcement points:
   a registry outage serves the settings model (`fallback_versions`), billed
   at the settings prices, however cheap the live configs are. A config
   retired by an approval or a rollback counts too, for the resolver's
-  longest staleness (`fdi.pipeline.llm_registry.RETIRED_PRICE_WINDOW_SECONDS`:
+  longest staleness (`fdi.modules.llmops.services.registry.resolver.RETIRED_PRICE_WINDOW_SECONDS`:
   10x its default 30 s refresh, 300 s): workers may keep pinning it until
   their cache refreshes, so a dearer config replaced a moment ago still
   sets the rate. (A resolver built with a longer refresh than the default
@@ -58,9 +58,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from fdi.pipeline.llm_registry import RETIRED_PRICE_WINDOW_SECONDS
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.resolver import RETIRED_PRICE_WINDOW_SECONDS
 from fdi.platform.config import Settings
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import LlmUsageEvent
 from fdi.platform.db.usage_cost import UsagePrices, UsageRepository, usage_cost_usd
 from fdi.shared.llm.pricing import llm_cost_inr

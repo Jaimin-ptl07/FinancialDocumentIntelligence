@@ -497,7 +497,11 @@ async def _seeded_registry(session_factory):  # type: ignore[no-untyped-def]
     over it (every pin reads what is live now)."""
     from sqlalchemy import delete
 
-    from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
+    from fdi.modules.llmops.services.registry.resolver import (
+        LlmRegistry,
+        fallback_versions,
+        seed_registry,
+    )
     from fdi.platform.config import get_settings
     from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
     from fdi.workers.composition import ALL_PROMPTS
@@ -571,7 +575,7 @@ async def test_new_semantic_version_misses_the_cache(session_factory, store,
     """A new live `semantic_classify` version re-keys the stage: the same
     Report's semantic run computes a new key and calls the model again,
     with the new text."""
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     registry = await _seeded_registry(session_factory)
     doc, common = await _through_ast(session_factory, store)
@@ -610,7 +614,7 @@ async def test_an_approved_code_version_rekeys_and_a_rollback_restores_the_seed_
     key; rolling back to the seed row brings the seed key (and its cache)
     back."""
     from fdi.core.semantic import CLASSIFY_PROMPT
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     registry = await _seeded_registry(session_factory)
     doc, common = await _through_ast(session_factory, store)

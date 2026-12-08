@@ -8,8 +8,8 @@ from typing import Annotated
 from fastapi import Depends, Request
 
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.pipeline.llm_ports import ModelProbe, UsageLedger, UsageLedgerFactory
-from fdi.pipeline.llm_registry import LlmRegistry
+from fdi.modules.llmops.ports import ModelProbe, UsageLedger, UsageLedgerFactory
+from fdi.modules.llmops.services.registry.resolver import LlmRegistry
 
 
 def get_llm_registry(request: Request) -> LlmRegistry | None:

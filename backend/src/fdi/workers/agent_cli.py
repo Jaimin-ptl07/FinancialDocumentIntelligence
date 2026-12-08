@@ -82,16 +82,8 @@ import structlog
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.agent_ops import (
-    INFO,
-    Alert,
-    AlertSink,
-    AlertThresholds,
-    check_alerts,
-    spend_report,
-    summarise_activity,
-)
-from fdi.pipeline.llm_registry import (
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.resolver import (
     GateRefused,
     NotAdmin,
     PromotionRefused,
@@ -101,13 +93,21 @@ from fdi.pipeline.llm_registry import (
     resolve_code_revision,
     seed_registry,
 )
+from fdi.pipeline.agent_ops import (
+    INFO,
+    Alert,
+    AlertSink,
+    AlertThresholds,
+    check_alerts,
+    spend_report,
+    summarise_activity,
+)
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.job_repository import OutboxRepository
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.obs.logging import configure_logging
 from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task

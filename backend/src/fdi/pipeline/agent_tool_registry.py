@@ -64,7 +64,7 @@ from fdi.pipeline.retrieval_service import (
 from fdi.pipeline.vectorstore import VectorStore
 
 if TYPE_CHECKING:
-    from fdi.pipeline.llm_registry import PinnedVersions
+    from fdi.modules.llmops.services.registry.resolver import PinnedVersions
 
 log = structlog.get_logger(__name__)
 

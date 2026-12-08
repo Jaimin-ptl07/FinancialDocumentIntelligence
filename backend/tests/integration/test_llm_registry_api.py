@@ -21,18 +21,18 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.api.middleware import HEADER
-from fdi.core.model_prices import PRICES_AS_OF
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.llm_registry import (
+from fdi.modules.llmops.domain.model_prices import PRICES_AS_OF
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.resolver import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
     PROD_REFUSAL,
     seed_registry,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     LlmEvalRun,
     LlmUsageEvent,
@@ -137,8 +137,8 @@ def _concrete(path: str) -> str:
 
 
 def test_every_registry_route_is_in_the_403_matrix() -> None:
-    from fdi.api.v1.llm_registry import gate_router, router
     from fdi.api.v1.llm_registry_eval import router as eval_router
+    from fdi.modules.llmops.router import gate_router, router
 
     declared = {(m, r.path.removeprefix(rt.prefix))
                 for rt in (router, eval_router, gate_router)
@@ -450,8 +450,8 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     from types import SimpleNamespace
 
     import fdi.platform.agent as agent_mod
-    from fdi.api.llmops_deps import get_model_probe
     from fdi.infrastructure.llm.model_policy import ModelCallPolicy
+    from fdi.modules.llmops.dependencies import get_model_probe
 
     seen: list[dict[str, object]] = []
 

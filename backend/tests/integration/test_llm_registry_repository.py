@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.identity.repository import UserRepository
-from fdi.platform.db.llm_registry_repository import (
+from fdi.modules.llmops.repository import (
     DraftConflict,
     InvalidTransition,
     LlmRegistryRepository,

@@ -88,12 +88,14 @@
 "fdi.core.llm_gate" = "fdi.modules.llmops.domain.gate"
 "fdi.core.model_prices" = "fdi.modules.llmops.domain.model_prices"
 "fdi.core.run_quality" = "fdi.modules.llmops.domain.run_quality"
-# 1,549 lines: its module task splits it into services/{prompts,models,releases,cache}.py
-"fdi.pipeline.llm_registry" = "fdi.modules.llmops.services.registry"
+# 1,549 lines: Task 9 split it into the package services/registry/, along its section
+# boundaries: seed, rules (model-config rules and prices, a row's operation and
+# fingerprint), resolver (the largest: `apply` lands the whole file here), gate, promotion.
+"fdi.pipeline.llm_registry" = "fdi.modules.llmops.services.registry.resolver"
 # R21.1 (Task 21): the UsageLedger port the registry's test call writes through.
 "fdi.pipeline.llm_ports" = "fdi.modules.llmops.ports"
 "fdi.platform.db.llm_registry_repository" = "fdi.modules.llmops.repository"
-# 910 lines: its module task splits it into routers/ if it stays over ~800
+# 829 lines: Task 9 cut its Pydantic bodies into llmops/schemas.py (one router file stays)
 "fdi.api.v1.llm_registry" = "fdi.modules.llmops.router"
 # R3.7 (Task 23): the registry, usage-ledger and model-probe dependencies, cut out of api/deps
 "fdi.api.llmops_deps" = "fdi.modules.llmops.dependencies"

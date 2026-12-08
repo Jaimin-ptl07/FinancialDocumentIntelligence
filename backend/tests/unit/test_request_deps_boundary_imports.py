@@ -80,9 +80,9 @@ def _all_files() -> set[str]:
     # R3.8: require_meta is fdi.shared.llm.call's
     ("fdi.pipeline.semantic", ("agents",), {"fdi.pipeline.agent"}),
     ("fdi.pipeline.extractor", ("agents",), {"fdi.pipeline.agent"}),
-    # R3.8: LLM_EVAL_JOB is fdi.core.llm_gate's
+    # R3.8: LLM_EVAL_JOB is fdi.modules.llmops.domain.gate's
     ("fdi.api.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
-    ("fdi.api.v1.llm_registry", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
+    ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
     ("fdi.api.v1.usage", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
     # R3.7: the erase services name nothing of retrieval

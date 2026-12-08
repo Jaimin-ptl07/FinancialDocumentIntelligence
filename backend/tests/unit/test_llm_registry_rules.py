@@ -4,7 +4,7 @@ deployment, is not approvable -- so the spend cap never prices a call at 0."""
 
 from decimal import Decimal
 
-from fdi.pipeline.llm_registry import validate_model_config
+from fdi.modules.llmops.services.registry.resolver import validate_model_config
 from fdi.platform.db.models import ModelConfigRow
 
 
@@ -47,7 +47,7 @@ def test_live_model_prices_are_one_per_model_with_settings_for_the_rest() -> Non
     """What `fdi-agent setup-langfuse` gives Langfuse: each live model at its
     config's prices; an Operation with no live config runs on the settings
     model at the settings prices; a missing price is the settings one."""
-    from fdi.pipeline.llm_registry import live_model_prices
+    from fdi.modules.llmops.services.registry.resolver import live_model_prices
     from fdi.platform.config import Settings
     from fdi.shared.llm.call import Operation
 

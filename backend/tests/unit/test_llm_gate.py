@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from fdi.core.llm_gate import (
+from fdi.modules.llmops.domain.gate import (
     EVAL_FOR,
     PROMPT_OPERATION,
     EvalSide,

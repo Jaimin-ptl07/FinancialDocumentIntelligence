@@ -145,8 +145,8 @@ def test_the_seeded_pin_keeps_the_engine_key_and_a_new_one_moves_it() -> None:
     `extract_unit` prompt hash and `extract.field` deployment -- identical to
     today's for the seed, different once either moves."""
     from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.llmops.services.registry.resolver import PinnedVersions
     from fdi.pipeline.extractor import FakeExtractorClient, engine_versions
-    from fdi.pipeline.llm_registry import PinnedVersions
     from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
     class Client(FakeExtractorClient):

@@ -1,6 +1,6 @@
 """Known Azure OpenAI list prices (registry R1, spec section 10.2)."""
 
-from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
+from fdi.modules.llmops.domain.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 
 
 def test_known_prices_strip_build_date() -> None:

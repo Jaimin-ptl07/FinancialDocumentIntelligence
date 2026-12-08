@@ -6,7 +6,7 @@ import ast
 import tomllib
 from pathlib import Path
 
-import fdi.api.v1.llm_registry as llmops_router
+import fdi.modules.llmops.router as llmops_router
 
 PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathmap.toml"
 

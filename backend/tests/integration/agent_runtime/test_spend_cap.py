@@ -202,7 +202,7 @@ async def _live_models(session_factory, prices, *, skip: frozenset[str] = frozen
                        ) -> None:
     from decimal import Decimal
 
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
     from fdi.shared.llm.call import Operation
 
     async with session_factory() as s:
@@ -266,7 +266,7 @@ async def test_an_unreadable_registry_prices_the_allowance_at_settings(
     read fails, the submit still goes through, at the settings prices."""
     from sqlalchemy.exc import OperationalError
 
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     async def broken(self):  # type: ignore[no-untyped-def]
         raise OperationalError("SELECT llm_model_config", {}, Exception("registry down"))

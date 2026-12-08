@@ -23,6 +23,16 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
 from fdi.modules.audit.models import AuditEventRow
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.resolver import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
+    LlmRegistry,
+    NotAdmin,
+    Overrides,
+    fallback_versions,
+    seed_registry,
+)
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -37,19 +47,9 @@ from fdi.pipeline.llm_eval import (
     run_eval,
     start_eval,
 )
-from fdi.pipeline.llm_registry import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    LlmRegistry,
-    NotAdmin,
-    Overrides,
-    fallback_versions,
-    seed_registry,
-)
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     AgentRunRow,
     Document,

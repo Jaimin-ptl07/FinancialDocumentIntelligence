@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import text
 
 from fdi.core.agent_runtime import RunStatus
+from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.pipeline.agent_ops import (
     DAILY_SPEND,
     ERROR_RATE,
@@ -27,7 +28,6 @@ from fdi.pipeline.agent_ops import (
 )
 from fdi.pipeline.agent_runs import fail_stuck_run
 from fdi.pipeline.spend import SpendCap
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentTaskRow
 from tests.integration.agent_runtime.conftest import event_types, new_user, run_row, submit_run
 from tests.integration.agent_runtime.hardening_support import seed_spend

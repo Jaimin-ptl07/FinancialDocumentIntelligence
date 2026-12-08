@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from fdi.pipeline.llm_registry import (
+from fdi.modules.llmops.services.registry.resolver import (
     LlmRegistry,
     Overrides,
     PinnedVersions,
@@ -114,7 +114,8 @@ def test_fallback_versions_match_the_seed() -> None:
 
 async def test_resolver_caches_until_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+                        lambda: clock[0])
     reg, state = _make(refresh=30.0)
     first = await reg.pin()
     assert first.prompt(NAME).text == "live text"
@@ -157,7 +158,8 @@ async def test_failure_serves_a_recent_cache_then_falls_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+                        lambda: clock[0])
     reg, state = _make(refresh=30.0)
     good = await reg.pin()
     state.fail = True
@@ -184,7 +186,8 @@ async def test_outage_is_remembered_for_one_refresh_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+                        lambda: clock[0])
     reg, state = _make(refresh=30.0)
     state.fail = True
     with capture_logs() as logs:
@@ -259,7 +262,8 @@ async def test_failing_listen_connect_retries_once_per_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+                        lambda: clock[0])
     calls = []
 
     async def boom(*_a: object, **_k: object) -> None:
@@ -455,7 +459,8 @@ async def test_an_outage_serves_the_off_seed_code_fallback_at_model_version_0() 
 
 async def test_a_stale_cache_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.pipeline.llm_registry.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+                        lambda: clock[0])
     reg, state = _make(refresh=30.0)
     good = await reg.pin()
     assert good.source == "registry"
