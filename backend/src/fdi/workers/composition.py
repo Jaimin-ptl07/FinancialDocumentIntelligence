@@ -14,8 +14,10 @@ reads Settings.
 It is also the boot wiring (R3.2): importing this module registers every job
 kind's handler with the job runner, every outbox topic's stale sweeper with
 the relay (in today's order: agent runs, then API jobs) and the built-in eval
-candidates. The worker, the relay CLI and the API (through `fdi.workers.tasks`)
-all import it, so the registries are filled once per process.
+candidates, and every Report erase hook (R3.4: the vector delete, then the
+facts rebuild -- the order an erase always ran them in). The worker, the
+relay CLI and the API (through `fdi.workers.tasks`) all import it, so the
+registries are filled once per process.
 
 It also assembles the prompt catalogue (R3.3), `ALL_PROMPTS`: every module's
 `PROMPTS`, in the order the registry has always seeded them. The registry
@@ -40,13 +42,16 @@ from fdi.pipeline import (
     eval_service,
     extraction_runs,
     extractor,
+    financial_facts,
     llm_eval,
     research_reports,
+    vector_erase,
 )
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.extractor import ExtractorClient
+from fdi.pipeline.filings import ERASE_HOOKS
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.jobs import JOB_HANDLERS, JobRuntime
 from fdi.pipeline.llm_eval import EvalServices
@@ -225,6 +230,15 @@ def _register_stale_sweepers() -> None:
     register_stale_sweeper(TOPIC_API_JOB, sweep_stale_jobs)
 
 
+def _register_erase_hooks() -> None:
+    """In this order: erasing a Report deletes its vectors before its row
+    (inside the caller's transaction), then, once that committed, re-derives
+    its Company's facts -- the order the erase always ran in."""
+    vector_erase.register_erase_hooks(ERASE_HOOKS)
+    financial_facts.register_erase_hooks(ERASE_HOOKS)
+
+
 _register_job_handlers()
 _register_stale_sweepers()
 register_candidates(CANDIDATES)
+_register_erase_hooks()

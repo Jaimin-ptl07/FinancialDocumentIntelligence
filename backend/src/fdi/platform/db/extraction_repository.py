@@ -20,10 +20,9 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 
-from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
 
 from fdi.platform.db.models import (
     AppUser,
@@ -36,34 +35,12 @@ from fdi.platform.db.models import (
     ExtractionSchemaVersion,
     FieldRead,
     ValueReview,
+    authoritative_read,
 )
 
 
 def _new_id() -> str:
     return str(uuid.uuid4())
-
-
-def authoritative_read() -> ColumnElement[bool]:
-    """A `field_read` FDI may stand behind (ADR-0023): one not made by a
-    draft run (a published run's, `POST /extract/document`'s, or a run's
-    since gone), or one a run of a PUBLISHED version has used since. A
-    draft run's read becomes authoritative only when a published run adopts
-    it (reuses it for free), never by being read. Every place a read feeds
-    a Report view, a Financial fact or an agent tool filters on this."""
-    draft_run = aliased(ExtractionRun)
-    adopting = aliased(ExtractionRun)
-    made_by_draft = (
-        select(draft_run.id)
-        .where(draft_run.id == FieldRead.run_id, draft_run.is_draft.is_(True))
-        .exists()
-    )
-    adopted = (
-        select(ExtractionRunItem.run_id)
-        .join(adopting, adopting.id == ExtractionRunItem.run_id)
-        .where(ExtractionRunItem.read_id == FieldRead.id, adopting.is_draft.is_(False))
-        .exists()
-    )
-    return or_(~made_by_draft, adopted)
 
 
 class ExtractionRepository:

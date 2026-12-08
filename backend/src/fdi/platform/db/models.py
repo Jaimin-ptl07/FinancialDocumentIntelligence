@@ -9,6 +9,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     CheckConstraint,
+    ColumnElement,
     Date,
     DateTime,
     Float,
@@ -22,11 +23,13 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    or_,
+    select,
     true,
 )
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, aliased, mapped_column
 
 
 class Base(DeclarativeBase):
@@ -732,6 +735,33 @@ class ExtractionRunItem(Base):
     read_id: Mapped[str | None] = mapped_column(
         ForeignKey("field_read.id", ondelete="SET NULL"), nullable=True
     )
+
+
+def authoritative_read() -> ColumnElement[bool]:
+    """A `field_read` FDI may stand behind (ADR-0023): one not made by a
+    draft run (a published run's, `POST /extract/document`'s, or a run's
+    since gone), or one a run of a PUBLISHED version has used since. A
+    draft run's read becomes authoritative only when a published run adopts
+    it (reuses it for free), never by being read. Every place a read feeds
+    a Report view, a Financial fact or an agent tool filters on this.
+
+    A predicate over extraction's own tables, kept beside them (R3.5) so a
+    module's repository that reads reviewed values (facts') joins on
+    extraction's models alone (Option 1)."""
+    draft_run = aliased(ExtractionRun)
+    adopting = aliased(ExtractionRun)
+    made_by_draft = (
+        select(draft_run.id)
+        .where(draft_run.id == FieldRead.run_id, draft_run.is_draft.is_(True))
+        .exists()
+    )
+    adopted = (
+        select(ExtractionRunItem.run_id)
+        .join(adopting, adopting.id == ExtractionRunItem.run_id)
+        .where(ExtractionRunItem.read_id == FieldRead.id, adopting.is_draft.is_(False))
+        .exists()
+    )
+    return or_(~made_by_draft, adopted)
 
 
 # -- Financial facts (S5, ADR-0006): a rebuildable projection -----------------

@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (220 files)
+## Moved by the tool (222 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -133,6 +133,7 @@ from the spec's map, with its reason).
 | `fdi.core.comparison` | `fdi.modules.facts.domain.comparison` | `src/fdi/core/comparison.py` |
 | `fdi.core.evidence` | `fdi.modules.facts.domain.evidence` | `src/fdi/core/evidence.py` |
 | `fdi.pipeline.financial_facts` | `fdi.modules.facts.service` | `src/fdi/pipeline/financial_facts.py` |
+| `fdi.platform.db.facts_repository` | `fdi.modules.facts.repository` | `src/fdi/platform/db/facts_repository.py` |
 | `fdi.pipeline.stages.fog_mapping` | `fdi.modules.facts.stages.fog_mapping` | `src/fdi/pipeline/stages/fog_mapping.py` |
 | `fdi.pipeline.stages.fog_objects` | `fdi.modules.facts.stages.fog_objects` | `src/fdi/pipeline/stages/fog_objects.py` |
 | `fdi.pipeline.stages.fog_reason` | `fdi.modules.facts.stages.fog_reason` | `src/fdi/pipeline/stages/fog_reason.py` |
@@ -163,6 +164,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.entities` | `fdi.modules.retrieval.services.entities` | `src/fdi/pipeline/entities.py` |
 | `fdi.pipeline.graphstore` | `fdi.modules.retrieval.ports.graph` | `src/fdi/pipeline/graphstore.py` |
 | `fdi.pipeline.vectorstore` | `fdi.modules.retrieval.ports.vector` | `src/fdi/pipeline/vectorstore.py` |
+| `fdi.pipeline.vector_erase` | `fdi.modules.retrieval.services.erase` | `src/fdi/pipeline/vector_erase.py` |
 | `fdi.pipeline.embeddings` | `fdi.modules.retrieval.ports.embeddings` | `src/fdi/pipeline/embeddings.py` |
 | `fdi.platform.vectorstore` | `fdi.modules.retrieval.infrastructure.milvus` | `src/fdi/platform/vectorstore.py` |
 | `fdi.platform.graphstore` | `fdi.modules.retrieval.infrastructure.postgres_graph` | `src/fdi/platform/graphstore.py` |
@@ -235,7 +237,7 @@ from the spec's map, with its reason).
 
 | Old module | Where it goes |
 |---|---|
-| `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks) |
+| `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models |
 | `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost) |
 | `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks) |
 | `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks) |
@@ -274,8 +276,8 @@ from the spec's map, with its reason).
 | `fdi.pipeline.agent_runs` | R3.3: code_versions takes the catalogue; R3.8: LLM_EVAL_JOB -> llmops domain |
 | `fdi.pipeline.agent_prompts` | R3.3: ALL_PROMPTS is built by composition from each module's prompts |
 | `fdi.api.v1.llm_registry` | R3.3: POST /{kind}/{name}/draft/eval and GET .../estimate -> an evaluation router included at their original position; R3.10: _items_done's api_job count (used by GET /evals/{eval_id}) -> llmops' repository (Option 1; Task 21) |
-| `fdi.pipeline.filings` | R3.4: ReportEraseHook registry (register_erase_hook); retrieval (vector delete) and facts (rebuild_after_erase) register at boot, same call order |
-| `fdi.pipeline.financial_facts` | R3.5: the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository (Option 1) |
+| `fdi.pipeline.filings` | R3.4 (done in Task 22): ReportEraseHook registry (register_erase_hook); retrieval (fdi.pipeline.vector_erase: vector delete) and facts (rebuild_after_erase) register at boot from fdi.workers.composition, same call order; the erase routes pass EraseServicesDep (app glue) instead of the vector store |
+| `fdi.pipeline.financial_facts` | R3.5 (done in Task 22): the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository fdi.platform.db.facts_repository (Option 1); authoritative_read itself -> fdi.platform.db.models (extraction's models) |
 | `fdi.pipeline.spend` | R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1) |
 | `fdi.platform.db.agent_repository` | R3.2 (done in Task 4): JobLeaseRepository, OutboxRepository, LeaseLost -> fdi.platform.db.job_repository (jobs' repository) |
 | `fdi.core.agent_plan` | R3.8: json_object -> fdi.shared.llm |

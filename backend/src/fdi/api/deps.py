@@ -1,6 +1,6 @@
 """Request-scoped dependencies. The engine is owned by lifespan, never by a module."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -160,6 +160,13 @@ def get_vector_store(request: Request) -> VectorStore | None:
     return vector_store
 
 
+def get_erase_services(request: Request) -> Mapping[str, object]:
+    """The clients a Report's erase hooks read (R3.4), keyed by name: the
+    erase routes pass this through instead of naming another module's
+    store. `vector_store` is None when Milvus is unconfigured."""
+    return {"vector_store": get_vector_store(request)}
+
+
 def get_entity_threshold(request: Request) -> float:
     threshold: float = request.app.state.entity_threshold
     return threshold
@@ -234,6 +241,7 @@ SessionFactoryDep = Annotated["async_sessionmaker[AsyncSession]", Depends(get_se
 CandidatesDep = Annotated[CandidateRegistry, Depends(get_candidates)]
 EmbedderDep = Annotated[EmbeddingClient | None, Depends(get_embedder)]
 VectorStoreDep = Annotated[VectorStore | None, Depends(get_vector_store)]
+EraseServicesDep = Annotated[Mapping[str, object], Depends(get_erase_services)]
 EntityThresholdDep = Annotated[float, Depends(get_entity_threshold)]
 GraphStoreDep = Annotated[GraphStore, Depends(get_graph_store)]
 AgentClientDep = Annotated[AgentClient | None, Depends(get_agent_client)]

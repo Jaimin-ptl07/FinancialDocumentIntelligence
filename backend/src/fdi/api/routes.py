@@ -32,6 +32,7 @@ from fdi.api.deps import (
     DispatcherDep,
     EmbedderDep,
     EntityThresholdDep,
+    EraseServicesDep,
     ExtractionSchemaPathDep,
     ExtractorClientDep,
     GraphStoreDep,
@@ -116,7 +117,7 @@ from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
 from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
-from fdi.pipeline.filings import erase_report, rebuild_after_erase
+from fdi.pipeline.filings import after_erase, erase_report
 from fdi.pipeline.graphquery import (
     document_structure as document_structure_query,
 )
@@ -541,7 +542,7 @@ async def delete_document(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
-    vector_store: VectorStoreDep,
+    erase_services: EraseServicesDep,
     user_id: CurrentUserDep,
 ) -> None:
     """Erase a filing so the same file can be re-uploaded and re-run from
@@ -564,7 +565,7 @@ async def delete_document(
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
 
-    await erase_report(session, doc=doc, store=store, vector_store=vector_store)
+    await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -573,7 +574,8 @@ async def delete_document(
                  "fiscal_year": fiscal_year},
     )
     await session.commit()
-    await rebuild_after_erase(session, store=store, company_id=company_id)
+    await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
+                      services=erase_services)
 
 
 @router.post(

@@ -69,18 +69,16 @@ from fdi.core.hashing import sha256_hex
 from fdi.core.reporting_unit import ReportingUnit
 from fdi.core.serialization import canonical_json_bytes
 from fdi.pipeline.crossdoc import read_artifact
-from fdi.platform.db.extraction_repository import authoritative_read
+from fdi.pipeline.filings import EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.platform.db.facts_repository import reviewed_extracted_values
 from fdi.platform.db.models import (
     Company,
     ConceptRow,
     Document,
-    ExtractionField,
-    FieldRead,
     FinancialFactRow,
     FinancialObservationRow,
     FinancialProjection,
     FinancialValidationRow,
-    ValueReview,
 )
 from fdi.platform.db.repository import CompanyRepository, RegistryRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
@@ -391,45 +389,9 @@ class FinancialFactService:
 
     async def _extracted_values(self, doc_id: str) -> list[ExtractedValue]:
         """Each Field's latest review on this Report version, where the Field
-        names a Concept. A correction carries its own value; an acceptance
-        carries the read's. Only authoritative reads count."""
-        q = (
-            sa.select(FieldRead.id, FieldRead.field_id, FieldRead.basis, FieldRead.value,
-                      ValueReview.action, ValueReview.value)
-            .join(ValueReview, ValueReview.read_id == FieldRead.id)
-            # A draft run's read is never a source (ADR-0023); reviewing one
-            # is refused anyway -- this keeps facts safe from any that slip by.
-            .where(FieldRead.doc_id == doc_id, authoritative_read())
-            .order_by(FieldRead.field_id, ValueReview.created_at.desc(), ValueReview.id.desc())
-        )
-        latest: dict[str, tuple[str, str | None, object, str, object]] = {}
-        for read_id, field_id, basis, read_value, action, review_value in (
-            await self._s.execute(q)
-        ).all():
-            latest.setdefault(field_id, (read_id, basis, read_value, action, review_value))
-        if not latest:
-            return []
-        tags: dict[str, tuple[str, str]] = {}
-        for field_id, tag, name in (await self._s.execute(
-            sa.select(ExtractionField.field_id, ExtractionField.tag, ExtractionField.name)
-            .where(ExtractionField.field_id.in_(sorted(latest)),
-                   ExtractionField.tag.is_not(None))
-            .order_by(ExtractionField.field_id, ExtractionField.id)
-        )).all():
-            tags.setdefault(field_id, (cast(str, tag), name))
-        out: list[ExtractedValue] = []
-        for field_id, (read_id, basis, read_value, action, review_value) in sorted(
-            latest.items()
-        ):
-            if field_id not in tags or action == "rejected":
-                continue  # a rejected value is no Observation
-            tag, name = tags[field_id]
-            out.append(ExtractedValue(
-                id=read_id, tag=tag, action=action,
-                value=review_value if action == "corrected" else read_value,
-                basis=basis, label=name,
-            ))
-        return out
+        names a Concept (facts' repository: an Option-1 read of extraction's
+        tables, R3.5)."""
+        return await reviewed_extracted_values(self._s, doc_id)
 
     # -- answering ----------------------------------------------------------------
 
@@ -680,3 +642,20 @@ async def project_document(
             await session.commit()
             log.info("facts.concepts_seeded", added=added, path=standard_schema_path)
         return await service.project(doc_id, force=force)
+
+
+# -- erasing a Report (R3.4) -----------------------------------------------------
+
+
+async def rebuild_after_erase(ctx: EraseContext) -> None:
+    """After an erased Report's deletion committed: its Observations went
+    with it (ON DELETE CASCADE), so its Company's Financial facts are
+    re-derived from what remains (S5) -- a fact it had won falls back to the
+    next Report's figure."""
+    if ctx.company_id is not None:
+        await FinancialFactService(session=ctx.session, store=ctx.store).rebuild_company(
+            ctx.company_id)
+
+
+def register_erase_hooks(hooks: ReportEraseHooks) -> None:
+    hooks.register(ReportEraseHook(name="financial_facts", after_commit=rebuild_after_erase))
