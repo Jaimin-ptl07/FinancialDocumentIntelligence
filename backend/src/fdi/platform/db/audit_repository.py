@@ -34,7 +34,8 @@ from fdi.core.audit import (
     validate_action,
     validate_subject_type,
 )
-from fdi.platform.db.models import AppUser, AuditEventRow
+from fdi.modules.identity import AppUser
+from fdi.platform.db.models import AuditEventRow
 from fdi.platform.obs.logging import get_correlation_id
 
 # Deterministic ids for backfilled rows: uuid5(namespace, "table:id").

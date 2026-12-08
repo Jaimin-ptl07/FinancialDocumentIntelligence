@@ -10,13 +10,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.identity.repository import UserRepository
 from fdi.platform.db.llm_registry_repository import (
     DraftConflict,
     InvalidTransition,
     LlmRegistryRepository,
 )
 from fdi.platform.db.models import PromptVersionRow
-from fdi.platform.db.repository import UserRepository
 from fdi.shared.llm.call import prompt_hash
 
 pytestmark = pytest.mark.integration

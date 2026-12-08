@@ -44,7 +44,7 @@ from fdi.core.agent_runtime import RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_report import ReportKind
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted

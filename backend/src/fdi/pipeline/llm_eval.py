@@ -98,6 +98,7 @@ from fdi.core.llm_gate import (
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.identity import AppUser
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
@@ -132,7 +133,7 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AgentRunRow, ApiJob, AppUser, LlmEvalRun, LlmUsageEvent
+from fdi.platform.db.models import AgentRunRow, ApiJob, LlmEvalRun, LlmUsageEvent
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 from fdi.shared.llm.call import Operation

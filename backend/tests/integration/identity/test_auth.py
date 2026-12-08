@@ -106,7 +106,7 @@ async def _create_invitee(
     not reaching around the app -- it is the one writer that exists by design,
     used before the CLI's argparse surface is built.
     """
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     async with session_factory() as s:
@@ -361,7 +361,7 @@ async def test_a_deactivated_invitee_cannot_refresh(
     bite: live access tokens run out their clock (<= one TTL), but the NEXT
     refresh refuses the account -- so a session cannot outlive deactivation
     by more than one access-token window."""
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
     await _create_invitee(session_factory, email)
@@ -390,7 +390,7 @@ async def test_admin_cli_creates_an_invitee_who_can_log_in(
     are worthless separately: a hash nobody can log in with proves nothing,
     and a login proves nothing about what was stored."""
     from fdi.cli.admin import amain
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
 
     email = f"cli-{uuid.uuid4().hex}@example.test"
     await amain(["create-user", "--email", email, "--password", "chosen-by-the-operator"])
@@ -496,7 +496,7 @@ async def test_a_refused_refresh_burns_its_cookie_even_after_reactivation(
     account was live -- or while it was deactivated -- is a standing 30-day
     path back in that survives the deactivation that was meant to kill it.
     """
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
 
     email = f"burn-{uuid.uuid4().hex}@example.test"
     await _create_invitee(session_factory, email)

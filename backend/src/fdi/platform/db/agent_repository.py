@@ -31,6 +31,7 @@ from fdi.core.agent_runtime import (
     RunStatus,
     TaskStatus,
 )
+from fdi.modules.identity import AppUser
 from fdi.platform.db.job_repository import LeaseLost, stale_heartbeat
 from fdi.platform.db.models import (
     AgentApprovalRow,
@@ -38,7 +39,6 @@ from fdi.platform.db.models import (
     AgentRunRow,
     AgentTaskRow,
     AgentToolInvocationRow,
-    AppUser,
 )
 
 # The Postgres NOTIFY channel a Run event is announced on (payload: run id).

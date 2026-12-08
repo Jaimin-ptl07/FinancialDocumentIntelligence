@@ -23,7 +23,7 @@ from fdi.api.documents_deps import StoreDep
 from fdi.api.jobs_deps import DispatcherDep, RateLimitsDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,

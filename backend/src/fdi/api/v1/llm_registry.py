@@ -58,7 +58,7 @@ from fdi.core.llm_gate import (
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
-from fdi.modules.identity.dependencies import AdminUserDep
+from fdi.modules.identity import AdminUserDep, AppUser
 from fdi.pipeline.llm_ports import UsageLedger
 from fdi.pipeline.llm_registry import (
     APPROVED,
@@ -84,12 +84,7 @@ from fdi.platform.db.llm_registry_repository import (
     InvalidTransition,
     LlmRegistryRepository,
 )
-from fdi.platform.db.models import (
-    AppUser,
-    LlmEvalRun,
-    ModelConfigRow,
-    PromptVersionRow,
-)
+from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 

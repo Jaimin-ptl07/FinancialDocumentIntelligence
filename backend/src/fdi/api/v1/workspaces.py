@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from fdi.api.audit import audited
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.workspaces import (
     UnknownCompany,
     WorkspaceService,

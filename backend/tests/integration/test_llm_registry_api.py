@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.api.middleware import HEADER
 from fdi.core.model_prices import PRICES_AS_OF
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.identity.repository import UserRepository
 from fdi.pipeline.llm_registry import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
@@ -38,7 +39,6 @@ from fdi.platform.db.models import (
     ModelConfigRow,
     PromptVersionRow,
 )
-from fdi.platform.db.repository import UserRepository
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

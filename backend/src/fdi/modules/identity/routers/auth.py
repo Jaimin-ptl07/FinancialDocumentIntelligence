@@ -29,10 +29,10 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api.schemas import LoginRequest, TokenView
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity.repository import UserRepository
+from fdi.modules.identity.schemas import LoginRequest, TokenView
 from fdi.platform.config import get_settings
-from fdi.platform.db.repository import UserRepository
 from fdi.platform.security import (
     create_access_token,
     hash_password,

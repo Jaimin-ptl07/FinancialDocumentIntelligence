@@ -27,7 +27,7 @@ from fdi.api.v1.llm_registry import _Refusal as _RegistryRefusal
 from fdi.api.v1.llm_registry import _refused as _registry_refused
 from fdi.core.llm_gate import EVAL_FOR
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import AdminUserDep
+from fdi.modules.identity import AdminUserDep
 from fdi.pipeline.llm_eval import (
     EVAL_STARTED,
     EvalRejected,

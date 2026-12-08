@@ -70,8 +70,8 @@ async def test_purge_expired_refresh_tokens_removes_only_the_dead(
 
     import sqlalchemy
 
-    from fdi.platform.db.models import AppUser, RefreshToken
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.models import AppUser, RefreshToken
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     now = datetime.now(UTC)

@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from fdi.core.audit import ActorKind, AuditInputError, AuditPath, decode_cursor, encode_cursor
 from fdi.core.audit import to_csv as audit_csv
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.audit import MAX_PAGE, AuditLog, AuditNotFound, EventView
 from fdi.platform.db.audit_repository import AuditFilter
 

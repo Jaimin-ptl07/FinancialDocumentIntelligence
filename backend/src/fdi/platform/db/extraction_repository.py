@@ -24,8 +24,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.identity import AppUser
 from fdi.platform.db.models import (
-    AppUser,
     ExtractionField,
     ExtractionRun,
     ExtractionRunItem,

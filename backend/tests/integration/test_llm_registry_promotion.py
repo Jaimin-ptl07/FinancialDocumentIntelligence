@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.audit import MAX_DETAILS_BYTES, bound_details
 from fdi.core.llm_gate import prompts_of
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.identity.repository import UserRepository
 from fdi.pipeline import llm_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.llm_registry import (
@@ -49,7 +50,6 @@ from fdi.pipeline.llm_registry import (
 from fdi.platform.config import get_settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AuditEventRow, LlmEvalRun, ModelConfigRow, PromptVersionRow
-from fdi.platform.db.repository import UserRepository
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS
 

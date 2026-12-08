@@ -12,7 +12,7 @@ from pydantic import BaseModel
 
 from fdi.api.usage_deps import SpendCapDep
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.spend import SpendCap, spend_today
 
 router = APIRouter(prefix="/usage", tags=["usage"])

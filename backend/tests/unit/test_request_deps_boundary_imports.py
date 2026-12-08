@@ -22,8 +22,15 @@ GOD_FILES = {"fdi.api.schemas"}
 
 
 def _path(module: str) -> Path:
+    # A file a module task has already moved is read from where it lives now.
+    module = MOVES[module] if not _exists(module) and module in MOVES else module
     base = SRC.joinpath(*module.split("."))
     return base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
+
+
+def _exists(module: str) -> bool:
+    base = SRC.joinpath(*module.split("."))
+    return base.is_dir() or base.with_suffix(".py").exists()
 
 
 def _imports(module: str) -> set[str]:

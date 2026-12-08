@@ -11,8 +11,8 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity.models import AppUser
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import AppUser
 from fdi.platform.security import BEARER_SCHEME, InvalidTokenError, verify_access_token
 
 

@@ -63,10 +63,11 @@ from fdi.core.llm_gate import (
     prompts_of,
 )
 from fdi.infrastructure.db.listener import PgListener
+from fdi.modules.identity import AppUser
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
-from fdi.platform.db.models import AppUser, LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt, prompt_hash
 
 log = structlog.get_logger(__name__)

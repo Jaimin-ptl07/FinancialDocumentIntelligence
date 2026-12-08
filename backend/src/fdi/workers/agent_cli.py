@@ -81,6 +81,7 @@ from typing import Any
 import structlog
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.modules.identity.repository import UserRepository
 from fdi.pipeline.agent_ops import (
     INFO,
     Alert,
@@ -107,7 +108,6 @@ from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.repository import UserRepository
 from fdi.platform.obs.logging import configure_logging
 from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task

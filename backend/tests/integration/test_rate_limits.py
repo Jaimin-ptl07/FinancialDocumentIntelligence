@@ -42,7 +42,7 @@ async def store(minio_client):
 
 
 async def _new_invitee(session_factory) -> tuple[str, str]:
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
@@ -251,7 +251,7 @@ async def test_an_llm_eval_in_flight_does_not_take_the_admins_slot(
     admin's own `/ask` is admitted."""
     from sqlalchemy import select
 
-    from fdi.platform.db.models import AppUser
+    from fdi.modules.identity.models import AppUser
     from fdi.platform.db.repository import JobRepository
 
     async with session_factory() as s:

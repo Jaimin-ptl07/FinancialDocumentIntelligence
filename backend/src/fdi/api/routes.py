@@ -99,7 +99,7 @@ from fdi.core.ontology import CanonicalConcept
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities

@@ -2140,8 +2140,8 @@ async def test_job_usage_prices_the_callers_own_job_and_404s_for_anyone_else(
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
     from fdi.core.agent import AgentResponse, ToolCall
+    from fdi.modules.identity.repository import UserRepository
     from fdi.pipeline.agent import FakeAgentClient
-    from fdi.platform.db.repository import UserRepository
     from fdi.platform.security import hash_password
     from fdi.shared.llm.pricing import LlmCallUsage
     from tests.integration.conftest import INVITEE_PASSWORD

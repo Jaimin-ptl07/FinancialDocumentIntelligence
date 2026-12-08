@@ -18,10 +18,10 @@ from fdi.core.evidence import Basis, RetrievalPath
 from fdi.core.financial_facts import FactStatus, GapReason, Source
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.identity.models import AppUser
 from fdi.pipeline.financial_facts import FinancialFactService, project_document
 from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
 from fdi.platform.db.models import (
-    AppUser,
     Document,
     ExtractionField,
     ExtractionSchema,

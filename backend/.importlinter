@@ -180,20 +180,20 @@ allow_indirect_imports = True
 # its module to `containers` when it switches the contract on, and tightens a
 # `:` to `|` where its own imports allow.
 #
-# [importlinter:contract:fdi-module-layers]
-# name = Inside a module: routers over services over adapters over domain
-# type = layers
-# containers =
-#     fdi.modules.identity
-# layers =
-#     (routers) | (router) | (tasks)
-#     (dependencies)
-#     (graphs)
-#     (supervisor)
-#     (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
-#     (repository) : (repositories) : (infrastructure)
-#     (ports) : (models) : (schemas)
-#     (domain)
+[importlinter:contract:fdi-module-layers]
+name = Inside a module: routers over services over adapters over domain
+type = layers
+containers =
+    fdi.modules.identity
+layers =
+    (routers) | (router) | (tasks)
+    (dependencies)
+    (graphs)
+    (supervisor)
+    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
+    (repository) : (repositories) : (infrastructure)
+    (ports) : (models) : (schemas)
+    (domain)
 
 # --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
 # core-no-observability). Task 5 switches it on for fdi.shared; each module task
@@ -264,29 +264,29 @@ forbidden_modules =
 # adds its module. Option 1 (owner): a module's repository/repositories may
 # import another module's models for read-only joins -- and only those.
 #
-# [importlinter:contract:fdi-module-order]
-# name = Modules depend only downward in the measured order
-# type = layers
-# containers =
-#     fdi.modules
-# layers =
-#     (evaluation)
-#     (research)
-#     (agents)
-#     (extraction)
-#     (retrieval)
-#     (facts)
-#     (companies)
-#     (documents)
-#     (jobs)
-#     (usage)
-#     (llmops)
-#     (audit)
-#     (identity)
-# ignore_imports =
-#     fdi.modules.*.repository -> fdi.modules.*.models
-#     fdi.modules.*.repositories.* -> fdi.modules.*.models
-# unmatched_ignore_imports_alerting = none
+[importlinter:contract:fdi-module-order]
+name = Modules depend only downward in the measured order
+type = layers
+containers =
+    fdi.modules
+layers =
+    (evaluation)
+    (research)
+    (agents)
+    (extraction)
+    (retrieval)
+    (facts)
+    (companies)
+    (documents)
+    (jobs)
+    (usage)
+    (llmops)
+    (audit)
+    (identity)
+ignore_imports =
+    fdi.modules.*.repository -> fdi.modules.*.models
+    fdi.modules.*.repositories.* -> fdi.modules.*.models
+unmatched_ignore_imports_alerting = none
 
 # --- Rule 5: public API only. A module's PUBLIC surface is exactly its
 # `__init__` (fdi.modules.<m>) and its `domain` package. EVERY other child is
@@ -299,34 +299,33 @@ forbidden_modules =
 # the entrypoints that compose it; for `models` also every module's
 # repository/repositories (Option 1, read-only joins) and the models registry.
 #
-# [importlinter:contract:fdi-public-api-identity]
-# name = identity is reached only through its __init__ and domain
-# type = protected
-# protected_modules =
-#     fdi.modules.identity.routers
-#     fdi.modules.identity.dependencies
-#     fdi.modules.identity.repository
-#     fdi.modules.identity.schemas
-# allowed_importers =
-#     fdi.modules.identity
-#     fdi.main
-#     fdi.lifespan
-#     fdi.api
-#     fdi.workers
-#     fdi.cli
-#
-# [importlinter:contract:fdi-public-api-identity-models]
-# name = identity's ORM models are read only by repositories
-# type = protected
-# protected_modules =
-#     fdi.modules.identity.models
-# allowed_importers =
-#     fdi.modules.identity
-#     fdi.modules.*.repository
-#     fdi.modules.*.repositories
-#     fdi.infrastructure.db.models_registry
-#     fdi.main
-#     fdi.lifespan
-#     fdi.api
-#     fdi.workers
-#     fdi.cli
+# Each module task appends its own pair below, copying this one and keeping only the
+# children the module has (identity has no domain package, so none is listed).
+# Task 19 adds fdi.main and fdi.lifespan to every allowed_importers once they exist.
+[importlinter:contract:fdi-public-api-identity]
+name = identity is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.identity.routers
+    fdi.modules.identity.dependencies
+    fdi.modules.identity.repository
+    fdi.modules.identity.schemas
+allowed_importers =
+    fdi.modules.identity
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-identity-models]
+name = identity's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.identity.models
+allowed_importers =
+    fdi.modules.identity
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+    fdi.cli

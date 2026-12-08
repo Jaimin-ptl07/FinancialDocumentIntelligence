@@ -31,7 +31,7 @@ from fdi.core.extraction_schema import (
     group_to_mapping,
 )
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.dependencies import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.audit import schema_name
 from fdi.pipeline.extraction_schemas import (
     DraftStatus,
