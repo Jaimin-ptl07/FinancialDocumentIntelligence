@@ -52,8 +52,7 @@ from fdi.modules.llmops import (
     fallback_versions,
     resolve_code_revision,
 )
-from fdi.modules.usage.repository import UsagePrices
-from fdi.modules.usage.service import SpendCap
+from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient

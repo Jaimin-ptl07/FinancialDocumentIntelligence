@@ -26,9 +26,7 @@ from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
-from fdi.modules.usage.infrastructure.redis_counters import DailyQuota
-from fdi.modules.usage.repository import UsageRepository
-from fdi.modules.usage.service import SpendCap
+from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs

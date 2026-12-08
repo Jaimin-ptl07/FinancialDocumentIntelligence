@@ -150,7 +150,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
-from fdi.modules.usage.repository import UsagePrices
+from fdi.modules.usage import UsagePrices
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.observability import tracing
 from fdi.observability.tracing import setup_process_tracing

@@ -5,29 +5,15 @@ The same numbers the cap is enforced with (`fdi.modules.usage.service`): INR pri
 at the configured token rates from the LLM usage ledger, for the current UTC
 day. Only ever the caller's own spend."""
 
-from datetime import datetime
-
 from fastapi import APIRouter
-from pydantic import BaseModel
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.usage.dependencies import SpendCapDep
+from fdi.modules.usage.schemas import SpendTodayOut
 from fdi.modules.usage.service import SpendCap, spend_today
 
 router = APIRouter(prefix="/usage", tags=["usage"])
-
-
-class SpendTodayOut(BaseModel):
-    capped: bool
-    cap_inr: float | None
-    spent_inr: float
-    remaining_inr: float | None
-    input_tokens: int
-    output_tokens: int
-    calls: int
-    window_start: datetime
-    reset_seconds: int
 
 
 @router.get("/today", response_model=SpendTodayOut)

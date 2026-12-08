@@ -13,12 +13,15 @@ PATHMAP = Path(__file__).resolve().parents[3] / "tools" / "restructure" / "pathm
 
 def _usage_modules() -> set[str]:
     moves = tomllib.loads(PATHMAP.read_text(encoding="utf-8"))["moves"]
-    return {old for old, new in moves.items() if new.startswith("fdi.modules.usage")}
+    # Both names: a usage file is imported under its old path until its task moved it.
+    return {name for old, new in moves.items() if new.startswith("fdi.modules.usage")
+            for name in (old, new)}
 
 
 def test_the_llmops_router_imports_nothing_from_usage() -> None:
     usage = _usage_modules()
-    assert "fdi.modules.usage.repository" in usage  # guards a vacuous check
+    # guards a vacuous check
+    assert {"fdi.platform.db.usage_cost", "fdi.modules.usage.repository"} <= usage
     tree = ast.parse(Path(str(llmops_router.__file__)).read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):

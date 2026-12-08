@@ -27,7 +27,7 @@ from fdi.core.research_chat import (
     auto_title,
     normalise_company_ids,
 )
-from fdi.modules.usage.service import SpendCap
+from fdi.modules.usage import SpendCap
 from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
 from fdi.platform.db.conversation_repository import ConversationPage, ConversationRepository
 from fdi.platform.db.models import Company, ConversationMessageRow, ConversationRow

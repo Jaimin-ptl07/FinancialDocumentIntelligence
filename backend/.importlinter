@@ -187,6 +187,7 @@ containers =
     fdi.modules.identity
     fdi.modules.audit
     fdi.modules.llmops
+    fdi.modules.usage
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -403,3 +404,40 @@ allowed_importers =
     fdi.pipeline.llm_eval
 # Task 16 (agents) deletes this entry (agent_ops lists pending code drafts).
     fdi.pipeline.agent_ops
+
+[importlinter:contract:fdi-public-api-usage]
+name = usage is reached only through its __init__
+type = protected
+protected_modules =
+    fdi.modules.usage.router
+    fdi.modules.usage.dependencies
+    fdi.modules.usage.service
+    fdi.modules.usage.repository
+    fdi.modules.usage.schemas
+    fdi.modules.usage.infrastructure
+allowed_importers =
+    fdi.modules.usage
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-usage-models]
+name = usage's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.usage.models
+allowed_importers =
+    fdi.modules.usage
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 16 (agents) deletes this entry (agent_ops sums the ledger for the spend alert).
+    fdi.pipeline.agent_ops
+# Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
+    fdi.pipeline.llm_eval
+# Deleted by the tasks that move each fdi.platform.db repository (documents, jobs, companies).
+    fdi.platform.db

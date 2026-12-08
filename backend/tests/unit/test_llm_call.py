@@ -12,7 +12,7 @@ from fdi.core.fog_mapping import MAP_PROMPT
 from fdi.core.judge import JUDGE_PROMPT
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.modules.usage.repository import UsageRepository
+from fdi.modules.usage import UsageRepository
 from fdi.pipeline import agent_prompts
 from fdi.pipeline import extractor as ex
 from fdi.pipeline.ask import ASK_PROMPT

@@ -93,7 +93,7 @@ from fdi.modules.llmops import (
     resolve_code_revision,
     seed_registry,
 )
-from fdi.modules.usage.service import SpendCap
+from fdi.modules.usage import SpendCap
 from fdi.pipeline.agent_ops import (
     INFO,
     Alert,

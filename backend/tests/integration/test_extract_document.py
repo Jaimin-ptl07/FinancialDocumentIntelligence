@@ -26,7 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.extractor import ExtractResult, FieldSpec, parse_field_specs
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.usage.repository import UsagePrices
+from fdi.modules.usage import UsagePrices
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extractor import (
     ExtractContext,

@@ -10,7 +10,7 @@ from sqlalchemy import text
 
 from fdi.core.agent_runtime import RunStatus
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.usage.service import SpendCap
+from fdi.modules.usage import SpendCap
 from fdi.pipeline.agent_ops import (
     DAILY_SPEND,
     ERROR_RATE,

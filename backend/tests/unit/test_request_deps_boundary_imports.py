@@ -91,7 +91,7 @@ def test_no_module_file_imports_api_glue() -> None:
     itself bound for a module (its routers, dependencies, ...) or a god file
     the module tasks slice."""
     bound = [old for old, new in MOVES.items() if new.startswith("fdi.modules.")]
-    assert "fdi.modules.usage.router" in bound  # guards a vacuous check
+    assert "fdi.api.v1.usage" in bound  # guards a vacuous check
     offenders = {
         old: sorted(i for i in _imports(old)
                     if i.startswith("fdi.api.") and i in _all_files()

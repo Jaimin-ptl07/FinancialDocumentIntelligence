@@ -59,14 +59,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent_runtime import RunStatus
 from fdi.modules.llmops.models import PromptVersionRow
-from fdi.modules.usage.service import SpendCap, cost_usd_expr
+from fdi.modules.usage import SpendCap, cost_usd_expr
+from fdi.modules.usage.models import LlmUsageEvent
 from fdi.platform.config import Settings
 from fdi.platform.db.models import (
     AgentEventRow,
     AgentRunRow,
     AgentTaskRow,
     AgentToolInvocationRow,
-    LlmUsageEvent,
     OutboxEventRow,
 )
 

@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
-from fdi.modules.usage.repository import UsagePrices, UsageRepository
+from fdi.modules.usage import UsagePrices, UsageRepository
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
 pytestmark = pytest.mark.integration
@@ -363,7 +363,7 @@ async def test_llm_call_row_carries_model_config_version_and_cost(session_factor
     failed pinned call keeps the version, with no cost."""
     from sqlalchemy import select
 
-    from fdi.platform.db.models import LlmUsageEvent
+    from fdi.modules.usage.models import LlmUsageEvent
     from fdi.shared.llm.call import ModelChoice, Operation, Prompt
     from fdi.shared.llm.pricing import LlmCallUsage
 
@@ -400,8 +400,8 @@ async def test_spend_mixes_priced_and_legacy_rows(session_factory) -> None:
     prices, as it always was. One expression prices both, for every reader."""
     from sqlalchemy import func, select
 
-    from fdi.modules.usage.service import SpendCap, cost_usd_expr
-    from fdi.platform.db.models import LlmUsageEvent
+    from fdi.modules.usage import SpendCap, cost_usd_expr
+    from fdi.modules.usage.models import LlmUsageEvent
 
     prices = SpendCap(cap_inr=0, input_usd_per_mtok=2.5, output_usd_per_mtok=10.0,
                       usd_to_inr=95.0)

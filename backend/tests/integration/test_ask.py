@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.agent import TOOL_RESULT_MAX_CHARS, AgentResponse, ToolCall
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.usage.repository import UsagePrices
+from fdi.modules.usage import UsagePrices
 from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.ask import answer_question

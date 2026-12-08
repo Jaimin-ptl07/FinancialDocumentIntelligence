@@ -28,7 +28,8 @@ from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
-from fdi.modules.usage.repository import UsagePrices
+from fdi.modules.usage import UsagePrices
+from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -49,7 +50,6 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import (
     AgentRunRow,
     Document,
-    LlmUsageEvent,
     OutboxEventRow,
     StageRun,
 )

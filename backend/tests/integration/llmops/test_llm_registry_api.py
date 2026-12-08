@@ -29,8 +29,8 @@ from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionR
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, PROD_REFUSAL
 from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.usage.models import LlmUsageEvent
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import LlmUsageEvent
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
