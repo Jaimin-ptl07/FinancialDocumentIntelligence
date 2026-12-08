@@ -762,7 +762,7 @@ async def test_cli_import_reports_a_concurrent_change_of_live(
     session_factory: async_sessionmaker[AsyncSession], cli: Any, tmp_path: Path,
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A prod rollback racing the import's change of live (`_swap` raises
+    """A prod rollback racing the import's change of live (`swap_live` raises
     `GateRefused`) is a clean exit 1 with the reason, not a traceback."""
     from fdi.workers import agent_cli
 

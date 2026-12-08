@@ -8,7 +8,7 @@ Task 9, so evaluation's draft-eval routes reach it through llmops' public
 API): the `{kind}` path parameter, a draft's lookup by name, and how the
 gate's refusals map to HTTP."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Request, status
 
@@ -20,11 +20,11 @@ from fdi.modules.llmops.repository import (
     InvalidTransition,
     LlmRegistryRepository,
 )
+from fdi.modules.llmops.schemas import Kind
 from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry
 from fdi.platform.config import Settings
 
-Kind = Literal["prompt", "model"]
 KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 # What a registry route catches and maps to HTTP (`registry_refused`).
 REGISTRY_REFUSALS = (NotAdmin, LookupError, GateRefused, InvalidTransition, DraftConflict)

@@ -23,14 +23,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, ActorKind, AuditPath
 from fdi.modules.llmops.domain.gate import MAX_PROMPT_CHARS
+from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind
-from fdi.modules.llmops.services.registry.gate import _name, _require_admin, _subject, _swap
+from fdi.modules.llmops.services.registry.gate import require_admin, swap_live
 from fdi.modules.llmops.services.registry.resolver import notify
 from fdi.modules.llmops.services.registry.rules import (
     draft_fingerprint,
+    name_of,
     operation_for,
-    validate_model_config,
+    subject_of,
 )
 from fdi.modules.llmops.services.registry.seed import SEED_LOCK_KEY
 from fdi.platform.config import Settings, get_settings
@@ -105,7 +107,7 @@ async def export_approved(
     for row in rows:
         assert row.approved_at is not None  # `approved_versions` selects approved rows
         kind: RegistryKind = "prompt" if isinstance(row, PromptVersionRow) else "model"
-        entry: dict[str, Any] = {"kind": kind, "name_or_op": _name(kind, row),
+        entry: dict[str, Any] = {"kind": kind, "name_or_op": name_of(kind, row),
                                  "version": row.version, "status": row.status}
         if isinstance(row, PromptVersionRow):
             entry["text"] = row.text
@@ -192,7 +194,7 @@ async def import_approved(
     `validate_model_config`. NOTIFYs once when anything was imported.
     Flushes, never commits: the caller owns the transaction."""
     if user_id is not None:
-        await _require_admin(session, user_id, "import")
+        await require_admin(session, user_id, "import")
     # Serialise with seeding and with another import (each inserts rows).
     await session.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": SEED_LOCK_KEY})
     incoming = _parse_bundle(bundle)
@@ -251,9 +253,9 @@ async def import_approved(
         current = (await repo.live_prompts() if item.kind == "prompt"
                    else await repo.live_models()).get(item.name)
         previous = current.version if current is not None and live else None
-        await _swap(session, partial(repo.insert_imported, row, live=live))
+        await swap_live(session, partial(repo.insert_imported, row, live=live))
         record_audit(
-            session, action=PROMOTED, path=AuditPath.REGISTRY, subject_type=_subject(item.kind),
+            session, action=PROMOTED, path=AuditPath.REGISTRY, subject_type=subject_of(item.kind),
             subject_id=row.id, user_id=user_id, actor_kind=ActorKind.SYSTEM,
             summary=f"Promoted {item.label} from {source or 'another environment'}"
                     + ((f" (was v{previous})" if previous is not None else "") if live

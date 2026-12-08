@@ -1,13 +1,14 @@
-"""What a registry row is and may be (registry R1/R3): the Audit subjects of
-the two registries, the Operation a row serves, its eval fingerprint, and
-the model-config rules and prices. Pure functions of a row and the settings.
+"""What a registry row is (registry R1/R3): the Audit subject and name of a
+row of either registry, the Operation it serves, its eval fingerprint, and
+the prices of the live model configs (`live_model_prices`, which reads the
+settings' fallback prices and logs a model priced twice). The pure
+model-config rules are `fdi.modules.llmops.domain.model_config`.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections.abc import Mapping
 from typing import Any, Final
 
@@ -32,6 +33,14 @@ def operation_for(kind: RegistryKind, row: Any) -> Operation | None:
     return PROMPT_OPERATION.get(row.prompt_name)
 
 
+def subject_of(kind: RegistryKind) -> str:
+    return PROMPT_SUBJECT if kind == "prompt" else MODEL_SUBJECT
+
+
+def name_of(kind: RegistryKind, row: Any) -> str:
+    return str(row.prompt_name if kind == "prompt" else row.operation)
+
+
 def draft_fingerprint(kind: RegistryKind, row: Any) -> str:
     """What makes eval evidence stale when it changes (spec sec 5.4): a
     prompt draft's text hash; a model draft's (deployment, model,
@@ -45,40 +54,7 @@ def draft_fingerprint(kind: RegistryKind, row: Any) -> str:
     return hashlib.sha256(json.dumps(fields).encode("utf-8")).hexdigest()[:12]
 
 
-# --- model-config rules and prices (R3) -----------------------------------
-
-MAX_TEMPERATURE = 2.0  # Azure OpenAI's chat-completions range is 0..2
-# An Azure OpenAI deployment name: letters, digits, `.`, `_`, `-`, at most 64
-# characters (llm_model_config.deployment is varchar(64)), starting with a
-# letter or digit. The API checks it at save (422); this module at approval,
-# rollback and import.
-DEPLOYMENT_PATTERN: Final = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-DEPLOYMENT_PROBLEM: Final = ("deployment must be 1-64 letters, digits, '.', '_' or '-', "
-                             "starting with a letter or digit")
-
-
-def validate_model_config(row: Any) -> list[str]:
-    """What stops a model config (a `ModelConfigRow` or anything shaped like
-    one) from being approved; empty when nothing does (spec sec 10.2: prices
-    are required, so the ledger and the spend cap never price a call at 0).
-    Pure: R4 calls it at approval."""
-    problems: list[str] = []
-    prices = (row.input_usd_per_mtok, row.output_usd_per_mtok)
-    if any(p is None for p in prices):
-        problems.append("prices are required")
-    elif any(p < 0 for p in prices):
-        problems.append("prices must not be negative")
-    if not (row.deployment or "").strip():
-        problems.append("deployment is required")
-    elif re.fullmatch(DEPLOYMENT_PATTERN[1:-1], row.deployment) is None:
-        problems.append(DEPLOYMENT_PROBLEM)
-    if not (row.model or "").strip():
-        problems.append("model is required")
-    temperature = row.temperature
-    if temperature is None or not 0 <= float(temperature) <= MAX_TEMPERATURE:
-        problems.append("temperature must be between 0 and 2")
-    return problems
-
+# --- model prices (R3) ---------------------------------------------------
 
 def live_model_prices(
     live: Mapping[str, Any], settings: Settings

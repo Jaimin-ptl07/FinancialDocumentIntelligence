@@ -23,15 +23,15 @@ from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import is_admin
 from fdi.modules.llmops.domain.gate import EVAL_FOR, is_stale, prompts_of
+from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind
 from fdi.modules.llmops.services.registry.resolver import notify
 from fdi.modules.llmops.services.registry.rules import (
-    MODEL_SUBJECT,
-    PROMPT_SUBJECT,
     draft_fingerprint,
+    name_of,
     operation_for,
-    validate_model_config,
+    subject_of,
 )
 from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
@@ -128,7 +128,7 @@ async def approve(
     (delivered on commit). Flushes, never commits: the caller owns the
     transaction, so the new live row, its Audit event and the NOTIFY commit
     together. Refused in prod (`PROD_REFUSAL`, spec sec 5.8)."""
-    await _require_admin(session, user_id, "approve")
+    await require_admin(session, user_id, "approve")
     _refuse_in_prod(settings)
     row = await _locked_row(session, kind, row_id)
     if row is None:
@@ -138,7 +138,7 @@ async def approve(
     _check_model_config(kind, row)
     op = operation_for(kind, row)
     if op is None:
-        raise GateRefused(f"{kind} {_name(kind, row)!r} serves no known operation")
+        raise GateRefused(f"{kind} {name_of(kind, row)!r} serves no known operation")
     live_now = await _live_versions(session, op)
     eval_run_id: str | None = None
     if EVAL_FOR.get(op) is not None:
@@ -146,13 +146,13 @@ async def approve(
         if gate.problem is not None:
             raise GateRefused(gate.problem)
         eval_run_id = gate.eval_id
-    name = _name(kind, row)
+    name = name_of(kind, row)
     previous = live_now.get(f"{kind}:{name}")
     repo = LlmRegistryRepository(session)
-    await _swap(session, lambda: repo.make_live(
+    await swap_live(session, lambda: repo.make_live(
         kind, row.id, user_id=user_id, eval_run_id=eval_run_id))
     record_audit(
-        session, action=APPROVED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
+        session, action=APPROVED, path=AuditPath.REGISTRY, subject_type=subject_of(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Approved {kind} {name} v{row.version}"
                 + (f" (was v{previous})" if previous is not None else "")
@@ -182,7 +182,7 @@ async def rollback(
 
     Writes `llm_registry.rolled_back` and NOTIFYs; flushes, never commits
     (the caller owns the transaction)."""
-    await _require_admin(session, user_id, "roll back")
+    await require_admin(session, user_id, "roll back")
     if kind == "prompt":
         row: PromptVersionRow | ModelConfigRow | None = (await session.scalars(
             select(PromptVersionRow).where(PromptVersionRow.prompt_name == name_or_op,
@@ -206,9 +206,9 @@ async def rollback(
     previous = live_now.get(f"{kind}:{name_or_op}")
     repo = LlmRegistryRepository(session)
     target = row.id
-    await _swap(session, lambda: repo.rollback(kind, target, user_id=user_id))
+    await swap_live(session, lambda: repo.rollback(kind, target, user_id=user_id))
     record_audit(
-        session, action=ROLLED_BACK, path=AuditPath.REGISTRY, subject_type=_subject(kind),
+        session, action=ROLLED_BACK, path=AuditPath.REGISTRY, subject_type=subject_of(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Rolled {kind} {name_or_op} back to v{version}"
                 + (f" (was v{previous})" if previous is not None else ""),
@@ -234,7 +234,7 @@ async def discard(
     No NOTIFY: a draft is never served, so live did not change. Flushes,
     never commits (the caller owns the transaction). Refused in prod
     (`PROD_REFUSAL`, spec sec 5.8)."""
-    await _require_admin(session, user_id, "discard")
+    await require_admin(session, user_id, "discard")
     _refuse_in_prod(settings)
     row = await _locked_row(session, kind, row_id)
     if row is None:
@@ -242,24 +242,16 @@ async def discard(
     if row.status != "draft":
         raise GateRefused(f"only a draft can be discarded; this version is {row.status}")
     await LlmRegistryRepository(session).discard_draft(kind, row.id)
-    name = _name(kind, row)
+    name = name_of(kind, row)
     record_audit(
-        session, action=DISCARDED, path=AuditPath.REGISTRY, subject_type=_subject(kind),
+        session, action=DISCARDED, path=AuditPath.REGISTRY, subject_type=subject_of(kind),
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"Discarded the {kind} {name} draft v{row.version}",
         details={"kind": kind, "name": name, "version": row.version, "origin": row.origin},
     )
 
 
-def _subject(kind: RegistryKind) -> str:
-    return PROMPT_SUBJECT if kind == "prompt" else MODEL_SUBJECT
-
-
-def _name(kind: RegistryKind, row: Any) -> str:
-    return str(row.prompt_name if kind == "prompt" else row.operation)
-
-
-async def _require_admin(session: AsyncSession, user_id: str, what: str) -> None:
+async def require_admin(session: AsyncSession, user_id: str, what: str) -> None:
     if not await is_admin(session, user_id):
         raise NotAdmin(f"only an admin may {what} a registry version")
 
@@ -330,7 +322,7 @@ async def gate_status(session: AsyncSession, kind: RegistryKind, row: Any, *,
         problems.append("the model config cannot go live: " + "; ".join(config))
     op = operation_for(kind, row)
     if op is None:
-        problems.append(f"{kind} {_name(kind, row)!r} serves no known operation")
+        problems.append(f"{kind} {name_of(kind, row)!r} serves no known operation")
         return GateStatus(False, None, None, False, None, tuple(problems))
     if EVAL_FOR.get(op) is None:
         return GateStatus(False, None, None, False, None, tuple(problems))
@@ -420,7 +412,7 @@ async def _eval_gate(session: AsyncSession, kind: RegistryKind, row: Any, op: Op
     return _EvalGate(latest.id, latest.status, True, True, None)
 
 
-async def _swap(session: AsyncSession, change: Callable[[], Awaitable[None]]) -> None:
+async def swap_live(session: AsyncSession, change: Callable[[], Awaitable[None]]) -> None:
     """Run a repository change of live in a savepoint: a concurrent change
     that the one-live index catches becomes `GateRefused`, and the caller's
     transaction stays usable. Any other integrity error is re-raised."""

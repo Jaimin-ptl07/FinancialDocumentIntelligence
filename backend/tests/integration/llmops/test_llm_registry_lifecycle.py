@@ -481,7 +481,7 @@ async def test_only_the_one_live_index_reads_as_a_concurrent_change(
             return s.flush()
 
         with pytest.raises(IntegrityError):
-            await gate._swap(s, duplicate)  # noqa: SLF001
+            await gate.swap_live(s, duplicate)
         await s.rollback()
 
 

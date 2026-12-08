@@ -4,8 +4,8 @@ deployment, is not approvable -- so the spend cap never prices a call at 0."""
 
 from decimal import Decimal
 
+from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import ModelConfigRow
-from fdi.modules.llmops.services.registry.rules import validate_model_config
 
 
 def _row(**overrides: object) -> ModelConfigRow:
