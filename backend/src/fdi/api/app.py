@@ -13,6 +13,7 @@ from redis.asyncio import Redis
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
+import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
 from fdi.api.auth import auth_router
 from fdi.api.auth_gate import require_access_token
 from fdi.api.errors import install_error_handlers
@@ -27,7 +28,7 @@ from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
-from fdi.pipeline.llm_ports import UsageLedgerFactory
+from fdi.pipeline.llm_ports import ModelProbe, UsageLedgerFactory
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, raw_dsn
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
@@ -100,7 +101,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.vector_store = MilvusVectorStore.from_settings(settings)
     app.state.graph_store = PostgresGraphStore(app.state.session_factory)
     app.state.entity_threshold = settings.entity_sim_threshold
-    app.state.agent_client = AzureOpenAIAgentClient.from_settings(settings)
+    agent_client = AzureOpenAIAgentClient.from_settings(settings)
+    app.state.agent_client = agent_client
     # R21.1: the usage ledger llmops' test call writes through (a factory
     # taking the request's session; `UsageRepository` satisfies `UsageLedger`).
     usage_ledger: UsageLedgerFactory = UsageRepository  # mypy checks the fit
@@ -236,7 +238,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # R23.1: usage reads the cap, llmops the probe, from their own keys; the composition
     # root is the only place that knows they are the limits' spend and the agent client.
     app.state.spend_cap = app.state.rate_limits.spend
-    app.state.model_probe = app.state.agent_client
+    model_probe: ModelProbe | None = agent_client  # mypy checks the fit
+    app.state.model_probe = model_probe
     try:
         yield
     finally:

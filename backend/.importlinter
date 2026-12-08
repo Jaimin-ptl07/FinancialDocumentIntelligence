@@ -236,6 +236,30 @@ layers =
     observability
     shared
 
+# Transitional (Task 5): code that left fdi.platform is no longer covered by the
+# old fdi-layers contract, so its downward-only direction is pinned here.
+# Task 19's fdi-entrypoints contract replaces both of these.
+[importlinter:contract:transitional-core-below-infrastructure]
+name = core does not import infrastructure or observability
+type = forbidden
+source_modules =
+    fdi.core
+forbidden_modules =
+    fdi.infrastructure
+    fdi.observability
+
+[importlinter:contract:transitional-infrastructure-below-application]
+name = infrastructure, observability and shared do not import pipeline, api or workers
+type = forbidden
+source_modules =
+    fdi.infrastructure
+    fdi.observability
+    fdi.shared
+forbidden_modules =
+    fdi.pipeline
+    fdi.api
+    fdi.workers
+
 # --- Rule 4: module dependency order (measured; top first). Each module task
 # adds its module. Option 1 (owner): a module's repository/repositories may
 # import another module's models for read-only joins -- and only those.
