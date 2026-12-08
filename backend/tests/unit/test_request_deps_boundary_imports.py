@@ -91,7 +91,7 @@ def test_no_module_file_imports_api_glue() -> None:
     itself bound for a module (its routers, dependencies, ...) or a god file
     the module tasks slice."""
     bound = [old for old, new in MOVES.items() if new.startswith("fdi.modules.")]
-    assert "fdi.api.v1.usage" in bound  # guards a vacuous check
+    assert "fdi.modules.usage.router" in bound  # guards a vacuous check
     offenders = {
         old: sorted(i for i in _imports(old)
                     if i.startswith("fdi.api.") and i in _all_files()
@@ -119,7 +119,7 @@ def _all_files() -> set[str]:
     ("fdi.api.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
     ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
-    ("fdi.api.v1.usage", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
+    ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
     # R3.7: the erase services name nothing of retrieval
     ("fdi.api.companies_deps", ("retrieval",), {"fdi.api.retrieval_deps"}),
 ])

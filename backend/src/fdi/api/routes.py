@@ -100,6 +100,7 @@ from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
+from fdi.modules.usage.repository import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
@@ -131,7 +132,6 @@ from fdi.platform.db.repository import (
     RegistryRepository,
     UsageEventRecord,
 )
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.pricing import ocr_cost_inr
 
 log = structlog.get_logger(__name__)

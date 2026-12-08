@@ -72,6 +72,7 @@ from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
 from fdi.modules.llmops.domain import run_quality
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.llmops.domain.run_quality import Score
+from fdi.modules.usage.service import SpendCap, admit_spend
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
@@ -80,7 +81,6 @@ from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
-from fdi.pipeline.spend import SpendCap, admit_spend
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository

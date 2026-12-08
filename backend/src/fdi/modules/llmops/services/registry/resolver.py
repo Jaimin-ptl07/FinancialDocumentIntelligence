@@ -36,7 +36,7 @@ STALE_CACHE_FACTOR = 10  # a failed refresh may serve a cache up to 10x refresh_
 # The longest a worker's resolver (at the default refresh) may keep pinning a
 # model config after it was retired: its refresh window, stretched to the
 # stale-cache limit when refreshes fail. The spend cap keeps pricing a config
-# retired this recently (`fdi.pipeline.spend.admit_spend`).
+# retired this recently (`fdi.modules.usage.service.admit_spend`).
 RETIRED_PRICE_WINDOW_SECONDS: Final = STALE_CACHE_FACTOR * DEFAULT_REFRESH_SECONDS
 LISTEN_CONNECT_TIMEOUT = 5.0
 LISTEN_CLOSE_TIMEOUT = 2.0

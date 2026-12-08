@@ -18,7 +18,7 @@ def _usage_modules() -> set[str]:
 
 def test_the_llmops_router_imports_nothing_from_usage() -> None:
     usage = _usage_modules()
-    assert "fdi.platform.db.usage_cost" in usage  # guards a vacuous check
+    assert "fdi.modules.usage.repository" in usage  # guards a vacuous check
     tree = ast.parse(Path(str(llmops_router.__file__)).read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):

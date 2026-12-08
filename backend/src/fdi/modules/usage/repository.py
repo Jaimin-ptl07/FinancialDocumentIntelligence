@@ -7,7 +7,7 @@ prices, exactly as before (spec: "past rows keep today's settings-based
 price"). Every reader that turns ledger rows into money -- the costing views,
 an Agent run's cost, the daily spend cap, `fdi-agent costs` and the spend
 alert -- sums this expression, so no two of them can price a row differently.
-`fdi.pipeline.spend.cost_usd_expr` is the same expression, taking the cap's
+`fdi.modules.usage.service.cost_usd_expr` is the same expression, taking the cap's
 prices; it lives here so the repository's costing reads can use it too.
 
 It is also the usage ledger's writer (R3.3/R3.6): `UsageRepository.record_llm_usage`

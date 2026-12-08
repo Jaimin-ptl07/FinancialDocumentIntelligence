@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from fdi.core.agent_runtime import Budget
+from fdi.modules.usage.service import DailySpendExceeded, SpendCap, spend_today
 from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.spend import DailySpendExceeded, SpendCap, spend_today
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, new_user, run_row
 from tests.integration.agent_runtime.hardening_support import seed_spend

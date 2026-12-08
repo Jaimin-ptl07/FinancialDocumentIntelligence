@@ -93,6 +93,7 @@ from fdi.modules.llmops import (
     resolve_code_revision,
     seed_registry,
 )
+from fdi.modules.usage.service import SpendCap
 from fdi.pipeline.agent_ops import (
     INFO,
     Alert,
@@ -103,7 +104,6 @@ from fdi.pipeline.agent_ops import (
     summarise_activity,
 )
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
-from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository

@@ -2,7 +2,7 @@
 
 Two meters protect Azure spend in the Gated demo:
 
-  - Daily quotas (Redis, `fdi.platform.ratelimit.DailyQuota`): one for
+  - Daily quotas (Redis, `fdi.modules.usage.infrastructure.redis_counters.DailyQuota`): one for
     submissions to the four expensive job routes -- which SHARE it, because
     what is being bounded is one person's Azure spend, not traffic to a URL --
     and one for uploads.
@@ -32,9 +32,9 @@ from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
-from fdi.pipeline.spend import SpendCap
+from fdi.modules.usage.infrastructure.redis_counters import DailyQuota, QuotaState
+from fdi.modules.usage.service import SpendCap
 from fdi.platform.db.repository import JobRepository
-from fdi.platform.ratelimit import DailyQuota, QuotaState
 
 log = structlog.get_logger(__name__)
 
@@ -57,7 +57,7 @@ class RateLimits:
     max_concurrent_jobs: int
     stale_job_seconds: int
     # S10: the per-Invitee daily spend cap on Agent runs and Extraction runs
-    # (fdi.pipeline.spend). None: no cap.
+    # (fdi.modules.usage.service). None: no cap.
     spend: SpendCap | None = None
 
 

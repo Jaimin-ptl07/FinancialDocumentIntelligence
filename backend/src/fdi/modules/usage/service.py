@@ -6,7 +6,7 @@ runs spend on Azure OpenAI today, priced from the LLM usage ledger by
 `cost_usd_expr` (registry R3): each call at its model config's price, as the
 ledger row records it; a row from before R2 at the configured token prices.
 A cheap model is counted cheaply. The day is the same epoch-aligned UTC window the
-rate limits use (fdi.platform.ratelimit), so every cap resets together at
+rate limits use (fdi.modules.usage.infrastructure.redis_counters), so every cap resets together at
 00:00 UTC.
 
 Two enforcement points:
@@ -59,9 +59,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from fdi.modules.llmops import RETIRED_PRICE_WINDOW_SECONDS, LlmRegistryRepository
+from fdi.modules.usage.repository import UsagePrices, UsageRepository, usage_cost_usd
 from fdi.platform.config import Settings
 from fdi.platform.db.models import LlmUsageEvent
-from fdi.platform.db.usage_cost import UsagePrices, UsageRepository, usage_cost_usd
 from fdi.shared.llm.pricing import llm_cost_inr
 
 log = structlog.get_logger(__name__)
@@ -131,7 +131,7 @@ class SpendCap:
 def cost_usd_expr(e: type[LlmUsageEvent], prices: SpendCap) -> ColumnElement[Decimal]:
     """A ledger row's USD cost: `coalesce(cost_usd, (input_tokens*in +
     output_tokens*out) / 1e6)` at `prices`' settings prices. The one pricing
-    expression (`fdi.platform.db.usage_cost`): every reader sums it."""
+    expression (`fdi.modules.usage.repository`): every reader sums it."""
     return usage_cost_usd(e, prices.usage_prices)
 
 

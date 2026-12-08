@@ -12,11 +12,11 @@ from httpx import ASGITransport, AsyncClient
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.identity.repository import UserRepository
+from fdi.modules.usage.repository import UsageRepository
+from fdi.modules.usage.service import SpendCap
 from fdi.pipeline.agent_ops import spend_report
-from fdi.pipeline.spend import SpendCap
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.security import hash_password
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate

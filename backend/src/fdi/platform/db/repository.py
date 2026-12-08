@@ -15,6 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.core.eval_types import EvalOutcome
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.models import AppUser
+from fdi.modules.usage.repository import (
+    CALL_FAILED,
+    CALL_OK,
+    UsagePrices,
+    UsageRepository,
+    usage_cost_usd,
+)
 from fdi.platform.db.models import (
     ApiJob,
     Company,
@@ -27,13 +34,6 @@ from fdi.platform.db.models import (
     OcrUsageEvent,
     ReportLinkChange,
     StageRun,
-)
-from fdi.platform.db.usage_cost import (
-    CALL_FAILED,
-    CALL_OK,
-    UsagePrices,
-    UsageRepository,
-    usage_cost_usd,
 )
 from fdi.shared.facts import RunFacts
 from fdi.shared.llm.call import CallMeta

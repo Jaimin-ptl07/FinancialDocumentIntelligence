@@ -26,21 +26,21 @@ from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
+from fdi.modules.usage.infrastructure.redis_counters import DailyQuota
+from fdi.modules.usage.repository import UsageRepository
+from fdi.modules.usage.service import SpendCap
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
-from fdi.pipeline.spend import SpendCap
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.notify import RunEventNotifier
-from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import PostgresGraphStore
 from fdi.platform.obs.logging import configure_logging
-from fdi.platform.ratelimit import DailyQuota
 from fdi.platform.vectorstore import MilvusVectorStore
 
 log = structlog.get_logger(__name__)

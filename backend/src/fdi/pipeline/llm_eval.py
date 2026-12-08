@@ -116,6 +116,8 @@ from fdi.modules.llmops.domain.gate import (
     regression,
 )
 from fdi.modules.llmops.models import LlmEvalRun
+from fdi.modules.usage.repository import UsagePrices, usage_cost_usd
+from fdi.modules.usage.service import DailySpendExceeded, SpendCap, admit_spend, spend_today
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
@@ -128,7 +130,6 @@ from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.leases import LeaseKeeper
 from fdi.pipeline.outbox import TOPIC_API_JOB, api_job_message
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend, spend_today
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
@@ -136,7 +137,6 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 

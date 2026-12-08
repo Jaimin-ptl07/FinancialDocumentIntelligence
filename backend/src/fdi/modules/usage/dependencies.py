@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.pipeline.spend import SpendCap
+from fdi.modules.usage.service import SpendCap
 
 
 def get_spend_cap(request: Request) -> SpendCap | None:

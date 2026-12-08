@@ -28,6 +28,7 @@ from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.usage.repository import UsagePrices
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -53,7 +54,6 @@ from fdi.platform.db.models import (
     StageRun,
 )
 from fdi.platform.db.repository import JobRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.semantic import ClassifyResult, SectionType
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.usage.repository import UsagePrices
 from fdi.pipeline.intake import intake_document
 from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.ocr import FakeOcrClient
@@ -25,7 +26,6 @@ from fdi.pipeline.stages.normalize import NormalizeStage
 from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration

@@ -1,7 +1,7 @@
 """`/api/v1/usage`: an Invitee's own model spend today, against their daily
 cap (S10 #39, story 4).
 
-The same numbers the cap is enforced with (`fdi.pipeline.spend`): INR priced
+The same numbers the cap is enforced with (`fdi.modules.usage.service`): INR priced
 at the configured token rates from the LLM usage ledger, for the current UTC
 day. Only ever the caller's own spend."""
 
@@ -10,10 +10,10 @@ from datetime import datetime
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from fdi.api.usage_deps import SpendCapDep
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.identity import CurrentUserDep
-from fdi.pipeline.spend import SpendCap, spend_today
+from fdi.modules.usage.dependencies import SpendCapDep
+from fdi.modules.usage.service import SpendCap, spend_today
 
 router = APIRouter(prefix="/usage", tags=["usage"])
 

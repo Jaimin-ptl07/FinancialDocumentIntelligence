@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.usage.repository import UsagePrices, UsageRepository
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices, UsageRepository
 
 pytestmark = pytest.mark.integration
 
@@ -400,7 +400,7 @@ async def test_spend_mixes_priced_and_legacy_rows(session_factory) -> None:
     prices, as it always was. One expression prices both, for every reader."""
     from sqlalchemy import func, select
 
-    from fdi.pipeline.spend import SpendCap, cost_usd_expr
+    from fdi.modules.usage.service import SpendCap, cost_usd_expr
     from fdi.platform.db.models import LlmUsageEvent
 
     prices = SpendCap(cap_inr=0, input_usd_per_mtok=2.5, output_usd_per_mtok=10.0,
