@@ -21,6 +21,16 @@ ruff, mypy --strict.
 **Spec:** `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (the file → module map in it is the source for every move task).
 
+## Amendments after Task 3 (binding)
+
+The rulings R3.1–R3.9 in `.superpowers/sdd/2026-12-08-backend-modular-monolith/rulings-task3.md` and the spec appendix "Measured module order" override the per-task text below where they differ:
+- module order: identity → audit → llmops → usage → jobs → documents → companies → facts → retrieval → extraction → agents → research → evaluation;
+- the supervisor, graphs, agent registry, verification and specialist tools live in **research**, and conversations live in **agents**;
+- every CLI lives in `fdi/cli/` (`[project.scripts]` → `fdi.cli.<name>:main`);
+- request deps live below the modules (R3.7).
+
+Task order: 1, 2, 3, 4, 21, 22, 23, 5, then the module tasks in module order (6 identity, 7 audit, 9 llmops, 8 usage, 15 jobs, 10 documents, 11 companies, 12 facts, 14 retrieval, 13 extraction, 16 agents, 17 research, 18 evaluation), then 19 and 20.
+
 ## Global Constraints
 
 - Work only in worktree `D:/fdi-restructure`, branch `refactor/modular-monolith`. Never in `D:/FinancialDocumentIntelligence`, where parallel sessions run.
@@ -151,7 +161,7 @@ def test_check_reports_leftover_reference():  # check() lists a file still conta
   - `pipeline/x.py` → `modules/<m>/service.py`, or `services/x.py` if the module has more than one;
   - `platform/db/<m>_repository.py` → `modules/<m>/repository.py`;
   - `api/v1/x.py` → `modules/<m>/router.py` (or `routers/x.py`);
-  - `workers/x_cli.py` → `modules/<m>/cli.py`;
+  - `workers/x_cli.py` and `platform/admin_cli.py` → `fdi/cli/<name>.py` (R3.7: CLIs are entrypoints, not module code);
   - `pipeline/stages/x.py` → `modules/<m>/stages/x.py`.
 - [ ] **Step 2:** Run `uv run python tools/restructure/restructure.py graph` with the map applied *virtually*: it maps each import edge through `pathmap.toml` and aggregates by module. Expected output: a module × module edge list, plus any cycles.
 - [ ] **Step 3:** Remove every cycle except the two the spec breaks by registration (jobs ↔ evaluation/llmops, `candidates/uppercase` → evaluation). Do this by moving whole files to the module whose domain they compute, or by moving pure types down to the lower module or to `shared/`. Re-run Step 2 until those two are the only cycles. Record each change in the spec appendix.
@@ -159,30 +169,72 @@ def test_check_reports_leftover_reference():  # check() lists a file still conta
 - [ ] **Step 5:** Run the gate, plus `uv run python tools/restructure/restructure.py check`. Expected: green. `check` lists only old paths that are still live, which is expected at this point.
 - [ ] **Step 6: Commit.** Message: `chore(restructure): complete path map, measured module order, scaffold`.
 
-### Task 4: Break the dispatch cycles by registration
+### Task 4: Jobs become a generic runner (R3.2)
+
+Binding rulings: `.superpowers/sdd/2026-12-08-backend-modular-monolith/rulings-task3.md` (R3.2, R3.6). The spec appendix "Measured module order" lists the edges this removes.
 
 **Files:**
-- Modify: `src/fdi/pipeline/jobs.py`, replacing its direct imports of `eval_service`/`CandidateRegistry` with a handler registry
-- Modify: `src/fdi/pipeline/llm_eval.py`, which registers its job kind instead of being imported by jobs
-- Modify: `src/fdi/pipeline/candidates/uppercase.py` and the eval candidate registry, so evaluation registers candidates
-- Modify: `src/fdi/workers/composition.py` and `src/fdi/api/app.py`, which call `register_job_handlers(registry)` at boot
-- Test: `tests/unit/test_job_handler_registry.py`
+- Modify: `src/fdi/pipeline/jobs.py`. **Every** job kind (ask, extract, extraction, factsheet, eval, llm_eval, research_report, plus any other found there) registers a handler. jobs no longer imports any kind's module.
+- Modify: `JobServices` leaves jobs. Each kind's handler receives its own dependencies, built by `workers/composition.py` (and `api/app.py` where the API builds them).
+- Modify: `src/fdi/pipeline/outbox.py`. The stale sweep runs registered per-topic sweepers, and the agent-run sweep is registered by the agents code. Apply the same treatment to `candidates/uppercase` → evaluation.
+- Move by hand: `api/limits` counting via `JobRepository` → stays callable from where it is now (the pathmap moves the file to `jobs.limits` in Task 15).
+- Test: `tests/unit/test_job_handler_registry.py`, `tests/unit/test_outbox_sweep_registry.py`
 
 **Interfaces:**
-- Produces (in `fdi/pipeline/jobs.py`, moving with jobs in Task 15):
-  - `JobHandler = Callable[[JobContext, Mapping[str, Any]], Awaitable[Mapping[str, Any]]]`
-  - `class JobHandlerRegistry: def register(self, kind: str, handler: JobHandler) -> None` (raises `ValueError` on duplicate kind); `def get(self, kind: str) -> JobHandler` (raises `KeyError` naming the kind)
-  - each owning module exposes `register_job_handlers(registry: JobHandlerRegistry) -> None`.
-- **Behaviour-preserving**: the job kinds, payloads, results and errors for an unknown kind are identical to today's.
+- Produces (in `fdi/pipeline/jobs.py`):
+  - `class JobHandlerRegistry` with `register(kind: str, handler) -> None` (raises `ValueError` on a duplicate) and `get(kind: str)` (raises the same exception type and message as today for an unknown kind);
+  - each owning module exposes `register_job_handlers(registry) -> None`.
+
+  The handler signature is whatever the current dispatch calls today (Ruling 2).
+- Produces (in `fdi/pipeline/outbox.py`): `register_stale_sweeper(topic: str, sweeper) -> None`.
+- **Behaviour-preserving**: job kinds, payloads, results, unknown-kind errors, sweep order and timing are identical.
 
 - [ ] **Step 1:** Write the failing tests:
-  - `test_registry_rejects_duplicate_kind`
-  - `test_unknown_kind_raises_same_error_as_before`: assert the exact exception type and message the current `jobs.py` produces for an unknown kind (read it first)
-  - `test_boot_registers_all_current_kinds`: the set of kinds after `composition` wiring equals the set `jobs.py` handles today, hard-coded from the current code
+  - `test_registry_rejects_duplicate_kind`;
+  - `test_unknown_kind_raises_same_error_as_before`, asserting the exact type and message read from today's code;
+  - `test_boot_registers_all_current_kinds`, where the set of kinds is hard-coded from today's `jobs.py`;
+  - `test_stale_sweep_runs_registered_sweepers_in_registration_order`;
+  - `test_boot_registers_agent_run_sweeper`.
 - [ ] **Step 2:** Run them. Expected: FAIL.
-- [ ] **Step 3:** Implement the registry and wiring. Remove the `jobs → evaluation` and `llm_eval → jobs`-for-dispatch imports.
-- [ ] **Step 4:** Run the gate. Targeted integration: `tests/integration/test_jobs*.py`, `tests/integration/test_llm_eval*.py` and `tests/integration/test_eval*.py` (whichever exist). Expected: green. Re-run `restructure.py graph`. Expected: no cycles.
-- [ ] **Step 5: Commit.** Message: `refactor(jobs): job kinds register handlers instead of being imported`.
+- [ ] **Step 3:** Implement the registries and wiring. jobs/outbox import no kind-owning module.
+- [ ] **Step 4:** Run the gate. Targeted integration: `tests/integration/test_jobs*.py`, `test_outbox*.py`, `test_llm_eval*.py`, `test_eval*.py`, `test_research_report*.py` and `test_agent_run*.py` (whichever exist). Re-run `restructure.py graph`. Expected: no jobs-family cycle remains.
+- [ ] **Step 5: Commit.** Message: `refactor(jobs): job kinds and outbox sweeps register instead of being imported`.
+
+### Task 21: Prompt catalogue by registration; llmops/usage splits (R3.3, R3.6). Execute after Task 4, before Task 5.
+
+**Files:**
+- Modify: `src/fdi/pipeline/llm_registry.py`. `seed_registry`, `fallback_versions` and `code_versions` take the prompt catalogue as a parameter, and nothing imports `agent_prompts.ALL_PROMPTS` from llmops code.
+- Modify: `src/fdi/pipeline/agent_prompts.py`. `ALL_PROMPTS` is built by composition from per-module contributions, and each module exposes `PROMPTS`.
+- Modify: `src/fdi/workers/composition.py`, `src/fdi/api/app.py` and `src/fdi/workers/agent_cli.py` (seed command) to pass the catalogue. Update the ~10 test call sites.
+- Modify: `src/fdi/api/v1/llm_registry.py`. Its two eval endpoints (`POST /{kind}/{name}/draft/eval`, `GET .../estimate`) move to a new `src/fdi/api/v1/llm_registry_eval.py` router, included at **exactly** their original positions. `record_llm_usage` moves from `RegistryRepository` to the usage repository (still `platform/db/usage_cost.py` until Task 8).
+
+- [ ] **Step 1:** Write the failing test `test_seed_registry_uses_the_catalogue_it_is_given`, which passes a two-prompt fake catalogue and asserts only those prompts are seeded.
+- [ ] **Step 2:** Implement.
+- [ ] **Step 3:** Run the gate. The route-table freeze must be unchanged, which proves the eval routes kept their positions. Targeted integration: `test_llm_registry*.py`, `test_llm_eval*.py`.
+- [ ] **Step 4: Commit.** Message: `refactor(llmops): inject the prompt catalogue; eval routes and usage writes leave the registry`.
+
+### Task 22: Report-erase hooks (R3.4) and facts' extraction reads (R3.5). Execute after Task 21.
+
+**Files:**
+- Modify: `src/fdi/pipeline/filings.py`, adding `register_erase_hook(hook) -> None`. Erasing a report runs the registered hooks **in today's call order**: the vector delete (registered by retrieval wiring), then `rebuild_after_erase` (registered by facts wiring). Remove the direct imports.
+- Modify: `src/fdi/pipeline/financial_facts.py`. The reviewed-extracted-value queries (`FieldRead`, `ValueReview`, `ExtractionField`, `authoritative_read`) move into a facts-side repository function. The function stays in `platform/db/` until Task 12 moves it to `facts/repository.py`.
+- Test: `tests/unit/test_filings_erase_hooks.py`, with `test_erase_runs_hooks_in_registration_order` and `test_boot_registers_vector_then_facts_hooks`.
+
+- [ ] **Step 1:** Write the failing tests. **Step 2:** Implement. **Step 3:** Run the gate. Targeted integration: `test_filings*.py`, `test_companies*.py` (erase), `test_financial_facts*.py`. **Step 4: Commit.** Message: `refactor(companies,facts): erase hooks and facts-owned extraction reads`.
+
+### Task 23: Pure-item moves and request deps (R3.7, R3.8). Execute after Task 22, before Task 5.
+
+**Files:**
+- Move by hand, updating every importer:
+  - `json_object` (`core/agent_plan`) → `core/llm_call.py`, which goes to shared.llm;
+  - `chat_reply`, `effective_model`, `call_usage` (`platform/agent`) → `platform/model_policy.py`;
+  - `require_meta` (`pipeline/agent`) → `core/llm_call.py`;
+  - `read_artifact` (`pipeline/crossdoc`) → the documents-bound module the spec appendix names;
+  - `LLM_EVAL_JOB` (`pipeline/agent_runs`) → `core/llm_gate.py`;
+  - `core/evidence` keeps its file, which the path map sends to `facts.domain.evidence`.
+- Split by hand: `api/deps.py`. `CurrentUserDep` and the auth gate → `api/auth.py` (bound for identity). The DB session dep → `platform/db/engine.py` (bound for infrastructure.db). Store/client deps → the files the spec appendix names. `api/deps.py` keeps composition glue only.
+
+- [ ] **Step 1:** Make the moves. These are pure moves with no logic change. **Step 2:** Run the gate and `restructure.py graph`. Expected: the only residual module edges are those the per-module recipe resolves (god-file slices), as listed in the spec appendix. **Step 3: Commit.** Message: `refactor: move shared pure helpers and request deps below the modules`.
 
 ### Task 5: Shared kernel, infrastructure, observability
 
