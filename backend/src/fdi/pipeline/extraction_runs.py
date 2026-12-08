@@ -66,7 +66,7 @@ from fdi.core.extraction_schema import (
 from fdi.core.extractor import build_extraction_record
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
-from fdi.modules.jobs.service import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extraction_schemas import (

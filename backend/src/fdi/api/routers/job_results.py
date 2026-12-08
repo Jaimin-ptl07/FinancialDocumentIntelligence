@@ -1,0 +1,86 @@
+"""A job's status and result: `GET /jobs/{job_id}` and `GET /jobs/{job_id}/result`
+(T5), cut out of `fdi.api.routes` (R15.1).
+
+They stay at app level, not in jobs: the status falls back to a ping job (a
+stage run, read through documents' repository and artifact store), and the
+result is re-validated through the view of the module that owns the job's
+kind (agents' `/ask`, extraction's `/extract/document`, evaluation's `/eval`).
+jobs sits below all of those. `fdi.api.app` includes this router right after
+jobs' `GET /jobs`, so the route table keeps its order.
+"""
+
+from fastapi import APIRouter, HTTPException, Response
+
+from fdi.api.documents_deps import StoreDep
+from fdi.api.schemas import AskResponse, EvalResultView, ExtractDocumentView
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import JobRepository, JobView, api_job_view
+from fdi.platform.config import get_settings
+from fdi.platform.db.repository import RegistryRepository
+
+router = APIRouter()
+
+
+@router.get("/jobs/{job_id}", response_model=JobView)
+async def get_job(
+    job_id: str, session: SessionDep, store: StoreDep, user_id: CurrentUserDep
+) -> JobView:
+    """An API job (T5) if the caller owns one with this id, else a ping job.
+
+    Ownership is part of the lookup (`get_for_user`): someone else's job is
+    a plain 404 -- the same answer as no job at all, so ids do not leak.
+    """
+    api_job = await JobRepository(session).get_for_user(job_id, user_id)
+    if api_job is not None:
+        return api_job_view(api_job)
+
+    repo = RegistryRepository(session)
+    if await repo.get_document(job_id) is None:
+        raise HTTPException(status_code=404, detail=f"job {job_id} not found")
+
+    run = await repo.latest_run(job_id, "ping")
+    if run is None:
+        # The document exists but the worker has not yet created a stage_run for
+        # it -- these tests do not run the worker, so this is the steady state
+        # right after `/ping-job` returns 202.
+        return JobView(
+            job_id=job_id, status="queued", artifact_key=None, artifact_url=None, error=None
+        )
+
+    artifact_url = None
+    if run.artifact_key:
+        artifact_url = await store.presigned_get_url(
+            run.artifact_key, ttl_seconds=get_settings().artifact_url_ttl_seconds
+        )
+
+    return JobView(
+        job_id=job_id,
+        status=run.status,
+        artifact_key=run.artifact_key,
+        artifact_url=artifact_url,
+        error=run.error,
+    )
+
+
+@router.get("/jobs/{job_id}/result", response_model=None)
+async def get_job_result(job_id: str, session: SessionDep, user_id: CurrentUserDep) -> object:
+    """A succeeded API job's body -- exactly what its route used to return
+    inline, re-validated through the same view so the shape is unchanged.
+    409 until the job has succeeded (poll GET /jobs/{id} for why not)."""
+    job = await JobRepository(session).get_for_user(job_id, user_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail=f"job {job_id} not found")
+    if job.status != "succeeded":
+        raise HTTPException(
+            status_code=409, detail=f"job {job_id} has no result: it is {job.status}"
+        )
+    if job.kind == "ask":
+        return AskResponse.model_validate(job.result)
+    if job.kind == "extract":
+        return ExtractDocumentView.model_validate(job.result)
+    if job.kind == "eval":
+        return EvalResultView.model_validate(job.result)
+    if job.params.get("format") == "xbrl":
+        return Response(content=str(job.result), media_type="application/xml")
+    return job.result

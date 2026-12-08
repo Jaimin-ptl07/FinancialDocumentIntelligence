@@ -245,17 +245,18 @@ from the spec's map, with its reason).
 | `fdi.api.v1.llm_registry_eval` | `fdi.modules.evaluation.routers.registry_eval` | `src/fdi/api/v1/llm_registry_eval.py` |
 | `fdi.api.evaluation_deps` | `fdi.modules.evaluation.dependencies` | `src/fdi/api/evaluation_deps.py` |
 
-## Split or moved by hand, and package markers (26 files)
+## Split or moved by hand, and package markers (27 files)
 
 | Old module | Where it goes |
 |---|---|
 | `fdi.platform.db.models` | Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models |
 | `fdi.platform.db.repository` | each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost) |
-| `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks) |
+| `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks). Task 15: `router` is split around /jobs -- head_router (/ping-job), then jobs' GET /jobs (fdi.modules.jobs.router), then fdi.api.routers.job_results, then `router` |
+| `fdi.api.routers.job_results` | stays: fdi.api.routers.job_results (app-level composition router, R15.1; its package marker fdi.api.routers is new too) |
 | `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks) |
 | `fdi.api.app` | fdi.main (create_app, app) + fdi.lifespan (Task 19) |
 | `fdi.api.v1` | package __init__ holding v1_router -> fdi.api.router (Task 19) |
-| `fdi.workers.tasks` | task bodies -> fdi.modules.<m>.tasks (Tasks 12, 15, 16); the four pinned @app.task shims stay in fdi.workers.tasks |
+| `fdi.workers.tasks` | task bodies -> fdi.modules.<m>.tasks (Tasks 12, 16); the four pinned @app.task shims stay in fdi.workers.tasks. R15.2 (Task 15): fdi.run_job has no module task body -- its service wiring is composition and stays in fdi.workers; jobs owns execute_job (fdi.modules.jobs.service) |
 | `fdi.workers.app` | stays: fdi.workers.app |
 | `fdi.workers.composition` | stays: fdi.workers.composition (collects every module's stages, job handlers, outbox sweepers, erase hooks and prompts: R3.2-R3.4) |
 | `fdi.platform.config` | fdi.core.config (Task 19) |

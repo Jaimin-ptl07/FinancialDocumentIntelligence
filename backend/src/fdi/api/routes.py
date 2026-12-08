@@ -29,7 +29,6 @@ from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
     AskRequest,
-    AskResponse,
     ConceptCompareRequest,
     ConceptComparisonView,
     ConceptLookupView,
@@ -49,8 +48,6 @@ from fdi.api.schemas import (
     EntityResolveRequest,
     EntityTimelineView,
     EvalRequest,
-    EvalResultView,
-    ExtractDocumentView,
     ExtractRequest,
     GraphLoadTriggerView,
     GraphNeighborsRequest,
@@ -58,10 +55,7 @@ from fdi.api.schemas import (
     HybridSearchRequest,
     HybridSearchResultsView,
     HybridSearchResultView,
-    JobAccepted,
-    JobListView,
     JobUsageView,
-    JobView,
     KeywordHitView,
     KeywordSearchRequest,
     KeywordSearchResultsView,
@@ -97,10 +91,18 @@ from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import limits as ratelimit
-from fdi.modules.jobs.dependencies import DispatcherDep, JobDispatcherDep, RateLimitsDep
-from fdi.modules.jobs.service import JobKind
-from fdi.modules.jobs.submission import submit_job as _submit_job
+from fdi.modules.jobs import (
+    UPLOADS,
+    DispatcherDep,
+    JobAccepted,
+    JobDispatcherDep,
+    JobRepository,
+    RateLimitsDep,
+    admit_upload,
+    refund,
+    set_quota_headers,
+)
+from fdi.modules.jobs import submit_job as _submit_job
 from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
@@ -123,12 +125,11 @@ from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.models import ApiJob, Document
+from fdi.platform.db.models import Document
 from fdi.platform.db.repository import (
     CostBySource,
     DocumentRepository,
     EvalRepository,
-    JobRepository,
     RegistryRepository,
     UsageEventRecord,
 )
@@ -145,6 +146,11 @@ log = structlog.get_logger(__name__)
 # could leak.
 router = APIRouter()
 public_router = APIRouter()
+# The protected routes registered before `/jobs` (R15.1): app.py includes this,
+# then jobs' `GET /jobs`, then the app-level job status/result routes
+# (`fdi.api.routers.job_results`), then `router` -- the order the single router
+# registered them in. Gated by the same include-site dependency as `router`.
+head_router = APIRouter()
 
 
 @public_router.get("/health")
@@ -206,7 +212,7 @@ async def ready(session: SessionDep, store: StoreDep, response: Response) -> Rea
     return view
 
 
-@router.post("/ping-job", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
+@head_router.post("/ping-job", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
 async def create_ping_job(
     session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
 ) -> JobAccepted:
@@ -235,93 +241,6 @@ async def create_ping_job(
     log.info("pipeline.queued", doc_id=doc_id, stage="ping")
 
     return JobAccepted(job_id=doc_id, correlation_id=correlation_id, status="queued")
-
-
-@router.get("/jobs", response_model=JobListView)
-async def list_jobs(
-    session: SessionDep,
-    user_id: CurrentUserDep,
-    kind: JobKind | None = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-) -> JobListView:
-    """The caller's own API jobs, newest first -- what a UI reloads to
-    recover a job it lost track of. Never anyone else's."""
-    jobs = await JobRepository(session).list_for_user(user_id, kind=kind, limit=limit)
-    return JobListView(jobs=[_api_job_view(job) for job in jobs])
-
-
-def _api_job_view(job: ApiJob) -> JobView:
-    return JobView(
-        job_id=job.id,
-        status=job.status,
-        kind=job.kind,
-        correlation_id=job.correlation_id,
-        error=job.error,
-    )
-
-
-@router.get("/jobs/{job_id}", response_model=JobView)
-async def get_job(
-    job_id: str, session: SessionDep, store: StoreDep, user_id: CurrentUserDep
-) -> JobView:
-    """An API job (T5) if the caller owns one with this id, else a ping job.
-
-    Ownership is part of the lookup (`get_for_user`): someone else's job is
-    a plain 404 -- the same answer as no job at all, so ids do not leak.
-    """
-    api_job = await JobRepository(session).get_for_user(job_id, user_id)
-    if api_job is not None:
-        return _api_job_view(api_job)
-
-    repo = RegistryRepository(session)
-    if await repo.get_document(job_id) is None:
-        raise HTTPException(status_code=404, detail=f"job {job_id} not found")
-
-    run = await repo.latest_run(job_id, "ping")
-    if run is None:
-        # The document exists but the worker has not yet created a stage_run for
-        # it -- these tests do not run the worker, so this is the steady state
-        # right after `/ping-job` returns 202.
-        return JobView(
-            job_id=job_id, status="queued", artifact_key=None, artifact_url=None, error=None
-        )
-
-    artifact_url = None
-    if run.artifact_key:
-        artifact_url = await store.presigned_get_url(
-            run.artifact_key, ttl_seconds=get_settings().artifact_url_ttl_seconds
-        )
-
-    return JobView(
-        job_id=job_id,
-        status=run.status,
-        artifact_key=run.artifact_key,
-        artifact_url=artifact_url,
-        error=run.error,
-    )
-
-
-@router.get("/jobs/{job_id}/result", response_model=None)
-async def get_job_result(job_id: str, session: SessionDep, user_id: CurrentUserDep) -> object:
-    """A succeeded API job's body -- exactly what its route used to return
-    inline, re-validated through the same view so the shape is unchanged.
-    409 until the job has succeeded (poll GET /jobs/{id} for why not)."""
-    job = await JobRepository(session).get_for_user(job_id, user_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail=f"job {job_id} not found")
-    if job.status != "succeeded":
-        raise HTTPException(
-            status_code=409, detail=f"job {job_id} has no result: it is {job.status}"
-        )
-    if job.kind == "ask":
-        return AskResponse.model_validate(job.result)
-    if job.kind == "extract":
-        return ExtractDocumentView.model_validate(job.result)
-    if job.kind == "eval":
-        return EvalResultView.model_validate(job.result)
-    if job.params.get("format") == "xbrl":
-        return Response(content=str(job.result), media_type="application/xml")
-    return job.result
 
 
 async def _require_indexed(session: AsyncSession, doc_key: str) -> None:
@@ -440,7 +359,7 @@ async def upload_document(
             status_code=413, detail=f"file exceeds {get_settings().max_upload_mb} MB"
         )
     # Metered only once the upload is acceptable (T7): a 415/413 costs nothing.
-    quota = await ratelimit.admit_upload(limits, user_id)
+    quota = await admit_upload(limits, user_id)
 
     async def audit(session: AsyncSession, doc: Document) -> None:
         # Only a new Report version is a change; re-sending known bytes is not.
@@ -463,9 +382,9 @@ async def upload_document(
             on_created=audit,
         )
     except Exception:
-        await ratelimit.refund(limits, ratelimit.UPLOADS, user_id)
+        await refund(limits, UPLOADS, user_id)
         raise
-    ratelimit.set_quota_headers(response, quota)
+    set_quota_headers(response, quota)
     return _view(doc)
 
 

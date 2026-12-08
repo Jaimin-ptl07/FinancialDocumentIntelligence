@@ -313,7 +313,7 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
         with scenario.recovering():
             await make_stale(session_factory, run_id)
             import fdi.workers.composition  # noqa: F401 -- registers the sweepers
-            from fdi.modules.jobs.outbox import sweep_stale
+            from fdi.modules.jobs import sweep_stale
 
             await sweep_stale(session_factory, lease_seconds=30)
             version = await dispatch_version(session_factory, run_id)

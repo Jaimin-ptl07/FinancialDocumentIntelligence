@@ -110,7 +110,7 @@ from fdi.core.table_render import render_table_markdown, repair_headers
 from fdi.core.xbrl import calculation_arcs, export_instance
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.jobs.service import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.keys import extraction_key, output_hash
 from fdi.pipeline.retrieval import read_chunks

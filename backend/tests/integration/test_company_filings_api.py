@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 @pytest.fixture
 def dispatched(monkeypatch) -> list[tuple[str, str]]:
     """Every (doc_id, stage) the API queued, instead of publishing to Celery."""
-    from fdi.modules.jobs.dispatch import StageDispatcher
+    from fdi.modules.jobs import StageDispatcher
 
     calls: list[tuple[str, str]] = []
 

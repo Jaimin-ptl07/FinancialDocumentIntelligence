@@ -82,8 +82,7 @@ import structlog
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.identity.repository import UserRepository
-from fdi.modules.jobs.outbox import OutboxPublisher, publish_pending, sweep_stale
-from fdi.modules.jobs.repository import OutboxRepository
+from fdi.modules.jobs import OutboxPublisher, OutboxRepository, publish_pending, sweep_stale
 from fdi.modules.llmops import (
     GateRefused,
     LlmRegistryRepository,

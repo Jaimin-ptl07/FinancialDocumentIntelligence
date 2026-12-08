@@ -40,8 +40,7 @@ from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs.dependencies import JobDispatcherDep, RateLimitsDep
-from fdi.modules.jobs.submission import submit_job
+from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.modules.llmops import LlmRegistryDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.extraction_runs import (

@@ -119,8 +119,7 @@ def _all_files() -> set[str]:
     ("fdi.modules.jobs.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
     ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
-    ("fdi.modules.usage.router", ("jobs",),
-     {"fdi.modules.jobs.dependencies", "fdi.modules.jobs.limits"}),
+    ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
     # R3.7: the erase services name nothing of retrieval
     ("fdi.api.companies_deps", ("retrieval",), {"fdi.api.retrieval_deps"}),
 ])
@@ -129,7 +128,8 @@ def test_the_module_imports_nothing_the_map_sends_above_it(
 ) -> None:
     above = _modules_of(*owners)
     assert guard <= above  # guards a vacuous check
-    # An owner that has moved is imported under its new name, so compare both.
-    above |= {MOVES[o] for o in above}
+    # An owner that has moved is imported under its new name, so compare both,
+    # and its public package too: a re-export from `fdi.modules.<owner>` counts.
+    above |= {MOVES[o] for o in above} | {f"fdi.modules.{o}" for o in owners}
     imported = _imports(module)
     assert not imported & above, sorted(imported & above)

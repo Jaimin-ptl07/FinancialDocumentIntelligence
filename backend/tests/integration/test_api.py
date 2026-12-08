@@ -128,7 +128,7 @@ async def run_job(client: AsyncClient, job_id: str, session_factory, store, **cl
     """Play the worker (T5): run the submitted job eagerly against `clients`
     -- the same fakes the route was served -- and return its result response.
     No Celery worker consumes the test broker."""
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
 
     await execute_job(job_id, job_services(session_factory, store, **clients))
     return await client.get(f"/jobs/{job_id}/result")

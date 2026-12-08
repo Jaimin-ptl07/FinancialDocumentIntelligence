@@ -32,7 +32,7 @@ from fdi.core.agent_runtime import (
     TaskStatus,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.modules.jobs.repository import LeaseLost, stale_heartbeat
+from fdi.modules.jobs import LeaseLost, stale_heartbeat
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentEventRow,

@@ -188,6 +188,7 @@ containers =
     fdi.modules.audit
     fdi.modules.llmops
     fdi.modules.usage
+    fdi.modules.jobs
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -439,5 +440,44 @@ allowed_importers =
     fdi.pipeline.agent_ops
 # Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
     fdi.pipeline.llm_eval
-# Deleted by the tasks that move each fdi.platform.db repository (documents, jobs, companies).
+# Deleted by the tasks that move each fdi.platform.db repository (documents, companies).
     fdi.platform.db
+
+[importlinter:contract:fdi-public-api-jobs]
+name = jobs is reached only through its __init__
+type = protected
+protected_modules =
+    fdi.modules.jobs.router
+    fdi.modules.jobs.dependencies
+    fdi.modules.jobs.service
+    fdi.modules.jobs.submission
+    fdi.modules.jobs.limits
+    fdi.modules.jobs.outbox
+    fdi.modules.jobs.leases
+    fdi.modules.jobs.dispatch
+    fdi.modules.jobs.repository
+    fdi.modules.jobs.schemas
+allowed_importers =
+    fdi.modules.jobs
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-jobs-models]
+name = jobs' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.jobs.models
+allowed_importers =
+    fdi.modules.jobs
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 16 (agents) deletes this entry (agent_ops counts unsent outbox rows).
+    fdi.pipeline.agent_ops
+# Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
+    fdi.pipeline.llm_eval

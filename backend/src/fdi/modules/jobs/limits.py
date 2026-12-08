@@ -31,9 +31,9 @@ import structlog
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.jobs.repository import JobRepository
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.usage import DailyQuota, QuotaState, SpendCap
-from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)
 

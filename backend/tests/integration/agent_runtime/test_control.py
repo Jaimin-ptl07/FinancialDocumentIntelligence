@@ -16,11 +16,11 @@ import pytest
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.agent_runtime import WriteClass
+from fdi.modules.jobs import JobRepository
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_runs import AgentRunService, RunConflict
 from fdi.pipeline.agent_toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.repository import JobRepository
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,
     event_types,

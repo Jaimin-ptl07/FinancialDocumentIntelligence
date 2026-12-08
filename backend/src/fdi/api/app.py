@@ -16,14 +16,16 @@ from sentry_sdk.integrations.starlette import StarletteIntegration
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
 from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
-from fdi.api.routes import public_router, router
+from fdi.api.routers.job_results import router as job_results_router
+from fdi.api.routes import head_router, public_router, router
 from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
-from fdi.modules.jobs.limits import EXPOSED_HEADERS, RateLimits
+from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
+from fdi.modules.jobs.router import router as jobs_router
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
@@ -148,8 +150,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # built-in stages into `REGISTRY` for THIS process -- the API never resolves a
     # DAG itself, but the resolver's registry must still be populated for anything
     # downstream that inspects it.
-    from fdi.modules.jobs.dispatch import FactProjectionDispatcher, StageDispatcher
-    from fdi.modules.jobs.outbox import OutboxDispatcher, OutboxPublisher
+    from fdi.modules.jobs import (
+        FactProjectionDispatcher,
+        OutboxDispatcher,
+        OutboxPublisher,
+        StageDispatcher,
+    )
     from fdi.workers.tasks import (
         ALL_PROMPTS,
         project_facts_task,
@@ -349,6 +355,12 @@ def create_app() -> FastAPI:
     # default and has to opt OUT (public_router) to be reachable anonymously.
     app.include_router(auth_router)
     app.include_router(public_router)
+    # `router` is split around /jobs (R15.1): the routes before it, jobs' GET /jobs,
+    # the app-level job status/result routes, then the rest -- the order the
+    # single router registered them in. All four carry the same gate.
+    app.include_router(head_router, dependencies=[Depends(require_access_token)])
+    app.include_router(jobs_router, dependencies=[Depends(require_access_token)])
+    app.include_router(job_results_router, dependencies=[Depends(require_access_token)])
     app.include_router(router, dependencies=[Depends(require_access_token)])
     app.include_router(v1_router, dependencies=[Depends(require_access_token)])
     return app

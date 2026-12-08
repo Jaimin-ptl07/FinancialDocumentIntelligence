@@ -184,7 +184,7 @@ async def test_preview_and_values_follow_an_approved_model_change(
                                   fallback=fallback_versions(get_settings(), ALL_PROMPTS))
 
     async def run_and_work(client: AsyncClient, body: dict[str, object]) -> None:
-        from fdi.modules.jobs.service import execute_job
+        from fdi.modules.jobs import execute_job
 
         r = await client.post(RUNS, json=body)
         assert r.status_code == 202, r.text

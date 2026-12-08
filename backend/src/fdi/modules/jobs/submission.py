@@ -18,11 +18,11 @@ import structlog
 from fastapi import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api.schemas import JobAccepted
 from fdi.modules.jobs import limits as ratelimit
 from fdi.modules.jobs.outbox import OutboxDispatcher
+from fdi.modules.jobs.repository import JobRepository
+from fdi.modules.jobs.schemas import JobAccepted
 from fdi.modules.usage import admit_spend
-from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)
 

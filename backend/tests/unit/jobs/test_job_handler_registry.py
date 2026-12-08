@@ -7,7 +7,7 @@ them all at boot."""
 
 import pytest
 
-from fdi.modules.jobs.service import JobHandlerRegistry
+from fdi.modules.jobs import JobHandlerRegistry
 
 
 async def _handler(params: dict[str, object], services: object, ref: object) -> object:

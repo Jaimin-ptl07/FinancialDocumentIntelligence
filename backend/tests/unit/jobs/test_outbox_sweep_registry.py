@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from fdi.modules.jobs.outbox import StaleSweeperRegistry, sweep_stale
+from fdi.modules.jobs import StaleSweeperRegistry, sweep_stale
 
 
 class _Session:
@@ -58,12 +58,7 @@ def test_boot_registers_agent_run_sweeper() -> None:
     sweep: a cancelled run fails its job first, so the job sweep that follows
     no longer sees it running -- today's order inside one transaction."""
     import fdi.workers.composition  # noqa: F401 -- boot: registers the sweepers
-    from fdi.modules.jobs.outbox import (
-        STALE_SWEEPERS,
-        TOPIC_AGENT_RUN,
-        TOPIC_API_JOB,
-        sweep_stale_jobs,
-    )
+    from fdi.modules.jobs import STALE_SWEEPERS, TOPIC_AGENT_RUN, TOPIC_API_JOB, sweep_stale_jobs
     from fdi.pipeline.agent_runs import sweep_stale_runs
 
     assert STALE_SWEEPERS.topics() == (TOPIC_AGENT_RUN, TOPIC_API_JOB)

@@ -7,7 +7,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import pytest
 
 from fdi.core.agent_runtime import Budget
-from fdi.modules.jobs.outbox import OutboxPublisher
+from fdi.modules.jobs import OutboxPublisher
 from fdi.pipeline.agent_graphs import ASK_GRAPH, AskGraph, build_messages, default_graphs
 from fdi.pipeline.ask import ASK_SYSTEM_PROMPT
 from fdi.platform.checkpoint import CHECKPOINT_SCHEMA, checkpoint_conninfo

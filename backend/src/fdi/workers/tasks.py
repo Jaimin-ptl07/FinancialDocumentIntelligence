@@ -47,8 +47,7 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.jobs.outbox import OutboxPublisher, publish_pending
-from fdi.modules.jobs.service import execute_job
+from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
 from fdi.modules.llmops import (
     LlmRegistry,
     fallback_versions,

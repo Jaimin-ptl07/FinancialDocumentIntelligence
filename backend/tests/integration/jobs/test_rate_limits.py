@@ -230,7 +230,7 @@ async def test_a_concurrency_refusal_does_not_spend_quota(make_client, _alembic_
 async def test_a_finished_job_frees_the_slot(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
 
     async with make_client(max_concurrent_jobs=1) as client:
         job_id = (await _ask(client)).json()["job_id"]
@@ -252,7 +252,7 @@ async def test_an_llm_eval_in_flight_does_not_take_the_admins_slot(
     from sqlalchemy import select
 
     from fdi.modules.identity.models import AppUser
-    from fdi.platform.db.repository import JobRepository
+    from fdi.modules.jobs import JobRepository
 
     async with session_factory() as s:
         user_id = (await s.scalars(select(AppUser.id).where(

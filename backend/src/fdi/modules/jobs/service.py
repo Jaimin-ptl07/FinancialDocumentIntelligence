@@ -47,8 +47,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.jobs.leases import LeaseKeeper, renewal_interval
-from fdi.modules.jobs.repository import JobLeaseRepository, LeaseLost
-from fdi.platform.db.repository import JobRepository
+from fdi.modules.jobs.repository import JobLeaseRepository, JobRepository, LeaseLost
 
 log = structlog.get_logger(__name__)
 

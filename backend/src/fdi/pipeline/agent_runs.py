@@ -68,9 +68,16 @@ from fdi.infrastructure.llm.model_policy import (
     reset_retry_budget,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.jobs.leases import LeaseKeeper, renewal_interval
-from fdi.modules.jobs.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
-from fdi.modules.jobs.repository import LeaseLost, OutboxRepository
+from fdi.modules.jobs import (
+    TOPIC_AGENT_RUN,
+    JobRepository,
+    LeaseKeeper,
+    LeaseLost,
+    OutboxRepository,
+    StaleSweeperRegistry,
+    agent_run_message,
+    renewal_interval,
+)
 from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
 from fdi.modules.llmops.domain import run_quality
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
@@ -86,7 +93,7 @@ from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
-from fdi.platform.db.repository import JobRepository, RegistryRepository
+from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.call import CallMeta, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX

@@ -29,8 +29,8 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
 from fdi.modules.identity.dependencies import require_admin
+from fdi.modules.jobs import JobRepository
 from fdi.platform.config import get_settings
-from fdi.platform.db.repository import JobRepository
 from fdi.platform.db.research_repository import ResearchRepository
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agent_runtime.conftest import RecordingAgent, new_user, submit_run

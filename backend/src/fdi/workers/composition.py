@@ -38,13 +38,14 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.jobs.outbox import (
+from fdi.modules.jobs import (
+    JOB_HANDLERS,
     STALE_SWEEPERS,
     TOPIC_API_JOB,
+    JobRuntime,
     register_stale_sweeper,
     sweep_stale_jobs,
 )
-from fdi.modules.jobs.service import JOB_HANDLERS, JobRuntime
 from fdi.modules.llmops import LlmRegistry
 from fdi.pipeline import (
     agent_prompts,

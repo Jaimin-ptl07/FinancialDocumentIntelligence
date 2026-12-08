@@ -90,10 +90,17 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity.models import AppUser
-from fdi.modules.jobs.leases import LeaseKeeper
-from fdi.modules.jobs.outbox import TOPIC_API_JOB, api_job_message
-from fdi.modules.jobs.repository import OutboxRepository
-from fdi.modules.jobs.service import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.jobs import (
+    TOPIC_API_JOB,
+    JobHandlerRegistry,
+    JobRef,
+    JobRejected,
+    JobRepository,
+    LeaseKeeper,
+    OutboxRepository,
+    api_job_message,
+)
+from fdi.modules.jobs.models import ApiJob
 from fdi.modules.llmops import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
@@ -142,8 +149,8 @@ from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.models import AgentRunRow, ApiJob
-from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
+from fdi.platform.db.models import AgentRunRow
+from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 

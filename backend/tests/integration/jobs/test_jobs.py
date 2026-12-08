@@ -121,7 +121,7 @@ async def test_ask_job_walks_to_succeeded_and_serves_the_inline_body(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
 
     agent = _answering_agent("Revenue was 42.")
     async with make_client(dependency_overrides={get_agent_client: lambda: agent}) as client:
@@ -149,7 +149,7 @@ async def test_a_crashing_job_fails_with_its_error_and_correlation_id(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
     from fdi.pipeline.agent import FakeAgentClient
 
     exhausted = FakeAgentClient([])  # raises AssertionError on its first call
@@ -176,7 +176,7 @@ async def test_a_job_the_worker_cannot_answer_fails_without_crashing(
     """The API had an agent client; the worker does not. That is a readable
     failure on the job, not an exception escaping the runner."""
     from fdi.api.agents_deps import get_agent_client
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
 
     async with make_client(
         dependency_overrides={get_agent_client: lambda: _answering_agent("unused")}
@@ -220,7 +220,7 @@ async def test_eval_job_is_running_while_it_works_then_succeeds(
     """`running` observed through the HTTP seam: the store the job reads its
     dataset from polls the job before answering."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
-    from fdi.modules.jobs.service import execute_job
+    from fdi.modules.jobs import execute_job
     from fdi.pipeline.candidates.uppercase import toy_dataset
     from fdi.pipeline.dataset_store import put_dataset
 

@@ -43,8 +43,7 @@ from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs.dependencies import JobDispatcherDep, RateLimitsDep
-from fdi.modules.jobs.submission import submit_job
+from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
