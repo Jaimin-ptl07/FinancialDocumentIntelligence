@@ -89,6 +89,8 @@ from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, sco
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
+from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.identity.models import AppUser
 from fdi.modules.jobs import (
     TOPIC_API_JOB,
@@ -143,9 +145,7 @@ from fdi.pipeline.agent_runs import (
     GraphSpec,
     RunRejected,
 )
-from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository

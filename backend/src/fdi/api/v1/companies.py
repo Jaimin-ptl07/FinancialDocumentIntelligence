@@ -17,10 +17,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api.companies_deps import EraseServicesDep
-from fdi.api.documents_deps import StoreDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.documents.dependencies import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,

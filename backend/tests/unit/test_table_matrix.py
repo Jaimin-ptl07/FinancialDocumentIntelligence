@@ -1,6 +1,10 @@
 """Transposed matrix schedules (PPE/intangibles) render entity-per-row."""
 
-from fdi.core.table_render import is_matrix_schedule, render_table_markdown, transpose_grid
+from fdi.modules.documents.domain.table_render import (
+    is_matrix_schedule,
+    render_table_markdown,
+    transpose_grid,
+)
 
 _PPE = {
     "n_cols": 4,

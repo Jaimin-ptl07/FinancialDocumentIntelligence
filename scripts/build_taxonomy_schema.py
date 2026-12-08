@@ -15,7 +15,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "backend" / "src"))
 
-from fdi.core.schema import validate_extraction_schema  # noqa: E402
+from fdi.modules.documents.domain.schema import validate_extraction_schema  # noqa: E402
 from fdi.core.schema_builder import build_schema  # noqa: E402
 from fdi.core.taxonomy import parse_taxonomy  # noqa: E402
 

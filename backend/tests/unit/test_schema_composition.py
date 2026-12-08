@@ -6,7 +6,7 @@ import pathlib
 import pytest
 
 from fdi.core.concepts import all_concepts
-from fdi.core.schema import validate_composition
+from fdi.modules.documents.domain.schema import validate_composition
 
 _DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs" / "architecture"
 
@@ -186,7 +186,7 @@ def test_a_v4_3_concept_schema_is_accepted():
     be a non-empty string'. v4.3 DELETED that field deliberately. The seed then
     stayed at v3.2.0, which carries ZERO tags, and every basis mapped nothing:
     839 labels unmapped, 0 facts, no failure anywhere."""
-    from fdi.core.schema import validate_extraction_schema
+    from fdi.modules.documents.domain.schema import validate_extraction_schema
 
     doc = {
         "version": "4.3.0-merged",
@@ -204,7 +204,7 @@ def test_a_v4_3_concept_schema_is_accepted():
 def test_a_concept_schema_with_no_tags_is_still_refused():
     """The gate's PURPOSE is unchanged: refuse a schema that parses to nothing
     usable. For a concept schema that means no tagged concept."""
-    from fdi.core.schema import validate_extraction_schema
+    from fdi.modules.documents.domain.schema import validate_extraction_schema
 
     doc = {"version": "4.3.0", "modules": [{"key": "m", "name": "n",
            "retrieval_units": [{"unit_id": "U", "fields": [{"field_name": "x"}]}]}]}
@@ -215,7 +215,7 @@ def test_a_concept_schema_with_no_tags_is_still_refused():
 def test_a_duplicate_tag_is_refused():
     """Whichever loads second is unreachable -- the taxonomy already shipped one
     (WCL used at two different sr_no)."""
-    from fdi.core.schema import validate_extraction_schema
+    from fdi.modules.documents.domain.schema import validate_extraction_schema
 
     doc = {
         "version": "4.3.0",
@@ -230,7 +230,7 @@ def test_a_duplicate_tag_is_refused():
 def test_the_v3_2_seed_shape_is_still_validated_the_old_way():
     """A document with NO tags is the superseded shape and must still be gated
     on extraction_prompt/retrieval_query, or the old path silently no-ops."""
-    from fdi.core.schema import validate_extraction_schema
+    from fdi.modules.documents.domain.schema import validate_extraction_schema
 
     doc = {"version": "3.2.0", "modules": [{"key": "m", "name": "n",
            "retrieval_units": [{"unit_id": "U", "retrieval_query": "q", "fields": [

@@ -1,6 +1,11 @@
 import pytest
 
-from fdi.core.ontology import CanonicalConcept, map_label, normalize_label, synonyms_for
+from fdi.modules.documents.domain.ontology import (
+    CanonicalConcept,
+    map_label,
+    normalize_label,
+    synonyms_for,
+)
 
 
 def test_canonical_concept_values() -> None:

@@ -3,7 +3,7 @@
 Enumerates every document, reads each one's already-cached `embedding` and
 `knowledge` artifacts, clusters documents on embedding similarity, and folds each
 cluster into an entity record. A pipeline-layer service that imports platform
-(repository + store) and core -- the same shape as fdi.pipeline.intake and
+(repository + store) and core -- the same shape as fdi.modules.documents.services.intake and
 fdi.pipeline.eval_service, called by an API route. pipeline -> platform -> core
 is legal under the layers contract. Makes no new embedding call: the vectors are
 the SP-13 per-section vectors already stored, mean-pooled by fdi.core.crossdoc.
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.crossdoc import cluster, consolidate_entity, document_vector
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.artifacts import read_artifact
+from fdi.modules.documents.services.artifacts import read_artifact
 from fdi.platform.db.repository import RegistryRepository
 
 

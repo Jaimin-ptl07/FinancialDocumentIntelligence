@@ -110,10 +110,10 @@ def _all_files() -> set[str]:
 @pytest.mark.parametrize(("module", "owners", "guard"), [
     # R3.8: the chat helpers and json_object live beside the model-call policy
     ("fdi.infrastructure.llm.model_policy", ("agents",), {"fdi.core.agent_plan"}),
-    ("fdi.platform.semantic", ("agents",), {"fdi.platform.agent"}),
+    ("fdi.modules.documents.infrastructure.azure_semantic", ("agents",), {"fdi.platform.agent"}),
     ("fdi.platform.extractor", ("agents",), {"fdi.platform.agent"}),
     # R3.8: require_meta is fdi.shared.llm.call's
-    ("fdi.pipeline.semantic", ("agents",), {"fdi.pipeline.agent"}),
+    ("fdi.modules.documents.ports.semantic", ("agents",), {"fdi.pipeline.agent"}),
     ("fdi.pipeline.extractor", ("agents",), {"fdi.pipeline.agent"}),
     # R3.8: LLM_EVAL_JOB is fdi.modules.llmops.domain.gate's
     ("fdi.modules.jobs.limits", ("agents",), {"fdi.pipeline.agent_runs"}),

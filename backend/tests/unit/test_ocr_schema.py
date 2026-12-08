@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.ocr_schema import normalize_ocr
+from fdi.modules.documents.domain.ocr_schema import normalize_ocr
 
 _RAW = {
     "content": "ACME LTD\nDirectors' Report\nRevenue 100",

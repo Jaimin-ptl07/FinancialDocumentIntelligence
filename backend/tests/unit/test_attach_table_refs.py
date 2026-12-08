@@ -1,4 +1,4 @@
-from fdi.core.ast import attach_table_refs
+from fdi.modules.documents.domain.ast import attach_table_refs
 
 
 def _ast_two_sections() -> dict[str, object]:

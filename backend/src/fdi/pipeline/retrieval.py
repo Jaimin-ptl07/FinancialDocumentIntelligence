@@ -32,8 +32,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.evidence import DOC_ID_RE, Basis, EvidenceKind, scope_filter_expression
 from fdi.core.retrieval import build_vector_results, fuse
-from fdi.core.semantic import SectionType
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.domain.semantic import SectionType
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository

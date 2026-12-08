@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.unified import Role, canonical_role
+from fdi.modules.documents.domain.unified import Role, canonical_role
 
 
 @pytest.mark.parametrize(("azure", "expected"), [

@@ -15,9 +15,9 @@ from collections.abc import Mapping
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.entities import build_concept_comparison, build_entity_timeline
-from fdi.core.ontology import CanonicalConcept
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.artifacts import read_artifact
+from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents.services.artifacts import read_artifact
 from fdi.pipeline.tables import concept_lookup
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 

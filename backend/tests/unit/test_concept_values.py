@@ -1,4 +1,4 @@
-from fdi.core.concept_values import map_concept_values
+from fdi.modules.documents.domain.concept_values import map_concept_values
 
 
 def _table(

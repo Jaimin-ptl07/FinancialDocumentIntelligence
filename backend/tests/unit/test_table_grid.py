@@ -1,4 +1,4 @@
-from fdi.core.table_grid import canonicalize_table
+from fdi.modules.documents.domain.table_grid import canonicalize_table
 
 
 def _cell(

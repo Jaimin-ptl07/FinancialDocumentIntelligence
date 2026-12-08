@@ -7,7 +7,7 @@ import pathlib
 from fdi.core.derivation import derive_facts
 from fdi.core.extractor import parse_field_specs
 from fdi.core.factsheet import document_factsheet, rows_from_schema
-from fdi.core.schema import validate_extraction_schema
+from fdi.modules.documents.domain.schema import validate_extraction_schema
 
 _V41 = (
     pathlib.Path(__file__).resolve().parents[3]

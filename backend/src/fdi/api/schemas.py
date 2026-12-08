@@ -2,7 +2,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 
-from fdi.core.ontology import CanonicalConcept
+from fdi.modules.documents.domain.ontology import CanonicalConcept
 
 
 class ReadyView(BaseModel):

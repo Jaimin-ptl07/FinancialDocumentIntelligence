@@ -5,7 +5,8 @@ satisfies that protocol without importing it -- platform may not import
 pipeline per the layered architecture contract. AzureOpenAI is imported at
 module level so tests can monkeypatch fdi.platform.agent.AzureOpenAI -- no
 live Azure OpenAI call in the default suite. Reuses the SAME FDI_GPT_*
-settings the semantic stage (fdi.platform.semantic) already uses -- no new
+settings the semantic stage
+(fdi.modules.documents.infrastructure.azure_semantic) already uses -- no new
 config."""
 
 import json

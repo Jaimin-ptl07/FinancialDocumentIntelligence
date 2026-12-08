@@ -30,7 +30,7 @@ import pathlib
 import pytest
 
 import fdi.pipeline.stages  # noqa: F401  -- registers every stage
-from fdi.pipeline.registry import REGISTRY
+from fdi.modules.documents.pipeline.registry import REGISTRY
 
 # stage name -> (version, digest of its fdi.core closure)
 #
@@ -70,7 +70,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # TYPE_CHECKING import of PinnedVersions now names `fdi.modules.llmops`. Import line
     # only, body unchanged, no version bumped.
     "fog_mapping": (11, "2b0f91a828f2f20c"),
-    # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
+    # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
     # `basis` dep's output hash, so their digests moved and no version did.

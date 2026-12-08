@@ -26,6 +26,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.extractor import ExtractResult, FieldSpec, parse_field_specs
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.pipeline.registry import StageRegistry
+from fdi.modules.documents.pipeline.resolver import DagResolver
+from fdi.modules.documents.pipeline.run import run_stage
+from fdi.modules.documents.ports.ocr import FakeOcrClient
+from fdi.modules.documents.ports.semantic import FakeSemanticClient
+from fdi.modules.documents.services.intake import intake_document
+from fdi.modules.documents.stages.ast import AstStage
+from fdi.modules.documents.stages.basis import BasisStage
+from fdi.modules.documents.stages.graph import GraphStage
+from fdi.modules.documents.stages.normalize import NormalizeStage
+from fdi.modules.documents.stages.ocr import OcrStage
+from fdi.modules.documents.stages.provenance import ProvenanceStage
+from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.documents.stages.structure import StructureStage
 from fdi.modules.usage import UsagePrices
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extractor import (
@@ -34,23 +48,9 @@ from fdi.pipeline.extractor import (
     extract_document,
     extract_unit,
 )
-from fdi.pipeline.intake import intake_document
-from fdi.pipeline.ocr import FakeOcrClient
-from fdi.pipeline.registry import StageRegistry
-from fdi.pipeline.resolver import DagResolver
-from fdi.pipeline.run import run_stage
-from fdi.pipeline.semantic import FakeSemanticClient
-from fdi.pipeline.stages.ast import AstStage
-from fdi.pipeline.stages.basis import BasisStage
 from fdi.pipeline.stages.chunks import ChunksStage
 from fdi.pipeline.stages.embedding import EmbeddingStage
-from fdi.pipeline.stages.graph import GraphStage
 from fdi.pipeline.stages.index import IndexStage
-from fdi.pipeline.stages.normalize import NormalizeStage
-from fdi.pipeline.stages.ocr import OcrStage
-from fdi.pipeline.stages.provenance import ProvenanceStage
-from fdi.pipeline.stages.semantic import SemanticStage
-from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -616,7 +616,7 @@ async def test_extract_document_gives_table_field_a_cell_precise_box(
     ran, not the old whole-table fallback. Data cells here carry their own
     `boundingRegions` (unlike processed_doc's shared fixture, whose fake
     table has none), which is what makes cell-level geometry reachable at
-    all -- see fdi.core.ocr_schema's per-cell boundingRegions normalization."""
+    all -- see fdi.modules.documents.domain.ocr_schema's per-cell boundingRegions normalization."""
     marker = uuid.uuid4().hex
     reg = StageRegistry()
     for stage in (OcrStage(), NormalizeStage(), AstStage(), SemanticStage(), GraphStage(),

@@ -22,7 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
-from fdi.api.documents_deps import ResolverDep, StoreDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
@@ -84,12 +83,14 @@ from fdi.api.schemas import (
     VectorSearchResultView,
 )
 from fdi.core.extractor import parse_field_specs
-from fdi.core.ontology import CanonicalConcept
-from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
+from fdi.modules.documents.services.intake import document_key, intake_document
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
@@ -119,7 +120,6 @@ from fdi.pipeline.graphquery import (
 from fdi.pipeline.graphquery import (
     reading_order as reading_order_query,
 )
-from fdi.pipeline.intake import document_key, intake_document
 from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
@@ -259,7 +259,7 @@ async def get_stale(doc_id: str, session: SessionDep, resolver: ResolverDep) -> 
     """Which stages are stale for this document, per the resolver's topology.
 
     Staleness is decided from recorded facts (stage_run rows), never by
-    reading artifact bodies -- see `fdi.pipeline.resolver`.
+    reading artifact bodies -- see `fdi.modules.documents.pipeline.resolver`.
     """
     facts = await RegistryRepository(session).runs_for_document(doc_id)
     return StaleView(stale=resolver.stale(facts))

@@ -9,7 +9,7 @@ resolve through `structure` instead -- per-cell for a row, whole-table for a
 table. Everything else is [].
 """
 
-from fdi.core.provenance import resolve_chunk_regions, resolve_evidence_regions
+from fdi.modules.documents.domain.provenance import resolve_chunk_regions, resolve_evidence_regions
 
 HEAD = [{"page_number": 1, "polygon": [0, 0, 1, 0, 1, 1, 0, 1]}]
 ROW = [{"page_number": 4, "polygon": [2, 2, 3, 2, 3, 3, 2, 3]}]

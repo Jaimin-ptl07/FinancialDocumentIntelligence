@@ -1,11 +1,22 @@
 """Importing this package registers every built-in stage."""
 
-from fdi.pipeline.stages import (
-    ast as ast,  # noqa: F401 - import for its registration side effect
+from fdi.modules.documents.stages import ast as ast
+from fdi.modules.documents.stages import basis as basis
+from fdi.modules.documents.stages import graph as graph
+from fdi.modules.documents.stages import knowledge as knowledge
+from fdi.modules.documents.stages import linking as linking
+from fdi.modules.documents.stages import normalize as normalize
+from fdi.modules.documents.stages import (
+    ocr as ocr,  # noqa: F401 - import for its registration side effect
 )
-from fdi.pipeline.stages import (
-    basis as basis,  # noqa: F401 - import for its registration side effect
+from fdi.modules.documents.stages import ontology as ontology
+from fdi.modules.documents.stages import (
+    ping as ping,  # noqa: F401 - import for its registration side effect
 )
+from fdi.modules.documents.stages import provenance as provenance
+from fdi.modules.documents.stages import quality as quality
+from fdi.modules.documents.stages import semantic as semantic
+from fdi.modules.documents.stages import structure as structure
 from fdi.pipeline.stages import (
     chunks as chunks,  # noqa: F401 - import for its registration side effect
 )
@@ -22,9 +33,6 @@ from fdi.pipeline.stages import (
     fog_reason as fog_reason,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
-    graph as graph,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
     graphload as graphload,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
@@ -34,34 +42,8 @@ from fdi.pipeline.stages import (
     issuer as issuer,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
-    knowledge as knowledge,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    linking as linking,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    normalize as normalize,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
     note_index as note_index,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import ocr as ocr  # noqa: F401 - import for its registration side effect
-from fdi.pipeline.stages import (
-    ontology as ontology,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import ping as ping  # noqa: F401 - import for its registration side effect
-from fdi.pipeline.stages import (
-    provenance as provenance,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    quality as quality,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    semantic as semantic,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
     statement_index as statement_index,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    structure as structure,  # noqa: F401 - import for its registration side effect
 )

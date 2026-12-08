@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.graph import build_graph
+from fdi.modules.documents.domain.graph import build_graph
 from fdi.pipeline.graphstore import FakeGraphStore, GraphStore
 from fdi.pipeline.stages.graphload import _namespace_edge, _namespace_node
 from fdi.platform.db.models import Document, GraphEdgeRow, GraphNodeRow

@@ -22,6 +22,8 @@ from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
+from fdi.modules.documents.pipeline.registry import REGISTRY
+from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
 from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
@@ -33,8 +35,6 @@ from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
-from fdi.pipeline.registry import REGISTRY
-from fdi.pipeline.resolver import DagResolver
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.notify import RunEventNotifier

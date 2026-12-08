@@ -9,7 +9,7 @@ a JSON path per problem.
 import json
 from pathlib import Path
 
-from fdi.core.schema import bump_patch_version, validate_extraction_schema
+from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
 
 
 def _valid() -> dict[str, object]:

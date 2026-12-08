@@ -3,7 +3,7 @@
 No I/O. Consumes `fdi.core.taxonomy.parse_taxonomy`'s output and emits a schema
 document in the same `modules -> retrieval_units -> fields` shape the pipeline
 already parses (`fdi.core.extractor.parse_field_specs`) and validates
-(`fdi.core.schema.validate_extraction_schema`), plus v4 additions:
+(`fdi.modules.documents.domain.schema.validate_extraction_schema`), plus v4 additions:
 
 * module = statement (profit_and_loss / assets / liabilities / equity)
 * retrieval_unit = BlockID (so ~500 tags become ~9 retrieval units, not 500)

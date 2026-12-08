@@ -510,7 +510,7 @@ def assemble():
     """Build all four sheets, enrich, apply overrides, and write one integrated
     v4.1 schema that parses + validates in the pipeline."""
     sys.path.insert(0, str(ROOT / "backend" / "src"))
-    from fdi.core.schema import validate_extraction_schema
+    from fdi.modules.documents.domain.schema import validate_extraction_schema
 
     raw = json.loads(RAW.read_text("utf-8"))
     seen: set[str] = set()

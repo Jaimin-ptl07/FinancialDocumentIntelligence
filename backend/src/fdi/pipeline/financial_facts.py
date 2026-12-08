@@ -66,7 +66,7 @@ from fdi.core.financial_facts import (
     select_facts,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.artifacts import read_artifact
+from fdi.modules.documents.services.artifacts import read_artifact
 from fdi.pipeline.filings import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.platform.db.facts_repository import reviewed_extracted_values
 from fdi.platform.db.models import (

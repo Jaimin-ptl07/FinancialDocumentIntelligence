@@ -1,4 +1,4 @@
-from fdi.core.graph import numeric_id_sort_key, order_reading_chain
+from fdi.modules.documents.domain.graph import numeric_id_sort_key, order_reading_chain
 
 
 def _n(i: str) -> dict[str, object]:

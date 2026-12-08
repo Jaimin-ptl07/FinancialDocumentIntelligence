@@ -1,4 +1,4 @@
-from fdi.core.ontology import map_document
+from fdi.modules.documents.domain.ontology import map_document
 
 _AST = {
     "schema_version": 1,

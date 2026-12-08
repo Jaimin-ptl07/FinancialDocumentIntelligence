@@ -1,7 +1,12 @@
 import pytest
 
-from fdi.core.ontology import CanonicalConcept
-from fdi.core.tables import filter_tables, find_concept_rows, find_field_rows, parse_numeric
+from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents.domain.tables import (
+    filter_tables,
+    find_concept_rows,
+    find_field_rows,
+    parse_numeric,
+)
 
 
 @pytest.mark.parametrize(("raw", "expected"), [

@@ -1,6 +1,6 @@
 from typing import Any
 
-from fdi.core.basis import bases_present, detect_basis_regions, page_basis
+from fdi.modules.documents.domain.basis import bases_present, detect_basis_regions, page_basis
 
 
 def _provenance(entries: list[tuple[str, int]]) -> dict[str, object]:

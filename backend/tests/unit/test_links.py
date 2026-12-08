@@ -1,4 +1,4 @@
-from fdi.core.links import extract_links
+from fdi.modules.documents.domain.links import extract_links
 
 
 def test_extracts_figures_and_footnotes() -> None:

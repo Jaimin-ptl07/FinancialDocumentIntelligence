@@ -1,4 +1,4 @@
-from fdi.core.provenance import resolve_field_regions
+from fdi.modules.documents.domain.provenance import resolve_field_regions
 
 
 def _table(

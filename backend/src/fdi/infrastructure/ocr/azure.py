@@ -1,7 +1,7 @@
 """AzureOcrClient -- OcrClient backed by Azure Document Intelligence.
 
 Lives in `platform` (does I/O), not `pipeline`: the `OcrClient` protocol,
-`OcrStage`, and `FakeOcrClient` live in `fdi.pipeline.ocr`. This module
+`OcrStage`, and `FakeOcrClient` live in `fdi.modules.documents.ports.ocr`. This module
 structurally satisfies that protocol without importing it -- `platform` may
 not import `pipeline` per the layered architecture contract.
 

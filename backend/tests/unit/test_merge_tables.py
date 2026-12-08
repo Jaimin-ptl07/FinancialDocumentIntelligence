@@ -1,5 +1,5 @@
-from fdi.core.structure import merge_cross_page_tables
-from fdi.core.table_grid import canonicalize_table
+from fdi.modules.documents.domain.structure import merge_cross_page_tables
+from fdi.modules.documents.domain.table_grid import canonicalize_table
 
 
 def _t(cols, rows, page, off, length, cells=None, caption=None, footnotes=None):

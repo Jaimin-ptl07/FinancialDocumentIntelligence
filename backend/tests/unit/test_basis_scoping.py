@@ -1,6 +1,10 @@
 """Basis must be decided per DOCUMENT: a per-unit fallback mixes statement sets."""
 
-from fdi.core.basis import basis_is_ambiguous, basis_regions, resolve_effective_basis
+from fdi.modules.documents.domain.basis import (
+    basis_is_ambiguous,
+    basis_regions,
+    resolve_effective_basis,
+)
 
 _BOTH = {
     "default_basis": "unknown",

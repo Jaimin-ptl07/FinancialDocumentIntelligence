@@ -1,4 +1,4 @@
-from fdi.pipeline.ocr import FakeOcrClient, OcrClient
+from fdi.modules.documents.ports.ocr import FakeOcrClient, OcrClient
 
 
 def test_fake_records_and_returns() -> None:

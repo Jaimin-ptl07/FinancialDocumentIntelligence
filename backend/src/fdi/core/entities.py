@@ -10,7 +10,7 @@ per-document fdi.pipeline.tables.concept_lookup results, preserving concept_
 lookup's None ("no structure artifact yet") vs [] ("structure present,
 concept not found") distinction per version rather than collapsing both to an
 empty row list (decision 3). Reads inputs as plain Mapping/list -- no import
-of fdi.core.ontology or any fdi.pipeline module.
+of fdi.modules.documents.domain.ontology or any fdi.pipeline module.
 """
 
 from collections.abc import Mapping

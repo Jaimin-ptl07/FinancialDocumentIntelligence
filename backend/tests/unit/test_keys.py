@@ -1,6 +1,6 @@
 """Content-addressed keys and the hashes that feed them. All pure, all deterministic."""
 
-from fdi.pipeline.keys import (
+from fdi.modules.documents.domain.keys import (
     artifact_key,
     derived_input_hash,
     output_hash,

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.intake import document_key, intake_document
+from fdi.modules.documents.services.intake import document_key, intake_document
 
 pytestmark = pytest.mark.integration
 

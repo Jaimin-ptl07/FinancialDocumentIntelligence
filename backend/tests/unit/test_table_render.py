@@ -1,4 +1,4 @@
-from fdi.core.table_render import render_table_markdown, repair_headers
+from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
 
 
 def _grid(

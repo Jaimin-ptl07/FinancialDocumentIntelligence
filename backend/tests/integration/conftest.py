@@ -334,7 +334,7 @@ async def ingest(
     """Intake a Report whose page N carries `lines[N-1]` -- preceded by the
     section heading `headings[N]`, if any -- and run the stage chain up to and
     including `through`."""
-    from fdi.pipeline.intake import intake_document
+    from fdi.modules.documents.services.intake import intake_document
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
@@ -361,18 +361,18 @@ async def read_through(
 ) -> None:
     """Run an already-uploaded Report's stage chain up to and including
     `through`, its page N carrying `lines[N-1]` (as `ingest`)."""
-    from fdi.pipeline.ocr import FakeOcrClient
-    from fdi.pipeline.registry import StageRegistry
-    from fdi.pipeline.resolver import DagResolver
-    from fdi.pipeline.run import run_stage
-    from fdi.pipeline.stages.ast import AstStage
-    from fdi.pipeline.stages.basis import BasisStage
-    from fdi.pipeline.stages.graph import GraphStage
+    from fdi.modules.documents.pipeline.registry import StageRegistry
+    from fdi.modules.documents.pipeline.resolver import DagResolver
+    from fdi.modules.documents.pipeline.run import run_stage
+    from fdi.modules.documents.ports.ocr import FakeOcrClient
+    from fdi.modules.documents.stages.ast import AstStage
+    from fdi.modules.documents.stages.basis import BasisStage
+    from fdi.modules.documents.stages.graph import GraphStage
+    from fdi.modules.documents.stages.normalize import NormalizeStage
+    from fdi.modules.documents.stages.ocr import OcrStage
+    from fdi.modules.documents.stages.provenance import ProvenanceStage
+    from fdi.modules.documents.stages.structure import StructureStage
     from fdi.pipeline.stages.issuer import IssuerStage
-    from fdi.pipeline.stages.normalize import NormalizeStage
-    from fdi.pipeline.stages.ocr import OcrStage
-    from fdi.pipeline.stages.provenance import ProvenanceStage
-    from fdi.pipeline.stages.structure import StructureStage
 
     headings = headings or {}
     paragraphs = [_paragraph("Annual Report", 1, "title")]

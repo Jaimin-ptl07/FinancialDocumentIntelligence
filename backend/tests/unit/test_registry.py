@@ -3,8 +3,8 @@ shape (cycles, unknown deps) is validated later by the resolver over the whole m
 
 import pytest
 
-from fdi.pipeline.registry import StageRegistry
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents.pipeline.registry import StageRegistry
+from fdi.modules.documents.pipeline.stage import StageContext
 
 
 class _S:

@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.quality import (
+from fdi.modules.documents.domain.quality import (
     AST_VALIDATORS,
     RECONCILIATION_VALIDATORS,
     STRUCTURE_VALIDATORS,

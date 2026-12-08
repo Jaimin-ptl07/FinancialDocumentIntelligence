@@ -1,5 +1,5 @@
-from fdi.pipeline.stage import StageContext
-from fdi.pipeline.stages.ping import PingStage
+from fdi.modules.documents.pipeline.stage import StageContext
+from fdi.modules.documents.stages.ping import PingStage
 
 
 async def test_ping_body_is_deterministic() -> None:

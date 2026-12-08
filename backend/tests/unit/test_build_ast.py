@@ -1,4 +1,4 @@
-from fdi.core.ast import build_ast
+from fdi.modules.documents.domain.ast import build_ast
 
 
 def test_build_ast_groups_by_role() -> None:

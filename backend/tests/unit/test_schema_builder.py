@@ -4,9 +4,9 @@ import json
 import pathlib
 
 from fdi.core.extractor import parse_field_specs
-from fdi.core.schema import validate_extraction_schema
 from fdi.core.schema_builder import build_schema
 from fdi.core.taxonomy import parse_taxonomy
+from fdi.modules.documents.domain.schema import validate_extraction_schema
 
 _REAL = (
     pathlib.Path(__file__).resolve().parents[3]

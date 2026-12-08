@@ -1,7 +1,7 @@
 """The Stage contract and its context. A stage reads inputs through ctx and returns
 a body; it never touches keys, hashing, storage, or the DB — the framework owns those."""
 
-from fdi.pipeline.stage import Stage, StageContext
+from fdi.modules.documents.pipeline.stage import Stage, StageContext
 
 
 class _Echo:

@@ -2,9 +2,9 @@
 
 import pytest
 
-from fdi.pipeline.keys import derived_input_hash
-from fdi.pipeline.resolver import CycleError, DagResolver, RunFacts
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents.domain.keys import derived_input_hash
+from fdi.modules.documents.pipeline.resolver import CycleError, DagResolver, RunFacts
+from fdi.modules.documents.pipeline.stage import StageContext
 
 
 class _S:

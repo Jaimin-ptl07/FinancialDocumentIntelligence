@@ -14,7 +14,6 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.basis import basis_regions
 from fdi.core.fog import Edge, LineItem, build_fog_artifact, line_item_id
 from fdi.core.notes import find_statement_pages
 from fdi.core.statements import (
@@ -28,6 +27,7 @@ from fdi.core.statements import (
     table_rows,
     tables_in_window,
 )
+from fdi.modules.documents.domain.basis import basis_regions
 from fdi.shared.numbers import is_nil_marker, parse_amount
 from fdi.shared.quantity import classify_quantity
 

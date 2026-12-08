@@ -1,4 +1,4 @@
-from fdi.core.provenance import build_provenance
+from fdi.modules.documents.domain.provenance import build_provenance
 
 _REGIONS_TITLE = [{"page_number": 1, "polygon": [0, 0, 1, 0, 1, 1, 0, 1]}]
 _REGIONS_HEADING = [{"page_number": 1, "polygon": [0, 1, 1, 1, 1, 2, 0, 2]}]

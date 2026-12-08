@@ -1,4 +1,4 @@
-from fdi.core.graph import build_graph
+from fdi.modules.documents.domain.graph import build_graph
 
 
 def test_one_section_two_paragraphs_builds_contains_and_reading_order() -> None:

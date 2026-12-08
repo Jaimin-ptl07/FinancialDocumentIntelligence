@@ -21,7 +21,7 @@ transaction it knows nothing about.
   edge silently.
 - The reads are two index ranges per Report -- its nodes on `(doc_id, type)`
   and its edges on `(doc_id, type)` -- assembled with
-  `fdi.core.graph.order_reading_chain` and `numeric_id_sort_key`, the same
+  `fdi.modules.documents.domain.graph.order_reading_chain` and `numeric_id_sort_key`, the same
   ordering authority FakeGraphStore uses.
 - Erasing a Report needs no call here: `document(id) ON DELETE CASCADE` removes
   its graph in the eraser's own transaction. `delete_document` remains for
@@ -33,7 +33,7 @@ import structlog
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.graph import numeric_id_sort_key, order_reading_chain
+from fdi.modules.documents.domain.graph import numeric_id_sort_key, order_reading_chain
 from fdi.platform.db.models import GraphEdgeRow, GraphNodeRow
 
 log = structlog.get_logger(__name__)

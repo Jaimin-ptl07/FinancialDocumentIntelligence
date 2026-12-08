@@ -1,4 +1,4 @@
-from fdi.core.knowledge import consolidate
+from fdi.modules.documents.domain.knowledge import consolidate
 
 _SEMANTIC = {
     "schema_version": 1,

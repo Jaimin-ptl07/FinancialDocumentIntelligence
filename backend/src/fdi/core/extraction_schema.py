@@ -453,7 +453,7 @@ def validate_fields(fields: Sequence[FieldDefinition],
 def review_fields(fields: Sequence[FieldDefinition],
                   groups: Sequence[GroupDefinition]) -> list[SchemaIssue]:
     """Every error `validate_fields` reports, then warnings: the legacy
-    `/schema/validate` rules (`fdi.core.schema.validate_extraction_schema`)
+    `/schema/validate` rules (`fdi.modules.documents.domain.schema.validate_extraction_schema`)
     carried over as far as they apply to Fields-as-data (#86).
 
     Carried over, as warnings because publishing has always allowed them:

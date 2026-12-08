@@ -8,7 +8,7 @@ without importing it -- `platform` may not import `pipeline`. `FakeGraphStore`
 lives here for tests and is the reference semantics the Postgres store is
 checked against (tests/integration/test_postgres_graphstore.py). Node ids are
 namespaced `{doc_id}:{bare_id}` by `GraphLoadStage` before ever reaching `load`
--- see `fdi.core.graph.order_reading_chain` for the shared READING_ORDER walk
+-- see `fdi.modules.documents.domain.graph.order_reading_chain` for the shared READING_ORDER walk
 both stores use to answer `document_structure`/`reading_order` correctly (id
 string order is NOT reading order -- "s10" < "s2" lexicographically).
 
@@ -19,7 +19,7 @@ endpoint is not among the loaded nodes is dropped and not counted."""
 from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
-from fdi.core.graph import numeric_id_sort_key, order_reading_chain
+from fdi.modules.documents.domain.graph import numeric_id_sort_key, order_reading_chain
 
 
 @runtime_checkable

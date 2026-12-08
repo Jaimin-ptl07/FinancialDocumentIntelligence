@@ -1,13 +1,13 @@
 """RT-6 orchestrator: read a document's `structure` artifact on demand and
 expose its canonicalized table grids (get_tables) and concept->row matches
-(concept_lookup) via the pure fdi.core.tables functions. Pipeline layer (does
+(concept_lookup) via the pure fdi.modules.documents.domain.tables functions. Pipeline layer (does
 I/O) -- imports platform (repo + store) + core, the same shape as
 fdi.pipeline.retrieval.resolve_chunk. No new stage, no new artifact (spec
 decision 1): the `structure` artifact already exists per document.
 
 concept_lookup does NOT read the `ontology` artifact (spec decision 2) --
-only `structure`, plus fdi.core.ontology's synonym DATA reused as a pure
-library via fdi.core.tables.find_concept_rows. A document that has no
+only `structure`, plus fdi.modules.documents.domain.ontology's synonym DATA reused as a pure
+library via fdi.modules.documents.domain.tables.find_concept_rows. A document that has no
 `structure` artifact yet returns None from both functions (caller maps this
 to 404); a document that HAS `structure` but no matching row/table returns
 [] -- a real, distinct, non-error outcome.
@@ -18,9 +18,9 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.ontology import CanonicalConcept
-from fdi.core.tables import filter_tables, find_concept_rows
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents.domain.tables import filter_tables, find_concept_rows
 from fdi.platform.db.repository import RegistryRepository
 
 
@@ -61,7 +61,7 @@ async def concept_lookup(
     *, session: AsyncSession, store: ArtifactStore, doc_id: str, concept: CanonicalConcept
 ) -> list[dict[str, object]] | None:
     """Every table row across the document whose label matches `concept`'s
-    ontology synonyms (fdi.core.tables.find_concept_rows), each tagged with
+    ontology synonyms (fdi.modules.documents.domain.tables.find_concept_rows), each tagged with
     its source `table_index`. None if the document has no `structure`
     artifact yet; [] if it has one but nothing matched (a real answer, not
     a missing-artifact signal)."""

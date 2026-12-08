@@ -19,9 +19,9 @@ tests/integration/test_embedding_stage.py with a call-counting fake)."""
 from collections.abc import Mapping
 from typing import cast
 
+from fdi.modules.documents.pipeline.registry import REGISTRY
+from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.registry import REGISTRY
-from fdi.pipeline.stage import StageContext
 
 
 class EmbeddingStage:

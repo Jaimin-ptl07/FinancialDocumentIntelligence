@@ -10,7 +10,7 @@ META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform import semantic as sem
+    from fdi.modules.documents.infrastructure import azure_semantic as sem
 
     calls: dict[str, object] = {}
 
@@ -59,8 +59,8 @@ def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
     from fdi.platform.config import Settings
-    from fdi.platform.semantic import AzureOpenAIClient
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",

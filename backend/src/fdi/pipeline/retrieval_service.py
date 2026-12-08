@@ -62,7 +62,6 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core import evidence_context as ctxv
-from fdi.core.basis import page_basis
 from fdi.core.evidence import (
     Basis,
     Evidence,
@@ -88,11 +87,12 @@ from fdi.core.evidence import (
 )
 from fdi.core.financial_facts import Observation, Source
 from fdi.core.fog_reason import fact_claims
-from fdi.core.semantic import SectionType
 from fdi.core.statements import STATEMENT_ANCHORS
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.domain.basis import page_basis
+from fdi.modules.documents.domain.semantic import SectionType
+from fdi.modules.documents.services.artifacts import read_artifact
 from fdi.observability import tracing
-from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.companies import CompanyRegistry
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.financial_facts import FinancialFactService

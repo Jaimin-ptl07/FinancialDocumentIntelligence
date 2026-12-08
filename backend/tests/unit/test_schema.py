@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-from fdi.core.schema import NonFiniteFloatError, validate_finite
+from fdi.modules.documents.domain.schema import NonFiniteFloatError, validate_finite
 
 
 def test_finite_body_passes() -> None:

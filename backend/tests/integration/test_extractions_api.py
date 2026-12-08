@@ -305,7 +305,7 @@ async def test_forcing_a_field_rereads_it(
 async def test_runs_are_private_and_requests_are_checked(
     api, invitee, another_invitee, reports, session_factory, store, fakes
 ) -> None:
-    from fdi.pipeline.intake import intake_document
+    from fdi.modules.documents.services.intake import intake_document
 
     unindexed = await intake_document(
         pdf=b"%PDF-1.7\n%unindexed\n" + reports[0].encode(), filename="u.pdf",

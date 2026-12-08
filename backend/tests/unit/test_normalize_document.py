@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.unified import normalize_document
+from fdi.modules.documents.domain.unified import normalize_document
 
 _OCR = {
     "schema_version": 1,

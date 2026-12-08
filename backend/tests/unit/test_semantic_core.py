@@ -1,4 +1,4 @@
-from fdi.core.semantic import SectionType, build_snippet
+from fdi.modules.documents.domain.semantic import SectionType, build_snippet
 
 
 def test_section_type_values() -> None:

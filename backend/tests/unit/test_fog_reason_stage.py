@@ -62,7 +62,7 @@ def test_malformed_input_never_raises():
 
 def test_the_stage_declares_both_artifacts_it_reads():
     import fdi.pipeline.stages  # noqa: F401
-    from fdi.pipeline.registry import REGISTRY
+    from fdi.modules.documents.pipeline.registry import REGISTRY
 
     stage = REGISTRY.get("fog_reason")
     assert set(stage.deps) == {"fog_mapping", "fog_objects"}
@@ -71,8 +71,8 @@ def test_the_stage_declares_both_artifacts_it_reads():
 
 def test_the_dag_orders_fog_reason_last():
     import fdi.pipeline.stages  # noqa: F401
-    from fdi.pipeline.registry import REGISTRY
-    from fdi.pipeline.resolver import DagResolver
+    from fdi.modules.documents.pipeline.registry import REGISTRY
+    from fdi.modules.documents.pipeline.resolver import DagResolver
 
     order = DagResolver(REGISTRY.all()).topological_order()
     assert order.index("fog_mapping") < order.index("fog_reason")
