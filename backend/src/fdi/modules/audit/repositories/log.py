@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, Cursor, clip
+from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.audit.repositories.events import (
     BACKFILL_NAMESPACE,
     AuditEventRepository,
@@ -34,7 +35,6 @@ from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentRunRow,
-    AuditEventRow,
     Company,
     CompanyChange,
     ConversationRow,

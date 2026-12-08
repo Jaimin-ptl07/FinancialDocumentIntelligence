@@ -56,9 +56,8 @@ from fdi.core.llm_gate import (
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
-from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity import AdminUserDep
 from fdi.modules.identity.models import AppUser
 from fdi.pipeline.llm_ports import UsageLedger

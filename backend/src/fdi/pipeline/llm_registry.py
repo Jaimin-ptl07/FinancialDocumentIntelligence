@@ -62,8 +62,8 @@ from fdi.core.llm_gate import (
     prompts_of,
 )
 from fdi.infrastructure.db.listener import PgListener
+from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.models import AppUser
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind

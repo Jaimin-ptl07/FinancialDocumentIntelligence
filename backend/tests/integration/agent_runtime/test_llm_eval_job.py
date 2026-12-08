@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
+from fdi.modules.audit.models import AuditEventRow
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -51,7 +52,6 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     AgentRunRow,
-    AuditEventRow,
     Document,
     LlmEvalRun,
     LlmUsageEvent,

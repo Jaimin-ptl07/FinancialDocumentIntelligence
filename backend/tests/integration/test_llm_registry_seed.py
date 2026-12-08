@@ -9,10 +9,11 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.audit.models import AuditEventRow
 from fdi.pipeline.llm_registry import SeedReport, seed_registry
 from fdi.platform.config import get_settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AuditEventRow, ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.workers.composition import ALL_PROMPTS
 

@@ -185,6 +185,7 @@ name = Inside a module: routers over services over adapters over domain
 type = layers
 containers =
     fdi.modules.identity
+    fdi.modules.audit
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -205,6 +206,7 @@ name = Domain and shared kernel are pure
 type = forbidden
 source_modules =
     fdi.shared
+    fdi.modules.audit.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -330,12 +332,40 @@ allowed_importers =
     fdi.workers
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 7 (audit) deletes this entry.
-    fdi.modules.audit.repositories.log
 # Task 9 (llmops) deletes this entry.
     fdi.pipeline.llm_registry
 # Task 18 (evaluation) deletes this entry.
     fdi.pipeline.llm_eval
-# Deleted by the tasks that move each fdi.platform.db repository (audit 7, agent 16, extraction 13, company 11).
+# Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
     fdi.platform.db
     fdi.cli
+
+[importlinter:contract:fdi-public-api-audit]
+name = audit is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.audit.router
+    fdi.modules.audit.dependencies
+    fdi.modules.audit.repositories
+allowed_importers =
+    fdi.modules.audit
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-audit-models]
+name = audit's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.audit.models
+allowed_importers =
+    fdi.modules.audit
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
+    fdi.platform.db

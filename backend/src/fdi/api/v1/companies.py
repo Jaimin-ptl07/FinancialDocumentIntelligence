@@ -21,9 +21,8 @@ from fdi.api.companies_deps import EraseServicesDep
 from fdi.api.documents_deps import StoreDep
 from fdi.api.jobs_deps import DispatcherDep, RateLimitsDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
-from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.companies import (

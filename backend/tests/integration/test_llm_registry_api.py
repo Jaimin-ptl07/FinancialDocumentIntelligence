@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.api.middleware import HEADER
 from fdi.core.model_prices import PRICES_AS_OF
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
 from fdi.pipeline.llm_registry import (
     ABANDONED,
@@ -33,7 +34,6 @@ from fdi.pipeline.llm_registry import (
 from fdi.platform.config import get_settings
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
-    AuditEventRow,
     LlmEvalRun,
     LlmUsageEvent,
     ModelConfigRow,

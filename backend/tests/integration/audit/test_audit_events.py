@@ -23,9 +23,9 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.repository import UserRepository
-from fdi.platform.db.models import AuditEventRow
 
 pytestmark = pytest.mark.integration
 

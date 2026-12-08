@@ -97,8 +97,8 @@ from fdi.core.llm_gate import (
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.models import AppUser
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient

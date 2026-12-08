@@ -59,8 +59,8 @@ from fdi.core.company_names import (
 )
 from fdi.core.issuer import fiscal_year_period
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver

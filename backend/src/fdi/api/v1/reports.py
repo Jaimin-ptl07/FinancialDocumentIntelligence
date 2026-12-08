@@ -22,10 +22,8 @@ from fdi.api.v1.companies import (
     report_out,
 )
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit import audited, company_of_report, fiscal_year_of_report, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.audit.repositories.events import record_audit
-from fdi.modules.audit.repositories.log import company_of_report, fiscal_year_of_report
 from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.companies import CompanyCurationError, CompanyRegistry
 from fdi.pipeline.dispatch import FactProjectionDispatcher

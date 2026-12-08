@@ -41,9 +41,8 @@ from fdi.core.research_chat import (
     scope_company_ids,
 )
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
-from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
-from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
