@@ -11,9 +11,9 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
 from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity.dependencies import CurrentUserDep
 from fdi.pipeline.workspaces import (
     UnknownCompany,
     WorkspaceService,

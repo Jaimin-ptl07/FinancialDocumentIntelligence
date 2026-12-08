@@ -23,7 +23,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.api import limits as ratelimit
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
 from fdi.api.documents_deps import ResolverDep, StoreDep
 from fdi.api.evaluation_deps import CandidatesDep
@@ -100,6 +99,7 @@ from fdi.core.ontology import CanonicalConcept
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.identity.dependencies import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities

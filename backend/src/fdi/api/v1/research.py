@@ -35,7 +35,6 @@ from pydantic import BaseModel, Field
 
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.documents_deps import StoreDep
 from fdi.api.job_submit import submit_job
 from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
@@ -45,6 +44,7 @@ from fdi.core.agent_runtime import RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_report import ReportKind
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity.dependencies import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted

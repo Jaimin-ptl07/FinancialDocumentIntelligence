@@ -1,7 +1,7 @@
 """The app-level JWT gate (ADR-0002): /auth/* routes + the access-token check.
 
 Three routes own sessions -- login, refresh, logout -- and one dependency
-(`require_access_token`, in `fdi.api.auth_gate` since ruling R3.7: identity's
+(`require_access_token`, in `fdi.modules.identity.dependencies` since ruling R3.7: identity's
 public API) guards everything else; app.py attaches it to the
 protected router wholesale, which is what makes "every route except /health,
 /ready and /auth/*" a structural fact rather than a per-route memory test.

@@ -1,7 +1,7 @@
 """The auth gate (ADR-0002): the access-token check every protected route
 sits behind, the caller's id it yields, and the admin check.
 
-Cut out of `fdi.api.auth` (whose /auth/* session routes stay there) and
+Cut out of `fdi.modules.identity.routers.auth` (whose /auth/* session routes stay there) and
 `fdi.api.deps` (ruling R3.7/R3.11): every router needs `CurrentUserDep`, so
 it belongs to identity's public API, below every other module.
 """

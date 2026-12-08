@@ -14,8 +14,6 @@ from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
-from fdi.api.auth import auth_router
-from fdi.api.auth_gate import require_access_token
 from fdi.api.errors import install_error_handlers
 from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware
@@ -24,6 +22,8 @@ from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
+from fdi.modules.identity.dependencies import require_access_token
+from fdi.modules.identity.routers.auth import auth_router
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
