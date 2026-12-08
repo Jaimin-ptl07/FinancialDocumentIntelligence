@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.eval_types import EvalOutcome
-from fdi.modules.identity import AppUser
+from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import (
     ApiJob,
     AuditEventRow,

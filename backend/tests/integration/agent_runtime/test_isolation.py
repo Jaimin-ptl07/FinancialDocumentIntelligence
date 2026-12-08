@@ -28,7 +28,7 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
-from fdi.modules.identity import require_admin
+from fdi.modules.identity.dependencies import require_admin
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import JobRepository
 from fdi.platform.db.research_repository import ResearchRepository
@@ -52,7 +52,7 @@ COVERED_ELSEWHERE = {
 }
 # Admin-only path prefixes, with the suite that checks every route under them
 # answers 403 to a non-admin. Each route skipped here must depend on
-# `fdi.modules.identity.require_admin` (asserted below).
+# `fdi.modules.identity.dependencies.require_admin` (asserted below).
 ADMIN_ONLY = {
     "/api/v1/admin/llm-registry/":
         "tests/integration/test_llm_registry_api.py::test_non_admin_gets_403_everywhere",

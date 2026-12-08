@@ -93,5 +93,7 @@ def test_the_module_imports_nothing_the_map_sends_above_it(
 ) -> None:
     above = _modules_of(*owners)
     assert guard <= above  # guards a vacuous check
+    # An owner that has moved is imported under its new name, so compare both.
+    above |= {MOVES[o] for o in above}
     imported = _imports(module)
     assert not imported & above, sorted(imported & above)

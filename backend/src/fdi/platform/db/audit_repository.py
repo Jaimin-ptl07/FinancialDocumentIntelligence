@@ -34,7 +34,7 @@ from fdi.core.audit import (
     validate_action,
     validate_subject_type,
 )
-from fdi.modules.identity import AppUser
+from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import AuditEventRow
 from fdi.platform.obs.logging import get_correlation_id
 

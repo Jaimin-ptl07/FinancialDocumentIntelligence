@@ -58,7 +58,8 @@ from fdi.core.llm_gate import (
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
-from fdi.modules.identity import AdminUserDep, AppUser
+from fdi.modules.identity import AdminUserDep
+from fdi.modules.identity.models import AppUser
 from fdi.pipeline.llm_ports import UsageLedger
 from fdi.pipeline.llm_registry import (
     APPROVED,
