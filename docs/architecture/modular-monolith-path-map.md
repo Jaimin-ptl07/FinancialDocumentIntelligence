@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (219 files)
+## Moved by the tool (220 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -53,6 +53,7 @@ from the spec's map, with its reason).
 | `fdi.core.model_prices` | `fdi.modules.llmops.domain.model_prices` | `src/fdi/core/model_prices.py` |
 | `fdi.core.run_quality` | `fdi.modules.llmops.domain.run_quality` | `src/fdi/core/run_quality.py` |
 | `fdi.pipeline.llm_registry` | `fdi.modules.llmops.services.registry` | `src/fdi/pipeline/llm_registry.py` |
+| `fdi.pipeline.llm_ports` | `fdi.modules.llmops.ports` | `src/fdi/pipeline/llm_ports.py` |
 | `fdi.platform.db.llm_registry_repository` | `fdi.modules.llmops.repository` | `src/fdi/platform/db/llm_registry_repository.py` |
 | `fdi.api.v1.llm_registry` | `fdi.modules.llmops.router` | `src/fdi/api/v1/llm_registry.py` |
 | `fdi.core.ocr_schema` | `fdi.modules.documents.domain.ocr_schema` | `src/fdi/core/ocr_schema.py` |

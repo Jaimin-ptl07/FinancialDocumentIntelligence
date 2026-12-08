@@ -46,13 +46,14 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from fdi.api.audit import audited
-from fdi.api.deps import AdminUserDep, AgentClientDep, SessionDep
+from fdi.api.deps import AdminUserDep, AgentClientDep, SessionDep, UsageLedgerDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import CallMeta, ModelChoice, Operation
 from fdi.core.llm_gate import EVAL_FOR, MAX_PROMPT_CHARS, PROMPT_OPERATION, prompts_of
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent_runs import LLM_EVAL_JOB
+from fdi.pipeline.llm_ports import UsageLedger
 from fdi.pipeline.llm_registry import (
     APPROVED,
     DEPLOYMENT_PATTERN,
@@ -83,7 +84,6 @@ from fdi.platform.db.models import (
     ModelConfigRow,
     PromptVersionRow,
 )
-from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.model_policy import ModelCallFailed, error_kind
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
@@ -560,7 +560,7 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
 @router.post("/models/{op}/test-call", response_model=TestCallOut)
 @audited(TEST_CALLED)
 async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: AdminUserDep,
-                    agent: AgentClientDep) -> TestCallOut:
+                    agent: AgentClientDep, ledger: UsageLedgerDep) -> TestCallOut:
     """Send one tiny chat completion to `body.deployment`, on the operation's
     draft config (live when there is no draft), so a deleted or renamed
     deployment shows before approval. The call is a ledger row
@@ -608,12 +608,12 @@ async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: Adm
             usage, kind = exc.usage(), exc.reason
         else:
             usage, kind = no_usage(), error_kind(exc)
-        await _record_test_call(session, usage, meta, user_id, as_stored=as_stored,
+        await _record_test_call(ledger, usage, meta, user_id, as_stored=as_stored,
                                 error=kind)
         out = TestCallOut(ok=False, model_build=None, error_kind=kind)
     else:
         usage = resp.usage if resp.usage is not None else no_usage()
-        await _record_test_call(session, usage, meta, user_id, as_stored=as_stored,
+        await _record_test_call(ledger, usage, meta, user_id, as_stored=as_stored,
                                 error=None)
         out = TestCallOut(ok=True, model_build=usage.model_version, error_kind=None)
     record_audit(
@@ -683,14 +683,14 @@ async def rollback_version(kind: KindPath, name: str, body: RollbackIn, session:
 # --------------------------------------------------------------------------
 
 
-async def _record_test_call(session: SessionDep, usage: LlmCallUsage, meta: CallMeta,
+async def _record_test_call(ledger: UsageLedger, usage: LlmCallUsage, meta: CallMeta,
                             user_id: str, *, as_stored: bool, error: str | None) -> None:
     """The test call's ledger row, always (zero tokens when the reply had
     no usage). `as_stored` False: the deployment was the caller's, not the
     config's, so no `model_config_version` is stamped."""
     if not as_stored:
         usage = replace(usage, model_config_version=None)
-    await UsageRepository(session).record_llm_usage(
+    await ledger.record_llm_usage(
         str(uuid.uuid4()), doc_id=None, stage_run_id=None, source=TEST_CALL_SOURCE,
         correlation_id=None, model=usage.model,
         input_tokens=usage.input_tokens, output_tokens=usage.output_tokens,

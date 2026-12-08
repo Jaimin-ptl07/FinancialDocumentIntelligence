@@ -21,6 +21,7 @@ from fdi.api.routes import public_router, router
 from fdi.api.v1 import v1_router
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
+from fdi.pipeline.llm_ports import UsageLedgerFactory
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, raw_dsn
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
@@ -29,6 +30,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.notify import RunEventNotifier
+from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import PostgresGraphStore
@@ -98,6 +100,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.graph_store = PostgresGraphStore(app.state.session_factory)
     app.state.entity_threshold = settings.entity_sim_threshold
     app.state.agent_client = AzureOpenAIAgentClient.from_settings(settings)
+    # R21.1: the usage ledger llmops' test call writes through (a factory
+    # taking the request's session; `UsageRepository` satisfies `UsageLedger`).
+    usage_ledger: UsageLedgerFactory = UsageRepository  # mypy checks the fit
+    app.state.usage_ledger = usage_ledger
     app.state.extractor_client = AzureOpenAIExtractorClient.from_settings(settings)
     app.state.extraction_schema_path = settings.extraction_schema_path
     app.state.extraction_run_max_reports = settings.extraction_run_max_reports

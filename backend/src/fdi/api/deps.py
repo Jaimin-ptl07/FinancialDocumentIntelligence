@@ -16,6 +16,7 @@ from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CandidateRegistry
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.llm_ports import UsageLedger, UsageLedgerFactory
 from fdi.pipeline.llm_registry import LlmRegistry
 from fdi.pipeline.outbox import OutboxDispatcher
 from fdi.pipeline.resolver import DagResolver
@@ -187,6 +188,14 @@ def get_extraction_schema_path(request: Request) -> str:
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 
 
+def get_usage_ledger(request: Request, session: SessionDep) -> UsageLedger:
+    """The usage ledger (R21.1), bound to THIS request's session so a row it
+    writes commits with the route's other writes. The composition root sets
+    `app.state.usage_ledger` (usage's `UsageRepository`)."""
+    factory: UsageLedgerFactory = request.app.state.usage_ledger
+    return factory(session)
+
+
 def _access_token_user(request: Request) -> str:
     """`fdi.api.auth.require_access_token`, imported at call time: `auth`
     imports this module (`SessionDep`), so a module-level import here would
@@ -228,6 +237,7 @@ VectorStoreDep = Annotated[VectorStore | None, Depends(get_vector_store)]
 EntityThresholdDep = Annotated[float, Depends(get_entity_threshold)]
 GraphStoreDep = Annotated[GraphStore, Depends(get_graph_store)]
 AgentClientDep = Annotated[AgentClient | None, Depends(get_agent_client)]
+UsageLedgerDep = Annotated[UsageLedger, Depends(get_usage_ledger)]
 ExtractorClientDep = Annotated[ExtractorClient | None, Depends(get_extractor_client)]
 LlmRegistryDep = Annotated[LlmRegistry | None, Depends(get_llm_registry)]
 ExtractionSchemaPathDep = Annotated[str, Depends(get_extraction_schema_path)]
