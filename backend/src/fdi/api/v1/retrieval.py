@@ -20,7 +20,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from fdi.api.deps import EmbedderDep, SessionDep, StoreDep, VectorStoreDep
+from fdi.api.documents_deps import StoreDep
+from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.core.evidence import parse_evidence_id
 from fdi.pipeline.retrieval_service import (
     RetrievalRequest,
@@ -28,6 +29,7 @@ from fdi.pipeline.retrieval_service import (
     inspected_body,
     package_body,
 )
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(tags=["retrieval"])
 

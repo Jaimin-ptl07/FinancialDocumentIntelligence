@@ -47,12 +47,9 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.deps import (
-            get_embedder,
-            get_extractor_client,
-            get_llm_registry,
-            get_vector_store,
-        )
+        from fdi.api.extraction_deps import get_extractor_client
+        from fdi.api.llmops_deps import get_llm_registry
+        from fdi.api.retrieval_deps import get_embedder, get_vector_store
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor

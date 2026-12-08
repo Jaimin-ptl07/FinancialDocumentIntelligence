@@ -20,12 +20,12 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import SessionDep
+from fdi.api.auth_gate import CurrentUserDep
 from fdi.core.audit import ActorKind, AuditInputError, AuditPath, decode_cursor, encode_cursor
 from fdi.core.audit import to_csv as audit_csv
 from fdi.pipeline.audit import MAX_PAGE, AuditLog, AuditNotFound, EventView
 from fdi.platform.db.audit_repository import AuditFilter
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/audit-events", tags=["audit"])
 

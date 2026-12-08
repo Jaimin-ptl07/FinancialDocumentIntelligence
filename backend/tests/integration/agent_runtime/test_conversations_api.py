@@ -45,8 +45,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
+        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
-        from fdi.api.deps import get_agent_client
 
         uid = user_id or await new_user(session_factory)
         async with session_factory() as s:

@@ -12,8 +12,9 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import FactsDispatcherDep, SessionDep, StoreDep
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.documents_deps import StoreDep
+from fdi.api.jobs_deps import FactsDispatcherDep
 from fdi.api.v1.companies import (
     ChangeListOut,
     ReportListOut,
@@ -27,6 +28,7 @@ from fdi.pipeline.audit import company_of_report, fiscal_year_of_report
 from fdi.pipeline.companies import CompanyCurationError, CompanyRegistry
 from fdi.pipeline.dispatch import FactProjectionDispatcher
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep
 from fdi.platform.obs.logging import get_correlation_id
 
 router = APIRouter(prefix="/reports", tags=["reports"])

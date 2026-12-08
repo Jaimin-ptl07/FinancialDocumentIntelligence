@@ -250,8 +250,7 @@ def _traced_call(*, content_on: bool, resp: object, json_reply: bool = False,
     """The attributes of one traced `model.call` made through the policy."""
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.platform.agent import chat_reply
-    from fdi.platform.model_policy import ChatRequest
+    from fdi.platform.model_policy import ChatRequest, chat_reply
     from fdi.platform.obs import tracing
 
     exporter = InMemorySpanExporter()

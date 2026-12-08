@@ -13,7 +13,8 @@ from redis.asyncio import Redis
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
-from fdi.api.auth import auth_router, require_access_token
+from fdi.api.auth import auth_router
+from fdi.api.auth_gate import require_access_token
 from fdi.api.errors import install_error_handlers
 from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware

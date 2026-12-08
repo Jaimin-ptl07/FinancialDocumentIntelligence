@@ -776,7 +776,7 @@ async def test_search_503_when_vector_store_unconfigured(
 
 
 async def test_search_returns_the_best_match_first(make_client, _alembic_applied) -> None:
-    from fdi.api.deps import get_embedder, get_vector_store
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.pipeline.embeddings import FakeEmbeddingClient
     from fdi.pipeline.vectorstore import FakeVectorStore
 
@@ -899,7 +899,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
 async def test_retrieve_vector_returns_text_and_citation(
     make_client, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.api.deps import get_embedder, get_vector_store
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.pipeline.embeddings import FakeEmbeddingClient
     from fdi.pipeline.vectorstore import FakeVectorStore
 
@@ -939,7 +939,7 @@ async def test_retrieve_vector_returns_text_and_citation(
 async def test_retrieve_vector_section_type_filter(
     make_client, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.api.deps import get_embedder, get_vector_store
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.pipeline.embeddings import FakeEmbeddingClient
     from fdi.pipeline.vectorstore import FakeVectorStore
 
@@ -1482,7 +1482,7 @@ async def test_graph_routes_need_no_configuration(client: AsyncClient, _alembic_
 
 
 async def test_graph_neighbors_returns_cited_hits(make_client, _alembic_applied) -> None:
-    from fdi.api.deps import get_graph_store
+    from fdi.api.retrieval_deps import get_graph_store
     from fdi.pipeline.graphstore import FakeGraphStore
 
     fake_store = FakeGraphStore()
@@ -1516,7 +1516,7 @@ async def test_document_structure_route_returns_tree(
     by default, so seeding through it here is visible to the app's routes.
     Do not reconstruct an engine/ArtifactStore by hand; these already exist.
     """
-    from fdi.api.deps import get_graph_store
+    from fdi.api.retrieval_deps import get_graph_store
     from fdi.pipeline.graphstore import FakeGraphStore
     from fdi.pipeline.intake import intake_document
 
@@ -1550,7 +1550,7 @@ async def test_document_structure_route_returns_tree(
 async def test_reading_order_route_returns_sections_without_paragraphs(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.deps import get_graph_store
+    from fdi.api.retrieval_deps import get_graph_store
     from fdi.pipeline.graphstore import FakeGraphStore
     from fdi.pipeline.intake import intake_document
 
@@ -1600,7 +1600,8 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
 ) -> None:
     import uuid
 
-    from fdi.api.deps import get_agent_client, get_embedder, get_vector_store
+    from fdi.api.agents_deps import get_agent_client
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.core.agent import AgentResponse, ToolCall
     from fdi.pipeline.agent import FakeAgentClient
     from fdi.pipeline.embeddings import FakeEmbeddingClient
@@ -1713,7 +1714,7 @@ async def test_extract_document_503_when_extractor_client_unconfigured(
 
 
 async def test_extract_document_404_unknown_doc_key(make_client, _alembic_applied) -> None:
-    from fdi.api.deps import get_extractor_client
+    from fdi.api.extraction_deps import get_extractor_client
     from fdi.pipeline.extractor import FakeExtractorClient
 
     async with make_client(
@@ -1732,7 +1733,7 @@ async def test_extract_document_409_when_index_not_done(
     route must refuse instead."""
     import uuid
 
-    from fdi.api.deps import get_extractor_client
+    from fdi.api.extraction_deps import get_extractor_client
     from fdi.pipeline.extractor import FakeExtractorClient
     from fdi.pipeline.intake import intake_document
 
@@ -1757,12 +1758,8 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     import json
     import uuid
 
-    from fdi.api.deps import (
-        get_embedder,
-        get_extraction_schema_path,
-        get_extractor_client,
-        get_vector_store,
-    )
+    from fdi.api.extraction_deps import get_extraction_schema_path, get_extractor_client
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.pipeline.embeddings import FakeEmbeddingClient
     from fdi.pipeline.extractor import FakeExtractorClient
     from fdi.pipeline.intake import intake_document
@@ -2141,7 +2138,7 @@ async def test_analytics_reports_total_cost_inr(
 async def test_job_usage_prices_the_callers_own_job_and_404s_for_anyone_else(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.deps import get_agent_client
+    from fdi.api.agents_deps import get_agent_client
     from fdi.core.agent import AgentResponse, ToolCall
     from fdi.core.pricing import LlmCallUsage
     from fdi.pipeline.agent import FakeAgentClient

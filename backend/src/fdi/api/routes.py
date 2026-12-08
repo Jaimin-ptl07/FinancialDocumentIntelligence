@@ -21,30 +21,16 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
+from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    AgentBudgetDep,
-    AgentClientDep,
-    AgentGraphsDep,
-    CandidatesDep,
-    CorrelationIdDep,
-    DispatcherDep,
-    EmbedderDep,
-    EntityThresholdDep,
-    EraseServicesDep,
-    ExtractionSchemaPathDep,
-    ExtractorClientDep,
-    GraphStoreDep,
-    JobDispatcherDep,
-    RateLimitsDep,
-    ResolverDep,
-    SessionDep,
-    SessionFactoryDep,
-    StoreDep,
-    VectorStoreDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
+from fdi.api.documents_deps import ResolverDep, StoreDep
+from fdi.api.evaluation_deps import CandidatesDep
+from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.job_submit import submit_job as _submit_job
+from fdi.api.jobs_deps import CorrelationIdDep, DispatcherDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
     AskRequest,
@@ -136,6 +122,7 @@ from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.broker.health import check_broker
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import ApiJob, Document
 from fdi.platform.db.repository import (
     CostBySource,

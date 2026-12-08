@@ -450,7 +450,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     from types import SimpleNamespace
 
     import fdi.platform.agent as agent_mod
-    from fdi.api.deps import get_agent_client
+    from fdi.api.llmops_deps import get_model_probe
     from fdi.platform.model_policy import ModelCallPolicy
 
     seen: list[dict[str, object]] = []
@@ -473,7 +473,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     fake_client = agent_mod.AzureOpenAIAgentClient(
         endpoint="https://x", key="k", deployment="settings-dep", model="gpt-4.1",
         api_version="v", policy=ModelCallPolicy(max_attempts=1, sleep=lambda _: None))
-    client._transport.app.dependency_overrides[get_agent_client] = lambda: fake_client
+    client._transport.app.dependency_overrides[get_model_probe] = lambda: fake_client
     return seen
 
 

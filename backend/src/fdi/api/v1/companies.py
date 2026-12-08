@@ -18,16 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    CorrelationIdDep,
-    DispatcherDep,
-    EraseServicesDep,
-    RateLimitsDep,
-    SessionDep,
-    SessionFactoryDep,
-    StoreDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.companies_deps import EraseServicesDep
+from fdi.api.documents_deps import StoreDep
+from fdi.api.jobs_deps import CorrelationIdDep, DispatcherDep, RateLimitsDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,
@@ -50,6 +44,7 @@ from fdi.pipeline.filings import (
 )
 from fdi.platform.config import get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository
 

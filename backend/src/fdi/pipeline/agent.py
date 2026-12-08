@@ -14,7 +14,7 @@ call site that forgets fails in the default suite, not in production."""
 from typing import Protocol, runtime_checkable
 
 from fdi.core.agent import AgentResponse
-from fdi.core.llm_call import CallMeta
+from fdi.core.llm_call import CallMeta, require_meta
 
 
 @runtime_checkable
@@ -58,11 +58,3 @@ class FakeAgentClient:
         resp = self._responses[self._next]
         self._next += 1
         return resp
-
-
-def require_meta(meta: object) -> CallMeta:
-    """A test double's check that its caller said what the call is."""
-    if not isinstance(meta, CallMeta):
-        raise AssertionError(f"model call without CallMeta (meta={meta!r}): every call "
-                             "site must pass meta=...")
-    return meta

@@ -11,9 +11,8 @@ lives here for tests: no live Azure OpenAI call anywhere in the suite.
 from collections.abc import Mapping
 from typing import Protocol, runtime_checkable
 
-from fdi.core.llm_call import CallMeta
+from fdi.core.llm_call import CallMeta, require_meta
 from fdi.core.semantic import ClassifyResult, SectionType
-from fdi.pipeline.agent import require_meta
 
 
 @runtime_checkable

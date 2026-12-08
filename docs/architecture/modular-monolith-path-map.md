@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (222 files)
+## Moved by the tool (233 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -40,6 +40,7 @@ from the spec's map, with its reason).
 | `fdi.workers.retrieval_cli` | `fdi.cli.retrieval` | `src/fdi/workers/retrieval_cli.py` |
 | `fdi.workers.graph_cli` | `fdi.cli.retrieval_graph` | `src/fdi/workers/graph_cli.py` |
 | `fdi.api.auth` | `fdi.modules.identity.routers.auth` | `src/fdi/api/auth.py` |
+| `fdi.api.auth_gate` | `fdi.modules.identity.dependencies` | `src/fdi/api/auth_gate.py` |
 | `fdi.core.audit` | `fdi.modules.audit.domain.events` | `src/fdi/core/audit.py` |
 | `fdi.pipeline.audit` | `fdi.modules.audit.repositories.log` | `src/fdi/pipeline/audit.py` |
 | `fdi.platform.db.audit_repository` | `fdi.modules.audit.repositories.events` | `src/fdi/platform/db/audit_repository.py` |
@@ -49,6 +50,7 @@ from the spec's map, with its reason).
 | `fdi.platform.ratelimit` | `fdi.modules.usage.infrastructure.redis_counters` | `src/fdi/platform/ratelimit.py` |
 | `fdi.platform.db.usage_cost` | `fdi.modules.usage.repository` | `src/fdi/platform/db/usage_cost.py` |
 | `fdi.api.v1.usage` | `fdi.modules.usage.router` | `src/fdi/api/v1/usage.py` |
+| `fdi.api.usage_deps` | `fdi.modules.usage.dependencies` | `src/fdi/api/usage_deps.py` |
 | `fdi.core.llm_gate` | `fdi.modules.llmops.domain.gate` | `src/fdi/core/llm_gate.py` |
 | `fdi.core.model_prices` | `fdi.modules.llmops.domain.model_prices` | `src/fdi/core/model_prices.py` |
 | `fdi.core.run_quality` | `fdi.modules.llmops.domain.run_quality` | `src/fdi/core/run_quality.py` |
@@ -56,6 +58,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.llm_ports` | `fdi.modules.llmops.ports` | `src/fdi/pipeline/llm_ports.py` |
 | `fdi.platform.db.llm_registry_repository` | `fdi.modules.llmops.repository` | `src/fdi/platform/db/llm_registry_repository.py` |
 | `fdi.api.v1.llm_registry` | `fdi.modules.llmops.router` | `src/fdi/api/v1/llm_registry.py` |
+| `fdi.api.llmops_deps` | `fdi.modules.llmops.dependencies` | `src/fdi/api/llmops_deps.py` |
 | `fdi.core.ocr_schema` | `fdi.modules.documents.domain.ocr_schema` | `src/fdi/core/ocr_schema.py` |
 | `fdi.core.ast` | `fdi.modules.documents.domain.ast` | `src/fdi/core/ast.py` |
 | `fdi.core.structure` | `fdi.modules.documents.domain.structure` | `src/fdi/core/structure.py` |
@@ -74,6 +77,8 @@ from the spec's map, with its reason).
 | `fdi.core.schema` | `fdi.modules.documents.domain.schema` | `src/fdi/core/schema.py` |
 | `fdi.core.unified` | `fdi.modules.documents.domain.unified` | `src/fdi/core/unified.py` |
 | `fdi.pipeline.intake` | `fdi.modules.documents.services.intake` | `src/fdi/pipeline/intake.py` |
+| `fdi.pipeline.artifacts` | `fdi.modules.documents.services.artifacts` | `src/fdi/pipeline/artifacts.py` |
+| `fdi.api.documents_deps` | `fdi.modules.documents.dependencies` | `src/fdi/api/documents_deps.py` |
 | `fdi.pipeline.keys` | `fdi.modules.documents.domain.keys` | `src/fdi/pipeline/keys.py` |
 | `fdi.pipeline.ocr` | `fdi.modules.documents.ports.ocr` | `src/fdi/pipeline/ocr.py` |
 | `fdi.pipeline.semantic` | `fdi.modules.documents.ports.semantic` | `src/fdi/pipeline/semantic.py` |
@@ -82,7 +87,6 @@ from the spec's map, with its reason).
 | `fdi.pipeline.run` | `fdi.modules.documents.pipeline.run` | `src/fdi/pipeline/run.py` |
 | `fdi.pipeline.registry` | `fdi.modules.documents.pipeline.registry` | `src/fdi/pipeline/registry.py` |
 | `fdi.pipeline.resolver` | `fdi.modules.documents.pipeline.resolver` | `src/fdi/pipeline/resolver.py` |
-| `fdi.pipeline.candidates.uppercase` | `fdi.modules.documents.pipeline.candidates.uppercase` | `src/fdi/pipeline/candidates/uppercase.py` |
 | `fdi.pipeline.stages.ocr` | `fdi.modules.documents.stages.ocr` | `src/fdi/pipeline/stages/ocr.py` |
 | `fdi.pipeline.stages.normalize` | `fdi.modules.documents.stages.normalize` | `src/fdi/pipeline/stages/normalize.py` |
 | `fdi.pipeline.stages.structure` | `fdi.modules.documents.stages.structure` | `src/fdi/pipeline/stages/structure.py` |
@@ -107,6 +111,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.workspaces` | `fdi.modules.companies.services.workspaces` | `src/fdi/pipeline/workspaces.py` |
 | `fdi.platform.db.workspace_repository` | `fdi.modules.companies.repositories.workspaces` | `src/fdi/platform/db/workspace_repository.py` |
 | `fdi.api.v1.workspaces` | `fdi.modules.companies.routers.workspaces` | `src/fdi/api/v1/workspaces.py` |
+| `fdi.api.companies_deps` | `fdi.modules.companies.dependencies` | `src/fdi/api/companies_deps.py` |
 | `fdi.core.fog` | `fdi.modules.facts.domain.fog.objects` | `src/fdi/core/fog.py` |
 | `fdi.core.fog_build` | `fdi.modules.facts.domain.fog.build` | `src/fdi/core/fog_build.py` |
 | `fdi.core.fog_mapping` | `fdi.modules.facts.domain.fog.mapping` | `src/fdi/core/fog_mapping.py` |
@@ -154,6 +159,7 @@ from the spec's map, with its reason).
 | `fdi.platform.extractor` | `fdi.modules.extraction.infrastructure.azure_extractor` | `src/fdi/platform/extractor.py` |
 | `fdi.api.v1.extraction_schemas` | `fdi.modules.extraction.routers.schemas` | `src/fdi/api/v1/extraction_schemas.py` |
 | `fdi.api.v1.extractions` | `fdi.modules.extraction.routers.extractions` | `src/fdi/api/v1/extractions.py` |
+| `fdi.api.extraction_deps` | `fdi.modules.extraction.dependencies` | `src/fdi/api/extraction_deps.py` |
 | `fdi.core.retrieval` | `fdi.modules.retrieval.domain.chunks` | `src/fdi/core/retrieval.py` |
 | `fdi.core.evidence_context` | `fdi.modules.retrieval.domain.evidence_context` | `src/fdi/core/evidence_context.py` |
 | `fdi.pipeline.retrieval` | `fdi.modules.retrieval.services.search` | `src/fdi/pipeline/retrieval.py` |
@@ -173,6 +179,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.stages.graphload` | `fdi.modules.retrieval.stages.graphload` | `src/fdi/pipeline/stages/graphload.py` |
 | `fdi.pipeline.stages.embedding` | `fdi.modules.retrieval.stages.embedding` | `src/fdi/pipeline/stages/embedding.py` |
 | `fdi.api.v1.retrieval` | `fdi.modules.retrieval.router` | `src/fdi/api/v1/retrieval.py` |
+| `fdi.api.retrieval_deps` | `fdi.modules.retrieval.dependencies` | `src/fdi/api/retrieval_deps.py` |
 | `fdi.pipeline.jobs` | `fdi.modules.jobs.service` | `src/fdi/pipeline/jobs.py` |
 | `fdi.pipeline.dispatch` | `fdi.modules.jobs.dispatch` | `src/fdi/pipeline/dispatch.py` |
 | `fdi.pipeline.outbox` | `fdi.modules.jobs.outbox` | `src/fdi/pipeline/outbox.py` |
@@ -180,6 +187,7 @@ from the spec's map, with its reason).
 | `fdi.api.job_submit` | `fdi.modules.jobs.submission` | `src/fdi/api/job_submit.py` |
 | `fdi.api.limits` | `fdi.modules.jobs.limits` | `src/fdi/api/limits.py` |
 | `fdi.platform.db.job_repository` | `fdi.modules.jobs.repository` | `src/fdi/platform/db/job_repository.py` |
+| `fdi.api.jobs_deps` | `fdi.modules.jobs.dependencies` | `src/fdi/api/jobs_deps.py` |
 | `fdi.core.agent` | `fdi.modules.agents.domain.responses` | `src/fdi/core/agent.py` |
 | `fdi.core.agent_plan` | `fdi.modules.agents.domain.plan` | `src/fdi/core/agent_plan.py` |
 | `fdi.core.agent_runtime` | `fdi.modules.agents.domain.runtime` | `src/fdi/core/agent_runtime.py` |
@@ -203,6 +211,7 @@ from the spec's map, with its reason).
 | `fdi.platform.db.conversation_repository` | `fdi.modules.agents.repositories.conversations` | `src/fdi/platform/db/conversation_repository.py` |
 | `fdi.api.v1.agent_runs` | `fdi.modules.agents.routers.runs` | `src/fdi/api/v1/agent_runs.py` |
 | `fdi.api.v1.run_events` | `fdi.modules.agents.routers.events` | `src/fdi/api/v1/run_events.py` |
+| `fdi.api.agents_deps` | `fdi.modules.agents.dependencies` | `src/fdi/api/agents_deps.py` |
 | `fdi.core.research` | `fdi.modules.research.domain.findings` | `src/fdi/core/research.py` |
 | `fdi.core.research_report` | `fdi.modules.research.domain.report` | `src/fdi/core/research_report.py` |
 | `fdi.core.report_diff` | `fdi.modules.research.domain.report_diff` | `src/fdi/core/report_diff.py` |
@@ -227,13 +236,15 @@ from the spec's map, with its reason).
 | `fdi.core.eval_types` | `fdi.modules.evaluation.domain.types` | `src/fdi/core/eval_types.py` |
 | `fdi.core.eval_cost` | `fdi.modules.evaluation.domain.cost` | `src/fdi/core/eval_cost.py` |
 | `fdi.core.retrieval_scoring` | `fdi.modules.evaluation.domain.retrieval_scoring` | `src/fdi/core/retrieval_scoring.py` |
+| `fdi.pipeline.candidates.uppercase` | `fdi.modules.evaluation.domain.uppercase` | `src/fdi/pipeline/candidates/uppercase.py` |
 | `fdi.pipeline.evaluation` | `fdi.modules.evaluation.services.runner` | `src/fdi/pipeline/evaluation.py` |
 | `fdi.pipeline.eval_service` | `fdi.modules.evaluation.services.eval_run` | `src/fdi/pipeline/eval_service.py` |
 | `fdi.pipeline.dataset_store` | `fdi.modules.evaluation.repositories.datasets` | `src/fdi/pipeline/dataset_store.py` |
 | `fdi.pipeline.llm_eval` | `fdi.modules.evaluation.services.llm_eval` | `src/fdi/pipeline/llm_eval.py` |
 | `fdi.api.v1.llm_registry_eval` | `fdi.modules.evaluation.routers.registry_eval` | `src/fdi/api/v1/llm_registry_eval.py` |
+| `fdi.api.evaluation_deps` | `fdi.modules.evaluation.dependencies` | `src/fdi/api/evaluation_deps.py` |
 
-## Split or moved by hand, and package markers (27 files)
+## Split or moved by hand, and package markers (26 files)
 
 | Old module | Where it goes |
 |---|---|
@@ -242,7 +253,6 @@ from the spec's map, with its reason).
 | `fdi.api.routes` | each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks) |
 | `fdi.api.schemas` | each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks) |
 | `fdi.api.app` | fdi.main (create_app, app) + fdi.lifespan (Task 19) |
-| `fdi.api.deps` | R3.7: CurrentUserDep -> identity public API; session dep -> fdi.infrastructure.db; store/client deps -> each owning module's dependencies.py; the app-composition glue left -> fdi.api.dependencies (Task 19) |
 | `fdi.api.v1` | package __init__ holding v1_router -> fdi.api.router (Task 19) |
 | `fdi.workers.tasks` | task bodies -> fdi.modules.<m>.tasks (Tasks 12, 15, 16); the four pinned @app.task shims stay in fdi.workers.tasks |
 | `fdi.workers.app` | stays: fdi.workers.app |
@@ -258,7 +268,7 @@ from the spec's map, with its reason).
 | `fdi.workers` | stays: package marker |
 | `fdi.core` | old pure-domain package marker; deleted when empty, then re-created as app plumbing (Task 19) |
 | `fdi.pipeline` | package marker; deleted when empty (Task 19) |
-| `fdi.pipeline.candidates` | package marker; deleted when empty (documents task) |
+| `fdi.pipeline.candidates` | package marker; deleted when empty (evaluation task) |
 | `fdi.platform` | package marker; deleted when empty (Task 19) |
 | `fdi.platform.db` | package marker; deleted when empty (Task 19) |
 | `fdi.platform.obs` | package marker; deleted when empty (Task 19) |
@@ -271,17 +281,19 @@ from the spec's map, with its reason).
 |---|---|
 | `fdi.pipeline.jobs` | R3.2: every job kind registers its handler; JobServices leaves jobs (each handler gets its deps via composition) |
 | `fdi.pipeline.outbox` | R3.2: the stale sweep calls per-topic sweepers; agents registers its run sweep |
-| `fdi.pipeline.candidates.uppercase` | R3.2/spec: evaluation registers its candidates; uppercase stops importing evaluation |
+| `fdi.pipeline.candidates.uppercase` | R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.domain.uppercase), which removes its documents -> evaluation edge |
 | `fdi.pipeline.llm_registry` | R3.3: seed_registry and fallback_versions take the prompt catalogue (no import of agent_prompts) |
-| `fdi.pipeline.agent_runs` | R3.3: code_versions takes the catalogue; R3.8: LLM_EVAL_JOB -> llmops domain |
+| `fdi.pipeline.agent_runs` | R3.3: code_versions takes the catalogue; R3.8 (done in Task 23): LLM_EVAL_JOB -> fdi.core.llm_gate (llmops domain) |
 | `fdi.pipeline.agent_prompts` | R3.3: ALL_PROMPTS is built by composition from each module's prompts |
 | `fdi.api.v1.llm_registry` | R3.3: POST /{kind}/{name}/draft/eval and GET .../estimate -> an evaluation router included at their original position; R3.10: _items_done's api_job count (used by GET /evals/{eval_id}) -> llmops' repository (Option 1; Task 21) |
 | `fdi.pipeline.filings` | R3.4 (done in Task 22): ReportEraseHook registry (register_erase_hook); retrieval (fdi.pipeline.vector_erase: vector delete) and facts (rebuild_after_erase) register at boot from fdi.workers.composition, same call order; the erase routes pass EraseServicesDep (app glue) instead of the vector store |
 | `fdi.pipeline.financial_facts` | R3.5 (done in Task 22): the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository fdi.platform.db.facts_repository (Option 1); authoritative_read itself -> fdi.platform.db.models (extraction's models) |
 | `fdi.pipeline.spend` | R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1) |
 | `fdi.platform.db.agent_repository` | R3.2 (done in Task 4): JobLeaseRepository, OutboxRepository, LeaseLost -> fdi.platform.db.job_repository (jobs' repository) |
-| `fdi.core.agent_plan` | R3.8: json_object -> fdi.shared.llm |
-| `fdi.platform.agent` | R3.8: chat_reply, effective_model, call_usage -> fdi.infrastructure.llm (beside model_policy) |
-| `fdi.pipeline.agent` | R3.8: require_meta -> fdi.shared.llm.call |
-| `fdi.pipeline.crossdoc` | R3.8: read_artifact -> documents |
-| `fdi.api.auth` | R3.11: CurrentUserDep and the auth gate -> fdi.modules.identity.dependencies; the login/token routes stay in fdi.modules.identity.routers.auth (Task 23 splits it) |
+| `fdi.core.agent_plan` | R3.8 (done in Task 23): json_object -> fdi.core.llm_call (fdi.shared.llm.call) |
+| `fdi.platform.agent` | R3.8 (done in Task 23): chat_reply, effective_model, call_usage -> fdi.platform.model_policy (fdi.infrastructure.llm.model_policy) |
+| `fdi.pipeline.agent` | R3.8 (done in Task 23): require_meta -> fdi.core.llm_call (fdi.shared.llm.call) |
+| `fdi.pipeline.crossdoc` | R3.8 (done in Task 23): read_artifact -> fdi.pipeline.artifacts (fdi.modules.documents.services.artifacts) |
+| `fdi.api.auth` | R3.11 (done in Task 23): CurrentUserDep and the auth gate -> fdi.api.auth_gate (fdi.modules.identity.dependencies); the login/token routes stay (fdi.modules.identity.routers.auth) |
+| `fdi.api.deps` | R3.7 (done in Task 23; the file is gone): the auth gate -> fdi.api.auth_gate; SessionDep/SessionFactoryDep -> fdi.platform.db.engine; store/client deps -> fdi.api.<module>_deps (each module's dependencies); usage's spend cap and llmops' model probe read app.state themselves; no composition glue was left |
+| `fdi.pipeline.candidates` | Task 23: the dead side-effect import of uppercase is gone (candidates register from fdi.workers.composition) |

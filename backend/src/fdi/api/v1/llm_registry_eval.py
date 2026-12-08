@@ -21,7 +21,8 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
 from fdi.api.audit import audited
-from fdi.api.deps import AdminUserDep, JobDispatcherDep, SessionDep
+from fdi.api.auth_gate import AdminUserDep
+from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.api.v1.llm_registry import KindPath, _draft_of, _refuse_in_prod
 from fdi.api.v1.llm_registry import _Refusal as _RegistryRefusal
 from fdi.api.v1.llm_registry import _refused as _registry_refused
@@ -35,6 +36,7 @@ from fdi.pipeline.llm_eval import (
     start_eval,
 )
 from fdi.platform.config import get_settings
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 

@@ -60,7 +60,9 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # the body is unchanged.
     # R3.3 (restructure Task 21) added the module's `PROMPTS` tuple for the
     # composed prompt catalogue; a constant no stage reads, body unchanged.
-    "fog_mapping": (11, "7c9c3fa93d932397"),
+    # R3.8 (restructure Task 23) moved `json_object` and `require_meta` into
+    # fdi.core.llm_call unchanged; fog_mapping calls neither, body unchanged.
+    "fog_mapping": (11, "8652968dadb77029"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

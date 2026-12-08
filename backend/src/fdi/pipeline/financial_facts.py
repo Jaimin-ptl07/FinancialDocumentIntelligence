@@ -68,7 +68,7 @@ from fdi.core.financial_facts import (
 from fdi.core.hashing import sha256_hex
 from fdi.core.reporting_unit import ReportingUnit
 from fdi.core.serialization import canonical_json_bytes
-from fdi.pipeline.crossdoc import read_artifact
+from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.filings import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.platform.db.facts_repository import reviewed_extracted_values
 from fdi.platform.db.models import (

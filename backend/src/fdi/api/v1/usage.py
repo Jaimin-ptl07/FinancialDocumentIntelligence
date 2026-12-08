@@ -10,9 +10,10 @@ from datetime import datetime
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import RateLimitsDep, SessionDep
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.usage_deps import SpendCapDep
 from fdi.pipeline.spend import SpendCap, spend_today
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/usage", tags=["usage"])
 
@@ -31,10 +32,10 @@ class SpendTodayOut(BaseModel):
 
 @router.get("/today", response_model=SpendTodayOut)
 async def my_spend_today(session: SessionDep, user_id: CurrentUserDep,
-                         limits: RateLimitsDep) -> SpendTodayOut:
+                         spend_cap: SpendCapDep) -> SpendTodayOut:
     """What my Agent runs and Extraction runs have spent today, my cap, and
     what is left of it. `capped` false: no cap is configured."""
-    cap = limits.spend
+    cap = spend_cap
     if cap is None:
         cap = SpendCap(cap_inr=0, input_usd_per_mtok=0, output_usd_per_mtok=0, usd_to_inr=0)
     today = await spend_today(session, user_id, cap)

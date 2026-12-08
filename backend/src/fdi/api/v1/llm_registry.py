@@ -46,13 +46,19 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
 from fdi.api.audit import audited
-from fdi.api.deps import AdminUserDep, AgentClientDep, SessionDep, UsageLedgerDep
+from fdi.api.auth_gate import AdminUserDep
+from fdi.api.llmops_deps import ModelProbeDep, UsageLedgerDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_call import CallMeta, ModelChoice, Operation
-from fdi.core.llm_gate import EVAL_FOR, MAX_PROMPT_CHARS, PROMPT_OPERATION, prompts_of
+from fdi.core.llm_gate import (
+    EVAL_FOR,
+    LLM_EVAL_JOB,
+    MAX_PROMPT_CHARS,
+    PROMPT_OPERATION,
+    prompts_of,
+)
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.core.pricing import LlmCallUsage
-from fdi.pipeline.agent_runs import LLM_EVAL_JOB
 from fdi.pipeline.llm_ports import UsageLedger
 from fdi.pipeline.llm_registry import (
     APPROVED,
@@ -73,6 +79,7 @@ from fdi.pipeline.llm_registry import (
 )
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep
 from fdi.platform.db.llm_registry_repository import (
     DraftConflict,
     InvalidTransition,
@@ -560,7 +567,7 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
 @router.post("/models/{op}/test-call", response_model=TestCallOut)
 @audited(TEST_CALLED)
 async def test_call(op: str, body: TestCallIn, session: SessionDep, user_id: AdminUserDep,
-                    agent: AgentClientDep, ledger: UsageLedgerDep) -> TestCallOut:
+                    agent: ModelProbeDep, ledger: UsageLedgerDep) -> TestCallOut:
     """Send one tiny chat completion to `body.deployment`, on the operation's
     draft config (live when there is no draft), so a deleted or renamed
     deployment shows before approval. The call is a ledger row

@@ -68,7 +68,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
     @asynccontextmanager
     async def _make(*, creds=None, **limits: int):
-        from fdi.api.deps import get_agent_client
+        from fdi.api.agents_deps import get_agent_client
 
         env = {
             "FDI_DATABASE_URL": postgres_url,

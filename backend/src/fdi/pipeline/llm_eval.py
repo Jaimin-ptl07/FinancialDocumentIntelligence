@@ -89,6 +89,7 @@ from fdi.core.judge import (
 from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
+    LLM_EVAL_JOB,
     EvalPlan,
     EvalSide,
     KindScores,
@@ -99,7 +100,6 @@ from fdi.core.llm_gate import (
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
-    LLM_EVAL_JOB,
     AgentRunService,
     GraphSpec,
     RunRejected,

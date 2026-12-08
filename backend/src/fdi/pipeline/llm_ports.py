@@ -1,4 +1,4 @@
-"""The prompt and model registry's ports (ruling R21.1).
+"""The prompt and model registry's ports (rulings R21.1, R3.7).
 
 `UsageLedger` is what the registry's admin test call needs from the usage
 ledger: one write. llmops sits below usage in the module order, so it names
@@ -7,6 +7,11 @@ satisfies it structurally, and the composition root (`fdi.api.app`'s
 lifespan) wires it in as `app.state.usage_ledger`, a factory taking the
 request's session -- so the ledger row commits with the route's Audit
 event, in one transaction, exactly as before.
+
+`ModelProbe` is what the registry's admin test call needs from a model
+client: one chat completion, and the usage it reports. The agent runtime's
+client (`app.state.agent_client`) satisfies it structurally; llmops sits
+below agents, so it names this Protocol and never the `AgentClient`.
 """
 
 from collections.abc import Callable
@@ -16,6 +21,7 @@ from typing import Protocol
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.llm_call import CallMeta
+from fdi.core.pricing import LlmCallUsage
 
 
 class UsageLedger(Protocol):
@@ -51,3 +57,19 @@ class UsageLedger(Protocol):
 
 # A ledger bound to the caller's session: `UsageRepository` is one.
 UsageLedgerFactory = Callable[[AsyncSession], UsageLedger]
+
+
+class ModelProbeReply(Protocol):
+    """A reply's usage: None when no real call happened (a test double)."""
+
+    @property
+    def usage(self) -> LlmCallUsage | None: ...
+
+
+class ModelProbe(Protocol):
+    """One model turn (`AgentClient.complete`'s shape, without the extras)."""
+
+    def complete(
+        self, messages: list[dict[str, object]], tools: list[dict[str, object]], *,
+        meta: CallMeta,
+    ) -> ModelProbeReply: ...

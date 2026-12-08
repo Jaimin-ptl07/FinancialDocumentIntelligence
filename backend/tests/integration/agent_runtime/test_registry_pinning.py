@@ -33,13 +33,12 @@ from fdi.pipeline.extraction_schemas import SchemaService
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.pipeline.vectorstore import FakeVectorStore
-from fdi.platform.agent import effective_model
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import JobRepository
-from fdi.platform.model_policy import ModelCallPolicy
+from fdi.platform.model_policy import ModelCallPolicy, effective_model
 from fdi.platform.obs import tracing
 from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, RecordingAgent, run_row

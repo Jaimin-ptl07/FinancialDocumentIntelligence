@@ -30,7 +30,6 @@ from langgraph.types import RetryPolicy
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.agent_plan import json_object
 from fdi.core.agent_runtime import (
     Budget,
     EventType,
@@ -40,7 +39,7 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.core.llm_call import REPAIR, Operation
+from fdi.core.llm_call import REPAIR, Operation, json_object
 from fdi.core.research_report import (
     KIND_GUIDANCE,
     KIND_LABELS,

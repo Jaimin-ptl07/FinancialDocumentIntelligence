@@ -21,8 +21,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import SessionDep
+from fdi.api.auth_gate import CurrentUserDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import (
     FieldDefinition,
@@ -49,6 +48,7 @@ from fdi.pipeline.extraction_schemas import (
     VersionView,
 )
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 

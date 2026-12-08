@@ -98,7 +98,7 @@ from fdi.core.extractor import (
     unit_top_k,
 )
 from fdi.core.factsheet import document_factsheet
-from fdi.core.llm_call import CallMeta, Operation, Prompt
+from fdi.core.llm_call import CallMeta, Operation, Prompt, require_meta
 from fdi.core.notes import (
     NoteMap,
     basis_bounds,
@@ -110,7 +110,6 @@ from fdi.core.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.core.table_render import render_table_markdown, repair_headers
 from fdi.core.xbrl import calculation_arcs, export_instance
-from fdi.pipeline.agent import require_meta
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.keys import extraction_key, output_hash

@@ -35,16 +35,11 @@ from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    CorrelationIdDep,
-    ExtractorClientDep,
-    JobDispatcherDep,
-    LlmRegistryDep,
-    RateLimitsDep,
-    SessionDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.extraction_deps import ExtractorClientDep
 from fdi.api.job_submit import submit_job
+from fdi.api.jobs_deps import CorrelationIdDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.llmops_deps import LlmRegistryDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import SchemaInputError
 from fdi.pipeline.audit import company_of_read, schema_name
@@ -66,6 +61,7 @@ from fdi.pipeline.extraction_runs import (
 )
 from fdi.pipeline.extraction_schemas import SchemaNotFound, VersionNotFound
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(tags=["extractions"])
 

@@ -20,6 +20,8 @@ Pure (`fdi.core` law): no I/O, no clock, no tracing import.
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -122,3 +124,35 @@ class Prompt:
                         prompt_version=self.version, prompt_hash=self.hash, agent=agent,
                         task_id=task_id, step=step, attempt_of=attempt_of,
                         json_reply=json_reply, model=model)
+
+
+def require_meta(meta: object) -> CallMeta:
+    """A test double's check that its caller said what the call is."""
+    if not isinstance(meta, CallMeta):
+        raise AssertionError(f"model call without CallMeta (meta={meta!r}): every call "
+                             "site must pass meta=...")
+    return meta
+
+
+# --------------------------------------------------------------------------
+# Structured replies
+# --------------------------------------------------------------------------
+
+
+_FENCE: Final = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
+
+
+def json_object(content: str | None) -> dict[str, object] | None:
+    """The JSON object a model replied with, tolerating code fences and
+    prose around it. None when there is none."""
+    if not content:
+        return None
+    text = _FENCE.sub("", content.strip())
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        body = json.loads(text[start:end + 1])
+    except json.JSONDecodeError:
+        return None
+    return body if isinstance(body, dict) else None

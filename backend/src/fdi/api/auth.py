@@ -1,7 +1,8 @@
 """The app-level JWT gate (ADR-0002): /auth/* routes + the access-token check.
 
 Three routes own sessions -- login, refresh, logout -- and one dependency
-(`require_access_token`) guards everything else; app.py attaches it to the
+(`require_access_token`, in `fdi.api.auth_gate` since ruling R3.7: identity's
+public API) guards everything else; app.py attaches it to the
 protected router wholesale, which is what makes "every route except /health,
 /ready and /auth/*" a structural fact rather than a per-route memory test.
 
@@ -23,24 +24,20 @@ No silent path back in exists.
 """
 
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api.deps import SessionDep
 from fdi.api.schemas import LoginRequest, TokenView
 from fdi.platform.config import get_settings
+from fdi.platform.db.engine import SessionDep
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.security import (
-    BEARER_SCHEME,
-    InvalidTokenError,
     create_access_token,
     hash_password,
     hash_refresh_token,
     mint_refresh_token,
-    verify_access_token,
     verify_password,
 )
 
@@ -189,37 +186,3 @@ async def logout(request: Request, session: SessionDep, response: Response) -> N
             await repo.revoke_refresh_token(row.id)
             await session.commit()
     response.delete_cookie(REFRESH_COOKIE, path=get_settings().auth_cookie_path)
-
-
-def require_access_token(request: Request) -> str:
-    """The gate dependency: the authenticated user id, or a 401.
-
-    Returns the id so routes that need identity (job ownership, per-user
-    quotas) can take `Annotated[str, Depends(require_access_token)]` and be
-    served by the same decode -- one token, one verification, no second
-    parse. WWW-Authenticate rides the 401 per RFC 9110 s11.6.1; the problem
-    renderer preserves exception headers, so it survives to the wire.
-    """
-    header = request.headers.get("Authorization", "")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != BEARER_SCHEME.lower() or not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="An access token is required.",
-            headers={"WWW-Authenticate": BEARER_SCHEME},
-        )
-    try:
-        return verify_access_token(token, secret=get_settings().auth_secret)
-    except InvalidTokenError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="The access token is invalid or has expired.",
-            headers={"WWW-Authenticate": BEARER_SCHEME},
-        ) from None
-
-
-# The caller's (Invitee's) id, for routes that need identity: job ownership,
-# the Company change log, Workspace ownership. FastAPI caches a dependency
-# per request, so this is the same decode the include-level gate already
-# did -- not a second verification.
-CurrentUserDep = Annotated[str, Depends(require_access_token)]

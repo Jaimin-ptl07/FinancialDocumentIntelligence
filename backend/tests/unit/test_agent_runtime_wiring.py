@@ -94,7 +94,7 @@ async def test_invalid_llm_overrides_reject_an_eval_run() -> None:
 
     import pytest
 
-    from fdi.pipeline import agent_runs
+    from fdi.core.llm_gate import LLM_EVAL_JOB
     from fdi.pipeline.agent_runs import AgentRunService, RunRejected
 
     class _Registry:
@@ -107,4 +107,4 @@ async def test_invalid_llm_overrides_reject_an_eval_run() -> None:
         "llm_overrides": {"prompt_ids": {"ask": "p1"}, "model_ids": {}}})
     with pytest.raises(RunRejected, match="invalid llm_overrides"):
         # The claim looked the run's job up: its kind is `llm_eval`.
-        await service._pin(object(), run, agent_runs.LLM_EVAL_JOB)  # type: ignore[arg-type]
+        await service._pin(object(), run, LLM_EVAL_JOB)  # type: ignore[arg-type]

@@ -62,6 +62,7 @@ from fdi.core.agent_runtime import (
     task_title,
 )
 from fdi.core.llm_call import CallMeta, Prompt
+from fdi.core.llm_gate import LLM_EVAL_JOB
 from fdi.core.pricing import LlmCallUsage
 from fdi.core.run_quality import Score
 from fdi.pipeline.agent import AgentClient
@@ -91,16 +92,6 @@ from fdi.platform.obs import tracing
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
-
-
-# The one API job kind whose runs may carry `llm_overrides` (registry R4 adds
-# the kind; spec sec 2: no other path serves a draft).
-LLM_EVAL_JOB: Final = "llm_eval"
-# An `llm_eval` job's runs bill the ledger under `eval_<source>`
-# (`fdi.pipeline.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
-# product spend -- and, being owned by the admin who started the eval, still
-# counts against their daily cap. They are also READ-ONLY: every write tool
-# refuses, and the supervisor records no Research session (spec sec 2).
 
 
 def code_versions(prompts: Sequence[Prompt]) -> PinnedVersions:
