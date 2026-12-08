@@ -40,6 +40,11 @@ DEFAULT_ROOTS: tuple[str, ...] = (
     "pyproject.toml",
     "Dockerfile",
     "../docker",
+    "../scripts",
+    # Generated from the route docstrings, which name modules; the snapshot tests
+    # (backend and frontend CI) compare them with the live OpenAPI document.
+    "../frontend/lib/api/v1-openapi.json",
+    "../frontend/lib/api/v1.d.ts",
     ".importlinter",
 )
 _TEXT_SUFFIXES = {".py", ".toml", ".yml", ".yaml", ".ini", ".cfg", ".txt", ".md", ".sh"}

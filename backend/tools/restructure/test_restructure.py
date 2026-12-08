@@ -289,3 +289,27 @@ def test_uses_lists_imported_names(repo: Path) -> None:
     assert uses["fdi.consumer"] == {"(module)"}
     other = rs.module_uses(backend / "src", "fdi", MOVES, "fdi.platform.obs.other", actual=True)
     assert other == {"fdi.consumer": {"Y"}}
+
+
+def test_default_roots_cover_scripts_and_frontend_snapshots(tmp_path: Path) -> None:
+    doc = "Fields match (`fdi.pipeline.agent_runs`) by id."
+    _write(tmp_path, "backend/src/fdi/a.py", f'"""{doc}"""\n')
+    _write(tmp_path, "scripts/eval.py", "from fdi.pipeline.agent_runs import X\n")
+    _write(
+        tmp_path,
+        "frontend/lib/api/v1-openapi.json",
+        '{"description": "' + doc + '\nnext line"}\n',
+    )
+    _write(tmp_path, "frontend/lib/api/v1.d.ts", f"        * {doc}\n")
+    base = tmp_path / "backend"
+    assert len(rs.check(MOVES, base)) == 4
+    rs.rewrite_tree(MOVES, base)
+    new = "`fdi.modules.agents.runtime.runs`"
+    assert (tmp_path / "scripts/eval.py").read_text(encoding="utf-8") == (
+        "from fdi.modules.agents.runtime.runs import X\n"
+    )
+    assert new in (tmp_path / "frontend/lib/api/v1-openapi.json").read_text(encoding="utf-8")
+    assert new in (tmp_path / "frontend/lib/api/v1.d.ts").read_text(encoding="utf-8")
+    # Same rewrite as the backend docstring: the snapshot stays consistent.
+    assert new in (base / "src/fdi/a.py").read_text(encoding="utf-8")
+    assert rs.check(MOVES, base) == []
