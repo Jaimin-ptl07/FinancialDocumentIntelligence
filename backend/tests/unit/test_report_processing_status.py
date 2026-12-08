@@ -1,6 +1,6 @@
 """Whether a Report is ready to research, from its latest run per stage."""
 
-from fdi.pipeline.companies import processing_status
+from fdi.modules.companies.services.registry import processing_status
 
 
 def test_a_searchable_report_is_ready_even_if_a_later_derivation_failed() -> None:

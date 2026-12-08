@@ -1,4 +1,4 @@
-"""fdi.pipeline.crossdoc.resolve_entities against real Postgres + MinIO.
+"""fdi.modules.companies.services.crossdoc.resolve_entities against real Postgres + MinIO.
 
 Drives three documents (A, B, C) through the full ocr->...->knowledge chain
 plus embedding (the same testcontainers harness test_knowledge_stage.py /
@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies.services.crossdoc import resolve_entities
 from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
 from fdi.modules.documents.domain.semantic import SectionType
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -50,7 +51,6 @@ from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.quality import QualityStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.stages.chunks import ChunksStage
 from fdi.pipeline.stages.embedding import EmbeddingStage
 

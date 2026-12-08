@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.crossdoc import cosine, document_vector
+from fdi.modules.companies.domain.crossdoc import cosine, document_vector
 
 
 def test_document_vector_is_normalized_mean_of_chunk_vectors() -> None:

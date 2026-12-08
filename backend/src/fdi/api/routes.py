@@ -16,7 +16,6 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
-from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
@@ -63,6 +62,9 @@ from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.dependencies import EntityThresholdDep, EraseServicesDep
+from fdi.modules.companies.services.crossdoc import resolve_entities
+from fdi.modules.companies.services.filings import after_erase, erase_report
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StoreDep
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
@@ -76,10 +78,8 @@ from fdi.modules.jobs import submit_job as _submit_job
 from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
 from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
-from fdi.pipeline.filings import after_erase, erase_report
 from fdi.pipeline.graphquery import (
     document_structure as document_structure_query,
 )

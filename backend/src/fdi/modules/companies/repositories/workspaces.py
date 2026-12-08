@@ -3,7 +3,7 @@
 Every read and write is keyed by the owner as well as the Workspace id, so
 another Invitee's Workspace is indistinguishable from a missing one at this
 level already -- there is no "fetch by id, then check the owner" path for a
-caller to get wrong. `fdi.pipeline.workspaces.WorkspaceService` is the only
+caller to get wrong. `fdi.modules.companies.services.workspaces.WorkspaceService` is the only
 caller."""
 
 import uuid

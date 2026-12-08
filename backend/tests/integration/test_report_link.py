@@ -17,8 +17,8 @@ import uuid
 
 import pytest
 
+from fdi.modules.companies.services.registry import CompanyRegistry
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.companies import CompanyRegistry
 from fdi.platform.security import hash_password
 from tests.integration.conftest import INVITEE_PASSWORD, acme_report, fresh_cin, ingest
 
@@ -213,7 +213,7 @@ async def test_two_reports_of_a_new_issuer_resolving_at_once_make_one_company(
 async def test_many_reports_of_a_new_issuer_resolving_together_make_one_company(
     session_factory, store
 ) -> None:
-    from fdi.pipeline.companies import resolve_and_commit
+    from fdi.modules.companies.services.registry import resolve_and_commit
 
     cin = fresh_cin()
     docs = [
@@ -411,7 +411,7 @@ async def test_resolving_again_keeps_a_corrected_report_off_its_printed_cins_com
 
 
 async def test_a_fiscal_year_that_is_not_one_is_refused(session_factory, store, invitee_id) -> None:
-    from fdi.pipeline.companies import InvalidCompanyInput
+    from fdi.modules.companies.services.registry import InvalidCompanyInput
 
     doc_id = await awaiting_report(session_factory, store, unique_name())
 
@@ -425,7 +425,7 @@ async def test_a_fiscal_year_that_is_not_one_is_refused(session_factory, store, 
 async def test_linking_to_an_unknown_company_or_report_is_refused(
     session_factory, store, invitee_id
 ) -> None:
-    from fdi.pipeline.companies import UnknownCompany
+    from fdi.modules.companies.services.registry import UnknownCompany
 
     doc_id = await awaiting_report(session_factory, store, unique_name())
     company = await hand_company(session_factory, store, invitee_id)

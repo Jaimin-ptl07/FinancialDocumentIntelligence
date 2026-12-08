@@ -5,13 +5,16 @@ A Report the issuer stage could not file confidently waits here with its
 candidates and the reason. Any Invitee -- no roles -- may file it under a
 Company or correct its Company or Fiscal year; every change records who and
 when, and re-processing the Report never undoes it. Everything goes through
-`fdi.pipeline.companies.CompanyRegistry`, never the tables."""
+`fdi.modules.companies.services.registry.CompanyRegistry`, never the tables."""
 
 import structlog
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from fdi.api.v1.companies import (
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit import audited, company_of_report, fiscal_year_of_report, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.routers.companies import (
     ChangeListOut,
     ReportListOut,
     ReportOut,
@@ -19,13 +22,10 @@ from fdi.api.v1.companies import (
     refused,
     report_out,
 )
-from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.audit import audited, company_of_report, fiscal_year_of_report, record_audit
-from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.services.registry import CompanyCurationError, CompanyRegistry
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import FactProjectionDispatcher, FactsDispatcherDep
-from fdi.pipeline.companies import CompanyCurationError, CompanyRegistry
 from fdi.platform.obs.logging import get_correlation_id
 
 router = APIRouter(prefix="/reports", tags=["reports"])

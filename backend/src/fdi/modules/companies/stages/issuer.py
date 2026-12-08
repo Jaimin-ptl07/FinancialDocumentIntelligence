@@ -1,14 +1,14 @@
 """IssuerStage: a DERIVED stage that identifies which Company issued the
 Report, by its CIN. Auto-chains off AstStage + ProvenanceStage via
-`deps=("ast", "provenance")`. Pure pass-through onto `fdi.core.issuer.
+`deps=("ast", "provenance")`. Pure pass-through onto `fdi.modules.companies.domain.issuer.
 identify_issuer`; stages have no Postgres access, so filing the Report under
-its Company is `fdi.pipeline.companies.CompanyRegistry.resolve_report`'s job,
+its Company is `fdi.modules.companies.services.registry.CompanyRegistry.resolve_report`'s job,
 run by the worker once this stage completes."""
 
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.core.issuer import identify_issuer
+from fdi.modules.companies.domain.issuer import identify_issuer
 from fdi.modules.documents import REGISTRY, StageContext
 
 ISSUER_STAGE = "issuer"

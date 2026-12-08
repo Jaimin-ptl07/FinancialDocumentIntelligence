@@ -11,7 +11,7 @@ import uuid
 
 import pytest
 
-from fdi.pipeline.companies import CompanyRegistry, backfill_companies
+from fdi.modules.companies.services.registry import CompanyRegistry, backfill_companies
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
 pytestmark = pytest.mark.integration

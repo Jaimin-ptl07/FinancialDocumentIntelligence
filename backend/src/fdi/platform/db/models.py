@@ -70,7 +70,7 @@ class ReportLinkChange(Base):
 class CompanyIdentifier(Base):
     """A hand-entered name or code a Company is known by (S2.4): an NSE
     symbol, BSE code, ISIN or alias. `key` is what makes two identifiers of a
-    kind the same (`fdi.core.company_names.identifier_key`), so "RIL" and
+    kind the same (`fdi.modules.companies.domain.names.identifier_key`), so "RIL" and
     "r.i.l" cannot both be aliases; it is unique per kind across all
     Companies -- one ticker, one Company."""
 

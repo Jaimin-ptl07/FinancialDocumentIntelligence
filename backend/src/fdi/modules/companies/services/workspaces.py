@@ -8,16 +8,16 @@ or Report read path consults this module -- `CompanyRegistry` does not import
 it, and must not.
 
 The API calls `WorkspaceService`; nothing touches the workspace tables
-directly. pipeline -> platform, as `fdi.pipeline.companies`.
+directly. pipeline -> platform, as `fdi.modules.companies.services.registry`.
 """
 
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.pipeline.companies import CompanyView
+from fdi.modules.companies.repositories.workspaces import WorkspaceRepository
+from fdi.modules.companies.services.registry import CompanyView
 from fdi.platform.db.models import Workspace
-from fdi.platform.db.workspace_repository import WorkspaceRepository
 
 
 class UnknownCompany(LookupError):

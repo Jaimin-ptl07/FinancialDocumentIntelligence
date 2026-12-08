@@ -121,7 +121,7 @@ def _all_files() -> set[str]:
     # R3.7: usage reads its spend cap without naming jobs' limits
     ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
     # R3.7: the erase services name nothing of retrieval
-    ("fdi.api.companies_deps", ("retrieval",), {"fdi.api.retrieval_deps"}),
+    ("fdi.modules.companies.dependencies", ("retrieval",), {"fdi.api.retrieval_deps"}),
 ])
 def test_the_module_imports_nothing_the_map_sends_above_it(
     module: str, owners: tuple[str, ...], guard: set[str]

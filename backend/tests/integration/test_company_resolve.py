@@ -11,8 +11,8 @@ import uuid
 
 import pytest
 
+from fdi.modules.companies.services.registry import CompanyRegistry
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.companies import CompanyRegistry
 from fdi.platform.security import hash_password
 from tests.integration.conftest import fresh_cin, ingest
 

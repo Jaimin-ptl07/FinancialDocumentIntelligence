@@ -14,7 +14,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from fdi.pipeline.companies import CompanyRegistry
+from fdi.modules.companies.services.registry import CompanyRegistry
 from tests.integration.conftest import acme_report, fresh_cin, read_through
 
 pytestmark = pytest.mark.integration

@@ -38,6 +38,7 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies.services.filings import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.jobs import (
@@ -65,7 +66,6 @@ from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.filings import ERASE_HOOKS
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.vectorstore import VectorStore

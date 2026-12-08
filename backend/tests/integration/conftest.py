@@ -361,6 +361,7 @@ async def read_through(
 ) -> None:
     """Run an already-uploaded Report's stage chain up to and including
     `through`, its page N carrying `lines[N-1]` (as `ingest`)."""
+    from fdi.modules.companies.stages.issuer import IssuerStage
     from fdi.modules.documents import BasisStage, DagResolver, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -370,7 +371,6 @@ async def read_through(
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.structure import StructureStage
-    from fdi.pipeline.stages.issuer import IssuerStage
 
     headings = headings or {}
     paragraphs = [_paragraph("Annual Report", 1, "title")]
@@ -470,7 +470,7 @@ async def another_invitee(session_factory) -> tuple[str, str]:
 async def file_report(session_factory, store) -> dict[str, str]:
     """Ingest an Acme Report under a fresh CIN and file it under its Company
     by the real path (`CompanyRegistry.resolve_report`)."""
-    from fdi.pipeline.companies import CompanyRegistry
+    from fdi.modules.companies.services.registry import CompanyRegistry
 
     cin = fresh_cin()
     doc_key = f"acme-{uuid.uuid4()}"

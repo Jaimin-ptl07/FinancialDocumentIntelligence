@@ -1,14 +1,14 @@
 """Retrieval's part of erasing a Report (R3.4): its vectors leave Milvus.
 
 Registered at boot (`fdi.workers.composition`) as an erase hook, so the
-Company-side erase (`fdi.pipeline.filings`) names no retrieval store. It runs
+Company-side erase (`fdi.modules.companies.services.filings`) names no retrieval store. It runs
 where the delete always ran: after the artifact prefixes, before the
 Postgres row, inside the caller's transaction.
 """
 
 from typing import cast
 
-from fdi.pipeline.filings import EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.modules.companies.services.filings import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.pipeline.vectorstore import VectorStore
 
 

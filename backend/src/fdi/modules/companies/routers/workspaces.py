@@ -3,7 +3,7 @@
 A Workspace is a focus list, never an access boundary (#16). Each one is
 visible only to the Invitee who owns it, and someone else's Workspace is the
 same 404 as a missing one -- never 403, which would confirm it exists. All
-of it goes through `fdi.pipeline.workspaces.WorkspaceService`, never the
+of it goes through `fdi.modules.companies.services.workspaces.WorkspaceService`, never the
 tables; the Company routes never consult Workspaces."""
 
 
@@ -13,13 +13,13 @@ from pydantic import BaseModel, Field
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.identity import CurrentUserDep
-from fdi.pipeline.workspaces import (
+from fdi.modules.companies.services.workspaces import (
     UnknownCompany,
     WorkspaceService,
     WorkspaceSummary,
     WorkspaceView,
 )
+from fdi.modules.identity import CurrentUserDep
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 

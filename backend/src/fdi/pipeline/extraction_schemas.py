@@ -18,7 +18,7 @@ never the tables. Rules it enforces:
   draft is an ordinary draft write (same compare-and-set), so revisions only
   ever grow.
 
-pipeline -> platform + core, like `fdi.pipeline.workspaces`. The caller owns
+pipeline -> platform + core, like `fdi.modules.companies.services.workspaces`. The caller owns
 the transaction: writes flush, the caller commits.
 """
 

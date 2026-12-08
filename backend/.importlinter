@@ -521,9 +521,9 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 11 (companies) deletes this entry (the company registry reads Reports and their stage status).
-    fdi.pipeline.companies
+    fdi.modules.companies.services.registry
 # Task 11 (companies) deletes this entry (erase_report deletes a Report).
-    fdi.pipeline.filings
+    fdi.modules.companies.services.filings
 # Task 11 (companies) deletes this entry (CompanyRepository reads and links Reports).
     fdi.platform.db
 # Task 12 (facts) deletes this entry (the projection reads a Report's metadata).

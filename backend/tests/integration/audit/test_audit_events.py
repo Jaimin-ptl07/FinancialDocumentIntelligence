@@ -92,7 +92,7 @@ async def test_a_request_that_fails_after_recording_leaves_no_event_and_no_chang
 ) -> None:
     """The route records, then something fails before its commit: the
     Company and its Audit event are both gone."""
-    import fdi.api.v1.companies as companies
+    import fdi.modules.companies.routers.companies as companies
 
     real = companies.record_audit
 

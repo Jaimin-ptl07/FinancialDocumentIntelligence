@@ -3,7 +3,7 @@
 Every Invitee sees every Company and every Report filed under it -- these
 are Public filings, so there is no per-user filtering here and none may be
 added through Workspaces (#16). All reads go through
-`fdi.pipeline.companies.CompanyRegistry`, never the tables.
+`fdi.modules.companies.services.registry.CompanyRegistry`, never the tables.
 
 UX2 (#83): a Company is also where Reports are uploaded (`POST
 /{company_id}/reports`, wrapping the one intake path) and deleted."""
@@ -16,23 +16,17 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api.companies_deps import EraseServicesDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents import DocumentRepository, StoreDep
-from fdi.modules.documents.models import Document
-from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import (
-    UPLOADS,
-    DispatcherDep,
-    RateLimitsDep,
-    admit_upload,
-    refund,
-    set_quota_headers,
+from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.services.filings import (
+    FiledElsewhere,
+    after_erase,
+    erase_report,
+    upload_into_company,
 )
-from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.companies import (
+from fdi.modules.companies.services.registry import (
     REPORT_TYPE_ANNUAL,
     UNSET,
     ChangeView,
@@ -45,12 +39,18 @@ from fdi.pipeline.companies import (
     ReportView,
     UnknownCompany,
 )
-from fdi.pipeline.filings import (
-    FiledElsewhere,
-    after_erase,
-    erase_report,
-    upload_into_company,
+from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.documents.models import Document
+from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import (
+    UPLOADS,
+    DispatcherDep,
+    RateLimitsDep,
+    admit_upload,
+    refund,
+    set_quota_headers,
 )
+from fdi.observability.correlation import CorrelationIdDep
 from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/companies", tags=["companies"])

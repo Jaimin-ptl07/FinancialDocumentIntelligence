@@ -22,9 +22,9 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies.services.registry import CompanyRegistry, UnknownCompany
 from fdi.modules.documents import DocumentRepository, intake_document
 from fdi.modules.documents.models import Document
-from fdi.pipeline.companies import CompanyRegistry, UnknownCompany
 
 
 class FiledElsewhere(Exception):

@@ -6,13 +6,13 @@ cluster into an entity record. A pipeline-layer service that imports platform
 (repository + store) and core -- the same shape as fdi.modules.documents.services.intake and
 fdi.pipeline.eval_service, called by an API route. pipeline -> platform -> core
 is legal under the layers contract. Makes no new embedding call: the vectors are
-the SP-13 per-section vectors already stored, mean-pooled by fdi.core.crossdoc.
+the SP-13 per-section vectors already stored, mean-pooled by fdi.modules.companies.domain.crossdoc.
 """
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.crossdoc import cluster, consolidate_entity, document_vector
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies.domain.crossdoc import cluster, consolidate_entity, document_vector
 from fdi.modules.documents import RegistryRepository, read_artifact
 
 

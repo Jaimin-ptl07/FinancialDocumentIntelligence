@@ -1,10 +1,10 @@
 """RT-7 orchestrator: turn a `doc_key`'s document versions into a filing
 timeline (entity_timeline) or a cross-version concept comparison
 (compare_concept_across_versions). Pipeline layer -- imports platform (repo +
-store) + core, the same shape as fdi.pipeline.tables/fdi.pipeline.crossdoc. No
+store) + core, the same shape as fdi.pipeline.tables/fdi.modules.companies.services.crossdoc. No
 new stage, no new artifact, no clustering: `doc_key` IS the entity identity
 here (design spec docs/superpowers/specs/2026-07-18-rt7-crossdoc-entity-
-retrieval-design.md, decision 1) -- fdi.pipeline.crossdoc.resolve_entities
+retrieval-design.md, decision 1) -- fdi.modules.companies.services.crossdoc.resolve_entities
 (corpus-wide, embedding-similarity clustering) is a SEPARATE, complementary
 discovery step this module does not call. Both functions return None when
 `doc_key` matches zero documents (the caller maps this to 404).

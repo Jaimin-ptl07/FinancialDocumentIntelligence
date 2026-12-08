@@ -1,13 +1,13 @@
 """How a Company is found by the names people actually use (S2.4).
 
-Pure functions in `fdi.core.company_names`: the registry searches and
+Pure functions in `fdi.modules.companies.domain.names`: the registry searches and
 resolves through these, so "Reliance Industries Ltd." and "RELIANCE
 INDUSTRIES LIMITED" are the same name, and "RIL" is a whole-word match, never
 a fragment of "April"."""
 
 import pytest
 
-from fdi.core.company_names import (
+from fdi.modules.companies.domain.names import (
     identifier_key,
     is_same_name,
     matches_initialism,

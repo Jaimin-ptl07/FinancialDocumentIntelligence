@@ -9,8 +9,8 @@ import uuid
 
 import pytest
 
+from fdi.modules.companies.services.registry import CompanyRegistry
 from fdi.modules.documents import DocumentRepository
-from fdi.pipeline.companies import CompanyRegistry
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
 pytestmark = pytest.mark.integration

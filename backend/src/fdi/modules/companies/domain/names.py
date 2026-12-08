@@ -11,7 +11,7 @@ resolves through these functions, so every spelling rule lives here:
 * a typed identifier (NSE symbol, BSE code, ISIN, alias) has one canonical
   form, or is malformed and rejected (None).
 
-Only the CIN is ever detected from a Report (`fdi.core.issuer`); every other
+Only the CIN is ever detected from a Report (`fdi.modules.companies.domain.issuer`); every other
 identifier is entered by an Invitee, which is why they are validated here.
 """
 

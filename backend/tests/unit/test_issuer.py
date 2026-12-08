@@ -6,7 +6,7 @@ the wording annual reports actually print, not on invented prose."""
 
 from datetime import date
 
-from fdi.core.issuer import fiscal_year_period, identify_issuer
+from fdi.modules.companies.domain.issuer import fiscal_year_period, identify_issuer
 
 TCS_CIN = "L22210MH1995PLC084781"
 RIL_CIN = "L17110MH1973PLC019786"

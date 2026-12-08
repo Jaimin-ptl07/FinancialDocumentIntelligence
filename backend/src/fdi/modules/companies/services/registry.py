@@ -3,7 +3,7 @@ under them (ADR-0003).
 
 The worker (after the issuer stage), the backfill and the API all call
 `CompanyRegistry`; none of them touch the company tables. Identification
-itself is `fdi.core.issuer` (pure) materialised by the issuer stage; this
+itself is `fdi.modules.companies.domain.issuer` (pure) materialised by the issuer stage; this
 module only acts on its verdict:
 
 * a confident CIN that is already known -> file the Report under it;
@@ -36,7 +36,7 @@ Fiscal year (`correct_fiscal_year`) here too (S2.3). Either is marked
 `confirmed_by_invitee` and logged with who and when (append-only), and
 resolving the Report again -- re-processing, backfill -- never overwrites it.
 
-A pipeline-layer service, the same shape as `fdi.pipeline.crossdoc`:
+A pipeline-layer service, the same shape as `fdi.modules.companies.services.crossdoc`:
 pipeline -> platform -> core.
 """
 
@@ -47,7 +47,11 @@ from datetime import date, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.company_names import (
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit import record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.domain.issuer import fiscal_year_period
+from fdi.modules.companies.domain.names import (
     IDENTIFIER_KINDS,
     identifier_key,
     is_same_name,
@@ -56,10 +60,7 @@ from fdi.core.company_names import (
     normalize_cin,
     normalize_identifier,
 )
-from fdi.core.issuer import fiscal_year_period
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.audit import record_audit
-from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
     REGISTRY,
     BasisStage,
@@ -70,7 +71,6 @@ from fdi.modules.documents import (
 )
 from fdi.modules.documents.domain.basis import bases_present
 from fdi.modules.documents.models import Document, StageStatus
-from fdi.pipeline.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.platform.db.models import Company, CompanyChange, CompanyIdentifier, ReportLinkChange
 from fdi.platform.db.repository import CompanyRepository
 
@@ -757,7 +757,7 @@ class CompanyRegistry:
     async def _names(self) -> list[tuple[Company, list[str]]]:
         """Each Company with every name it answers to: its registered name,
         its CIN and each identifier's value. The registry holds one row per
-        issuer, so matching runs here through `fdi.core.company_names` rather
+        issuer, so matching runs here through `fdi.modules.companies.domain.names` rather
         than as SQL re-implementing its spelling rules."""
         by_company: dict[str, list[str]] = {}
         for ident in await self._companies.identifiers():

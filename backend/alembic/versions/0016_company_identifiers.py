@@ -4,7 +4,7 @@ of manual changes to Companies (S2.4)
 A Company is identified by its CIN (ADR-0003) but found by the names people
 use. `company_identifier` holds an Invitee's NSE symbols, BSE codes, ISINs and
 aliases, unique per (kind, key) across all Companies -- `key` is the
-spelling-independent form (`fdi.core.company_names.identifier_key`), so one
+spelling-independent form (`fdi.modules.companies.domain.names.identifier_key`), so one
 ticker cannot point at two Companies and "RIL" cannot be entered twice.
 
 `company_change` records every manual change -- create, update, add or remove

@@ -7,6 +7,7 @@ Registration order does not reach behaviour: `DagResolver` orders stages by
 (depth, name), never by registration.
 """
 
+from fdi.modules.companies.stages import issuer as issuer
 from fdi.modules.documents import (
     stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )
@@ -30,9 +31,6 @@ from fdi.pipeline.stages import (
 )
 from fdi.pipeline.stages import (
     index as index,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    issuer as issuer,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
     note_index as note_index,  # noqa: F401 - import for its registration side effect

@@ -1,4 +1,4 @@
-from fdi.core.crossdoc import cluster, consolidate_entity
+from fdi.modules.companies.domain.crossdoc import cluster, consolidate_entity
 
 
 def _k(concepts: list[str], ok: bool = True, errors: int = 0, warnings: int = 0,

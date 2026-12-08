@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-import fdi.pipeline.filings as filings
+import fdi.modules.companies.services.filings as filings
 import fdi.pipeline.financial_facts as financial_facts
 
 PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathmap.toml"
