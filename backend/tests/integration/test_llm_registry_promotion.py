@@ -27,9 +27,9 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.audit import MAX_DETAILS_BYTES, bound_details
 from fdi.core.llm_gate import prompts_of
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, bound_details
 from fdi.modules.identity.repository import UserRepository
 from fdi.pipeline import llm_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE

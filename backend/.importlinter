@@ -331,7 +331,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 7 (audit) deletes this entry.
-    fdi.pipeline.audit
+    fdi.modules.audit.repositories.log
 # Task 9 (llmops) deletes this entry.
     fdi.pipeline.llm_registry
 # Task 18 (evaluation) deletes this entry.

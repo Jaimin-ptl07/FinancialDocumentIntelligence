@@ -33,16 +33,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from fdi.api.agents_deps import RunEventNotifierDep
-from fdi.api.audit import audited
 from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.core.agent_runtime import APPROVAL_NOTE_MAX_CHARS, TERMINAL_RUN_STATUSES, RunStatus
-from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
+from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound, RunRejected
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.db.repository import RegistryRepository

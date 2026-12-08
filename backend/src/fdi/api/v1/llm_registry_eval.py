@@ -20,13 +20,13 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
-from fdi.api.audit import audited
 from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.api.v1.llm_registry import KindPath, _draft_of, _refuse_in_prod
 from fdi.api.v1.llm_registry import _Refusal as _RegistryRefusal
 from fdi.api.v1.llm_registry import _refused as _registry_refused
 from fdi.core.llm_gate import EVAL_FOR
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit.dependencies import audited
 from fdi.modules.identity import AdminUserDep
 from fdi.pipeline.llm_eval import (
     EVAL_STARTED,

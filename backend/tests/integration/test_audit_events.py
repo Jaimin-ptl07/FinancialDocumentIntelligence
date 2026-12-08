@@ -22,9 +22,9 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
-from fdi.core.audit import ActorKind, AuditPath
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.repository import UserRepository
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import AuditEventRow
 
 pytestmark = pytest.mark.integration
@@ -465,7 +465,7 @@ async def test_events_about_one_agent_run(make_client, invitee, another_invitee,
 
 
 async def test_the_backfill_copies_history_once(make_client, invitee, session_factory) -> None:
-    from fdi.pipeline.audit import backfill_audit_events, backfill_id
+    from fdi.modules.audit.repositories.log import backfill_audit_events, backfill_id
     from fdi.platform.db.models import Company, CompanyChange, ConversationRow
 
     user_id = await _user_id(session_factory, invitee)
@@ -501,8 +501,8 @@ async def test_the_backfill_copies_history_once(make_client, invitee, session_fa
 
 
 async def test_the_backfill_stops_at_the_first_live_event(session_factory) -> None:
-    from fdi.pipeline.audit import backfill_audit_events
-    from fdi.platform.db.audit_repository import AuditEventRepository
+    from fdi.modules.audit.repositories.events import AuditEventRepository
+    from fdi.modules.audit.repositories.log import backfill_audit_events
 
     async with session_factory() as s:
         first_live = await AuditEventRepository(s).first_live_event_at()

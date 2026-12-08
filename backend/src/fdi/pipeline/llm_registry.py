@@ -54,7 +54,6 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.audit import MAX_DETAILS_BYTES, ActorKind, AuditPath
 from fdi.core.llm_gate import (
     EVAL_FOR,
     MAX_PROMPT_CHARS,
@@ -63,9 +62,10 @@ from fdi.core.llm_gate import (
     prompts_of,
 )
 from fdi.infrastructure.db.listener import PgListener
+from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, ActorKind, AuditPath
+from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.models import AppUser
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt, prompt_hash
@@ -1152,7 +1152,7 @@ BUNDLE_FORMAT: Final = 1
 _PRICE_PLACES: Final = Decimal("0.0001")  # llm_model_config's Numeric(10, 4)
 # The promoted Audit event's evidence summary lists at most this many drops
 # and regressed items (with their totals), so it always fits the event's
-# details bound (`fdi.core.audit.MAX_DETAILS_BYTES`); the full block is on
+# details bound (`fdi.modules.audit.domain.events.MAX_DETAILS_BYTES`); the full block is on
 # the row (`promotion_evidence`).
 MAX_SUMMARY_ITEMS: Final = 20
 

@@ -1,4 +1,4 @@
-"""`fdi.core.audit`: the bounds, vocabularies, cursor and CSV every Audit
+"""`fdi.modules.audit.domain.events`: the bounds, vocabularies, cursor and CSV every Audit
 event writer and reader shares (UX7, #88)."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fdi.core.audit import (
+from fdi.modules.audit.domain.events import (
     CSV_COLUMNS,
     MAX_DETAILS_BYTES,
     MAX_SUMMARY,

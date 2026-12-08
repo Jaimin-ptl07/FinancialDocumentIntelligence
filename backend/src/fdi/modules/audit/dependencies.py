@@ -13,7 +13,7 @@ POST/PUT/PATCH/DELETE route of `/api/v1` against: each one is either
 then check a declared route really writes exactly one row with one of its
 declared actions.
 
-The row itself is written by `fdi.platform.db.audit_repository.record_audit`
+The row itself is written by `fdi.modules.audit.repositories.events.record_audit`
 in the route's own transaction -- never here, never after the commit.
 """
 
@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-from fdi.core.audit import validate_action
+from fdi.modules.audit.domain.events import validate_action
 
 F = TypeVar("F", bound=Callable[..., Any])
 

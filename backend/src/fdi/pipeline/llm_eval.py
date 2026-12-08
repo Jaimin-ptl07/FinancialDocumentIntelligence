@@ -74,7 +74,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
 from fdi.core.answer_scoring import EndpointAnswer, EvalReport, score_run
 from fdi.core.ask_result import answer_from_ask_result
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.benchmark import Benchmark, BenchmarkError, BenchmarkItem, combine_benchmarks
 from fdi.core.judge import (
     JUDGE_PROMPT,
@@ -98,6 +97,8 @@ from fdi.core.llm_gate import (
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity.models import AppUser
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
@@ -130,7 +131,6 @@ from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmEvalRun, LlmUsageEvent

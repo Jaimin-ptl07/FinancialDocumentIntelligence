@@ -23,9 +23,9 @@ from sqlalchemy import text as sa_text
 from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.agent_runtime import EventType, WriteClass, event
+from fdi.modules.audit.repositories.log import agent_run_summary
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_toolbox import Tool, retrieval_toolbox
-from fdi.pipeline.audit import agent_run_summary
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository

@@ -45,9 +45,7 @@ from fastapi import APIRouter, HTTPException, Path, Response, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
-from fdi.api.audit import audited
 from fdi.api.llmops_deps import ModelProbeDep, UsageLedgerDep
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.llm_gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
@@ -58,6 +56,9 @@ from fdi.core.llm_gate import (
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
+from fdi.modules.audit.dependencies import audited
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.audit.repositories.events import record_audit
 from fdi.modules.identity import AdminUserDep
 from fdi.modules.identity.models import AppUser
 from fdi.pipeline.llm_ports import UsageLedger
@@ -79,7 +80,6 @@ from fdi.pipeline.llm_registry import (
     validate_model_config,
 )
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.llm_registry_repository import (
     DraftConflict,
     InvalidTransition,

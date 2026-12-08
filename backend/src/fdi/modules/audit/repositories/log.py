@@ -23,14 +23,14 @@ from typing import Final
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.audit import ActorKind, AuditPath, Cursor, clip
-from fdi.modules.identity.models import AppUser
-from fdi.platform.db.audit_repository import (
+from fdi.modules.audit.domain.events import ActorKind, AuditPath, Cursor, clip
+from fdi.modules.audit.repositories.events import (
     BACKFILL_NAMESPACE,
     AuditEventRepository,
     AuditFilter,
     BackfillRow,
 )
+from fdi.modules.identity.models import AppUser
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentRunRow,

@@ -22,7 +22,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.audit import (
+from fdi.modules.audit.domain.events import (
     ActorKind,
     AuditPath,
     Cursor,
@@ -60,7 +60,7 @@ def record_audit(
     """Add one Audit event to `session`'s transaction (never commits).
 
     `request_id` defaults to the correlation id bound for the current
-    request or job, if any. `details` is bounded (`fdi.core.audit`); the
+    request or job, if any. `details` is bounded (`fdi.modules.audit.domain.events`); the
     summary is one readable sentence, clipped."""
     row = AuditEventRow(
         id=str(uuid.uuid4()),

@@ -519,7 +519,7 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     from sqlalchemy import text
 
     from fdi.api import middleware
-    from fdi.api.audit import AUDITED
+    from fdi.modules.audit.dependencies import AUDITED
 
     seen: list[tuple[object, str, str, int | None, str | None]] = []
     original = middleware.CorrelationIdMiddleware.__call__

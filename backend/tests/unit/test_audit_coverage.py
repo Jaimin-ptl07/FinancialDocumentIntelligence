@@ -2,7 +2,7 @@
 (UX7, #88, ADR-0018).
 
 Enumerates the v1 router's POST/PUT/PATCH/DELETE routes. Each must be
-either declared `@audited(...)` (`fdi.api.audit`) -- and then call
+either declared `@audited(...)` (`fdi.modules.audit.dependencies`) -- and then call
 `record_audit` -- or be on ALLOWLIST below with the reason it changes
 nothing worth auditing. A new mutating route fails here until its author
 decides which. That each declared route really writes exactly one row with
@@ -16,8 +16,8 @@ from typing import Any
 
 from fastapi.routing import iter_route_contexts
 
-from fdi.api.audit import AUDITED
 from fdi.api.v1 import v1_router
+from fdi.modules.audit.dependencies import AUDITED
 
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 

@@ -4,7 +4,7 @@ An **Audit event** is one append-only record of who did what, when: an
 Invitee creating a Company, confirming a Report's Company, posting a
 question, publishing a Schema version, reviewing an Extracted value. It is
 written in the same transaction as the change it records (the port is
-`fdi.platform.db.audit_repository.record_audit`), so it is never missing and
+`fdi.modules.audit.repositories.events.record_audit`), so it is never missing and
 never orphaned.
 
 This module holds what every writer and reader must agree on and that needs
