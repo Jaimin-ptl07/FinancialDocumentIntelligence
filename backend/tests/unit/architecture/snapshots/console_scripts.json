@@ -1,0 +1,11 @@
+[
+  "fdi-admin",
+  "fdi-agent",
+  "fdi-audit",
+  "fdi-companies",
+  "fdi-facts",
+  "fdi-graph",
+  "fdi-mirror",
+  "fdi-retrieval",
+  "fdi-schemas"
+]
