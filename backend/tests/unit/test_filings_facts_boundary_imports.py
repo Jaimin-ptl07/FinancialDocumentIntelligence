@@ -46,9 +46,9 @@ def _imports(path: str) -> set[str]:
 
 @pytest.mark.parametrize(("module", "owners", "guard"), [
     (filings, ("facts", "retrieval"),
-     {"fdi.pipeline.financial_facts", "fdi.modules.retrieval.ports.vector"}),
+     {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
     (erase, ("facts", "retrieval"),
-     {"fdi.pipeline.financial_facts", "fdi.modules.retrieval.ports.vector"}),
+     {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
     (financial_facts, ("extraction",), {"fdi.platform.db.extraction_repository"}),
 ])
 def test_the_module_imports_nothing_the_map_sends_above_it(

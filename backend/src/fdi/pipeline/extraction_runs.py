@@ -68,8 +68,7 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
-from fdi.modules.retrieval.ports.vector import VectorStore
+from fdi.modules.retrieval import EmbeddingClient, VectorStore
 from fdi.observability import tracing
 from fdi.pipeline.extraction_schemas import (
     SchemaService,

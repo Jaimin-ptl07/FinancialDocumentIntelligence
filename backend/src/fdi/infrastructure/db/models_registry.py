@@ -12,6 +12,7 @@ import fdi.modules.facts.models  # noqa: F401
 import fdi.modules.identity.models  # noqa: F401
 import fdi.modules.jobs.models  # noqa: F401
 import fdi.modules.llmops.models  # noqa: F401
+import fdi.modules.retrieval.models  # noqa: F401
 import fdi.modules.usage.models  # noqa: F401
 import fdi.platform.db.models  # noqa: F401
 from fdi.infrastructure.db.base import Base

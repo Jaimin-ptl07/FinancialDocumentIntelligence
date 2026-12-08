@@ -16,8 +16,9 @@ from sentry_sdk.integrations.starlette import StarletteIntegration
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
 from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
+from fdi.api.routers.analytics import router as analytics_router
 from fdi.api.routers.job_results import router as job_results_router
-from fdi.api.routes import eval_router, public_router, router, search_router
+from fdi.api.routes import eval_router, public_router, router
 from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
@@ -40,6 +41,8 @@ from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
+from fdi.modules.retrieval.router import rt_router
+from fdi.modules.retrieval.router import search_router as retrieval_search_router
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
@@ -363,14 +366,15 @@ def create_app() -> FastAPI:
     # default and has to opt OUT (public_router) to be reachable anonymously.
     app.include_router(auth_router)
     app.include_router(public_router)
-    # The single protected router is split by module (R15.1, Tasks 10, 11), each
-    # part included where its routes sat -- the order the single router
+    # The single protected router is split by module (R15.1, Tasks 10, 11, 14),
+    # each part included where its routes sat -- the order the single router
     # registered them in: documents' /ping-job, jobs' GET /jobs, the app-level
     # job status/result routes, documents' staleness routes, the eval routes,
     # documents' intake, companies' DELETE /documents/{id}, documents' stage and
-    # cost routes, /search and /retrieve/vector, companies' POST
-    # /entities/resolve, the rest of `router`, then documents' /costing. All
-    # carry the same gate.
+    # cost routes, retrieval's /search and /retrieve/vector, companies' POST
+    # /entities/resolve, retrieval's entity/table/retrieve/graph routes, the rest
+    # of `router` (/ask .. /schema/validate), the app-level /analytics, then
+    # documents' /costing. All carry the same gate.
     app.include_router(ping_router, dependencies=[Depends(require_access_token)])
     app.include_router(jobs_router, dependencies=[Depends(require_access_token)])
     app.include_router(job_results_router, dependencies=[Depends(require_access_token)])
@@ -379,9 +383,11 @@ def create_app() -> FastAPI:
     app.include_router(intake_router, dependencies=[Depends(require_access_token)])
     app.include_router(erase_router, dependencies=[Depends(require_access_token)])
     app.include_router(documents_router, dependencies=[Depends(require_access_token)])
-    app.include_router(search_router, dependencies=[Depends(require_access_token)])
+    app.include_router(retrieval_search_router, dependencies=[Depends(require_access_token)])
     app.include_router(entities_router, dependencies=[Depends(require_access_token)])
+    app.include_router(rt_router, dependencies=[Depends(require_access_token)])
     app.include_router(router, dependencies=[Depends(require_access_token)])
+    app.include_router(analytics_router, dependencies=[Depends(require_access_token)])
     app.include_router(costing_router, dependencies=[Depends(require_access_token)])
     app.include_router(v1_router, dependencies=[Depends(require_access_token)])
     return app

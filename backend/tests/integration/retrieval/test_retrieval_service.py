@@ -30,14 +30,14 @@ from fdi.modules.documents.models import Document
 from fdi.modules.facts.domain.evidence import Basis, EvidenceKind, RetrievalPath, parse_evidence_id
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.modules.retrieval.services.unified import (
+from fdi.modules.retrieval.services.evidence import (
     RetrievalRequest,
-    RetrievalService,
     Scope,
     StructuralTarget,
-    legacy_search,
     package_body,
 )
+from fdi.modules.retrieval.services.legacy import legacy_search
+from fdi.modules.retrieval.services.unified import RetrievalService
 
 pytestmark = pytest.mark.integration
 

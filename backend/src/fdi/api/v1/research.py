@@ -43,8 +43,7 @@ from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.retrieval.dependencies import EmbedderDep, VectorStoreDep
-from fdi.modules.retrieval.services.unified import RetrievalService
+from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted

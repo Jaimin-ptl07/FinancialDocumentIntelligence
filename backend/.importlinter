@@ -192,6 +192,7 @@ containers =
     fdi.modules.documents
     fdi.modules.companies
     fdi.modules.facts
+    fdi.modules.retrieval
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -217,6 +218,7 @@ source_modules =
     fdi.modules.documents.domain
     fdi.modules.companies.domain
     fdi.modules.facts.domain
+    fdi.modules.retrieval.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -528,6 +530,14 @@ allowed_importers =
     fdi.modules.companies.services.filings
 # row-type use (R11.1): Document; no queries
     fdi.modules.companies.routers.companies
+# Row-type use (R11.1, Task 14): retrieval's graph queries and Retrieval service annotate
+# with the Document rows documents' public repositories (RegistryRepository,
+# DocumentRepository) and companies' CompanyRegistry.report_documents return, and read
+# their attributes; they never query, construct or mutate them.
+# row-type use (R11.1): Document; no queries
+    fdi.modules.retrieval.services.graphquery
+# row-type use (R11.1): Document; no queries
+    fdi.modules.retrieval.services.unified
 # Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
 # read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
     fdi.cli.facts
@@ -535,10 +545,6 @@ allowed_importers =
 # by the task that moves its importer; none remain after Task 19.
 # Task 13 (extraction) deletes this entry (indexed_document reads a Report).
     fdi.pipeline.extractor
-# Task 14 (retrieval) deletes this entry (graph queries read a Report's metadata).
-    fdi.modules.retrieval.services.graphquery
-# Task 14 (retrieval) deletes this entry (the retrieval service scopes by Report).
-    fdi.modules.retrieval.services.unified
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
     fdi.pipeline.supervisor
 
@@ -618,6 +624,41 @@ allowed_importers =
 # Entrypoint (R3.7): `fdi-facts rebuild` drops facts' own projection tables (covered by
 # fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
     fdi.cli.facts
+
+[importlinter:contract:fdi-public-api-retrieval]
+name = retrieval is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.retrieval.router
+    fdi.modules.retrieval.dependencies
+    fdi.modules.retrieval.services
+    fdi.modules.retrieval.stages
+    fdi.modules.retrieval.infrastructure
+    fdi.modules.retrieval.ports
+    fdi.modules.retrieval.schemas
+allowed_importers =
+    fdi.modules.retrieval
+    fdi.api
+    fdi.workers
+    fdi.cli
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 19 deletes this entry (the stage collector imports retrieval's stages package to
+# register them; fdi.workers.composition collects every module's stages from Task 19).
+    fdi.pipeline.stages
+
+[importlinter:contract:fdi-public-api-retrieval-models]
+name = retrieval's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.retrieval.models
+allowed_importers =
+    fdi.modules.retrieval
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
 
 # R10.1 (Task 10 fix round 1): documents writes usage's ledger only through usage's
 # public repository (UsageRepository.record_ocr_usage / delete_for_document). Its one

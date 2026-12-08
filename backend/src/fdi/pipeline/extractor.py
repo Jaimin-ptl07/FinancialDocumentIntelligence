@@ -114,10 +114,14 @@ from fdi.modules.facts.domain.fog.notes import (
 from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.modules.facts.domain.xbrl import calculation_arcs, export_instance
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
-from fdi.modules.retrieval.ports.vector import VectorStore
-from fdi.modules.retrieval.services.search import read_chunks
-from fdi.modules.retrieval.services.unified import RetrievalRequest, RetrievalService, Scope
+from fdi.modules.retrieval import (
+    EmbeddingClient,
+    RetrievalRequest,
+    RetrievalService,
+    Scope,
+    VectorStore,
+    read_chunks,
+)
 from fdi.pipeline.schema_store import load_schema
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import FieldRead

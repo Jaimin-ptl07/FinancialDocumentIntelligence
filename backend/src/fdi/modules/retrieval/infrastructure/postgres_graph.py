@@ -34,7 +34,7 @@ from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.documents.domain.graph import numeric_id_sort_key, order_reading_chain
-from fdi.platform.db.models import GraphEdgeRow, GraphNodeRow
+from fdi.modules.retrieval.models import GraphEdgeRow, GraphNodeRow
 
 log = structlog.get_logger(__name__)
 

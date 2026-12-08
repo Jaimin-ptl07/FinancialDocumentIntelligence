@@ -2,7 +2,6 @@
 
 import contextlib
 from collections.abc import Awaitable, Callable, Mapping
-from typing import cast
 
 import sqlalchemy
 import structlog
@@ -19,46 +18,21 @@ from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.schemas import (
-    AnalyticsView,
     AskRequest,
-    ConceptCompareRequest,
-    ConceptComparisonView,
-    ConceptLookupView,
-    CorpusTotalsView,
-    DocumentStructureView,
-    EntityTimelineView,
     EvalRequest,
     ExtractRequest,
-    GraphNeighborsRequest,
-    GraphNeighborsView,
-    HybridSearchRequest,
-    HybridSearchResultsView,
-    HybridSearchResultView,
-    KeywordHitView,
-    KeywordSearchRequest,
-    KeywordSearchResultsView,
     LeaderboardEntry,
     LeaderboardView,
-    ReadingOrderView,
     ReadyView,
     SchemaValidateRequest,
     SchemaValidationView,
     SchemaView,
     SchemaWriteRequest,
-    SearchRequest,
-    SearchResultsView,
-    SearchResultView,
-    StageThroughputView,
-    TablesView,
-    VectorSearchRequest,
-    VectorSearchResultsView,
-    VectorSearchResultView,
 )
 from fdi.core.extractor import parse_field_specs
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.documents import DocumentRepository, RegistryRepository, StoreDep
-from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents import StoreDep
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
@@ -67,20 +41,6 @@ from fdi.modules.jobs import (
     RateLimitsDep,
 )
 from fdi.modules.jobs import submit_job as _submit_job
-from fdi.modules.retrieval.dependencies import EmbedderDep, GraphStoreDep, VectorStoreDep
-from fdi.modules.retrieval.services.entities import compare_concept_across_versions, entity_timeline
-from fdi.modules.retrieval.services.graphquery import (
-    document_structure as document_structure_query,
-)
-from fdi.modules.retrieval.services.graphquery import (
-    neighbors as neighbors_query,
-)
-from fdi.modules.retrieval.services.graphquery import (
-    reading_order as reading_order_query,
-)
-from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
-from fdi.modules.retrieval.services.unified import RetrievalService, legacy_search
-from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
@@ -88,7 +48,6 @@ from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import EvalRepository
-from fdi.shared.llm.pricing import ocr_cost_inr
 
 log = structlog.get_logger(__name__)
 
@@ -101,18 +60,19 @@ log = structlog.get_logger(__name__)
 # could leak.
 router = APIRouter()
 public_router = APIRouter()
-# The protected routes were one router, interleaved with documents' and companies'
-# routes (Tasks 10, 11). app.py includes, in order: documents' `ping_router`
-# (/ping-job), jobs' `GET /jobs`, the app-level job status/result routes
+# The protected routes were one router, interleaved with documents', companies' and
+# retrieval's routes (Tasks 10, 11, 14). app.py includes, in order: documents'
+# `ping_router` (/ping-job), jobs' `GET /jobs`, the app-level job status/result routes
 # (`fdi.api.routers.job_results`), documents' `staleness_router`, then
 # `eval_router` (/eval, the leaderboard), documents' `intake_router`, companies'
-# erase router (DELETE /documents/{id}), documents' `router`, then `search_router`
-# (/search, /retrieve/vector), companies' entities router (POST /entities/resolve),
-# then `router` (/entities/{doc_key}/timeline .. analytics), then documents'
+# erase router (DELETE /documents/{id}), documents' `router`, retrieval's
+# `search_router` (/search, /retrieve/vector), companies' entities router (POST
+# /entities/resolve), retrieval's `rt_router` (/entities/{doc_key}/timeline ..
+# /documents/{doc_id}/graph/reading-order), then `router` (/ask .. /schema/validate),
+# the app-level `/analytics` (`fdi.api.routers.analytics`), then documents'
 # `costing_router` -- the order the single router registered them in. All are
 # gated by the same include-site dependency.
 eval_router = APIRouter()
-search_router = APIRouter()
 
 
 @public_router.get("/health")
@@ -217,288 +177,6 @@ async def leaderboard_endpoint(
             LeaderboardEntry(candidate=c, version=v, aggregate=a) for (c, v, a) in rows
         ]
     )
-
-
-# --------------------------------------------------------------------------
-# Task 6 (SP-14): POST /search -- the first synchronous, task-free route.
-# --------------------------------------------------------------------------
-
-
-@search_router.post("/search", response_model=SearchResultsView)
-async def search(
-    body: SearchRequest, embedder: EmbedderDep, vector_store: VectorStoreDep
-) -> SearchResultsView:
-    missing = [
-        name
-        for name, svc in (("embedder", embedder), ("vector_store", vector_store))
-        if svc is None
-    ]
-    if missing:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"search is not configured: missing {', '.join(missing)} "
-                "(set FDI_MILVUS_URI -- embeddings run locally via BGE and need no endpoint/key)"
-            ),
-        )
-    # `missing` above is a runtime check across a name/value tuple, which
-    # mypy --strict cannot use to narrow `embedder`/`vector_store` themselves
-    # (it only sees `svc is None` inside a comprehension, not a check against
-    # either specific variable) -- these asserts are the narrowing, not a new
-    # runtime possibility: `missing` being empty already guarantees both are
-    # non-None.
-    assert embedder is not None
-    assert vector_store is not None
-    [vector] = embedder.embed([body.query])
-    hits = vector_store.search(vector, body.k)
-    return SearchResultsView(
-        results=[
-            SearchResultView(
-                id=str(h["id"]),
-                score=float(h["score"]),  # type: ignore[arg-type]
-                metadata=dict(cast(Mapping[str, object], h["metadata"])),
-            )
-            for h in hits
-        ]
-    )
-
-
-# --------------------------------------------------------------------------
-# RT-2: POST /retrieve/vector -- semantic search WITH text + citations,
-# filterable by section_type (Milvus metadata) and/or doc_key/version (a
-# Postgres join). POST /search above is UNCHANGED -- design spec
-# docs/superpowers/specs/2026-07-18-rt2-vector-retrieval-design.md sec 2
-# decision 5 -- /search stays the raw, never-dropping probe it always was;
-# this route is the additive, citation-first tool the retrieval roadmap's
-# vector_search(query, filters, k) describes.
-# --------------------------------------------------------------------------
-
-
-@search_router.post("/retrieve/vector", response_model=VectorSearchResultsView)
-async def retrieve_vector(
-    body: VectorSearchRequest,
-    session: SessionDep,
-    store: StoreDep,
-    embedder: EmbedderDep,
-    vector_store: VectorStoreDep,
-) -> VectorSearchResultsView:
-    missing = [
-        name
-        for name, svc in (("embedder", embedder), ("vector_store", vector_store))
-        if svc is None
-    ]
-    if missing:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"retrieve/vector is not configured: missing {', '.join(missing)} "
-                "(set FDI_MILVUS_URI -- embeddings run locally via BGE and need no endpoint/key)"
-            ),
-        )
-    assert embedder is not None
-    assert vector_store is not None
-    filters = {
-        "section_type": body.filters.section_type if body.filters else None,
-        "doc_key": body.filters.doc_key if body.filters else None,
-        "version": body.filters.version if body.filters else None,
-    }
-    service = RetrievalService(
-        session=session, store=store, embedder=embedder, vector_store=vector_store
-    )
-    results = await legacy_search(
-        service, session=session, query=body.query, k=body.k,
-        section_type=cast(str | None, filters["section_type"]),
-        doc_key=cast(str | None, filters["doc_key"]),
-        version=cast(int | None, filters["version"]), channels=("dense",),
-    )
-    return VectorSearchResultsView(
-        results=[VectorSearchResultView.model_validate(r) for r in results]
-    )
-
-
-# --------------------------------------------------------------------------
-# RT-7: cross-document / entity retrieval -- doc_key-scoped filing timeline
-# and cross-version concept comparison. `doc_key` IS the entity identity here
-# (design spec docs/superpowers/specs/2026-07-18-rt7-crossdoc-entity-
-# retrieval-design.md, decision 1) -- distinct from POST /entities/resolve's
-# corpus-wide, embedding-similarity `entity_id`, which is recomputed per call
-# and therefore not a stable route identifier.
-# --------------------------------------------------------------------------
-
-
-@router.get("/entities/{doc_key}/timeline", response_model=EntityTimelineView)
-async def entity_timeline_route(
-    doc_key: str, session: SessionDep, store: StoreDep
-) -> EntityTimelineView:
-    result = await entity_timeline(session=session, store=store, doc_key=doc_key)
-    if result is None:
-        raise HTTPException(status_code=404, detail=f"no documents for doc_key {doc_key!r}")
-    return EntityTimelineView.model_validate(result)
-
-
-@router.post("/entities/compare", response_model=ConceptComparisonView)
-async def compare_concept_route(
-    body: ConceptCompareRequest, session: SessionDep, store: StoreDep
-) -> ConceptComparisonView:
-    result = await compare_concept_across_versions(
-        session=session, store=store, doc_key=body.doc_key, concept=body.concept
-    )
-    if result is None:
-        raise HTTPException(status_code=404, detail=f"no documents for doc_key {body.doc_key!r}")
-    return ConceptComparisonView.model_validate(result)
-
-
-# --------------------------------------------------------------------------
-# RT-6: structured financial retrieval over the `structure` artifact's
-# canonicalized table grids. No new stage/artifact -- reads `structure` on
-# demand via fdi.modules.retrieval.services.tables, the same shape resolve_chunk (RT-1) reads
-# `chunks`.
-# --------------------------------------------------------------------------
-
-
-@router.get("/documents/{doc_id}/tables", response_model=TablesView)
-async def get_tables_route(
-    doc_id: str, session: SessionDep, store: StoreDep, keyword: str | None = Query(default=None)
-) -> TablesView:
-    tables = await get_tables(session=session, store=store, doc_id=doc_id, keyword=keyword)
-    if tables is None:
-        raise HTTPException(
-            status_code=404, detail=f"no structure artifact for document {doc_id}"
-        )
-    return TablesView.model_validate({"doc_id": doc_id, "tables": tables})
-
-
-@router.get("/documents/{doc_id}/concepts/{concept}", response_model=ConceptLookupView)
-async def concept_lookup_route(
-    doc_id: str, concept: CanonicalConcept, session: SessionDep, store: StoreDep
-) -> ConceptLookupView:
-    rows = await concept_lookup(session=session, store=store, doc_id=doc_id, concept=concept)
-    if rows is None:
-        raise HTTPException(
-            status_code=404, detail=f"no structure artifact for document {doc_id}"
-        )
-    return ConceptLookupView.model_validate(
-        {"doc_id": doc_id, "concept": concept.value, "rows": rows}
-    )
-
-
-# --------------------------------------------------------------------------
-# RT-9: POST /retrieve -- hybrid (RRF) retrieval over RT-2's vector_search +
-# RT-9's bm25_search. `/documents/{id}/index_fts` and the Postgres-only
-# keyword channel behind the old `/retrieve/keyword` (RT-3's plainto_tsquery
-# + ts_rank, which ANDed every lexeme and returned zero hits for every real,
-# sentence-shaped query) are GONE along with keyword_search/index_chunks_fts
-# themselves. `/retrieve/keyword` is kept and repointed at bm25_search
-# instead -- the Postgres implementation dies, but the capability starts
-# working for the first time. Both routes 503 when Milvus is unconfigured,
-# matching /retrieve/vector: with both channels sharing one VectorStore seam,
-# there is nothing left to degrade to (supersedes RT-4 decision 2 -- a
-# confident empty list is the failure this whole sub-project exists to
-# correct).
-# --------------------------------------------------------------------------
-
-
-@router.post("/retrieve/keyword", response_model=KeywordSearchResultsView)
-async def keyword_search_route(
-    body: KeywordSearchRequest, session: SessionDep, store: StoreDep,
-    vector_store: VectorStoreDep,
-) -> KeywordSearchResultsView:
-    if vector_store is None:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "retrieve/keyword is not configured: missing vector_store "
-                "(set FDI_MILVUS_URI -- BM25 is served by Milvus)"
-            ),
-        )
-    service = RetrievalService(session=session, store=store, vector_store=vector_store)
-    hits = await legacy_search(
-        service, session=session, query=body.query, k=body.k,
-        section_type=body.section_type, doc_key=body.doc_key, version=body.version,
-        channels=("bm25",),
-    )
-    return KeywordSearchResultsView(results=[KeywordHitView(**h) for h in hits])
-
-
-@router.post("/retrieve", response_model=HybridSearchResultsView)
-async def hybrid_search_route(
-    body: HybridSearchRequest,
-    session: SessionDep,
-    store: StoreDep,
-    embedder: EmbedderDep,
-    vector_store: VectorStoreDep,
-) -> HybridSearchResultsView:
-    missing = [
-        name
-        for name, svc in (("embedder", embedder), ("vector_store", vector_store))
-        if svc is None
-    ]
-    if missing:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                f"retrieve is not configured: missing {', '.join(missing)} "
-                "(set FDI_MILVUS_URI -- embeddings run locally via BGE and need no endpoint/key)"
-            ),
-        )
-    assert embedder is not None
-    assert vector_store is not None
-    filters = {
-        "section_type": body.filters.section_type if body.filters else None,
-        "doc_key": body.filters.doc_key if body.filters else None,
-        "version": body.filters.version if body.filters else None,
-    }
-    service = RetrievalService(
-        session=session, store=store, embedder=embedder, vector_store=vector_store
-    )
-    results = await legacy_search(
-        service, session=session, query=body.query, k=body.k,
-        section_type=cast(str | None, filters["section_type"]),
-        doc_key=cast(str | None, filters["doc_key"]),
-        version=cast(int | None, filters["version"]),
-    )
-    return HybridSearchResultsView(
-        results=[HybridSearchResultView.model_validate(r) for r in results]
-    )
-
-
-# --------------------------------------------------------------------------
-# RT-5: graph retrieval -- neighbors / document structure / reading order.
-# --------------------------------------------------------------------------
-
-
-@router.post("/graph/neighbors", response_model=GraphNeighborsView)
-async def graph_neighbors(
-    body: GraphNeighborsRequest, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
-) -> GraphNeighborsView:
-    result = await neighbors_query(
-        session=session, store=store, graph_store=graph_store, node_id=body.node_id
-    )
-    return GraphNeighborsView.model_validate(result)
-
-
-@router.get("/documents/{doc_id}/graph/structure", response_model=DocumentStructureView)
-async def document_structure_route(
-    doc_id: str, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
-) -> DocumentStructureView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    result = await document_structure_query(
-        session=session, store=store, graph_store=graph_store, doc_id=doc_id
-    )
-    return DocumentStructureView.model_validate(result)
-
-
-@router.get("/documents/{doc_id}/graph/reading-order", response_model=ReadingOrderView)
-async def reading_order_route(
-    doc_id: str, session: SessionDep, store: StoreDep, graph_store: GraphStoreDep
-) -> ReadingOrderView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    result = await reading_order_query(
-        session=session, store=store, graph_store=graph_store, doc_id=doc_id
-    )
-    return ReadingOrderView.model_validate(result)
 
 
 # --------------------------------------------------------------------------
@@ -761,74 +439,3 @@ async def validate_schema_route(body: SchemaValidateRequest) -> SchemaValidation
         unit_count=unit_count,
         field_count=field_count,
     )
-
-
-@router.get("/analytics", response_model=AnalyticsView)
-async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> AnalyticsView:
-    """Corpus totals and per-stage pipeline throughput, over everything.
-
-    Deliberately unpaginated and unfiltered: the screen that reads this
-    answers "how big is the corpus and where is the pipeline stuck", and
-    both questions are about the whole of it. Three aggregate queries, no
-    per-document work -- see `DocumentRepository.corpus_totals` and
-    `RegistryRepository.stage_throughput` for why each is one round trip.
-
-    An empty corpus is a 200 with zeros and an empty `stages` list, not a
-    404: "no documents yet" is the answer to the question, not an absence of
-    the resource, and the UI renders it as an empty state.
-
-    `chunk_count` comes from the injected `VectorStore` (RT-9: the Postgres
-    `chunk` table is gone; Milvus is now the only place a chunk count
-    lives), NOT from `DocumentRepository.corpus_totals` any more. An
-    unconfigured `vector_store` reports 0, deliberately -- this route keeps
-    its own "empty corpus is a 200 with zeros" contract even when Milvus is
-    down, unlike /search or /retrieve/*, which 503 outright.
-    """
-    totals = await DocumentRepository(session).corpus_totals()
-    registry = RegistryRepository(session)
-    stages = await registry.stage_throughput()
-    outcomes = await registry.document_outcome_counts()
-    chunk_count = vector_store.count() if vector_store is not None else 0
-
-    settings = get_settings()
-    prices = UsagePrices.from_settings(settings)
-    corpus_costs = await registry.corpus_cost_totals(prices=prices)
-    stage_costs = await registry.stage_cost_totals(prices=prices)
-    total_cost_inr = ocr_cost_inr(
-        corpus_costs["ocr_page_count"], settings.ocr_cost_per_page_inr
-    ) + corpus_costs["llm_cost_usd"] * settings.usd_to_inr_rate
-
-    def _stage_cost_inr(name: str) -> float:
-        t = stage_costs.get(name)
-        if t is None:
-            return 0.0
-        return ocr_cost_inr(
-            t["ocr_page_count"], settings.ocr_cost_per_page_inr
-        ) + t["llm_cost_usd"] * settings.usd_to_inr_rate
-
-    return AnalyticsView(
-        corpus=CorpusTotalsView(
-            document_count=totals["document_count"],
-            doc_key_count=totals["doc_key_count"],
-            total_bytes=totals["total_bytes"],
-            latest_ingested_at=totals["latest_ingested_at"],
-        ),
-        stages=[
-            StageThroughputView(
-                name=s["name"],
-                done=s["done"],
-                running=s["running"],
-                queued=s["queued"],
-                failed=s["failed"],
-                median_seconds=s["median_seconds"],
-                cost_inr=_stage_cost_inr(s["name"]),
-            )
-            for s in stages
-        ],
-        documents_complete=outcomes["complete"],
-        documents_failed=outcomes["failed"],
-        chunk_count=chunk_count,
-        total_cost_inr=total_cost_inr,
-    )
-
-

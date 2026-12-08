@@ -101,7 +101,7 @@ from fdi.modules.companies import CompanyRegistry
 from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.documents.models import Document
 from fdi.modules.facts import FinancialFactService
-from fdi.modules.retrieval.services.unified import RetrievalService
+from fdi.modules.retrieval import RetrievalService
 from fdi.observability import tracing
 from fdi.pipeline.agent_prompts import Prompt, as_data
 from fdi.pipeline.agent_registry import agent_registry

@@ -236,7 +236,9 @@
 "fdi.core.retrieval" = "fdi.modules.retrieval.domain.chunks"
 "fdi.core.evidence_context" = "fdi.modules.retrieval.domain.evidence_context"
 "fdi.pipeline.retrieval" = "fdi.modules.retrieval.services.search"
-# 1,139 lines: its module task splits it into services/{hybrid,evidence,graph}.py
+# 1,139 lines. Task 14 split it by hand along its section banners (bodies verbatim): the
+# key keeps services.unified (the RetrievalService class, 851 lines: one class, not split);
+# services.evidence and services.legacy are [manual] hand edits.
 "fdi.pipeline.retrieval_service" = "fdi.modules.retrieval.services.unified"
 "fdi.pipeline.graphquery" = "fdi.modules.retrieval.services.graphquery"
 "fdi.pipeline.tables" = "fdi.modules.retrieval.services.tables"
@@ -366,14 +368,14 @@
 
 [manual]
 # god files: each module task cuts its slice (module-move recipe steps 2-4)
-"fdi.platform.db.models" = "Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks; Task 10: StageStatus, Document, StageRun -> fdi.modules.documents.models; Task 11: Company, ReportLinkChange, CompanyIdentifier, CompanyChange, Workspace, WorkspaceCompany -> fdi.modules.companies.models; Task 12: ConceptRow, FinancialProjection, FinancialObservationRow, FinancialFactRow, FinancialValidationRow -> fdi.modules.facts.models); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models"
+"fdi.platform.db.models" = "Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks; Task 10: StageStatus, Document, StageRun -> fdi.modules.documents.models; Task 11: Company, ReportLinkChange, CompanyIdentifier, CompanyChange, Workspace, WorkspaceCompany -> fdi.modules.companies.models; Task 12: ConceptRow, FinancialProjection, FinancialObservationRow, FinancialFactRow, FinancialValidationRow -> fdi.modules.facts.models; Task 14: GraphNodeRow, GraphEdgeRow -> fdi.modules.retrieval.models); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models"
 "fdi.platform.db.repository" = "each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost); Task 10: RegistryRepository (+ its usage-cost TypedDicts) -> fdi.modules.documents.repositories.registry, DocumentRepository (+ CorpusTotals) -> fdi.modules.documents.repositories.documents; Task 11: CompanyRepository (+ CompanySummaryRow) -> fdi.modules.companies.repositories.companies, its two UPDATEs of documents' rows (set_report_link, set_report_coverage) -> DocumentRepository, delegated to (R10.1). Left: EvalRepository (evaluation, Task 18)"
-"fdi.api.routes" = "each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks). Task 15: `router` is split around /jobs -- head_router (/ping-job), then jobs' GET /jobs (fdi.modules.jobs.router), then fdi.api.routers.job_results, then `router`. Task 10: documents' routes leave in five routers of fdi.modules.documents.router -- ping_router (/ping-job, replacing head_router), jobs' GET /jobs, job_results, staleness_router, routes.eval_router (/eval, leaderboard), intake_router, routes.erase_router (DELETE /documents/{id}: companies' erase), documents' router (stage triggers/status, artifacts, costs, GET /jobs/{id}/usage (R15.3), file), routes.router (search .. analytics), costing_router (/costing). Task 11: routes.erase_router -> fdi.modules.companies.routers.erase (same position); routes.router is split around POST /entities/resolve -- routes.search_router (/search, /retrieve/vector), fdi.modules.companies.routers.entities (R11.2), then routes.router (/entities/{doc_key}/timeline .. analytics)"
+"fdi.api.routes" = "each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks). Task 15: `router` is split around /jobs -- head_router (/ping-job), then jobs' GET /jobs (fdi.modules.jobs.router), then fdi.api.routers.job_results, then `router`. Task 10: documents' routes leave in five routers of fdi.modules.documents.router -- ping_router (/ping-job, replacing head_router), jobs' GET /jobs, job_results, staleness_router, routes.eval_router (/eval, leaderboard), intake_router, routes.erase_router (DELETE /documents/{id}: companies' erase), documents' router (stage triggers/status, artifacts, costs, GET /jobs/{id}/usage (R15.3), file), routes.router (search .. analytics), costing_router (/costing). Task 11: routes.erase_router -> fdi.modules.companies.routers.erase (same position); routes.router is split around POST /entities/resolve -- routes.search_router (/search, /retrieve/vector), fdi.modules.companies.routers.entities (R11.2), then routes.router (/entities/{doc_key}/timeline .. analytics). Task 14: routes.search_router -> fdi.modules.retrieval.router.search_router (same position); routes.router is split -- fdi.modules.retrieval.router.rt_router (/entities/{doc_key}/timeline .. /documents/{doc_id}/graph/reading-order), routes.router (/ask .. /schema/validate), fdi.api.routers.analytics (/analytics, R15.1)"
 # R15.1 (Task 15): a NEW app-level composition router, not a move. GET /jobs/{job_id}
 # (ping-job fallback through documents) and GET /jobs/{job_id}/result (re-validated per
 # kind with agents', extraction's and evaluation's views) read modules above jobs.
 "fdi.api.routers.job_results" = "stays: fdi.api.routers.job_results (app-level composition router, R15.1; its package marker fdi.api.routers is new too)"
-"fdi.api.schemas" = "each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks). Task 11: EntityMemberView, QualityTrendPoint, EntityView, EntityResolveRequest, EntitiesView -> fdi.modules.companies.schemas. Task 12: none (facts' views were inline in fdi.api.v1.financial)"
+"fdi.api.schemas" = "each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks). Task 11: EntityMemberView, QualityTrendPoint, EntityView, EntityResolveRequest, EntitiesView -> fdi.modules.companies.schemas. Task 12: none (facts' views were inline in fdi.api.v1.financial). Task 14: SearchRequest .. ConceptComparisonView (the search, vector, table, concept, keyword, hybrid, graph and entity timeline/comparison views, and the unused IndexFtsView) -> fdi.modules.retrieval.schemas; AnalyticsView, CorpusTotalsView, StageThroughputView stay (fdi.api.routers.analytics)"
 # Task 11: the 1,027-line company registry, split along its seams (bodies verbatim). The
 # [moves] key keeps services.registry; these two files are hand edits.
 "fdi.modules.companies.services.reports" = "new in Task 11, cut out of fdi.pipeline.companies: the registry's views of Reports and Companies, the link statuses/methods and the issuer-artifact readings"
@@ -391,6 +393,14 @@
 # Task 12: facts' ORM slice of the god file, and the views cut out of fdi.api.v1.financial
 "fdi.modules.facts.models" = "new in Task 12, cut out of fdi.platform.db.models: ConceptRow, FinancialProjection, FinancialObservationRow, FinancialFactRow, FinancialValidationRow"
 "fdi.modules.facts.schemas" = "new in Task 12, cut out of fdi.api.v1.financial: the pattern/limit constants, BasisIn, FiscalYear, ConceptTag and every request/response view (UnitOut .. HistoryOut, MetricOut .. ComparisonOut)"
+# Task 14: the 1,139-line Retrieval service, split along its section banners (bodies
+# verbatim). The [moves] key keeps services.unified; these two files are hand edits.
+"fdi.modules.retrieval.services.evidence" = "new in Task 14, cut out of fdi.pipeline.retrieval_service: the request (Scope, StructuralTarget, RetrievalRequest and their constrained types) and the Evidence package (PathOutcome, EvidencePackage, InspectedEvidence, top_pages, package_body, inspected_body)"
+"fdi.modules.retrieval.services.legacy" = "new in Task 14, cut out of fdi.pipeline.retrieval_service: the pre-S4 search surfaces (RetrievalUnavailable, legacy_search)"
+# Task 14: retrieval's ORM slice of the god file, its views, and the app-level /analytics
+"fdi.modules.retrieval.models" = "new in Task 14, cut out of fdi.platform.db.models: GraphNodeRow, GraphEdgeRow (read and written only by fdi.modules.retrieval.infrastructure.postgres_graph, the GraphStore adapter)"
+"fdi.modules.retrieval.schemas" = "new in Task 14: SearchRequest .. ConceptComparisonView (from fdi.api.schemas) and the Evidence package views EvidenceOut .. InspectedEvidenceOut (inline in fdi.api.v1.retrieval)"
+"fdi.api.routers.analytics" = "new in Task 14 (R15.1), cut out of fdi.api.routes: GET /analytics (documents' totals and throughput, usage's prices, retrieval's vector count)"
 # entrypoints
 "fdi.api.app" = "fdi.main (create_app, app) + fdi.lifespan (Task 19)"
 "fdi.api.v1" = "package __init__ holding v1_router -> fdi.api.router (Task 19)"
@@ -400,7 +410,7 @@
 "fdi.platform.config" = "fdi.core.config (Task 19)"
 "fdi.platform.security" = "fdi.core.security (Task 19)"
 "fdi.platform.obs.logging" = "fdi.core.logging (Task 19)"
-"fdi.pipeline.stages" = "package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19). Task 10: fdi.modules.documents.stages registers documents' stages; this package imports it first (a transitional allowed importer) until Task 19. Task 11: likewise fdi.modules.companies.stages (the issuer stage). Task 12: likewise fdi.modules.facts.stages (fog_objects, fog_mapping, fog_reason, note_index, statement_index)"
+"fdi.pipeline.stages" = "package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19). Task 10: fdi.modules.documents.stages registers documents' stages; this package imports it first (a transitional allowed importer) until Task 19. Task 11: likewise fdi.modules.companies.stages (the issuer stage). Task 12: likewise fdi.modules.facts.stages (fog_objects, fog_mapping, fog_reason, note_index, statement_index). Task 14: likewise fdi.modules.retrieval.stages (chunks, embedding, graphload, index); the package now registers no stage of its own"
 # unchanged
 "fdi.api.errors" = "stays: fdi.api.errors"
 "fdi.api.middleware" = "stays: fdi.api.middleware"

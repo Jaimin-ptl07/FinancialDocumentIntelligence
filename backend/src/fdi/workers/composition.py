@@ -52,12 +52,10 @@ from fdi.modules.jobs import (
     sweep_stale_jobs,
 )
 from fdi.modules.llmops import LlmRegistry
+from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
+from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_hooks
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
-from fdi.modules.retrieval.ports.graph import GraphStore
-from fdi.modules.retrieval.ports.vector import VectorStore
-from fdi.modules.retrieval.services import erase as vector_erase
 from fdi.pipeline import (
     agent_prompts,
     agent_runs,
@@ -237,7 +235,7 @@ def _register_erase_hooks() -> None:
     """In this order: erasing a Report deletes its vectors before its row
     (inside the caller's transaction), then, once that committed, re-derives
     its Company's facts -- the order the erase always ran in."""
-    vector_erase.register_erase_hooks(ERASE_HOOKS)
+    register_vector_erase_hooks(ERASE_HOOKS)
     register_facts_erase_hooks(ERASE_HOOKS)
 
 

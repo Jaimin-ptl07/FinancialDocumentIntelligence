@@ -58,13 +58,13 @@ from fdi.modules.facts.domain.evidence import (
 )
 from fdi.modules.facts.domain.financial_facts import Column, FinancialFact
 from fdi.modules.facts.domain.projection import line_item_evidence_id
-from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
-from fdi.modules.retrieval.ports.vector import VectorStore
-from fdi.modules.retrieval.services.unified import (
+from fdi.modules.retrieval import (
+    EmbeddingClient,
     RetrievalRequest,
     RetrievalService,
     Scope,
     StructuralTarget,
+    VectorStore,
 )
 from fdi.observability import tracing
 from fdi.pipeline.extractor import ExtractorClient
