@@ -17,10 +17,10 @@ therefore returned zero hits for any real, sentence-shaped query.
 RT-2's vector_search (below) is the other consumer: embed the query, search the
 injected VectorStore with every filter applied inside the store, join the
 doc_key/version citation (one batched Postgres read), and delegate the
-join/truncate assembly to fdi.core.retrieval.build_vector_results.
+join/truncate assembly to fdi.modules.retrieval.domain.chunks.build_vector_results.
 
 S4: these channels are the Retrieval service's hybrid path
-(fdi.pipeline.retrieval_service). Filters now include explicit `doc_ids`,
+(fdi.modules.retrieval.services.unified). Filters now include explicit `doc_ids`,
 `bases` and `kinds`, and ALL of them -- section type included -- are applied
 by the store, built by fdi.modules.facts.domain.evidence.scope_filter_expression from resolved
 ids and closed vocabularies only."""
@@ -30,7 +30,6 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.retrieval import build_vector_results, fuse
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.documents.domain.semantic import SectionType
@@ -40,8 +39,9 @@ from fdi.modules.facts.domain.evidence import (
     EvidenceKind,
     scope_filter_expression,
 )
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.modules.retrieval.domain.chunks import build_vector_results, fuse
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.vector import VectorStore
 
 
 async def read_chunks(
@@ -216,14 +216,14 @@ async def hybrid_search(
 ) -> list[dict[str, object]]:
     """RT-4's hybrid retrieval orchestrator: fetch k*_FUSE_OVERFETCH_FACTOR
     from RT-9's bm25_search and from RT-2's vector_search, both over the SAME
-    query/filters; fuse via fdi.core.retrieval.fuse and truncate to k.
+    query/filters; fuse via fdi.modules.retrieval.domain.chunks.fuse and truncate to k.
     `embedder`/`vector_store` are required here -- unlike the old
     keyword-mandatory/vector-optional split, both retrieval channels now live
     behind the same VectorStore seam, so there is nothing to degrade to; a
     caller with no configured vector_store has no channel to call at all
     (its 503 branch lives in fdi/api/routes.py, not here). Pipeline layer:
     imports platform + core, no I/O left inline -- fusion itself lives in
-    fdi.core.retrieval, pure and independently unit-tested."""
+    fdi.modules.retrieval.domain.chunks, pure and independently unit-tested."""
     fetch_k = k * _FUSE_OVERFETCH_FACTOR
     resolved_filters = dict(filters or {})
 

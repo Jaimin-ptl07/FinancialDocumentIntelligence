@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from fdi.workers import graph_cli
+from fdi.cli import retrieval_graph as graph_cli
 
 
 class _Task:

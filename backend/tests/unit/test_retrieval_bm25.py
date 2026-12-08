@@ -5,8 +5,8 @@ makes; the tests monkeypatch it so the module's SQL never runs.
 """
 import pytest
 
-from fdi.pipeline import retrieval as r
-from fdi.pipeline.vectorstore import FakeVectorStore
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
+from fdi.modules.retrieval.services import search as r
 
 
 class _FakeEmbedder:

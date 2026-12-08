@@ -120,7 +120,7 @@ def test_registry_rejects_a_duplicate_hook_name() -> None:
 def test_boot_registers_vector_then_facts_hooks() -> None:
     import fdi.workers.composition  # noqa: F401 -- boot: registers the hooks
     from fdi.modules.facts.service import rebuild_after_erase
-    from fdi.pipeline.vector_erase import delete_vectors
+    from fdi.modules.retrieval.services.erase import delete_vectors
 
     registered = filings.ERASE_HOOKS.hooks()
     assert [h.name for h in registered] == ["vectors", "financial_facts"]
@@ -138,7 +138,7 @@ class _Vectors:
 
 
 async def test_the_vector_hook_deletes_the_reports_vectors_when_configured() -> None:
-    from fdi.pipeline.vector_erase import delete_vectors
+    from fdi.modules.retrieval.services.erase import delete_vectors
 
     vectors = _Vectors()
     session = cast(AsyncSession, object())

@@ -52,6 +52,12 @@ from fdi.modules.jobs import (
     sweep_stale_jobs,
 )
 from fdi.modules.llmops import LlmRegistry
+from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
+from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.graph import GraphStore
+from fdi.modules.retrieval.ports.vector import VectorStore
+from fdi.modules.retrieval.services import erase as vector_erase
 from fdi.pipeline import (
     agent_prompts,
     agent_runs,
@@ -61,20 +67,14 @@ from fdi.pipeline import (
     extractor,
     llm_eval,
     research_reports,
-    vector_erase,
 )
 from fdi.pipeline.agent import AgentClient
-from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.extractor import AzureOpenAIExtractorClient
-from fdi.platform.graphstore import PostgresGraphStore
-from fdi.platform.vectorstore import MilvusVectorStore
 from fdi.shared.llm.call import Prompt
 
 # Every Prompt in the codebase -- the nine agent prompts, then extraction's,

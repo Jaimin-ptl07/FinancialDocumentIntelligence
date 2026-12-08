@@ -1,4 +1,4 @@
-from fdi.pipeline.embeddings import EmbeddingClient, FakeEmbeddingClient
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient, FakeEmbeddingClient
 
 
 def test_fake_is_deterministic_per_text() -> None:

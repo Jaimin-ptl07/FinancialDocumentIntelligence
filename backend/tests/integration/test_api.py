@@ -776,9 +776,9 @@ async def test_search_503_when_vector_store_unconfigured(
 
 
 async def test_search_returns_the_best_match_first(make_client, _alembic_applied) -> None:
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
-    from fdi.pipeline.embeddings import FakeEmbeddingClient
-    from fdi.pipeline.vectorstore import FakeVectorStore
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
+    from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.ports.vector import FakeVectorStore
 
     fake_embedder = FakeEmbeddingClient(dim=8)
     fake_store = FakeVectorStore()
@@ -846,7 +846,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
-    from fdi.pipeline.stages.chunks import ChunksStage
+    from fdi.modules.retrieval.stages.chunks import ChunksStage
 
     doc_key = f"annual-{uuid.uuid4()}"
     doc = await intake_document(
@@ -896,9 +896,9 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
 async def test_retrieve_vector_returns_text_and_citation(
     make_client, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
-    from fdi.pipeline.embeddings import FakeEmbeddingClient
-    from fdi.pipeline.vectorstore import FakeVectorStore
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
+    from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.ports.vector import FakeVectorStore
 
     seeded = await _seed_processed_doc(session_factory, store)
     fake_embedder = FakeEmbeddingClient(dim=8)
@@ -936,9 +936,9 @@ async def test_retrieve_vector_returns_text_and_citation(
 async def test_retrieve_vector_section_type_filter(
     make_client, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
-    from fdi.pipeline.embeddings import FakeEmbeddingClient
-    from fdi.pipeline.vectorstore import FakeVectorStore
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
+    from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.ports.vector import FakeVectorStore
 
     seeded = await _seed_processed_doc(session_factory, store)
     fake_embedder = FakeEmbeddingClient(dim=8)
@@ -1064,8 +1064,8 @@ async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     from fdi.modules.documents.stages.quality import QualityStage
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
-    from fdi.pipeline.stages.chunks import ChunksStage
-    from fdi.pipeline.stages.embedding import EmbeddingStage
+    from fdi.modules.retrieval.stages.chunks import ChunksStage
+    from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 
     reg = StageRegistry()
     reg.register(OcrStage())
@@ -1472,8 +1472,8 @@ async def test_graph_routes_need_no_configuration(client: AsyncClient, _alembic_
 
 
 async def test_graph_neighbors_returns_cited_hits(make_client, _alembic_applied) -> None:
-    from fdi.api.retrieval_deps import get_graph_store
-    from fdi.pipeline.graphstore import FakeGraphStore
+    from fdi.modules.retrieval.dependencies import get_graph_store
+    from fdi.modules.retrieval.ports.graph import FakeGraphStore
 
     fake_store = FakeGraphStore()
     await fake_store.load(
@@ -1506,9 +1506,9 @@ async def test_document_structure_route_returns_tree(
     by default, so seeding through it here is visible to the app's routes.
     Do not reconstruct an engine/ArtifactStore by hand; these already exist.
     """
-    from fdi.api.retrieval_deps import get_graph_store
     from fdi.modules.documents import intake_document
-    from fdi.pipeline.graphstore import FakeGraphStore
+    from fdi.modules.retrieval.dependencies import get_graph_store
+    from fdi.modules.retrieval.ports.graph import FakeGraphStore
 
     fake_store = FakeGraphStore()
     doc = await intake_document(
@@ -1540,9 +1540,9 @@ async def test_document_structure_route_returns_tree(
 async def test_reading_order_route_returns_sections_without_paragraphs(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.retrieval_deps import get_graph_store
     from fdi.modules.documents import intake_document
-    from fdi.pipeline.graphstore import FakeGraphStore
+    from fdi.modules.retrieval.dependencies import get_graph_store
+    from fdi.modules.retrieval.ports.graph import FakeGraphStore
 
     fake_store = FakeGraphStore()
     doc = await intake_document(
@@ -1591,7 +1591,6 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     import uuid
 
     from fdi.api.agents_deps import get_agent_client
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.core.agent import AgentResponse, ToolCall
     from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -1604,10 +1603,11 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
+    from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.ports.vector import FakeVectorStore
+    from fdi.modules.retrieval.stages.chunks import ChunksStage
     from fdi.pipeline.agent import FakeAgentClient
-    from fdi.pipeline.embeddings import FakeEmbeddingClient
-    from fdi.pipeline.stages.chunks import ChunksStage
-    from fdi.pipeline.vectorstore import FakeVectorStore
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()
@@ -1746,7 +1746,6 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     import uuid
 
     from fdi.api.extraction_deps import get_extraction_schema_path, get_extractor_client
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -1758,10 +1757,11 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
-    from fdi.pipeline.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
+    from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+    from fdi.modules.retrieval.ports.vector import FakeVectorStore
+    from fdi.modules.retrieval.stages.chunks import ChunksStage
     from fdi.pipeline.extractor import FakeExtractorClient
-    from fdi.pipeline.stages.chunks import ChunksStage
-    from fdi.pipeline.vectorstore import FakeVectorStore
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()

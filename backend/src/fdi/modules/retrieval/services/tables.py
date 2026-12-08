@@ -2,7 +2,7 @@
 expose its canonicalized table grids (get_tables) and concept->row matches
 (concept_lookup) via the pure fdi.modules.documents.domain.tables functions. Pipeline layer (does
 I/O) -- imports platform (repo + store) + core, the same shape as
-fdi.pipeline.retrieval.resolve_chunk. No new stage, no new artifact (spec
+fdi.modules.retrieval.services.search.resolve_chunk. No new stage, no new artifact (spec
 decision 1): the `structure` artifact already exists per document.
 
 concept_lookup does NOT read the `ontology` artifact (spec decision 2) --

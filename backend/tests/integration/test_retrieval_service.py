@@ -28,8 +28,9 @@ from fdi.modules.companies import CompanyRepository
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document
 from fdi.modules.facts.domain.evidence import Basis, EvidenceKind, RetrievalPath, parse_evidence_id
-from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.retrieval_service import (
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
+from fdi.modules.retrieval.services.unified import (
     RetrievalRequest,
     RetrievalService,
     Scope,
@@ -37,7 +38,6 @@ from fdi.pipeline.retrieval_service import (
     legacy_search,
     package_body,
 )
-from fdi.pipeline.vectorstore import FakeVectorStore
 
 pytestmark = pytest.mark.integration
 

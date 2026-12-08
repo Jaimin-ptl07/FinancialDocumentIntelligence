@@ -1,4 +1,4 @@
-from fdi.core.retrieval import build_chunks
+from fdi.modules.retrieval.domain.chunks import build_chunks
 
 
 def _ast(sections: list[object]) -> dict[str, object]:
@@ -306,7 +306,7 @@ def test_dedup_collapses_section_and_table_card_with_identical_text() -> None:
 # --- L1: label column chosen by text density ------------------------------
 
 def test_label_column_index_picks_descriptive_over_leading_index() -> None:
-    from fdi.core.retrieval import _label_column_index
+    from fdi.modules.retrieval.domain.chunks import _label_column_index
     rows = [
         ["Particulars", "Particulars", "Note No.", "31-03-2024"],  # header
         ["I.", "Revenue from operations", "22", "20676.58"],
@@ -317,7 +317,7 @@ def test_label_column_index_picks_descriptive_over_leading_index() -> None:
 
 
 def test_label_column_index_leftmost_on_tie_and_zero_fallback() -> None:
-    from fdi.core.retrieval import _label_column_index
+    from fdi.modules.retrieval.domain.chunks import _label_column_index
     # all-numeric grid -> no descriptive column -> fall back to 0
     rows = [["A", "B"], ["1", "2"], ["3", "4"]]
     assert _label_column_index(rows, 1, len(rows), 2) == 0
@@ -353,7 +353,7 @@ def test_table_card_uses_descriptive_label_column() -> None:
 # --- L1 hardening: descriptive-cell contract (review findings 1 & 4) -------
 
 def test_is_descriptive_token_classes() -> None:
-    from fdi.core.retrieval import _is_descriptive
+    from fdi.modules.retrieval.domain.chunks import _is_descriptive
     # descriptive: multi-word or mixed-case labels (incl. ALL-CAPS with a space)
     for label in ["Revenue from operations", "Total assets", "TOTAL ASSETS", "Cash"]:
         assert _is_descriptive(label) is True, label
@@ -367,7 +367,7 @@ def test_label_column_index_multichar_roman_index_not_selected() -> None:
     """A sparse table: the Particulars column is blank on continuation rows
     while the index column carries multi-char roman numerals (III./VIII.).
     The index column (col 0) must NOT be chosen despite the leftmost tie-break."""
-    from fdi.core.retrieval import _label_column_index
+    from fdi.modules.retrieval.domain.chunks import _label_column_index
     rows = [
         ["Particulars", "Particulars", "31-03-2024"],       # header
         ["III.", "Total Income", "20925.03"],
@@ -378,6 +378,6 @@ def test_label_column_index_multichar_roman_index_not_selected() -> None:
 
 
 def test_label_column_index_ragged_rows_do_not_crash() -> None:
-    from fdi.core.retrieval import _label_column_index
+    from fdi.modules.retrieval.domain.chunks import _label_column_index
     rows = [["Particulars", "FY24", "FY23"], ["Total assets"], ["Cash held", "10"]]
     assert _label_column_index(rows, 1, len(rows), 3) == 0

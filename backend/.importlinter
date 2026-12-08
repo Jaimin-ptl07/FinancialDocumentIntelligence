@@ -536,9 +536,9 @@ allowed_importers =
 # Task 13 (extraction) deletes this entry (indexed_document reads a Report).
     fdi.pipeline.extractor
 # Task 14 (retrieval) deletes this entry (graph queries read a Report's metadata).
-    fdi.pipeline.graphquery
+    fdi.modules.retrieval.services.graphquery
 # Task 14 (retrieval) deletes this entry (the retrieval service scopes by Report).
-    fdi.pipeline.retrieval_service
+    fdi.modules.retrieval.services.unified
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
     fdi.pipeline.supervisor
 

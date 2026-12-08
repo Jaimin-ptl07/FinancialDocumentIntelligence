@@ -10,7 +10,8 @@ from sqlalchemy import select
 
 from fdi.core.extractor import FieldSpec
 from fdi.modules.documents.models import Document
-from fdi.pipeline.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.pipeline.extractor import (
     EngineField,
     ExtractContext,
@@ -18,7 +19,6 @@ from fdi.pipeline.extractor import (
     extract_document,
     extract_fields,
 )
-from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.models import FieldRead
 from tests.integration.extraction_support import AnsweringClient, indexed_report
 

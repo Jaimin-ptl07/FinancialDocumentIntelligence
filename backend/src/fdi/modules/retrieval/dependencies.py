@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.graph import GraphStore
+from fdi.modules.retrieval.ports.vector import VectorStore
 
 
 def get_embedder(request: Request) -> EmbeddingClient | None:

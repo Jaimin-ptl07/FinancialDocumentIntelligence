@@ -43,7 +43,7 @@ from typing import cast
 from fdi.modules.documents import REGISTRY, StageContext
 from fdi.modules.documents.domain.basis import page_basis
 from fdi.modules.facts.domain.evidence import chunk_kind
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.modules.retrieval.ports.vector import VectorStore
 
 
 class IndexStage:

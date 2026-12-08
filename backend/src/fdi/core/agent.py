@@ -70,7 +70,7 @@ def _member_citations(members: object) -> list[dict[str, object]]:
 
 
 def _node_citations(node: object) -> list[dict[str, object]]:
-    """One document/section/paragraph node (fdi.pipeline.graphquery's
+    """One document/section/paragraph node (fdi.modules.retrieval.services.graphquery's
     citation-wrapped shape: {..., "citation": {doc_id, doc_key, version,
     heading, page, bounding_regions}}) -> one Citation, recursing into
     "sections"/"paragraphs" if present."""

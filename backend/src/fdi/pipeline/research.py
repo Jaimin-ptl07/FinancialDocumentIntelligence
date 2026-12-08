@@ -39,8 +39,8 @@ from fdi.core.research import (
 )
 from fdi.modules.companies.models import Company
 from fdi.modules.facts.domain.evidence import parse_evidence_id
+from fdi.modules.retrieval.services.unified import RetrievalService
 from fdi.pipeline.agent_runs import AgentRunService, RunNotFound, RunRejected
-from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import (
     AgentToolInvocationRow,

@@ -14,13 +14,13 @@ from fdi.api.v1.extractions import router as extractions_router
 from fdi.api.v1.llm_registry_eval import router as llm_registry_eval_router
 from fdi.api.v1.reports import router as reports_router
 from fdi.api.v1.research import router as research_router
-from fdi.api.v1.retrieval import router as retrieval_router
 from fdi.modules.audit.router import router as audit_events_router
 from fdi.modules.companies.routers.companies import router as companies_router
 from fdi.modules.companies.routers.workspaces import router as workspaces_router
 from fdi.modules.facts.router import router as financial_router
 from fdi.modules.llmops.router import gate_router as llm_registry_gate_router
 from fdi.modules.llmops.router import router as llm_registry_router
+from fdi.modules.retrieval.router import router as retrieval_router
 from fdi.modules.usage.router import router as usage_router
 
 v1_router = APIRouter(prefix="/api/v1")

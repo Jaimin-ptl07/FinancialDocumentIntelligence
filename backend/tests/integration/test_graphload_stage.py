@@ -19,8 +19,8 @@ from fdi.modules.documents.stages.graph import GraphStage
 from fdi.modules.documents.stages.normalize import NormalizeStage
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.graphstore import FakeGraphStore
-from fdi.pipeline.stages.graphload import GraphLoadStage
+from fdi.modules.retrieval.ports.graph import FakeGraphStore
+from fdi.modules.retrieval.stages.graphload import GraphLoadStage
 
 pytestmark = pytest.mark.integration
 

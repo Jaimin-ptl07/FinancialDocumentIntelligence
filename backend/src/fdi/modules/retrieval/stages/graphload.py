@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.modules.documents import REGISTRY, StageContext
-from fdi.pipeline.graphstore import GraphStore
+from fdi.modules.retrieval.ports.graph import GraphStore
 
 
 def _list_of_dicts(value: object) -> list[Mapping[str, object]]:

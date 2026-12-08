@@ -2,7 +2,7 @@ import math
 
 import pytest
 
-from fdi.pipeline.vectorstore import FakeVectorStore, VectorStore
+from fdi.modules.retrieval.ports.vector import FakeVectorStore, VectorStore
 
 
 def test_fake_upsert_records_calls_and_returns_count() -> None:

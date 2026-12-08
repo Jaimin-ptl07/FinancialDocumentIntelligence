@@ -315,7 +315,7 @@ def _str_or_none(value: object) -> str | None:
 def evidence_from_hit(
     hit: Mapping[str, object], report: ReportMeta, *, path: str
 ) -> Evidence | None:
-    """A citation-shaped vector-store hit (`fdi.core.retrieval`'s shape:
+    """A citation-shaped vector-store hit (`fdi.modules.retrieval.domain.chunks`'s shape:
     doc_id, chunk_id, heading, page, section_type, text, score, plus the
     index's `basis`/`kind`) -> Evidence, or None when its chunk id is not a
     passage or table. Total."""

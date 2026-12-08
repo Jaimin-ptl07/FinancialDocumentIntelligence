@@ -2,12 +2,12 @@
 pymilvus's MilvusClient.
 
 Lives in `platform` (does I/O), not `pipeline`: the `VectorStore` protocol and
-`FakeVectorStore` live in `fdi.pipeline.vectorstore`. This module structurally
+`FakeVectorStore` live in `fdi.modules.retrieval.ports.vector`. This module structurally
 satisfies that protocol without importing it -- `platform` may not import
 `pipeline` per the layered architecture contract.
 
 `MilvusClient` is imported at module level (rather than inside `__init__`) so
-tests can monkeypatch `fdi.platform.vectorstore.MilvusClient` with a fake --
+tests can monkeypatch `fdi.modules.retrieval.infrastructure.milvus.MilvusClient` with a fake --
 no live Milvus call in the suite.
 
 pymilvus ships NO py.typed marker (design spec sec 2.3) -- every value that

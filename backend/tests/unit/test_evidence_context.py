@@ -1,9 +1,9 @@
-"""fdi.core.evidence_context: the pure reads behind Evidence context (S4).
+"""fdi.modules.retrieval.domain.evidence_context: the pure reads behind Evidence context (S4).
 Each must be total -- an inspect of a damaged artifact says "nothing there"."""
 
 import pytest
 
-from fdi.core import evidence_context as ctxv
+from fdi.modules.retrieval.domain import evidence_context as ctxv
 
 OCR = {
     "content": "page one textpage two text",

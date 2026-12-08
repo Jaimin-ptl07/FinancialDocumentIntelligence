@@ -1,6 +1,6 @@
 """hybrid_search: RRF fusion of vector_search (RT-2) + bm25_search (RT-9)
 over the SAME corpus, indexed once into a FakeVectorStore (both channels now
-share that one seam -- see fdi.pipeline.stages.index's v3 `text` field).
+share that one seam -- see fdi.modules.retrieval.stages.index's v3 `text` field).
 Against real Postgres + MinIO with FAKE OCR/semantic/embedding/vector-store
 clients -- no BGE/Milvus in the default suite. `session`/Postgres are still
 required: hybrid_search resolves doc_key/version filters to doc_ids there."""
@@ -25,12 +25,12 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.retrieval import hybrid_search
-from fdi.pipeline.stages.chunks import ChunksStage
-from fdi.pipeline.stages.embedding import EmbeddingStage
-from fdi.pipeline.stages.index import IndexStage
-from fdi.pipeline.vectorstore import FakeVectorStore
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
+from fdi.modules.retrieval.services.search import hybrid_search
+from fdi.modules.retrieval.stages.chunks import ChunksStage
+from fdi.modules.retrieval.stages.embedding import EmbeddingStage
+from fdi.modules.retrieval.stages.index import IndexStage
 
 pytestmark = pytest.mark.integration
 

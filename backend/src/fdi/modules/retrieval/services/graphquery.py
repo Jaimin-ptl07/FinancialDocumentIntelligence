@@ -3,10 +3,10 @@ each returning GraphStore's raw node/edge shapes enriched with a citation
 (doc_id, doc_key, version, heading, page, bounding_regions). A pipeline-layer
 service -- imports platform (GraphStore + repository + artifact store) + core
 (none directly; the ordering already happened inside GraphStore) -- the same
-shape as fdi.modules.companies.services.crossdoc.resolve_entities and fdi.pipeline.retrieval.
-resolve_chunk, called by an API route.
+shape as fdi.modules.companies.services.crossdoc.resolve_entities and
+fdi.modules.retrieval.services.search.resolve_chunk, called by an API route.
 
-Kept separate from fdi.pipeline.retrieval (RT-1's chunk-resolution seam,
+Kept separate from fdi.modules.retrieval.services.search (RT-1's chunk-resolution seam,
 which has no reason to import GraphStore) rather than folded into it -- see
 design spec §3.5.
 
@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document
-from fdi.pipeline.graphstore import GraphStore
+from fdi.modules.retrieval.ports.graph import GraphStore
 
 
 def _split(node_id: str) -> tuple[str, str] | None:

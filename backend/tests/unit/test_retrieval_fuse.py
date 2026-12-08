@@ -1,6 +1,6 @@
 import pytest
 
-from fdi.core.retrieval import fuse
+from fdi.modules.retrieval.domain.chunks import fuse
 
 
 def _hit(

@@ -5,7 +5,7 @@ read only one hop at a time, which a pair of indexed tables serves without a
 separate service.
 
 Lives in `platform` (does I/O), not `pipeline`: the `GraphStore` protocol and
-`FakeGraphStore` live in `fdi.pipeline.graphstore`, and this module satisfies
+`FakeGraphStore` live in `fdi.modules.retrieval.ports.graph`, and this module satisfies
 that protocol structurally without importing it -- `platform` may not import
 `pipeline` per the layered architecture contract.
 

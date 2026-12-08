@@ -28,7 +28,7 @@ import sys
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.documents import RegistryRepository
-from fdi.pipeline.stages.index import IndexStage
+from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.obs.logging import new_correlation_id
 

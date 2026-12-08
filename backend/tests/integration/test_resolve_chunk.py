@@ -22,8 +22,8 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.retrieval import resolve_chunk, resolve_chunks
-from fdi.pipeline.stages.chunks import ChunksStage
+from fdi.modules.retrieval.services.search import resolve_chunk, resolve_chunks
+from fdi.modules.retrieval.stages.chunks import ChunksStage
 
 pytestmark = pytest.mark.integration
 

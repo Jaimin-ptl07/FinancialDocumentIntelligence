@@ -1,4 +1,4 @@
-from fdi.pipeline.graphstore import FakeGraphStore, GraphStore
+from fdi.modules.retrieval.ports.graph import FakeGraphStore, GraphStore
 
 
 async def test_fake_records_calls_and_drops_a_dangling_edge() -> None:

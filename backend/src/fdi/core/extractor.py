@@ -1,9 +1,9 @@
 """Schema-driven RAG field extraction -- pure algorithms (design spec sec
 3.1). No I/O, no config, no clock/RNG, and no import of fdi.pipeline/
-fdi.platform or any other fdi.core producer (fdi.core.retrieval/tables/
+fdi.platform or any other fdi.core producer (fdi.modules.retrieval.domain.chunks/tables/
 agent) -- the field-extraction schema and every candidate are read/built as
 plain Mappings/dataclasses this module owns, the same "reads inputs as
-plain Mappings" posture fdi.core.retrieval.build_chunks and fdi.core.agent's
+plain Mappings" posture fdi.modules.retrieval.domain.chunks.build_chunks and fdi.core.agent's
 extract_citations already establish.
 
 parse_field_specs flattens the schema's THREE-level v3.1 nesting --

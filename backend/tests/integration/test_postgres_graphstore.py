@@ -17,10 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.documents.domain.graph import build_graph
 from fdi.modules.documents.models import Document
-from fdi.pipeline.graphstore import FakeGraphStore, GraphStore
-from fdi.pipeline.stages.graphload import _namespace_edge, _namespace_node
+from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
+from fdi.modules.retrieval.ports.graph import FakeGraphStore, GraphStore
+from fdi.modules.retrieval.stages.graphload import _namespace_edge, _namespace_node
 from fdi.platform.db.models import GraphEdgeRow, GraphNodeRow
-from fdi.platform.graphstore import PostgresGraphStore
 
 pytestmark = pytest.mark.integration
 

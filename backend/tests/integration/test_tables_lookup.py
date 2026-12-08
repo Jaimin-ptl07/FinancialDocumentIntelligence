@@ -1,4 +1,4 @@
-"""fdi.pipeline.tables.get_tables/concept_lookup: read a document's `structure`
+"""fdi.modules.retrieval.services.tables.get_tables/concept_lookup: read a document's `structure`
 artifact on demand (no new stage/artifact) and expose its canonicalized table
 grids + concept->row matches. Against real Postgres + MinIO with a FAKE DI
 client.
@@ -25,7 +25,7 @@ from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.tables import concept_lookup, get_tables
+from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
 
 pytestmark = pytest.mark.integration
 

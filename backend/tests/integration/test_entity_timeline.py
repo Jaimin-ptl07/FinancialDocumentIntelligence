@@ -1,4 +1,4 @@
-"""fdi.pipeline.entities.entity_timeline against real Postgres + MinIO, FAKE
+"""fdi.modules.retrieval.services.entities.entity_timeline against real Postgres + MinIO, FAKE
 OCR/semantic clients. Reuses the ocr->...->knowledge harness
 test_resolve_entities.py established (no `embedding` stage -- RT-7's entity
 identity is `doc_key`, not an embedding cluster; see design spec decision 1).
@@ -32,7 +32,7 @@ from fdi.modules.documents.stages.ontology import OntologyStage
 from fdi.modules.documents.stages.quality import QualityStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.entities import entity_timeline
+from fdi.modules.retrieval.services.entities import entity_timeline
 
 pytestmark = pytest.mark.integration
 

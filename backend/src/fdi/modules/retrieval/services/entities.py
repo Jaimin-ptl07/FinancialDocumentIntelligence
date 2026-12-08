@@ -1,7 +1,8 @@
 """RT-7 orchestrator: turn a `doc_key`'s document versions into a filing
 timeline (entity_timeline) or a cross-version concept comparison
 (compare_concept_across_versions). Pipeline layer -- imports platform (repo +
-store) + core, the same shape as fdi.pipeline.tables/fdi.modules.companies.services.crossdoc. No
+store) + core, the same shape as
+fdi.modules.retrieval.services.tables/fdi.modules.companies.services.crossdoc. No
 new stage, no new artifact, no clustering: `doc_key` IS the entity identity
 here (design spec docs/superpowers/specs/2026-07-18-rt7-crossdoc-entity-
 retrieval-design.md, decision 1) -- fdi.modules.companies.services.crossdoc.resolve_entities
@@ -14,11 +15,11 @@ from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.entities import build_concept_comparison, build_entity_timeline
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import DocumentRepository, RegistryRepository, read_artifact
 from fdi.modules.documents.domain.ontology import CanonicalConcept
-from fdi.pipeline.tables import concept_lookup
+from fdi.modules.retrieval.domain.entities import build_concept_comparison, build_entity_timeline
+from fdi.modules.retrieval.services.tables import concept_lookup
 
 
 async def entity_timeline(

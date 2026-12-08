@@ -29,7 +29,7 @@ from fdi.modules.facts.models import (
     FinancialValidationRow,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
+from fdi.modules.retrieval.services.unified import RetrievalRequest, RetrievalService, Scope
 from fdi.platform.db.models import (
     ExtractionField,
     ExtractionSchema,

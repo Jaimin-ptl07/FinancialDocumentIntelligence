@@ -1,4 +1,4 @@
-"""fdi.pipeline.graphquery: neighbors/document_structure/reading_order, each
+"""fdi.modules.retrieval.services.graphquery: neighbors/document_structure/reading_order, each
 citation-enriched via the `provenance` artifact + the Document row. Against
 real Postgres + MinIO with FAKE OCR/semantic clients and a FakeGraphStore."""
 
@@ -22,9 +22,9 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.graphquery import document_structure, neighbors, reading_order
-from fdi.pipeline.graphstore import FakeGraphStore
-from fdi.pipeline.stages.graphload import GraphLoadStage
+from fdi.modules.retrieval.ports.graph import FakeGraphStore
+from fdi.modules.retrieval.services.graphquery import document_structure, neighbors, reading_order
+from fdi.modules.retrieval.stages.graphload import GraphLoadStage
 
 pytestmark = pytest.mark.integration
 

@@ -24,13 +24,13 @@ from sqlalchemy import func, select
 
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import Budget
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.pipeline.agent_runs import AgentRunService, RunContext
-from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extraction_runs import ExtractionService
 from fdi.pipeline.extraction_schemas import SchemaService
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import (
     AnalyticsResultRow,

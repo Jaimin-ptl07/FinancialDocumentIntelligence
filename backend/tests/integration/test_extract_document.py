@@ -43,18 +43,18 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
+from fdi.modules.retrieval.stages.chunks import ChunksStage
+from fdi.modules.retrieval.stages.embedding import EmbeddingStage
+from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.modules.usage import UsagePrices
-from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extractor import (
     ExtractContext,
     FakeExtractorClient,
     extract_document,
     extract_unit,
 )
-from fdi.pipeline.stages.chunks import ChunksStage
-from fdi.pipeline.stages.embedding import EmbeddingStage
-from fdi.pipeline.stages.index import IndexStage
-from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration

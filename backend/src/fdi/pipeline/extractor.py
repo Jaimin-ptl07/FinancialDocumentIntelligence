@@ -1,6 +1,6 @@
 """The extractor's orchestrator + ExtractorClient seam (design spec sec
 3.2): extract_unit pools context ONCE per Retrieval Unit via the Retrieval
-service's hybrid path (S4; fdi.pipeline.retrieval_service) ALONE, basis-
+service's hybrid path (S4; fdi.modules.retrieval.services.unified) ALONE, basis-
 filtered inside the vector store (dense BGE + Milvus BM25, RRF-fused -- table content already
 reaches this pool as chunks, since build_chunks emits one table CARD
 (`t{i}`) per canonicalized table alongside `s{i}` section chunks and
@@ -114,11 +114,11 @@ from fdi.modules.facts.domain.fog.notes import (
 from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.modules.facts.domain.xbrl import calculation_arcs, export_instance
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.retrieval import read_chunks
-from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.vector import VectorStore
+from fdi.modules.retrieval.services.search import read_chunks
+from fdi.modules.retrieval.services.unified import RetrievalRequest, RetrievalService, Scope
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import FieldRead
 from fdi.shared.llm.call import CallMeta, Operation, Prompt, require_meta
@@ -474,7 +474,7 @@ _TABLE_CARD_RE = re.compile(r"^t(\d+)$")
 def _card_identity(text: str) -> str:
     """The table card's identity line (statement_type | basis=... | page),
     reusing it verbatim rather than reconstructing one: a card's TEXT always
-    opens with `[...]` (see fdi.core.retrieval._table_chunks). Strips the
+    opens with `[...]` (see fdi.modules.retrieval.domain.chunks._table_chunks). Strips the
     surrounding brackets when present; a malformed/bracket-less first line is
     returned as-is. Total: never raises on any input shape (an empty `text`
     yields "")."""

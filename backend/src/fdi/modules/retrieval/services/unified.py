@@ -16,7 +16,7 @@ or `auto`. Four paths:
                     behind the same request without changing callers).
 * hybrid         -- today's dense + BM25 channels fused by RRF, unchanged in
                     ranking; every scope filter is applied inside the vector
-                    store (fdi.pipeline.retrieval).
+                    store (fdi.modules.retrieval.services.search).
 * structural     -- whole statements, notes, tables, pages and sections, and a
                     statement line -> the note it cites (FOG REFERENCES).
 * cross_document -- the same request fanned out over every scoped Report,
@@ -61,7 +61,6 @@ from pydantic import (
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core import evidence_context as ctxv
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.documents import DocumentRepository, RegistryRepository, read_artifact
@@ -95,10 +94,11 @@ from fdi.modules.facts.domain.evidence import (
 from fdi.modules.facts.domain.financial_facts import Observation, Source
 from fdi.modules.facts.domain.fog.reason import fact_claims
 from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS
+from fdi.modules.retrieval.domain import evidence_context as ctxv
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.vector import VectorStore
+from fdi.modules.retrieval.services.search import bm25_search, hybrid_search, vector_search
 from fdi.observability import tracing
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search
-from fdi.pipeline.vectorstore import VectorStore
 
 log = structlog.get_logger(__name__)
 

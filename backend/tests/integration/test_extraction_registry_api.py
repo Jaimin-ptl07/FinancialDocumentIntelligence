@@ -26,8 +26,8 @@ from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
-from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.vectorstore import FakeVectorStore
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
@@ -104,7 +104,7 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
         get_settings.cache_clear()
         from fdi.api.app import create_app
         from fdi.api.extraction_deps import get_extractor_client
-        from fdi.api.retrieval_deps import get_embedder, get_vector_store
+        from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor

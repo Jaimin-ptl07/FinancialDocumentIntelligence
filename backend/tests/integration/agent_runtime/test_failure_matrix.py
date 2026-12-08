@@ -26,10 +26,10 @@ from sqlalchemy import text
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.agent_runtime import Budget, WriteClass
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_runs import AgentRunService, RuntimeDeps
 from fdi.pipeline.agent_toolbox import Tool, ToolBox, retrieval_toolbox
-from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.checkpoint import open_checkpointer
 from fdi.platform.db.agent_repository import AgentRunRepository
@@ -211,7 +211,7 @@ async def test_a_failing_retrieval_tool_fails_its_call_and_the_run_still_answers
     scenario.row("retrieval_failure", fault="the retrieval service raises inside a tool",
                  expected="the call fails with its reason (no crash); the task carries on "
                           "with other tools and the run answers from what suffices")
-    from fdi.pipeline import retrieval_service
+    from fdi.modules.retrieval.services import unified as retrieval_service
 
     async def broken(self, request):  # type: ignore[no-untyped-def]
         raise ConnectionResetError("retrieval backend reset the connection")

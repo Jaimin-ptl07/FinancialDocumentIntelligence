@@ -26,8 +26,8 @@ semantically-empty card that never retrieves
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.core.retrieval import build_chunks
 from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.retrieval.domain.chunks import build_chunks
 
 
 class ChunksStage:

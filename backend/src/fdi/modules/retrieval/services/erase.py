@@ -9,7 +9,7 @@ Postgres row, inside the caller's transaction.
 from typing import cast
 
 from fdi.modules.companies import EraseContext, ReportEraseHook, ReportEraseHooks
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.modules.retrieval.ports.vector import VectorStore
 
 
 async def delete_vectors(ctx: EraseContext) -> None:

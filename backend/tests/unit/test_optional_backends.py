@@ -14,8 +14,8 @@ missing one is a composition bug and says so -- still never a bare KeyError.
 import pytest
 
 from fdi.modules.documents import StageContext
-from fdi.pipeline.stages.graphload import GraphLoadStage
-from fdi.pipeline.stages.index import IndexStage
+from fdi.modules.retrieval.stages.graphload import GraphLoadStage
+from fdi.modules.retrieval.stages.index import IndexStage
 
 _ARTIFACTS = {
     "graph": {"nodes": [{"id": "s0", "type": "section"}], "edges": []},
@@ -73,7 +73,7 @@ def test_an_unreachable_milvus_degrades_instead_of_failing_the_api():
 
     This codebase already holds that an unconfigured optional backend is a
     reportable outcome, not an exception. Unreachable is the same kind of fact."""
-    from fdi.platform.vectorstore import MilvusVectorStore
+    from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 
     class Settings:
         milvus_uri = "http://127.0.0.1:1"  # nothing listens here
@@ -84,7 +84,7 @@ def test_an_unreachable_milvus_degrades_instead_of_failing_the_api():
 
 
 def test_an_unconfigured_milvus_is_still_none():
-    from fdi.platform.vectorstore import MilvusVectorStore
+    from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 
     class Settings:
         milvus_uri = ""

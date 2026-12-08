@@ -1,4 +1,4 @@
-"""fdi.pipeline.entities.compare_concept_across_versions against real
+"""fdi.modules.retrieval.services.entities.compare_concept_across_versions against real
 Postgres + MinIO, FAKE OCR. Reuses test_tables_lookup.py's numeric-table OCR
 fixture pattern (structure only -- concept_lookup never reads `knowledge`),
 intaking the SAME doc_key across MULTIPLE versions with DIFFERENT revenue
@@ -23,7 +23,7 @@ from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.entities import compare_concept_across_versions
+from fdi.modules.retrieval.services.entities import compare_concept_across_versions
 
 pytestmark = pytest.mark.integration
 

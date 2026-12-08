@@ -7,7 +7,7 @@ directly from the `chunks` artifact -- the same one ChunksStage/IndexStage/
 resolve_chunk(s) already use -- instead of being re-derived independently from
 `ast`. This means table-derived row/whole-table chunks (`t{i}r{j}`/`t{i}`) are
 embedded for free, with ZERO code change to IndexStage (its metadata join is
-already generic over `chunk_id`) or fdi.pipeline.retrieval.resolve_chunk(s)
+already generic over `chunk_id`) or fdi.modules.retrieval.services.search.resolve_chunk(s)
 (format-agnostic string match on `chunk_id`).
 
 Content-addressed on `derived_input_hash([chunks.output_hash])` +
@@ -20,7 +20,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.modules.documents import REGISTRY, StageContext
-from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
 
 
 class EmbeddingStage:

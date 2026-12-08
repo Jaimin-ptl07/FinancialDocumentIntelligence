@@ -6,7 +6,7 @@ entity's version-ordering and concept-presence math rather than reimplementing
 them (design spec docs/superpowers/specs/2026-07-18-rt7-crossdoc-entity-
 retrieval-design.md, decision 2). build_concept_comparison (added alongside
 this function) assembles a cross-version concept comparison from a list of
-per-document fdi.pipeline.tables.concept_lookup results, preserving concept_
+per-document fdi.modules.retrieval.services.tables.concept_lookup results, preserving concept_
 lookup's None ("no structure artifact yet") vs [] ("structure present,
 concept not found") distinction per version rather than collapsing both to an
 empty row list (decision 3). Reads inputs as plain Mapping/list -- no import
@@ -89,7 +89,7 @@ def build_concept_comparison(
     doc_key: str, concept: str, member_lookups: list[Mapping[str, object]]
 ) -> dict[str, object]:
     """`member_lookups`: [{doc_id, doc_key, version, rows: list[Mapping] | None}]
-    -- `rows` is exactly fdi.pipeline.tables.concept_lookup's return value for
+    -- `rows` is exactly fdi.modules.retrieval.services.tables.concept_lookup's return value for
     that member, UNCHANGED. `status` makes concept_lookup's None ("no
     structure artifact yet") vs [] ("structure present, concept not found")
     distinction explicit and durable through this assembly step rather than

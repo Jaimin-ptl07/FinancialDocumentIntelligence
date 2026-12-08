@@ -1,4 +1,4 @@
-from fdi.core.entities import build_concept_comparison
+from fdi.modules.retrieval.domain.entities import build_concept_comparison
 
 _ROW = {
     "table_index": 0,

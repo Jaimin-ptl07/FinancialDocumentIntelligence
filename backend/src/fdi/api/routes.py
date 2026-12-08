@@ -18,7 +18,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
-from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
     AskRequest,
@@ -68,24 +67,25 @@ from fdi.modules.jobs import (
     RateLimitsDep,
 )
 from fdi.modules.jobs import submit_job as _submit_job
+from fdi.modules.retrieval.dependencies import EmbedderDep, GraphStoreDep, VectorStoreDep
+from fdi.modules.retrieval.services.entities import compare_concept_across_versions, entity_timeline
+from fdi.modules.retrieval.services.graphquery import (
+    document_structure as document_structure_query,
+)
+from fdi.modules.retrieval.services.graphquery import (
+    neighbors as neighbors_query,
+)
+from fdi.modules.retrieval.services.graphquery import (
+    reading_order as reading_order_query,
+)
+from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
+from fdi.modules.retrieval.services.unified import RetrievalService, legacy_search
 from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
 from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
-from fdi.pipeline.graphquery import (
-    document_structure as document_structure_query,
-)
-from fdi.pipeline.graphquery import (
-    neighbors as neighbors_query,
-)
-from fdi.pipeline.graphquery import (
-    reading_order as reading_order_query,
-)
-from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import EvalRepository
 from fdi.shared.llm.pricing import ocr_cost_inr
@@ -351,7 +351,7 @@ async def compare_concept_route(
 # --------------------------------------------------------------------------
 # RT-6: structured financial retrieval over the `structure` artifact's
 # canonicalized table grids. No new stage/artifact -- reads `structure` on
-# demand via fdi.pipeline.tables, the same shape resolve_chunk (RT-1) reads
+# demand via fdi.modules.retrieval.services.tables, the same shape resolve_chunk (RT-1) reads
 # `chunks`.
 # --------------------------------------------------------------------------
 

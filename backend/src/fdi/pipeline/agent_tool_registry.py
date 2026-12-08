@@ -58,16 +58,16 @@ from fdi.modules.facts.domain.evidence import (
 )
 from fdi.modules.facts.domain.financial_facts import Column, FinancialFact
 from fdi.modules.facts.domain.projection import line_item_evidence_id
-from fdi.observability import tracing
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.retrieval_service import (
+from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
+from fdi.modules.retrieval.ports.vector import VectorStore
+from fdi.modules.retrieval.services.unified import (
     RetrievalRequest,
     RetrievalService,
     Scope,
     StructuralTarget,
 )
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.observability import tracing
+from fdi.pipeline.extractor import ExtractorClient
 
 if TYPE_CHECKING:
     from fdi.modules.llmops import PinnedVersions

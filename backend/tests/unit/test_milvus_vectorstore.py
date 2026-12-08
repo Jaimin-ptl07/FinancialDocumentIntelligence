@@ -2,7 +2,7 @@ from typing import cast
 
 import pytest
 
-from fdi.platform import vectorstore as vs
+from fdi.modules.retrieval.infrastructure import milvus as vs
 from tests.conftest import TEST_SIGNING_SECRET
 
 
@@ -140,8 +140,8 @@ def test_milvus_store_search_returns_empty_when_collection_missing(
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
     from fdi.platform.config import Settings
-    from fdi.platform.vectorstore import MilvusVectorStore
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",
@@ -291,7 +291,7 @@ def test_a_pre_v3_collection_is_refused_with_the_fix_in_the_message(
 ) -> None:
     """S4: writing v3 rows into a collection without `basis`/`kind` must
     fail loudly, naming the fix -- not row by row deep inside Milvus."""
-    import fdi.platform.vectorstore as vs
+    import fdi.modules.retrieval.infrastructure.milvus as vs
 
     class _FakeClient:
         def __init__(self, uri: str) -> None:
@@ -312,7 +312,7 @@ def test_a_pre_v3_collection_is_refused_with_the_fix_in_the_message(
 
 
 def test_delete_document_refuses_a_non_id(monkeypatch: pytest.MonkeyPatch) -> None:
-    import fdi.platform.vectorstore as vs
+    import fdi.modules.retrieval.infrastructure.milvus as vs
 
     class _FakeClient:
         def __init__(self, uri: str) -> None:

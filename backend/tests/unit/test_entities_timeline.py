@@ -1,4 +1,4 @@
-from fdi.core.entities import build_entity_timeline
+from fdi.modules.retrieval.domain.entities import build_entity_timeline
 
 
 def _member(doc_id: str, version: int | None, concepts: list[str], ok: bool) -> dict[str, object]:

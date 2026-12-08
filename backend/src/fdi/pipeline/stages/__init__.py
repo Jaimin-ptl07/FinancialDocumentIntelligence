@@ -18,15 +18,7 @@ from fdi.modules.documents import (
 from fdi.modules.facts import (
     stages as facts_stages,  # noqa: F401 - import for its registration side effect
 )
-from fdi.pipeline.stages import (
-    chunks as chunks,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    embedding as embedding,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    graphload as graphload,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    index as index,  # noqa: F401 - import for its registration side effect
-)
+from fdi.modules.retrieval.stages import chunks as chunks
+from fdi.modules.retrieval.stages import embedding as embedding
+from fdi.modules.retrieval.stages import graphload as graphload
+from fdi.modules.retrieval.stages import index as index

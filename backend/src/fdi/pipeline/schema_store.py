@@ -16,7 +16,7 @@ that populated the bucket would make the first read of a fresh environment a
 mutation, and two concurrent cold reads a race.
 
 Pipeline layer (does I/O): imports platform (ArtifactStore) + core, same
-shape as fdi.pipeline.tables. The route is the only reader; a PUT therefore
+shape as fdi.modules.retrieval.services.tables. The route is the only reader; a PUT therefore
 takes effect on the very next POST /extract/document, with no redeploy.
 """
 

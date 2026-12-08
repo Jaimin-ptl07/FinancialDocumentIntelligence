@@ -1,4 +1,4 @@
-from fdi.core.retrieval import build_vector_results
+from fdi.modules.retrieval.domain.chunks import build_vector_results
 
 
 def _hit(full_id: str, score: float, **metadata: object) -> dict[str, object]:

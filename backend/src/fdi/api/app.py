@@ -38,6 +38,8 @@ from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
 from fdi.modules.jobs.router import router as jobs_router
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
+from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
+from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
@@ -47,9 +49,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.extractor import AzureOpenAIExtractorClient
-from fdi.platform.graphstore import PostgresGraphStore
 from fdi.platform.obs.logging import configure_logging
-from fdi.platform.vectorstore import MilvusVectorStore
 
 log = structlog.get_logger(__name__)
 

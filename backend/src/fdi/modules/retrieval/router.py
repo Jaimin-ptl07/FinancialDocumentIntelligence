@@ -20,11 +20,11 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import StoreDep
 from fdi.modules.facts.domain.evidence import parse_evidence_id
-from fdi.pipeline.retrieval_service import (
+from fdi.modules.retrieval.dependencies import EmbedderDep, VectorStoreDep
+from fdi.modules.retrieval.services.unified import (
     RetrievalRequest,
     RetrievalService,
     inspected_body,
