@@ -14,15 +14,15 @@ import time
 from openai import AzureOpenAI
 
 from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.llm_call import CallMeta
-from fdi.platform.config import Settings
-from fdi.platform.model_policy import (
+from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
     call_usage,
     chat_reply,
     effective_model,
 )
+from fdi.platform.config import Settings
+from fdi.shared.llm.call import CallMeta
 
 
 class AzureOpenAIAgentClient:
@@ -33,7 +33,7 @@ class AzureOpenAIAgentClient:
         policy: ModelCallPolicy | None = None,
     ) -> None:
         # S10: the SDK's own retries are off; the model-call policy retries
-        # (fdi.platform.model_policy), with the policy's per-call timeout.
+        # (fdi.infrastructure.llm.model_policy), with the policy's per-call timeout.
         self._policy = policy or ModelCallPolicy()
         self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version,
                                 max_retries=0, timeout=self._policy.timeout_seconds)
@@ -50,7 +50,7 @@ class AzureOpenAIAgentClient:
         # list[dict[str, object]] this seam's Protocol (fdi.pipeline.agent.
         # AgentClient) uses so pipeline code never imports an openai type --
         # the same "SDK stub is narrower than what the wire protocol actually
-        # accepts" mismatch fdi.platform.ocr.py's begin_analyze_document call
+        # accepts" mismatch fdi.infrastructure.ocr.azure.py's begin_analyze_document call
         # already carries a type: ignore[call-overload] for.
         # No tools (the eval's LLM judge): Azure rejects an empty `tools` list
         # and a `tool_choice` with nothing to choose from, so send neither.

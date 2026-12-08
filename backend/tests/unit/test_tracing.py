@@ -1,4 +1,4 @@
-"""Tracing (S10, fdi.platform.obs.tracing): correlation attributes reach every
+"""Tracing (S10, fdi.observability.tracing): correlation attributes reach every
 span, nothing but allow-listed scalars can be put on one, content stays off
 by default, and a stored traceparent continues the submitting trace."""
 
@@ -7,7 +7,7 @@ from collections.abc import Iterator
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from fdi.platform.obs import tracing
+from fdi.observability import tracing
 
 
 @pytest.fixture

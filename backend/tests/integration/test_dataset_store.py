@@ -12,8 +12,8 @@ import pytest
 from minio import Minio
 
 from fdi.core.eval_types import Dataset, EvalCase
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.dataset_store import dataset_key, get_dataset, put_dataset
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 

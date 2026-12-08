@@ -16,8 +16,6 @@ from sqlalchemy import text as sa_text
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.evidence import ref_for_fog_node
-from fdi.core.llm_call import CallMeta, require_meta
-from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline.agent_prompts import (
     ANALYTICS,
     COMPARISON,
@@ -30,6 +28,8 @@ from fdi.pipeline.agent_prompts import (
     VERIFY,
 )
 from fdi.pipeline.financial_facts import FinancialFactService
+from fdi.shared.llm.call import CallMeta, require_meta
+from fdi.shared.llm.pricing import LlmCallUsage
 from tests.integration.financial_fixtures import (
     SCHEMA,
     Seeded,

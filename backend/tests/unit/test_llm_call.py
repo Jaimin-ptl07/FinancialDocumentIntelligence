@@ -10,17 +10,17 @@ import pytest
 from fdi.core.extractor import EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT, ExtractResult
 from fdi.core.fog_mapping import MAP_PROMPT
 from fdi.core.judge import JUDGE_PROMPT
-from fdi.core.llm_call import CallMeta, ModelChoice, Operation, Prompt, prompt_hash
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.pipeline import agent_prompts
 from fdi.pipeline import extractor as ex
 from fdi.pipeline.ask import ASK_PROMPT
 from fdi.pipeline.semantic import FakeSemanticClient
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.stages.semantic import SemanticStage
-from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.db.usage_cost import UsageRepository
-from fdi.platform.model_policy import ModelCallFailed
+from fdi.shared.llm.call import CallMeta, ModelChoice, Operation, Prompt, prompt_hash
+from fdi.shared.llm.usage import UsageAccumulator
 
 
 def test_prompt_hash_stable() -> None:

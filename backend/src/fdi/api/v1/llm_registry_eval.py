@@ -27,6 +27,7 @@ from fdi.api.v1.llm_registry import KindPath, _draft_of, _refuse_in_prod
 from fdi.api.v1.llm_registry import _Refusal as _RegistryRefusal
 from fdi.api.v1.llm_registry import _refused as _registry_refused
 from fdi.core.llm_gate import EVAL_FOR
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.llm_eval import (
     EVAL_STARTED,
     EvalRejected,
@@ -36,7 +37,6 @@ from fdi.pipeline.llm_eval import (
     start_eval,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 

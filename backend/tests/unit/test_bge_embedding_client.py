@@ -12,7 +12,7 @@ class _FakeVector:
 
 
 def test_bge_client_is_lazy_and_caches_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform import embeddings as emb
+    from fdi.infrastructure.embeddings import bge as emb
 
     construct_calls: list[str] = []
     embed_calls: list[list[str]] = []
@@ -50,7 +50,7 @@ def test_bge_client_is_lazy_and_caches_the_model(monkeypatch: pytest.MonkeyPatch
 
 
 def test_bge_client_exposes_model_name() -> None:
-    from fdi.platform.embeddings import BgeEmbeddingClient
+    from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 
     client = BgeEmbeddingClient("BAAI/bge-small-en-v1.5")
     assert client.model == "BAAI/bge-small-en-v1.5"
@@ -59,7 +59,7 @@ def test_bge_client_exposes_model_name() -> None:
 def test_from_settings_always_returns_a_client_with_no_model_load(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fdi.platform import embeddings as emb
+    from fdi.infrastructure.embeddings import bge as emb
     from fdi.platform.config import Settings
 
     def _boom(*args: object, **kwargs: object) -> None:

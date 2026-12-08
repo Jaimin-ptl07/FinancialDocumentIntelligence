@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.semantic import SectionType
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.crossdoc import resolve_entities as resolve_entities_
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.entities import compare_concept_across_versions as compare_concept_
@@ -34,7 +35,6 @@ from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.tables import concept_lookup as concept_lookup_
 from fdi.pipeline.tables import get_tables as get_tables_
 from fdi.pipeline.vectorstore import VectorStore
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
 

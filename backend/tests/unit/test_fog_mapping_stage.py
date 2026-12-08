@@ -234,8 +234,8 @@ async def test_prompt_candidates_dropped_is_recorded_when_the_cap_bites():
 
 
 async def test_the_body_is_deterministic():
-    from fdi.core.serialization import canonical_json_bytes
     from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.shared.serialization import canonical_json_bytes
 
     a = build_mapping(_FOG, _SCHEMA,
                       client=FakeExtractorClient([{"1": "FACEXP"}]),
@@ -278,9 +278,9 @@ async def test_a_recorded_llm_call_appears_on_the_accumulator():
     """The costing addition beyond the brief: a real `.usage` reaches the
     accumulator under source "fog_mapping", tagged for the billed stage."""
     from fdi.core.extractor import ExtractResult
-    from fdi.core.pricing import LlmCallUsage
     from fdi.pipeline.stages.fog_mapping import build_mapping
-    from fdi.pipeline.usage import UsageAccumulator
+    from fdi.shared.llm.pricing import LlmCallUsage
+    from fdi.shared.llm.usage import UsageAccumulator
 
     class UsageClient:
         def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:

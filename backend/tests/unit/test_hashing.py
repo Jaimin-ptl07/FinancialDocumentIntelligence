@@ -1,4 +1,4 @@
-from fdi.core.hashing import sha256_hex
+from fdi.shared.hashing import sha256_hex
 
 
 def test_sha256_hex_is_deterministic_and_known() -> None:

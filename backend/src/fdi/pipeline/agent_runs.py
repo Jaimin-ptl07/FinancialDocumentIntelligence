@@ -61,10 +61,17 @@ from fdi.core.agent_runtime import (
     run_finished_event,
     task_title,
 )
-from fdi.core.llm_call import CallMeta, Prompt
 from fdi.core.llm_gate import LLM_EVAL_JOB
-from fdi.core.pricing import LlmCallUsage
 from fdi.core.run_quality import Score
+from fdi.infrastructure.llm.model_policy import (
+    ModelCallFailed,
+    RetryBudget,
+    bind_retry_budget,
+    current_retry_budget,
+    reset_retry_budget,
+)
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.embeddings import EmbeddingClient
@@ -74,22 +81,15 @@ from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
 from fdi.pipeline.spend import SpendCap, admit_spend
-from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.job_repository import LeaseLost, OutboxRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
-from fdi.platform.model_policy import (
-    ModelCallFailed,
-    RetryBudget,
-    bind_retry_budget,
-    current_retry_budget,
-    reset_retry_budget,
-)
-from fdi.platform.obs import tracing
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.call import CallMeta, Prompt
+from fdi.shared.llm.pricing import LlmCallUsage
+from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX
 
 log = structlog.get_logger(__name__)
 

@@ -20,8 +20,8 @@ from typing import Protocol
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.llm_call import CallMeta
-from fdi.core.pricing import LlmCallUsage
+from fdi.shared.llm.call import CallMeta
+from fdi.shared.llm.pricing import LlmCallUsage
 
 
 class UsageLedger(Protocol):

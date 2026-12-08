@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from fdi.platform.db.listener import PgListener
+from fdi.infrastructure.db.listener import PgListener
 
-CONNECT = "fdi.platform.db.listener.asyncpg.connect"
+CONNECT = "fdi.infrastructure.db.listener.asyncpg.connect"
 
 
 class Conn:
@@ -72,13 +72,13 @@ class Log:
 @pytest.fixture
 def logs(monkeypatch: pytest.MonkeyPatch) -> Log:
     log = Log()
-    monkeypatch.setattr("fdi.platform.db.listener.log", log)
+    monkeypatch.setattr("fdi.infrastructure.db.listener.log", log)
     return log
 
 
 def _clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.platform.db.listener.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr("fdi.infrastructure.db.listener.time.monotonic", lambda: clock[0])
     return clock
 
 

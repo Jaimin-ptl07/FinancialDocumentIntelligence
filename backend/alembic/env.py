@@ -15,8 +15,9 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
+import fdi.infrastructure.db.models_registry  # noqa: F401
+from fdi.infrastructure.db.base import Base
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import Base
 
 config = context.config
 if config.config_file_name is not None:

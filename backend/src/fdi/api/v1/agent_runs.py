@@ -38,11 +38,11 @@ from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.core.agent_runtime import APPROVAL_NOTE_MAX_CHARS, TERMINAL_RUN_STATUSES, RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
+from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.pipeline.agent_runs import AgentRunService, RunConflict, RunNotFound, RunRejected
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.db.repository import RegistryRepository

@@ -26,11 +26,11 @@ from fdi.core.claims import (
     verify_figure,
 )
 from fdi.core.evidence import EvidenceKind, parse_evidence_id
-from fdi.core.numbers import parse_decimal
-from fdi.core.reporting_unit import UNKNOWN, ReportingUnit, unit_from_text
+from fdi.observability import tracing
 from fdi.pipeline.financial_facts import FinancialFactsError, FinancialFactService
 from fdi.pipeline.retrieval_service import InspectedEvidence, RetrievalService
-from fdi.platform.obs import tracing
+from fdi.shared.numbers import parse_decimal
+from fdi.shared.reporting_unit import UNKNOWN, ReportingUnit, unit_from_text
 
 
 def _unit_from_label(label: object) -> ReportingUnit | None:

@@ -12,9 +12,9 @@ the SP-13 per-section vectors already stored, mean-pooled by fdi.core.crossdoc.
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.crossdoc import cluster, consolidate_entity, document_vector
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.artifacts import read_artifact
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 async def resolve_entities(

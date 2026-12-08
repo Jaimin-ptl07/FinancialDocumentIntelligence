@@ -59,6 +59,7 @@ from fdi.core.company_names import (
     normalize_identifier,
 )
 from fdi.core.issuer import fiscal_year_period
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
@@ -75,7 +76,6 @@ from fdi.platform.db.models import (
     StageStatus,
 )
 from fdi.platform.db.repository import CompanyRepository, RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 REPORT_TYPE_ANNUAL = "annual_report"
 # The report types an Invitee may upload as (UX2, #83). One for now: FDI

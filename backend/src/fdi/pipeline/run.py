@@ -11,6 +11,8 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.schema import validate_finite
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.observability import tracing
 from fdi.pipeline.intake import document_key
 from fdi.pipeline.keys import (
     artifact_key,
@@ -21,11 +23,9 @@ from fdi.pipeline.keys import (
 from fdi.pipeline.registry import StageRegistry
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.stage import Stage, StageContext
-from fdi.pipeline.usage import UsageAccumulator
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.obs import tracing
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
     from fdi.pipeline.llm_registry import LlmRegistry

@@ -29,9 +29,9 @@ import asyncio
 import sys
 from datetime import datetime
 
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.pipeline.audit import backfill_audit_events
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import make_engine, make_session_factory
 
 
 def _aware(value: str) -> datetime:

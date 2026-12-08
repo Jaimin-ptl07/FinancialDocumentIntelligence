@@ -10,8 +10,9 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.pricing import LlmCallUsage
 from fdi.core.semantic import ClassifyResult, SectionType
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.intake import intake_document
 from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.ocr import FakeOcrClient
@@ -23,10 +24,9 @@ from fdi.pipeline.stages.ast import AstStage
 from fdi.pipeline.stages.normalize import NormalizeStage
 from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration
 
@@ -400,9 +400,9 @@ async def test_the_semantic_stage_is_one_stage_trace(session_factory, store,
 
     import fdi.platform.semantic as semantic_mod
     from fdi.core.semantic import CLASSIFY_PROMPT
-    from fdi.platform.model_policy import ModelCallPolicy
-    from fdi.platform.obs import tracing
-    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+    from fdi.infrastructure.llm.model_policy import ModelCallPolicy
+    from fdi.observability import tracing
+    from fdi.observability.langfuse import LangfuseConfig, LangfuseSpanProcessor
 
     class FakeSDK:
         def __init__(self, **_: object) -> None:
@@ -543,8 +543,8 @@ async def _semantic_runs(session_factory, doc_id: str) -> list[str]:  # type: ig
 async def test_seeded_semantic_key_is_unchanged(session_factory, store, stub_fdi_env) -> None:
     """Deploying the registry re-pays nothing: with the seeded v0 pinned, the
     artifact key is the one computed without any registry."""
-    from fdi.core.llm_call import Operation
     from fdi.core.semantic import CLASSIFY_PROMPT
+    from fdi.shared.llm.call import Operation
 
     registry = await _seeded_registry(session_factory)
     doc, common = await _through_ast(session_factory, store)
@@ -629,8 +629,8 @@ async def test_an_approved_code_version_rekeys_and_a_rollback_restores_the_seed_
         await s.commit()
     # ...and the code bumped its version to the approved one: the pin now
     # equals the code prompt exactly (same version, same text).
-    from fdi.core.llm_call import Prompt
     from fdi.pipeline.stages import semantic as semantic_stage_mod
+    from fdi.shared.llm.call import Prompt
     monkeypatch.setattr(semantic_stage_mod, "CLASSIFY_PROMPT",
                         Prompt("semantic_classify", draft.version, CLASSIFY_PROMPT.text))
     await run_stage(stage_name="semantic", run_id=str(uuid.uuid4()), services=services,
@@ -657,8 +657,8 @@ async def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(
     and the call sends the live seed row's text."""
     from sqlalchemy import update
 
-    from fdi.core.llm_call import prompt_hash
     from fdi.platform.db.models import PromptVersionRow
+    from fdi.shared.llm.call import prompt_hash
 
     registry = await _seeded_registry(session_factory)
     before_deploy = "The classifier text before the deploy. Answer with one label."

@@ -39,7 +39,6 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.core.llm_call import REPAIR, Operation, json_object
 from fdi.core.research_report import (
     KIND_GUIDANCE,
     KIND_LABELS,
@@ -55,6 +54,7 @@ from fdi.core.research_report import (
     render_markdown,
     validate_body,
 )
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.agent_prompts import as_data
 from fdi.pipeline.agent_runs import (
     AgentRunService,
@@ -83,7 +83,7 @@ from fdi.platform.db.models import (
     ResearchReportRow,
 )
 from fdi.platform.db.research_repository import ResearchRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.call import REPAIR, Operation, json_object
 
 log = structlog.get_logger(__name__)
 

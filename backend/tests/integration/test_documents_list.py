@@ -89,7 +89,7 @@ async def _seed_runs(session_factory, doc_id: str) -> None:
 
 @pytest.fixture
 def session_factory(migrated_engine):
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 

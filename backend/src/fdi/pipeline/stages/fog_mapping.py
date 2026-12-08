@@ -15,7 +15,7 @@ one failure degrades THAT unit's labels to `unmapped` -- visible, with a reason
 
 Costing (this stage is the only one that spends money): a real
 ExtractorClient.extract() call's `.usage` is reported to an injected
-`UsageAccumulator` (fdi.pipeline.usage), the same pattern SemanticStage uses,
+`UsageAccumulator` (fdi.shared.llm.usage), the same pattern SemanticStage uses,
 so `GET /documents/{doc_id}/cost` accounts for it. The accumulator is threaded
 through as an optional keyword, defaulting to None, so every existing caller
 (including this module's own tests) is unaffected. Its lookup from
@@ -52,14 +52,14 @@ from fdi.core.fog_mapping import (
     units_from_fog,
     unmapped_labels,
 )
-from fdi.core.hashing import sha256_hex
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.core.memory import MemoryStore
-from fdi.core.serialization import canonical_json_bytes
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stage import StageContext
-from fdi.pipeline.usage import UsageAccumulator
-from fdi.platform.model_policy import ModelCallFailed
+from fdi.shared.hashing import sha256_hex
+from fdi.shared.llm.call import ModelChoice, Operation, Prompt
+from fdi.shared.llm.usage import UsageAccumulator
+from fdi.shared.serialization import canonical_json_bytes
 
 if TYPE_CHECKING:
     from fdi.pipeline.llm_registry import PinnedVersions

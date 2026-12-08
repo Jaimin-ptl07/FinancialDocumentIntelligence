@@ -26,10 +26,10 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.graphstore import GraphStore
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 def _split(node_id: str) -> tuple[str, str] | None:

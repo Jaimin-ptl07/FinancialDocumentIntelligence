@@ -99,7 +99,7 @@ async def client(make_client):
 
 @pytest.fixture
 def session_factory(migrated_engine):
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 
@@ -117,7 +117,7 @@ async def store(minio_client):
     bucket directly instead, so `store.put_json` here and the app's
     `document_artifact` route see the same object.
     """
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     s = ArtifactStore(minio_client, bucket="artifacts")
     await s.ensure_bucket()
@@ -532,9 +532,9 @@ async def test_eval_endpoint_runs_and_ranks(
     fixture would leave the dataset invisible to the running app and turn this
     into a 500 from `get_dataset`, not the 200 this test wants.
     """
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.pipeline.candidates.uppercase import toy_dataset
     from fdi.pipeline.dataset_store import put_dataset
-    from fdi.platform.storage.artifact_store import ArtifactStore
 
     seed_store = ArtifactStore(minio_client, bucket="artifacts")
     await seed_store.ensure_bucket()
@@ -559,9 +559,9 @@ async def test_eval_endpoint_runs_and_ranks(
 async def test_eval_endpoint_unknown_candidate_is_404(
     client: AsyncClient, minio_client, _alembic_applied
 ) -> None:
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.pipeline.candidates.uppercase import toy_dataset
     from fdi.pipeline.dataset_store import put_dataset
-    from fdi.platform.storage.artifact_store import ArtifactStore
 
     seed_store = ArtifactStore(minio_client, bucket="artifacts")
     await seed_store.ensure_bucket()
@@ -2140,10 +2140,10 @@ async def test_job_usage_prices_the_callers_own_job_and_404s_for_anyone_else(
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
     from fdi.core.agent import AgentResponse, ToolCall
-    from fdi.core.pricing import LlmCallUsage
     from fdi.pipeline.agent import FakeAgentClient
     from fdi.platform.db.repository import UserRepository
     from fdi.platform.security import hash_password
+    from fdi.shared.llm.pricing import LlmCallUsage
     from tests.integration.conftest import INVITEE_PASSWORD
 
     def billed(input_tokens: int, output_tokens: int, duration_ms: int) -> LlmCallUsage:

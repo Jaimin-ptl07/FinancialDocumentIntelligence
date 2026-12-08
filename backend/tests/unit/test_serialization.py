@@ -1,6 +1,6 @@
 """canonical_json underpins Global Constraint 6 (determinism): artifact bodies
 must be a pure function of their input."""
-from fdi.core.serialization import canonical_json
+from fdi.shared.serialization import canonical_json
 
 
 def test_key_order_does_not_change_output() -> None:

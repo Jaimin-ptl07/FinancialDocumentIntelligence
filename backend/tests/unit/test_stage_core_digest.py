@@ -61,8 +61,12 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # R3.3 (restructure Task 21) added the module's `PROMPTS` tuple for the
     # composed prompt catalogue; a constant no stage reads, body unchanged.
     # R3.8 (restructure Task 23) moved `json_object` and `require_meta` into
-    # fdi.core.llm_call unchanged; fog_mapping calls neither, body unchanged.
-    "fog_mapping": (11, "8652968dadb77029"),
+    # fdi.shared.llm.call unchanged; fog_mapping calls neither, body unchanged.
+    # restructure Task 5 moved fdi.core.{hashing,serialization,numbers,quantity,
+    # reporting_unit,facts,llm_call,pricing} to fdi.shared and rewrote the imports of
+    # the modules that use them; they leave this fdi.core closure and the import lines
+    # moved, so every digest below was re-recorded. No body changed, no version bumped.
+    "fog_mapping": (11, "f55091951c3f51b8"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -73,10 +77,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "efb2448c0b7eb882"),
-    "fog_reason": (4, "12428a76599197de"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "7ad9941db9537dc3"),
-    "statement_index": (4, "d32f3ec897d3c7ed"),
+    "fog_objects": (6, "ee6210f7532813f3"),
+    "fog_reason": (4, "a160797489edc37f"),  # S4: fact_claims added; reason() body unchanged
+    "note_index": (3, "102ad49ebb4beb9f"),
+    "statement_index": (4, "c71bd17629ce1658"),
 }
 
 

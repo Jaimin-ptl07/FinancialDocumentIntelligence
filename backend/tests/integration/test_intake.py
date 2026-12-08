@@ -12,9 +12,9 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.intake import document_key, intake_document
-from fdi.platform.db.engine import make_session_factory
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 

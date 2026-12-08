@@ -22,13 +22,13 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from fdi.core.llm_call import Operation
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import UserRepository
+from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate, job_services

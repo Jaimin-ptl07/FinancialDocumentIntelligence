@@ -1,6 +1,6 @@
-from fdi.core.llm_call import Operation, Prompt
-from fdi.core.pricing import LlmCallUsage
-from fdi.pipeline.usage import UsageAccumulator
+from fdi.shared.llm.call import Operation, Prompt
+from fdi.shared.llm.pricing import LlmCallUsage
+from fdi.shared.llm.usage import UsageAccumulator
 
 META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 

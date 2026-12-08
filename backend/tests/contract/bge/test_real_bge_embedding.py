@@ -16,8 +16,8 @@ import os
 
 import pytest
 
+from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.platform.config import get_settings
-from fdi.platform.embeddings import BgeEmbeddingClient
 
 pytestmark = [
     pytest.mark.bge,

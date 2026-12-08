@@ -42,6 +42,8 @@ from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
 from fdi.api.llmops_deps import LlmRegistryDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import SchemaInputError
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.audit import company_of_read, schema_name
 from fdi.pipeline.extraction_runs import (
     CompareValue,
@@ -61,8 +63,6 @@ from fdi.pipeline.extraction_runs import (
 )
 from fdi.pipeline.extraction_schemas import SchemaNotFound, VersionNotFound
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
-from fdi.platform.obs.request import CorrelationIdDep
 
 router = APIRouter(tags=["extractions"])
 

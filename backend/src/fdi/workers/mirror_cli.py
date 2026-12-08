@@ -45,12 +45,12 @@ from dataclasses import dataclass
 
 from minio import Minio
 
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.intake import document_key
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.obs.logging import new_correlation_id
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 # The stages whose artifact is a receipt for a write into a store that is not
 # mirrored: Milvus (`index`), rebuilt from the artifacts that are.

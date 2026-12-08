@@ -10,8 +10,8 @@ it in the call's `CallMeta` without importing the client.
 from dataclasses import dataclass
 from enum import StrEnum
 
-from fdi.core.llm_call import Prompt
-from fdi.core.pricing import LlmCallUsage
+from fdi.shared.llm.call import Prompt
+from fdi.shared.llm.pricing import LlmCallUsage
 
 
 class SectionType(StrEnum):

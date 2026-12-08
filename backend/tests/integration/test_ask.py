@@ -13,7 +13,8 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.agent import TOOL_RESULT_MAX_CHARS, AgentResponse, ToolCall
-from fdi.core.pricing import LlmCallUsage
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.ask import answer_question
@@ -36,10 +37,9 @@ from fdi.pipeline.stages.provenance import ProvenanceStage
 from fdi.pipeline.stages.semantic import SemanticStage
 from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration
 

@@ -37,14 +37,14 @@ from sentry_sdk.transport import Transport
 
 from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
-from fdi.platform.config import Settings
-from fdi.platform.obs.logging import is_valid_correlation_id
-from fdi.platform.obs.sentry import (
+from fdi.observability.sentry import (
     CORRELATION_TAG,
     init_sentry,
     tag_celery_correlation_ids,
     tag_correlation_id,
 )
+from fdi.platform.config import Settings
+from fdi.platform.obs.logging import is_valid_correlation_id
 from tests.conftest import TEST_SIGNING_SECRET
 
 # RFC 2606: the .invalid TLD can never resolve, so a wiring test that gets a
@@ -460,8 +460,8 @@ def _content_laden_transaction() -> dict[str, Any]:
 
 
 def test_sentry_scrubber_removes_content() -> None:
-    from fdi.platform.obs.sentry import scrub_content
-    from fdi.platform.obs.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
+    from fdi.observability.sentry import scrub_content
+    from fdi.observability.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
 
     event = scrub_content(_content_laden_transaction(), {})
     stores = [event["contexts"]["trace"]["data"], event["contexts"]["otel"]["attributes"],
@@ -491,7 +491,7 @@ class _TransactionTransport(Transport):
 def test_content_on_spans_never_reaches_sentry(sentry_off: None) -> None:
     """End to end: content tracing ON, Sentry exporting the spans -- the
     transaction Sentry would send holds the identifiers, not the content."""
-    from fdi.platform.obs import tracing
+    from fdi.observability import tracing
 
     transport = _TransactionTransport()
     assert init_sentry(_DUMMY_DSN, transport=transport, tracing=True) is True

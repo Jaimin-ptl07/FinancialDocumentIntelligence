@@ -10,10 +10,10 @@ import os
 
 import pytest
 
-from fdi.core.llm_call import Operation
 from fdi.core.semantic import CLASSIFY_PROMPT, SectionType
 from fdi.platform.config import get_settings
 from fdi.platform.semantic import AzureOpenAIClient
+from fdi.shared.llm.call import Operation
 
 pytestmark = [
     pytest.mark.azure,

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "fdi"
 

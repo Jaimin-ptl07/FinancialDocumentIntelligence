@@ -19,6 +19,8 @@ from httpx import ASGITransport, AsyncClient
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.benchmark import parse_benchmark
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.intake import intake_document
@@ -40,8 +42,6 @@ from fdi.pipeline.stages.semantic import SemanticStage
 from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import make_session_factory
-from fdi.platform.storage.artifact_store import ArtifactStore
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import job_services
 
@@ -268,7 +268,7 @@ async def test_the_azure_judge_bills_each_call_under_eval_judge(session_factory)
     the next run's estimate prices it at the configured rates."""
     from eval_answers import AzureJudge
 
-    from fdi.core.pricing import LlmCallUsage
+    from fdi.shared.llm.pricing import LlmCallUsage
 
     item = parse_benchmark({"version": "v-test", "items": [{
         "id": "research:acme:r0", "kind": "research", "question": "What does the note say?",
@@ -321,10 +321,10 @@ async def test_each_judge_call_is_an_eval_judge_trace(session_factory) -> None:
     from eval_answers import AzureJudge
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.core.pricing import LlmCallUsage
+    from fdi.observability import tracing
+    from fdi.observability.langfuse import LangfuseConfig, LangfuseSpanProcessor
     from fdi.platform.config import Settings
-    from fdi.platform.obs import tracing
-    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+    from fdi.shared.llm.pricing import LlmCallUsage
     from tests.harness.faults import FlakyModel
 
     item = parse_benchmark({"version": "v-test", "items": [{

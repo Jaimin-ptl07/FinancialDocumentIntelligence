@@ -43,16 +43,16 @@ from fdi.core.research_chat import (
     encode_page_cursor,
     scope_company_ids,
 )
+from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.conversation_repository import ConversationRepository
-from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.notify import RunEventNotifier
-from fdi.platform.obs.request import CorrelationIdDep
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 

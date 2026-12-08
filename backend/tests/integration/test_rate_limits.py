@@ -27,14 +27,14 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def session_factory(migrated_engine):
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 
 
 @pytest.fixture
 async def store(minio_client):
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     s = ArtifactStore(minio_client, bucket="artifacts")
     await s.ensure_bucket()

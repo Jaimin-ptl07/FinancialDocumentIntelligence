@@ -1,6 +1,6 @@
 """Jobs' request-scoped dependencies (ruling R3.7): the dispatchers lifespan
 builds and the per-Invitee limits. Moved out of `fdi.api.deps`. The request's
-correlation id (`CorrelationIdDep`) lives in `fdi.platform.obs.request`."""
+correlation id (`CorrelationIdDep`) lives in `fdi.observability.correlation`."""
 
 from typing import Annotated
 

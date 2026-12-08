@@ -23,7 +23,7 @@ from fdi.core.financial_facts import (
     Restatement,
     Source,
 )
-from fdi.core.reporting_unit import ReportingUnit
+from fdi.shared.reporting_unit import ReportingUnit
 
 CRORE = ReportingUnit("INR", Decimal("10000000"), "INR crore")
 LAKH = ReportingUnit("INR", Decimal("100000"), "INR lakh")

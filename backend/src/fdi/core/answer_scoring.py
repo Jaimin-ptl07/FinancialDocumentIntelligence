@@ -122,7 +122,7 @@ from fdi.core.benchmark import (
     BenchmarkItem,
     GoldValue,
 )
-from fdi.core.numbers import parse_amount
+from fdi.shared.numbers import parse_amount
 
 ItemStatus = Literal["correct", "wrong", "failed"]
 

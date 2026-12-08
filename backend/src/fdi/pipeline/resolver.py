@@ -4,9 +4,9 @@ not by reading artifact blobs."""
 from graphlib import CycleError as _GraphlibCycleError
 from graphlib import TopologicalSorter
 
-from fdi.core.facts import RunFacts as RunFacts
 from fdi.pipeline.keys import derived_input_hash
 from fdi.pipeline.stage import Stage
+from fdi.shared.facts import RunFacts as RunFacts
 
 
 class CycleError(ValueError):

@@ -35,7 +35,7 @@ from testcontainers.rabbitmq import RabbitMqContainer
 from testcontainers.redis import RedisContainer
 
 if TYPE_CHECKING:
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
@@ -233,7 +233,7 @@ async def invitee(migrated_engine: AsyncEngine, _alembic_applied: None) -> tuple
     Unique per test on purpose: the container's Postgres is session-scoped,
     so a fixed email would collide with sibling tests' logins via the unique
     constraint."""
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
     from fdi.platform.db.repository import UserRepository
     from fdi.platform.security import hash_password
 
@@ -298,14 +298,14 @@ COMPANY_CHAIN = (
 
 @pytest.fixture
 def session_factory(migrated_engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 
 
 @pytest.fixture
 async def store(minio_client: Minio) -> ArtifactStore:
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     s = ArtifactStore(minio_client, bucket="test-artifacts")
     await s.ensure_bucket()

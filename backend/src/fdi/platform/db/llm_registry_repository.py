@@ -26,8 +26,8 @@ from typing import Literal
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.llm_call import prompt_hash
 from fdi.platform.db.models import ApiJob, ModelConfigRow, PromptVersionRow
+from fdi.shared.llm.call import prompt_hash
 
 RegistryKind = Literal["prompt", "model"]
 Origin = Literal["seed", "screen", "code", "import"]

@@ -25,7 +25,7 @@ layer (LangGraph's node retry policy) retries it again. Its message is one
 line an Invitee can read: what failed and after how many attempts.
 
 **What the call is** (LLM observability O1): every call states a
-`CallMeta` (`fdi.core.llm_call`); its operation goes on the span. The
+`CallMeta` (`fdi.shared.llm.call`); its operation goes on the span. The
 call's trace and span ids come back in `CallInfo` -- and on
 `ModelCallFailed`, with the model, deployment and time spent, so the
 caller can write a `failed` row to the usage ledger for a call that
@@ -47,9 +47,9 @@ import httpx
 import openai
 import structlog
 
-from fdi.core.llm_call import CallMeta, ModelChoice, json_object
-from fdi.core.pricing import LlmCallUsage, llm_cost_usd
-from fdi.platform.obs import tracing
+from fdi.observability import tracing
+from fdi.shared.llm.call import CallMeta, ModelChoice, json_object
+from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_usd
 
 log = structlog.get_logger(__name__)
 

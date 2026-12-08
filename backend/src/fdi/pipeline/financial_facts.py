@@ -65,9 +65,7 @@ from fdi.core.financial_facts import (
     previous_fiscal_year,
     select_facts,
 )
-from fdi.core.hashing import sha256_hex
-from fdi.core.reporting_unit import ReportingUnit
-from fdi.core.serialization import canonical_json_bytes
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.filings import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.platform.db.facts_repository import reviewed_extracted_values
@@ -81,7 +79,9 @@ from fdi.platform.db.models import (
     FinancialValidationRow,
 )
 from fdi.platform.db.repository import CompanyRepository, RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.hashing import sha256_hex
+from fdi.shared.reporting_unit import ReportingUnit
+from fdi.shared.serialization import canonical_json_bytes
 
 log = structlog.get_logger(__name__)
 

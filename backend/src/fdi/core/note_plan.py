@@ -179,7 +179,7 @@ def build_note_prompt(unit: NoteUnit, table_markdown: str, *, unit_hint: str = "
     """The user turn for one note unit.
 
     Values are requested as PRINTED and parsed afterwards by
-    `fdi.core.numbers.parse_amount`. Asking the model to normalise separators was
+    `fdi.shared.numbers.parse_amount`. Asking the model to normalise separators was
     measurably wrong -- it read '8,685' as 8 -- and no amount of prompt wording
     fixed it, so the instruction is 'copy', not 'interpret'."""
     lines = [

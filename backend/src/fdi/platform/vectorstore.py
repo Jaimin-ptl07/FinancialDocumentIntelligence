@@ -22,8 +22,8 @@ from typing import cast
 import structlog
 from pymilvus import DataType, Function, FunctionType, MilvusClient
 
+from fdi.observability import tracing
 from fdi.platform.config import Settings
-from fdi.platform.obs import tracing
 
 log = structlog.get_logger(__name__)
 

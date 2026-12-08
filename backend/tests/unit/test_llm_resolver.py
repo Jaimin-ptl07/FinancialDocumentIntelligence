@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.pipeline.llm_registry import (
     LlmRegistry,
     Overrides,
@@ -19,6 +18,7 @@ from fdi.pipeline.llm_registry import (
     raw_dsn,
 )
 from fdi.platform.config import Settings
+from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.workers.composition import ALL_PROMPTS
 
 NAME = ALL_PROMPTS[0].name
@@ -246,7 +246,7 @@ async def test_hanging_listen_connect_never_blocks_pin(
         calls.append(1)
         await asyncio.Event().wait()
 
-    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", hang)
+    monkeypatch.setattr("fdi.infrastructure.db.listener.asyncpg.connect", hang)
     reg = _listening_registry()
     await asyncio.wait_for(reg.pin(), 1.0)
     await asyncio.wait_for(asyncio.gather(*(reg.pin() for _ in range(5))), 1.0)
@@ -266,7 +266,7 @@ async def test_failing_listen_connect_retries_once_per_window(
         calls.append(1)
         raise OSError("refused")
 
-    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", boom)
+    monkeypatch.setattr("fdi.infrastructure.db.listener.asyncpg.connect", boom)
     reg = _listening_registry(refresh=30.0)
     for _ in range(5):
         await reg.pin()
@@ -295,7 +295,7 @@ async def test_close_stops_the_registry_quietly(monkeypatch: pytest.MonkeyPatch)
     async def connect(*_a: object, **_k: object) -> Conn:
         return Conn()
 
-    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", connect)
+    monkeypatch.setattr("fdi.infrastructure.db.listener.asyncpg.connect", connect)
     reg = _listening_registry()
     await reg.pin()
     await asyncio.sleep(0.01)
@@ -390,7 +390,7 @@ def test_registry_survives_per_task_event_loops(monkeypatch: pytest.MonkeyPatch)
         conns.append(conn)
         return conn
 
-    monkeypatch.setattr("fdi.platform.db.listener.asyncpg.connect", connect)
+    monkeypatch.setattr("fdi.infrastructure.db.listener.asyncpg.connect", connect)
     reg = _listening_registry(refresh=0.0)  # every pin reads: the lock is contended
 
     async def one_loop() -> None:

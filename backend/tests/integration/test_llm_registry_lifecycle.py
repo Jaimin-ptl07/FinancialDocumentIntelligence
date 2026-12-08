@@ -25,8 +25,8 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import prompts_of
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.pipeline import llm_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.llm_registry import (
@@ -45,7 +45,6 @@ from fdi.pipeline.llm_registry import (
 )
 from fdi.pipeline.spend import SpendCap, admit_spend, dearest_live_usd_per_mtok
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import InvalidTransition, LlmRegistryRepository
 from fdi.platform.db.models import (
     AuditEventRow,
@@ -54,6 +53,7 @@ from fdi.platform.db.models import (
     PromptVersionRow,
 )
 from fdi.platform.db.repository import UserRepository
+from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

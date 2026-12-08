@@ -10,11 +10,11 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from fdi.core.agent_runtime import Budget
-from fdi.core.llm_call import Operation
 from fdi.pipeline import agent_prompts as prompts
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import Company
+from fdi.shared.llm.call import Operation
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agent_runtime.supervisor_support import (
     Acme,

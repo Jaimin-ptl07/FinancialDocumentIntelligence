@@ -95,7 +95,7 @@ def test_the_artifact_is_deterministic_for_content_addressing():
     iteration order for strings is stable WITHIN an interpreter and dict order
     is invisible to `==`. The property that matters is the canonical BYTES --
     the exact bytes stored and hashed -- plus an externally-fixed node order."""
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     first = _fog()
     assert canonical_json_bytes(first) == canonical_json_bytes(_fog())
@@ -121,7 +121,7 @@ def test_the_body_hashes_the_same_under_a_different_hash_seed():
     import subprocess
     import sys
 
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     script = (
         "import json,sys;"

@@ -3,8 +3,8 @@
 import pytest
 
 from fdi.core.extractor import ExtractResult
-from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline import extractor as ex
+from fdi.shared.llm.pricing import LlmCallUsage
 
 
 class _Client:

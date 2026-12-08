@@ -25,6 +25,7 @@ from sqlalchemy import text
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.agent_runtime import Budget, WriteClass
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_runs import AgentRunService, RuntimeDeps
 from fdi.pipeline.agent_toolbox import Tool, ToolBox, retrieval_toolbox
@@ -32,7 +33,6 @@ from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.checkpoint import open_checkpointer
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.workers.composition import ALL_PROMPTS
 from tests.harness.faults import (
     DownVectorStore,

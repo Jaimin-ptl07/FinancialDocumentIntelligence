@@ -134,8 +134,8 @@ from fdi.core.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.core.llm_call import CallMeta, Operation
-from fdi.core.pricing import LlmCallUsage, llm_cost_inr
+from fdi.shared.llm.call import CallMeta, Operation
+from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
 from fdi.core.report_diff import ReportDiff, diff_reports
 from fdi.core.retrieval_scoring import (
     RetrievalHit,
@@ -148,12 +148,12 @@ from fdi.core.retrieval_scoring import (
 from fdi.pipeline.agent import AgentClient
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings
-from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices
-from fdi.platform.model_policy import ModelCallFailed
-from fdi.platform.obs import tracing
-from fdi.platform.obs.tracing import setup_process_tracing
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.observability import tracing
+from fdi.observability.tracing import setup_process_tracing
 
 ROOT = Path(__file__).resolve().parents[1]
 GT_DIR = ROOT / "docs" / "groundtruth"

@@ -16,9 +16,9 @@ from typing import Any
 
 from minio import Minio
 
-from fdi.core.serialization import canonical_json
+from fdi.observability import tracing
 from fdi.platform.config import Settings
-from fdi.platform.obs import tracing
+from fdi.shared.serialization import canonical_json
 
 
 def build_presign_client(settings: Settings) -> Minio:

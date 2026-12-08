@@ -42,8 +42,8 @@ from fdi.pipeline.extraction_runs import (
     execute_run,
 )
 from fdi.pipeline.extraction_schemas import SchemaService, VersionView
-from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.platform.db.research_repository import ResearchRepository
+from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 _Tag = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,31}$")]

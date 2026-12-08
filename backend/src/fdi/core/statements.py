@@ -32,7 +32,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.numbers import parse_amount
+from fdi.shared.numbers import parse_amount
 
 # A note reference in ANY issuer's grammar. The earlier `\d{1,2}(\([a-z]\))?`
 # parsed 0 of RITES's 30 references, which are numbered 2.01 / 2.08.2.

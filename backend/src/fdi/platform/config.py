@@ -277,7 +277,7 @@ class Settings(BaseSettings):
     auth_cookie_path: str = "/auth"
 
     # Sentry error monitoring (productionization T8, Gated demo). None/empty =
-    # monitoring OFF, cleanly: fdi.platform.obs.sentry returns before the SDK
+    # monitoring OFF, cleanly: fdi.observability.sentry returns before the SDK
     # initialises, so boot and behaviour are unchanged. The DSN identifies a
     # project's ingest endpoint and is set per deployment, not per image --
     # like every FDI_ var it is injected at runtime and never baked in.
@@ -356,7 +356,7 @@ class Settings(BaseSettings):
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
 
     # S10 (#39): the one model-call policy every Azure OpenAI client uses
-    # (fdi.platform.model_policy). The SDK's own retries are off; these are.
+    # (fdi.infrastructure.llm.model_policy). The SDK's own retries are off; these are.
     # A call is retried on 429, 5xx, timeouts and dropped connections --
     # never on a 4xx that says the request itself is wrong.
     model_timeout_seconds: float = Field(default=60.0, gt=0)

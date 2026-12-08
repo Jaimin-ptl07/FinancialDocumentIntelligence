@@ -17,8 +17,6 @@ from dataclasses import dataclass
 from fdi.core.basis import basis_regions
 from fdi.core.fog import Edge, LineItem, build_fog_artifact, line_item_id
 from fdi.core.notes import find_statement_pages
-from fdi.core.numbers import is_nil_marker, parse_amount
-from fdi.core.quantity import classify_quantity
 from fdi.core.statements import (
     STATEMENT_ANCHORS,
     FaceRow,
@@ -30,6 +28,8 @@ from fdi.core.statements import (
     table_rows,
     tables_in_window,
 )
+from fdi.shared.numbers import is_nil_marker, parse_amount
+from fdi.shared.quantity import classify_quantity
 
 # A document with no basis anchors is a real shape (see core/basis.py): it
 # yields `regions: []`. Indexing nothing would silently lose the whole filing,

@@ -15,8 +15,8 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.pipeline.keys import artifact_key, root_input_hash
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
 
 # Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
@@ -128,7 +128,7 @@ async def test_run_stage_async_round_trip(
         run = await RegistryRepository(s).latest_run(doc_id, "ping")
     assert run is not None and run.status == "done"
 
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     store = ArtifactStore(minio_client, bucket="test-artifacts")
     key = artifact_key(doc_id, "ping", 1, root_input_hash(None))
@@ -145,8 +145,8 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
     """The worker resolves the Report against the company registry as soon as
     the issuer stage completes -- stages have no Postgres access, so the
     linking is the task's job, not the stage's."""
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.pipeline.companies import CompanyRegistry
-    from fdi.platform.storage.artifact_store import ArtifactStore
     from fdi.workers.tasks import _run_stage_async
 
     store = ArtifactStore(minio_client, bucket="test-artifacts")

@@ -24,11 +24,11 @@ from fdi.api.v1.companies import (
     report_out,
 )
 from fdi.core.audit import ActorKind, AuditPath
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.audit import company_of_report, fiscal_year_of_report
 from fdi.pipeline.companies import CompanyCurationError, CompanyRegistry
 from fdi.pipeline.dispatch import FactProjectionDispatcher
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
 from fdi.platform.obs.logging import get_correlation_id
 
 router = APIRouter(prefix="/reports", tags=["reports"])

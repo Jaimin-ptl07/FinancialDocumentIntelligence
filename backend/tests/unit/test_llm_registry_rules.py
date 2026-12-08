@@ -47,9 +47,9 @@ def test_live_model_prices_are_one_per_model_with_settings_for_the_rest() -> Non
     """What `fdi-agent setup-langfuse` gives Langfuse: each live model at its
     config's prices; an Operation with no live config runs on the settings
     model at the settings prices; a missing price is the settings one."""
-    from fdi.core.llm_call import Operation
     from fdi.pipeline.llm_registry import live_model_prices
     from fdi.platform.config import Settings
+    from fdi.shared.llm.call import Operation
 
     settings = Settings.model_construct(gpt_model="gpt-4o", llm_input_cost_per_mtok_usd=2.5,
                                         llm_output_cost_per_mtok_usd=10.0)

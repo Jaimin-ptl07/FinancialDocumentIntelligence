@@ -275,7 +275,7 @@ def test_the_truncated_region_names_the_refs_it_excluded_and_its_raw_span():
 def test_the_bodies_are_deterministic_with_the_new_region_records():
     """`regions` reaches an artifact body, so its ordering must be fixed by the
     basis artifact's document order, not by a set or a dict."""
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     for build in (build_note_index, build_statement_index):
         first = build(_TWO_BASIS_OCR, _TWO_BASIS)

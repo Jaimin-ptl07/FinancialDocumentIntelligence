@@ -5,11 +5,11 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.core.serialization import canonical_json_bytes
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.stages.fog_objects import FogObjectsStage
 from fdi.pipeline.stages.note_index import NoteIndexStage
 from fdi.pipeline.stages.statement_index import StatementIndexStage
+from fdi.shared.serialization import canonical_json_bytes
 
 pytestmark = pytest.mark.integration
 

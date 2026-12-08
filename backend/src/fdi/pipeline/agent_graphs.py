@@ -46,7 +46,6 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.core.llm_call import Operation
 from fdi.pipeline.agent_runs import (
     GraphSpec,
     RunCancelled,
@@ -59,6 +58,7 @@ from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
 from fdi.pipeline.ask import exhausted_answer
 from fdi.platform.config import Settings
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
+from fdi.shared.llm.call import Operation
 
 log = structlog.get_logger(__name__)
 

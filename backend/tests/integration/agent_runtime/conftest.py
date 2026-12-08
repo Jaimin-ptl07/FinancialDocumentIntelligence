@@ -23,15 +23,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import Budget
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RuntimeDeps
 from fdi.platform.checkpoint import open_checkpointer, run_coroutine, setup_checkpoints
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.security import hash_password
-from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

@@ -8,7 +8,7 @@ satisfies that protocol without importing it -- `platform` may not import
 `pipeline` per the layered architecture contract.
 
 `fastembed.TextEmbedding` is imported at module level (rather than inside
-`embed`) so tests can monkeypatch `fdi.platform.embeddings.TextEmbedding` with
+`embed`) so tests can monkeypatch `fdi.infrastructure.embeddings.bge.TextEmbedding` with
 a fake -- no real model load/download anywhere in the default suite.
 
 The MODEL ITSELF is constructed LAZILY: `TextEmbedding(model_name=...)` is

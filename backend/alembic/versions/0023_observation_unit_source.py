@@ -2,7 +2,7 @@
 
 A note table with no unit line of its own now inherits the unit its note
 declared under its heading, or the notes' general declaration ("All amounts
-in ₹ crore, unless otherwise stated") -- see `fdi.core.reporting_unit`.
+in ₹ crore, unless otherwise stated") -- see `fdi.shared.reporting_unit`.
 `financial_observation.unit_source` records where each unit came from, so an
 inherited unit can always be told apart from a printed one:
 

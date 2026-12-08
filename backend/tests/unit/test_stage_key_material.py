@@ -7,13 +7,13 @@ import re
 import pytest
 
 from fdi.core.fog_mapping import MAP_PROMPT
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.core.semantic import CLASSIFY_PROMPT
 from fdi.pipeline.llm_registry import PinnedVersions
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.stages.fog_mapping import FogMappingStage
 from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.semantic import SemanticStage
+from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 SCHEMA_READERS = (FogMappingStage, FogReasonStage)
 

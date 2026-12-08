@@ -55,7 +55,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.audit import MAX_DETAILS_BYTES, ActorKind, AuditPath
-from fdi.core.llm_call import ModelChoice, Operation, Prompt, prompt_hash
 from fdi.core.llm_gate import (
     EVAL_FOR,
     MAX_PROMPT_CHARS,
@@ -63,11 +62,12 @@ from fdi.core.llm_gate import (
     is_stale,
     prompts_of,
 )
+from fdi.infrastructure.db.listener import PgListener
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.listener import PgListener
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository, RegistryKind
 from fdi.platform.db.models import AppUser, LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.shared.llm.call import ModelChoice, Operation, Prompt, prompt_hash
 
 log = structlog.get_logger(__name__)
 
@@ -434,7 +434,7 @@ class LlmRegistry:
 
     One running event loop at a time per instance; not thread-safe. Worker
     processes that run `asyncio.run` per task should pass `listen_dsn=None`
-    (polling only); the LISTEN connection (`fdi.platform.db.listener`)
+    (polling only); the LISTEN connection (`fdi.infrastructure.db.listener`)
     belongs to a task of the loop that started it and is closed when that
     task ends. The API process, one long-lived loop, listens."""
 

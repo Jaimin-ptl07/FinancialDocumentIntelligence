@@ -1,4 +1,4 @@
-"""The one model-call policy (S10, fdi.platform.model_policy): what is retried,
+"""The one model-call policy (S10, fdi.infrastructure.llm.model_policy): what is retried,
 how long it waits, when it gives up, and that every attempt is counted --
 with a fake transport and a fake clock, no Azure."""
 
@@ -8,8 +8,7 @@ import httpx
 import openai
 import pytest
 
-from fdi.core.llm_call import Operation, Prompt
-from fdi.platform.model_policy import (
+from fdi.infrastructure.llm.model_policy import (
     CallInfo,
     ModelCallFailed,
     ModelCallPolicy,
@@ -19,6 +18,7 @@ from fdi.platform.model_policy import (
     reset_retry_budget,
     retry_after_seconds,
 )
+from fdi.shared.llm.call import Operation, Prompt
 
 _REQ = httpx.Request("POST", "https://example.openai.azure.com/chat/completions")
 META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
@@ -205,7 +205,7 @@ def test_the_call_reports_its_model_call_span_ids() -> None:
     in the trace that was active -- on success and on failure alike."""
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.platform.obs import tracing
+    from fdi.observability import tracing
 
     exporter = InMemorySpanExporter()
     tracing.reset_tracing()
@@ -250,8 +250,8 @@ def _traced_call(*, content_on: bool, resp: object, json_reply: bool = False,
     """The attributes of one traced `model.call` made through the policy."""
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.platform.model_policy import ChatRequest, chat_reply
-    from fdi.platform.obs import tracing
+    from fdi.infrastructure.llm.model_policy import ChatRequest, chat_reply
+    from fdi.observability import tracing
 
     exporter = InMemorySpanExporter()
     tracing.reset_tracing()
@@ -320,7 +320,7 @@ def test_content_on_records_the_prompt_and_the_answer() -> None:
 def test_a_failed_call_says_why_on_its_span() -> None:
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.platform.obs import tracing
+    from fdi.observability import tracing
 
     exporter = InMemorySpanExporter()
     tracing.reset_tracing()
@@ -346,7 +346,7 @@ def test_a_failed_call_says_why_on_its_span() -> None:
 
 
 def _choice() -> object:
-    from fdi.core.llm_call import ModelChoice
+    from fdi.shared.llm.call import ModelChoice
 
     return ModelChoice(version=3, deployment="mini", model="gpt-4.1-mini", temperature=0.2,
                        input_usd_per_mtok=2.0, output_usd_per_mtok=8.0)
@@ -424,7 +424,7 @@ def test_usage_carries_cost_from_model_choice() -> None:
 def test_the_pinned_version_is_on_the_model_call_span() -> None:
     from dataclasses import replace
 
-    from fdi.platform.model_policy import _request_attributes
+    from fdi.infrastructure.llm.model_policy import _request_attributes
 
     pinned = replace(META, model=_choice())  # type: ignore[arg-type]
     on = _request_attributes(pinned, None, model="m", source="agent", timeout_s=1.0)

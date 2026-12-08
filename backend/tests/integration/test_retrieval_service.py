@@ -23,6 +23,8 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.evidence import Basis, EvidenceKind, RetrievalPath, parse_evidence_id
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.retrieval_service import (
     RetrievalRequest,
@@ -33,10 +35,8 @@ from fdi.pipeline.retrieval_service import (
     package_body,
 )
 from fdi.pipeline.vectorstore import FakeVectorStore
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import CompanyRepository, RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 
