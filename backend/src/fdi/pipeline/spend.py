@@ -58,8 +58,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import RETIRED_PRICE_WINDOW_SECONDS
+from fdi.modules.llmops import RETIRED_PRICE_WINDOW_SECONDS, LlmRegistryRepository
 from fdi.platform.config import Settings
 from fdi.platform.db.models import LlmUsageEvent
 from fdi.platform.db.usage_cost import UsagePrices, UsageRepository, usage_cost_usd

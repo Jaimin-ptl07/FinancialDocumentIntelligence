@@ -53,7 +53,7 @@ from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
-    from fdi.modules.llmops.services.registry.resolver import PinnedVersions
+    from fdi.modules.llmops import PinnedVersions
 
 log = structlog.get_logger(__name__)
 

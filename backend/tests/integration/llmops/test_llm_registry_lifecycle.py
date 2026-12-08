@@ -29,30 +29,26 @@ from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.gate import prompts_of
+from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import InvalidTransition, LlmRegistryRepository
-from fdi.modules.llmops.services.registry import resolver as llm_registry
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops.services.registry import gate, resolver
+from fdi.modules.llmops.services.registry.gate import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
     PROD_REFUSAL,
-    RETIRED_PRICE_WINDOW_SECONDS,
     GateRefused,
     NotAdmin,
     approve,
     discard,
-    draft_fingerprint,
     gate_status,
     rollback,
-    seed_registry,
 )
+from fdi.modules.llmops.services.registry.resolver import RETIRED_PRICE_WINDOW_SECONDS
+from fdi.modules.llmops.services.registry.rules import draft_fingerprint
+from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.spend import SpendCap, admit_spend, dearest_live_usd_per_mtok
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.models import (
-    LlmEvalRun,
-    ModelConfigRow,
-    PromptVersionRow,
-)
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 
@@ -96,13 +92,13 @@ def notified(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     """How many times the gate called `notify` (it runs in the caller's
     transaction, so it is observed here rather than over LISTEN)."""
     calls: list[int] = []
-    real = llm_registry.notify
+    real = resolver.notify
 
     async def spy(session: AsyncSession) -> None:
         calls.append(1)
         await real(session)
 
-    monkeypatch.setattr(llm_registry, "notify", spy)
+    monkeypatch.setattr(gate, "notify", spy)
     return calls
 
 
@@ -485,7 +481,7 @@ async def test_only_the_one_live_index_reads_as_a_concurrent_change(
             return s.flush()
 
         with pytest.raises(IntegrityError):
-            await llm_registry._swap(s, duplicate)  # noqa: SLF001
+            await gate._swap(s, duplicate)  # noqa: SLF001
         await s.rollback()
 
 

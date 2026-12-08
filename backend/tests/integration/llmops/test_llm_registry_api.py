@@ -25,20 +25,12 @@ from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.model_prices import PRICES_AS_OF
+from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    PROD_REFUSAL,
-    seed_registry,
-)
+from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, PROD_REFUSAL
+from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import (
-    LlmEvalRun,
-    LlmUsageEvent,
-    ModelConfigRow,
-    PromptVersionRow,
-)
+from fdi.platform.db.models import LlmUsageEvent
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

@@ -10,6 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.modules.identity.models import AppUser, RefreshToken
 
 
+async def is_admin(session: AsyncSession, user_id: str) -> bool:
+    """True when `user_id` is an account with `app_user.is_admin` set (the
+    flag only: unlike the `AdminUserDep` gate it does not check `active`).
+    Other modules' authorization checks read it here, never the ORM row."""
+    user = await session.get(AppUser, user_id)
+    return user is not None and user.is_admin
+
+
 class UserRepository:
     """app_user + refresh_token persistence (ADR-0002). The caller owns the
     transaction -- commit is theirs, not ours.

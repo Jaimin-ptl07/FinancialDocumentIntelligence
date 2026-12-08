@@ -11,12 +11,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.identity.repository import UserRepository
+from fdi.modules.llmops.models import PromptVersionRow
 from fdi.modules.llmops.repository import (
     DraftConflict,
     InvalidTransition,
     LlmRegistryRepository,
 )
-from fdi.platform.db.models import PromptVersionRow
 from fdi.shared.llm.call import prompt_hash
 
 pytestmark = pytest.mark.integration

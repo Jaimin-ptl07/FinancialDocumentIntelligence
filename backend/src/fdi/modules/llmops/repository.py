@@ -19,6 +19,7 @@ exception -- it inserts a `live` row at the code's own version (v0 included).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -26,7 +27,9 @@ from typing import Literal
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.platform.db.models import ApiJob, ModelConfigRow, PromptVersionRow
+from fdi.modules.identity.models import AppUser
+from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
+from fdi.platform.db.models import ApiJob
 from fdi.shared.llm.call import prompt_hash
 
 RegistryKind = Literal["prompt", "model"]
@@ -403,6 +406,22 @@ class LlmRegistryRepository:
         if live:
             await self._swap_live(row)
             await self._s.flush()
+
+    # --- the accounts a version names (Option 1: read-only, identity's app_user) --
+
+    async def emails_of(self, user_ids: Collection[str]) -> dict[str, str]:
+        """{user id: email} of `user_ids` (the creators and approvers a
+        version names), in one query."""
+        found = await self._s.execute(
+            select(AppUser.id, AppUser.email).where(AppUser.id.in_(user_ids)))
+        return dict(found.tuples().all())
+
+    async def user_ids_by_email(self, emails: Collection[str]) -> dict[str, str]:
+        """{email: user id} of the local accounts with `emails` (a promoted
+        version's approver, matched here by email)."""
+        found = await self._s.execute(
+            select(AppUser.email, AppUser.id).where(AppUser.email.in_(emails)))
+        return dict(found.tuples().all())
 
     # --- internals -------------------------------------------------------
 

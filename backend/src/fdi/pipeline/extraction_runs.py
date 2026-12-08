@@ -95,7 +95,7 @@ from fdi.platform.db.models import (
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
 if TYPE_CHECKING:
-    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, PinnedVersions
+    from fdi.modules.llmops import LlmRegistry, PinnedVersions
 
 log = structlog.get_logger(__name__)
 

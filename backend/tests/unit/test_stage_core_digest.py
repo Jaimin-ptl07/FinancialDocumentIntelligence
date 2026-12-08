@@ -66,7 +66,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # reporting_unit,facts,llm_call,pricing} to fdi.shared and rewrote the imports of
     # the modules that use them; they leave this fdi.core closure and the import lines
     # moved, so every digest below was re-recorded. No body changed, no version bumped.
-    "fog_mapping": (11, "f55091951c3f51b8"),
+    # restructure Task 9 moved the registry into fdi.modules.llmops: the stage's
+    # TYPE_CHECKING import of PinnedVersions now names `fdi.modules.llmops`. Import line
+    # only, body unchanged, no version bumped.
+    "fog_mapping": (11, "2b0f91a828f2f20c"),
     # S2.2 added `fdi.core.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

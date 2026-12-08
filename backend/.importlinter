@@ -186,6 +186,7 @@ type = layers
 containers =
     fdi.modules.identity
     fdi.modules.audit
+    fdi.modules.llmops
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -207,6 +208,7 @@ type = forbidden
 source_modules =
     fdi.shared
     fdi.modules.audit.domain
+    fdi.modules.llmops.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -332,8 +334,6 @@ allowed_importers =
     fdi.workers
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 9 (llmops) deletes this entry.
-    fdi.modules.llmops.services.registry.resolver
 # Task 18 (evaluation) deletes this entry.
     fdi.pipeline.llm_eval
 # Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
@@ -369,3 +369,37 @@ allowed_importers =
 # by the task that moves its importer; none remain after Task 19.
 # Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
     fdi.platform.db
+
+[importlinter:contract:fdi-public-api-llmops]
+name = llmops is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.llmops.router
+    fdi.modules.llmops.dependencies
+    fdi.modules.llmops.services
+    fdi.modules.llmops.repository
+    fdi.modules.llmops.ports
+allowed_importers =
+    fdi.modules.llmops
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-llmops-models]
+name = llmops' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.llmops.models
+allowed_importers =
+    fdi.modules.llmops
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
+    fdi.pipeline.llm_eval
+# Task 16 (agents) deletes this entry (agent_ops lists pending code drafts).
+    fdi.pipeline.agent_ops

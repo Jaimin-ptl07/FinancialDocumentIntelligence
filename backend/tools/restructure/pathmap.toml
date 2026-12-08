@@ -95,7 +95,9 @@
 # R21.1 (Task 21): the UsageLedger port the registry's test call writes through.
 "fdi.pipeline.llm_ports" = "fdi.modules.llmops.ports"
 "fdi.platform.db.llm_registry_repository" = "fdi.modules.llmops.repository"
-# 829 lines: Task 9 cut its Pydantic bodies into llmops/schemas.py (one router file stays)
+# 829 lines: Task 9 moved its shared request glue (KindPath, draft_of, the refusal
+# mapping) to llmops.dependencies; 800 lines remain, one file (bodies stay with the routes,
+# as audit's do: llmops.schemas could not import the services' DEPLOYMENT_PATTERN)
 "fdi.api.v1.llm_registry" = "fdi.modules.llmops.router"
 # R3.7 (Task 23): the registry, usage-ledger and model-probe dependencies, cut out of api/deps
 "fdi.api.llmops_deps" = "fdi.modules.llmops.dependencies"

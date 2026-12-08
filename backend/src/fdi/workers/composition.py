@@ -38,7 +38,7 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry
+from fdi.modules.llmops import LlmRegistry
 from fdi.pipeline import (
     agent_prompts,
     agent_runs,

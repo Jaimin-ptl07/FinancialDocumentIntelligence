@@ -68,10 +68,10 @@ from fdi.infrastructure.llm.model_policy import (
     reset_retry_budget,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
 from fdi.modules.llmops.domain import run_quality
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.llmops.domain.run_quality import Score
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, PinnedVersions
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext

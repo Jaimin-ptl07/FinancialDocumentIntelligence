@@ -9,16 +9,16 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.resolver import (
     LlmRegistry,
     fallback_versions,
     notify,
     raw_dsn,
-    seed_registry,
 )
+from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

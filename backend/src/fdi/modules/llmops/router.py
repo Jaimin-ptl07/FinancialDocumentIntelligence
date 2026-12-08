@@ -4,7 +4,7 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5 to
 5.8).
 
 Admin only: every route takes `AdminUserDep` (403 unless `app_user.is_admin`).
-The routes are thin: the gate (`fdi.modules.llmops.services.registry.resolver`: approve, discard,
+The routes are thin: the gate (`fdi.modules.llmops.services.registry.gate`: approve, discard,
 rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 `NotAdmin` 403, `LookupError` 404, `GateRefused` / `InvalidTransition` /
 `DraftConflict` 409 with the reason as the detail -- and commits.
@@ -38,20 +38,27 @@ from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 import openai
-from fastapi import APIRouter, HTTPException, Path, Response, status
+from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import AdminUserDep
-from fdi.modules.identity.models import AppUser
-from fdi.modules.llmops.dependencies import ModelProbeDep, UsageLedgerDep
+from fdi.modules.llmops.dependencies import (
+    REGISTRY_REFUSALS,
+    Kind,
+    KindPath,
+    ModelProbeDep,
+    UsageLedgerDep,
+    draft_of,
+    refuse_drafting_in_prod,
+    registry_refused,
+)
 from fdi.modules.llmops.domain.gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
@@ -60,31 +67,26 @@ from fdi.modules.llmops.domain.gate import (
     prompts_of,
 )
 from fdi.modules.llmops.domain.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
+from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.ports import UsageLedger
-from fdi.modules.llmops.repository import (
-    DraftConflict,
-    InvalidTransition,
-    LlmRegistryRepository,
-)
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.gate import (
     APPROVED,
-    DEPLOYMENT_PATTERN,
     DISCARDED,
-    MODEL_SUBJECT,
-    PROD_REFUSAL,
-    PROMPT_SUBJECT,
     ROLLED_BACK,
-    GateRefused,
     GateStatus,
-    NotAdmin,
     approve,
     discard,
     gate_status,
     rollback,
+)
+from fdi.modules.llmops.services.registry.rules import (
+    DEPLOYMENT_PATTERN,
+    MODEL_SUBJECT,
+    PROMPT_SUBJECT,
     validate_model_config,
 )
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 
@@ -114,10 +116,7 @@ MAX_PRICE = 100_000
 PRICE_PLACES = Decimal("0.0001")
 UNKNOWN_MODEL = "prices are required for an unknown model"
 
-Kind = Literal["prompt", "model"]
-KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 _REVIEW_ONLY = frozenset(op.value for op, plan in EVAL_FOR.items() if plan is None)
-_Refusal = (NotAdmin, LookupError, GateRefused, InvalidTransition, DraftConflict)
 
 
 # --------------------------------------------------------------------------
@@ -489,7 +488,7 @@ async def save_prompt_draft(name: str, body: PromptDraftIn, session: SessionDep,
                             user_id: AdminUserDep) -> PromptVersionOut:
     """Create the prompt's draft, or replace the text of the one the screen
     holds (409 when a draft from code holds the slot)."""
-    _refuse_in_prod(get_settings())
+    refuse_drafting_in_prod(get_settings())
     repo = LlmRegistryRepository(session)
     if not await repo.prompt_history(name):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no prompt named {name!r}")
@@ -497,8 +496,8 @@ async def save_prompt_draft(name: str, body: PromptDraftIn, session: SessionDep,
     try:
         row = await repo.create_prompt_draft(name, body.text, origin="screen",
                                              user_id=user_id, note=body.note)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
+    except REGISTRY_REFUSALS as exc:
+        raise registry_refused(exc) from exc
     record_audit(
         session, action=DRAFT_SAVED, path=AuditPath.REGISTRY, subject_type=PROMPT_SUBJECT,
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -516,7 +515,7 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
                            user_id: AdminUserDep) -> ModelDraftSavedOut:
     """Create the operation's model draft, or replace the one the screen
     holds. Prices omitted are pre-filled from the known list prices."""
-    _refuse_in_prod(get_settings())
+    refuse_drafting_in_prod(get_settings())
     repo = LlmRegistryRepository(session)
     if not await repo.model_history(op):
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no model config for {op!r}")
@@ -541,8 +540,8 @@ async def save_model_draft(op: str, body: ModelDraftIn, session: SessionDep,
         row = await repo.create_model_draft(
             op, deployment=body.deployment.strip(), model=body.model.strip(),
             temperature=body.temperature, prices=prices, user_id=user_id, note=body.note)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
+    except REGISTRY_REFUSALS as exc:
+        raise registry_refused(exc) from exc
     record_audit(
         session, action=DRAFT_SAVED, path=AuditPath.REGISTRY, subject_type=MODEL_SUBJECT,
         subject_id=row.id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -637,14 +636,14 @@ async def approve_draft(kind: KindPath, name: str, body: ApproveIn, session: Ses
     """Make the draft live: refused (409, with the reason) unless its latest
     eval passed on fresh evidence, or the operation is review-only."""
     settings = get_settings()
-    _refuse_in_prod(settings)
+    refuse_drafting_in_prod(settings)
     try:
-        row = await _draft_of(session, kind, name)
+        row = await draft_of(session, kind, name)
         version = row.version
         await approve(session, kind=kind, row_id=row.id, user_id=user_id, note=body.note,
                       settings=settings)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
+    except REGISTRY_REFUSALS as exc:
+        raise registry_refused(exc) from exc
     await session.commit()
     return RegistryChangeOut(kind=kind, name=name, version=version, status="live")
 
@@ -655,12 +654,12 @@ async def discard_draft(kind: KindPath, name: str, session: SessionDep,
                         user_id: AdminUserDep) -> Response:
     """Discard the draft (kept as `discarded`; its number is never reused)."""
     settings = get_settings()
-    _refuse_in_prod(settings)
+    refuse_drafting_in_prod(settings)
     try:
-        row = await _draft_of(session, kind, name)
+        row = await draft_of(session, kind, name)
         await discard(session, kind=kind, row_id=row.id, user_id=user_id, settings=settings)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
+    except REGISTRY_REFUSALS as exc:
+        raise registry_refused(exc) from exc
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -674,8 +673,8 @@ async def rollback_version(kind: KindPath, name: str, body: RollbackIn, session:
     try:
         await rollback(session, kind=kind, name_or_op=name, version=body.version,
                        user_id=user_id)
-    except _Refusal as exc:
-        raise _refused(exc) from exc
+    except REGISTRY_REFUSALS as exc:
+        raise registry_refused(exc) from exc
     await session.commit()
     return RegistryChangeOut(kind=kind, name=name, version=body.version, status="live")
 
@@ -707,33 +706,6 @@ async def _record_test_call(ledger: UsageLedger, usage: LlmCallUsage, meta: Call
         cost_usd=usage.cost_usd)
 
 
-def _refuse_in_prod(settings: Settings) -> None:
-    if settings.env == "prod":
-        raise HTTPException(status.HTTP_409_CONFLICT, PROD_REFUSAL)
-
-
-def _refused(exc: Exception) -> HTTPException:
-    if isinstance(exc, NotAdmin):
-        return HTTPException(status.HTTP_403_FORBIDDEN, str(exc))
-    if isinstance(exc, GateRefused):
-        return HTTPException(status.HTTP_409_CONFLICT, exc.reason)
-    if isinstance(exc, (InvalidTransition, DraftConflict)):
-        return HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    return HTTPException(status.HTTP_404_NOT_FOUND, str(exc).strip("'\""))
-
-
-async def _draft_of(session: SessionDep, kind: Kind,
-                    name: str) -> PromptVersionRow | ModelConfigRow:
-    """The draft of prompt `name` or of operation `name`'s model config;
-    `LookupError` when there is none."""
-    repo = LlmRegistryRepository(session)
-    row: PromptVersionRow | ModelConfigRow | None = (
-        await repo.draft_prompt(name) if kind == "prompt" else await repo.draft_model(name))
-    if row is None:
-        raise LookupError(f"no {kind} draft of {name!r}")
-    return row
-
-
 async def _summary(session: SessionDep, kind: Kind, row: PromptVersionRow | ModelConfigRow,
                    name: str, settings: Settings) -> DraftSummaryOut:
     return DraftSummaryOut(
@@ -756,8 +728,7 @@ async def _emails(session: SessionDep,
     ids = {u for r in rows for u in (r.created_by, r.approved_by) if u is not None}
     if not ids:
         return {}
-    found = await session.execute(select(AppUser.id, AppUser.email).where(AppUser.id.in_(ids)))
-    return dict(found.tuples().all())
+    return await LlmRegistryRepository(session).emails_of(ids)
 
 
 def _plan_items(plan: Mapping[str, object]) -> list[object]:

@@ -186,7 +186,7 @@ async def no_live_models(session_factory):  # type: ignore[no-untyped-def]
     a test that prices by the live model configs starts and ends with none."""
     from sqlalchemy import delete
 
-    from fdi.platform.db.models import ModelConfigRow
+    from fdi.modules.llmops.models import ModelConfigRow
 
     async def wipe() -> None:
         async with session_factory() as s:

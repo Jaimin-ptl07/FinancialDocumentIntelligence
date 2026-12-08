@@ -24,10 +24,14 @@ from fdi.api.jobs_deps import JobDispatcherDep
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
 from fdi.modules.identity import AdminUserDep
+from fdi.modules.llmops import (
+    REGISTRY_REFUSALS,
+    KindPath,
+    draft_of,
+    refuse_drafting_in_prod,
+    registry_refused,
+)
 from fdi.modules.llmops.domain.gate import EVAL_FOR
-from fdi.modules.llmops.router import KindPath, _draft_of, _refuse_in_prod
-from fdi.modules.llmops.router import _Refusal as _RegistryRefusal
-from fdi.modules.llmops.router import _refused as _registry_refused
 from fdi.pipeline.llm_eval import (
     EVAL_STARTED,
     EvalRejected,
@@ -40,7 +44,7 @@ from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 
-_Refusal = (*_RegistryRefusal, EvalRejected)
+_Refusal = (*REGISTRY_REFUSALS, EvalRejected)
 
 
 class EvalIn(BaseModel):
@@ -67,7 +71,7 @@ class EvalEstimateOut(BaseModel):
 def _refused(exc: Exception) -> HTTPException:
     if isinstance(exc, EvalRejected):
         return HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    return _registry_refused(exc)
+    return registry_refused(exc)
 
 
 def _round(value: float | None) -> float | None:
@@ -84,9 +88,9 @@ async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: Ses
     operation, over the spend cap, or in prod). Follow it at
     `/evals/{eval_id}`."""
     settings = get_settings()
-    _refuse_in_prod(settings)
+    refuse_drafting_in_prod(settings)
     try:
-        row = await _draft_of(session, kind, name)
+        row = await draft_of(session, kind, name)
         started = await start_eval(session, draft_row_id=row.id, kind=kind,
                                    include_judge=body.include_judge, user_id=user_id,
                                    settings=settings)
@@ -108,7 +112,7 @@ async def estimate_draft_eval(
     `start_eval` computes them (no eval is started)."""
     settings = get_settings()
     try:
-        row = await _draft_of(session, kind, name)
+        row = await draft_of(session, kind, name)
         covering = EVAL_FOR.get(operation_of(kind, row))
         remaining = await remaining_cap_inr(session, user_id, settings)
         if covering is None:

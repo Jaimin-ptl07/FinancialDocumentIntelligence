@@ -480,14 +480,11 @@ async def test_extraction_uses_pinned_extract_model(
     from sqlalchemy import delete
 
     from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
     from fdi.modules.llmops.repository import LlmRegistryRepository
-    from fdi.modules.llmops.services.registry.resolver import (
-        LlmRegistry,
-        fallback_versions,
-        seed_registry,
-    )
+    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.registry.seed import seed_registry
     from fdi.pipeline.jobs import execute_job
-    from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
     from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 

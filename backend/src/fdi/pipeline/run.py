@@ -28,7 +28,7 @@ from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
-    from fdi.modules.llmops.services.registry.resolver import LlmRegistry
+    from fdi.modules.llmops import LlmRegistry
 
 log = structlog.get_logger(__name__)
 

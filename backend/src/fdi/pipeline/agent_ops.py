@@ -58,6 +58,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent_runtime import RunStatus
+from fdi.modules.llmops.models import PromptVersionRow
 from fdi.pipeline.spend import SpendCap, cost_usd_expr
 from fdi.platform.config import Settings
 from fdi.platform.db.models import (
@@ -67,7 +68,6 @@ from fdi.platform.db.models import (
     AgentToolInvocationRow,
     LlmUsageEvent,
     OutboxEventRow,
-    PromptVersionRow,
 )
 
 log = structlog.get_logger(__name__)

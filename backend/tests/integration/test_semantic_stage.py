@@ -497,13 +497,10 @@ async def _seeded_registry(session_factory):  # type: ignore[no-untyped-def]
     over it (every pin reads what is live now)."""
     from sqlalchemy import delete
 
-    from fdi.modules.llmops.services.registry.resolver import (
-        LlmRegistry,
-        fallback_versions,
-        seed_registry,
-    )
+    from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
+    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.registry.seed import seed_registry
     from fdi.platform.config import get_settings
-    from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
     from fdi.workers.composition import ALL_PROMPTS
 
     async with session_factory() as s:
@@ -661,7 +658,7 @@ async def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(
     and the call sends the live seed row's text."""
     from sqlalchemy import update
 
-    from fdi.platform.db.models import PromptVersionRow
+    from fdi.modules.llmops.models import PromptVersionRow
     from fdi.shared.llm.call import prompt_hash
 
     registry = await _seeded_registry(session_factory)

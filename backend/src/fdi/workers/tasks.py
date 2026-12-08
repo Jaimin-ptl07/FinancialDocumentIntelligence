@@ -47,7 +47,7 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops import (
     LlmRegistry,
     fallback_versions,
     resolve_code_revision,

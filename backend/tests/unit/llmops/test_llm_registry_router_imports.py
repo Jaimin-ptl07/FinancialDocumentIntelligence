@@ -8,7 +8,7 @@ from pathlib import Path
 
 import fdi.modules.llmops.router as llmops_router
 
-PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathmap.toml"
+PATHMAP = Path(__file__).resolve().parents[3] / "tools" / "restructure" / "pathmap.toml"
 
 
 def _usage_modules() -> set[str]:

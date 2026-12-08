@@ -90,6 +90,21 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity.models import AppUser
+from fdi.modules.llmops import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
+    MODEL_SUBJECT,
+    PROMPT_SUBJECT,
+    UNFINISHED,
+    LlmRegistry,
+    LlmRegistryRepository,
+    NotAdmin,
+    Overrides,
+    PinnedVersions,
+    draft_fingerprint,
+    eval_past_deadline,
+    operation_for,
+)
 from fdi.modules.llmops.domain.gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
@@ -100,21 +115,7 @@ from fdi.modules.llmops.domain.gate import (
     prompts_of,
     regression,
 )
-from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    MODEL_SUBJECT,
-    PROMPT_SUBJECT,
-    UNFINISHED,
-    LlmRegistry,
-    NotAdmin,
-    Overrides,
-    PinnedVersions,
-    draft_fingerprint,
-    eval_past_deadline,
-    operation_for,
-)
+from fdi.modules.llmops.models import LlmEvalRun
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
@@ -133,7 +134,7 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.job_repository import OutboxRepository
-from fdi.platform.db.models import AgentRunRow, ApiJob, LlmEvalRun, LlmUsageEvent
+from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 from fdi.shared.llm.call import Operation

@@ -82,9 +82,9 @@ import structlog
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.identity.repository import UserRepository
-from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops import (
     GateRefused,
+    LlmRegistryRepository,
     NotAdmin,
     PromotionRefused,
     export_approved,

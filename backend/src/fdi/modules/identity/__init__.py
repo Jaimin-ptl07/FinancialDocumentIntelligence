@@ -9,5 +9,6 @@ from fdi.modules.identity.dependencies import (
     CurrentUserDep,
     require_access_token,
 )
+from fdi.modules.identity.repository import is_admin
 
-__all__ = ["AdminUserDep", "CurrentUserDep", "require_access_token"]
+__all__ = ["AdminUserDep", "CurrentUserDep", "is_admin", "require_access_token"]

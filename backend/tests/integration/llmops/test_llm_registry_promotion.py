@@ -32,25 +32,22 @@ from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, bound_details
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.gate import prompts_of
+from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry import resolver as llm_registry
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops.services.registry import gate, promotion, resolver
+from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, approve, rollback
+from fdi.modules.llmops.services.registry.promotion import (
     MAX_SUMMARY_ITEMS,
-    PROD_REFUSAL,
     PROMOTED,
-    GateRefused,
     PromotionRefused,
-    approve,
-    draft_fingerprint,
     evidence_summary,
     export_approved,
     import_approved,
-    rollback,
-    seed_registry,
 )
+from fdi.modules.llmops.services.registry.rules import draft_fingerprint
+from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS
 
@@ -107,13 +104,15 @@ async def admin(session_factory: async_sessionmaker[AsyncSession]) -> tuple[str,
 @pytest.fixture
 def notified(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
-    real = llm_registry.notify
+    real = resolver.notify
 
     async def spy(session: AsyncSession) -> None:
         calls.append(1)
         await real(session)
 
-    monkeypatch.setattr(llm_registry, "notify", spy)
+    # The gate (approve, rollback) and the import each call it.
+    monkeypatch.setattr(gate, "notify", spy)
+    monkeypatch.setattr(promotion, "notify", spy)
     return calls
 
 
@@ -768,10 +767,10 @@ async def test_cli_import_reports_a_concurrent_change_of_live(
     from fdi.workers import agent_cli
 
     async def racing(*_: object, **__: object) -> None:
-        raise GateRefused(llm_registry.CONCURRENT)
+        raise GateRefused(gate.CONCURRENT)
 
     monkeypatch.setattr(agent_cli, "import_approved", racing)
     out = tmp_path / "bundle.json"
     out.write_text(json.dumps({"format": 1, "versions": []}), encoding="utf-8")
     assert await cli(["registry-import", str(out)]) == 1
-    assert f"import refused: {llm_registry.CONCURRENT}" in capsys.readouterr().out
+    assert f"import refused: {gate.CONCURRENT}" in capsys.readouterr().out
