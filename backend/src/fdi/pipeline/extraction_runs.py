@@ -37,7 +37,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 import structlog
 from sqlalchemy import select
@@ -79,6 +79,7 @@ from fdi.pipeline.extractor import (
     engine_versions,
     extract_fields,
 )
+from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import (
@@ -1203,3 +1204,76 @@ async def _execute_report(
     if failed:
         return "partial", counts, f"{failed} Field(s) could not be read"
     return "succeeded", counts, None
+
+
+# --------------------------------------------------------------------------
+# The `extraction` API job (S3; R3.2: registered with the generic job runner).
+# --------------------------------------------------------------------------
+
+# The job runner's logger: this handler's lines read as they did when it
+# lived in the runner.
+_job_log = structlog.get_logger("fdi.pipeline.jobs")
+
+
+class ExtractionJobServices(Protocol):
+    """The slice of a job's services an `extraction` job reads."""
+
+    @property
+    def session_factory(self) -> async_sessionmaker[AsyncSession]: ...
+    @property
+    def store(self) -> ArtifactStore: ...
+    @property
+    def embedder(self) -> EmbeddingClient | None: ...
+    @property
+    def vector_store(self) -> VectorStore | None: ...
+    @property
+    def extractor_client(self) -> ExtractorClient | None: ...
+    # Registry R2: an Extraction run pins its prompt and model versions from
+    # it at start; None reads with the in-code prompts and the client's model.
+    @property
+    def llm_registry(self) -> LlmRegistry | None: ...
+
+
+async def _extraction(params: dict[str, object], services: ExtractionJobServices,
+                      ref: JobRef) -> object:
+    """An Extraction run (S3): `params` carries only its id -- what to read
+    is on the run row, recorded when it was accepted."""
+    run_id = str(params["run_id"])
+    if services.extractor_client is None:
+        error = "extraction is not configured: missing extractor_client"
+        async with services.session_factory() as s:
+            await ExtractionRepository(s).set_run_status(
+                run_id, status="failed", error=error, finished=True
+            )
+            await s.commit()
+        raise JobRejected(error)
+    try:
+        return await execute_run(
+            run_id, session_factory=services.session_factory,
+            deps=EngineDeps(
+                store=services.store, embedder=services.embedder,
+                vector_store=services.vector_store, client=services.extractor_client,
+                registry=services.llm_registry,
+            ),
+            api_job_id=ref.job_id, correlation_id=ref.correlation_id,
+        )
+    except RunNotFound as exc:
+        raise JobRejected(str(exc)) from exc
+    except Exception as exc:
+        # The job is about to be marked failed (terminal), so no redelivery
+        # will ever finish this run: fail it too, so it can be retried.
+        try:
+            async with services.session_factory() as s:
+                await ExtractionRepository(s).set_run_status(
+                    run_id, status="failed", error=f"{type(exc).__name__}: {exc}",
+                    finished=True,
+                )
+                await s.commit()
+        except Exception as record_exc:  # noqa: BLE001 -- must not mask the cause
+            _job_log.error("extraction_run.mark_failed_failed", run_id=run_id,
+                           error=repr(record_exc))
+        raise
+
+
+def register_job_handlers(registry: JobHandlerRegistry) -> None:
+    registry.register("extraction", _extraction)

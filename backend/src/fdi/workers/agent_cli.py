@@ -103,8 +103,9 @@ from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
+from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.obs.logging import configure_logging

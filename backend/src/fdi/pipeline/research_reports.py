@@ -76,6 +76,7 @@ from fdi.pipeline.agent_tool_registry import (
     ToolResult,
     _Args,
 )
+from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.db.models import (
     AgentRunRow,
@@ -460,3 +461,21 @@ async def submit_report(
         company_id=research.company_id, research_session_id=session_id, spend_cap=spend_cap)
     await repo.attach_run(report.id, submitted.run_id)
     return ReportSubmitted(report.id, submitted)
+
+
+# --------------------------------------------------------------------------
+# The `research_report` API job kind (S8; R3.2: registered with the generic
+# job runner).
+# --------------------------------------------------------------------------
+
+
+async def _research_report(params: dict[str, object], services: object,
+                           ref: JobRef) -> object:
+    """A Research report's job is finished by its Agent run (S8): its outbox
+    row names the run, never this handler. A message that reaches here was
+    published under the wrong topic -- refuse it rather than guess."""
+    raise JobRejected("a research_report job is executed by its Agent run")
+
+
+def register_job_handlers(registry: JobHandlerRegistry) -> None:
+    registry.register("research_report", _research_report)

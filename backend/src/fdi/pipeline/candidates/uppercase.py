@@ -1,7 +1,6 @@
 """UppercaseCandidate: a trivial candidate that uppercases input."""
 
 from fdi.core.eval_types import Dataset, EvalCase
-from fdi.pipeline.evaluation import CANDIDATES
 
 
 class UppercaseCandidate:
@@ -22,6 +21,3 @@ def toy_dataset() -> Dataset:
             EvalCase("c2", "world", "WORLD"),
         ),
     )
-
-
-CANDIDATES.register(UppercaseCandidate())

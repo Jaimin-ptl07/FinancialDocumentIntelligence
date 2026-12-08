@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (217 files)
+## Moved by the tool (218 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -176,6 +176,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.leases` | `fdi.modules.jobs.leases` | `src/fdi/pipeline/leases.py` |
 | `fdi.api.job_submit` | `fdi.modules.jobs.submission` | `src/fdi/api/job_submit.py` |
 | `fdi.api.limits` | `fdi.modules.jobs.limits` | `src/fdi/api/limits.py` |
+| `fdi.platform.db.job_repository` | `fdi.modules.jobs.repository` | `src/fdi/platform/db/job_repository.py` |
 | `fdi.core.agent` | `fdi.modules.agents.domain.responses` | `src/fdi/core/agent.py` |
 | `fdi.core.agent_plan` | `fdi.modules.agents.domain.plan` | `src/fdi/core/agent_plan.py` |
 | `fdi.core.agent_runtime` | `fdi.modules.agents.domain.runtime` | `src/fdi/core/agent_runtime.py` |
@@ -274,7 +275,7 @@ from the spec's map, with its reason).
 | `fdi.pipeline.filings` | R3.4: ReportEraseHook registry (register_erase_hook); retrieval (vector delete) and facts (rebuild_after_erase) register at boot, same call order |
 | `fdi.pipeline.financial_facts` | R3.5: the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository (Option 1) |
 | `fdi.pipeline.spend` | R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1) |
-| `fdi.platform.db.agent_repository` | jobs task: JobLeaseRepository, OutboxRepository, LeaseLost -> jobs' repository |
+| `fdi.platform.db.agent_repository` | R3.2 (done in Task 4): JobLeaseRepository, OutboxRepository, LeaseLost -> fdi.platform.db.job_repository (jobs' repository) |
 | `fdi.core.agent_plan` | R3.8: json_object -> fdi.shared.llm |
 | `fdi.platform.agent` | R3.8: chat_reply, effective_model, call_usage -> fdi.infrastructure.llm (beside model_policy) |
 | `fdi.pipeline.agent` | R3.8: require_meta -> fdi.shared.llm.call |

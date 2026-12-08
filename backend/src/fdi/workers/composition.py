@@ -10,6 +10,12 @@ for a task that uses two costs nothing measurable.
 
 Keyword overrides let tests inject containers; production passes none and
 reads Settings.
+
+It is also the boot wiring (R3.2): importing this module registers every job
+kind's handler with the job runner, every outbox topic's stale sweeper with
+the relay (in today's order: agent runs, then API jobs) and the built-in eval
+candidates. The worker, the relay CLI and the API (through `fdi.workers.tasks`)
+all import it, so the registries are filled once per process.
 """
 
 from collections.abc import AsyncIterator
@@ -19,10 +25,29 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.pipeline import (
+    agent_runs,
+    ask,
+    eval_service,
+    extraction_runs,
+    extractor,
+    llm_eval,
+    research_reports,
+)
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.jobs import JOB_HANDLERS, JobRuntime
+from fdi.pipeline.llm_eval import EvalServices
+from fdi.pipeline.llm_registry import LlmRegistry
+from fdi.pipeline.outbox import (
+    STALE_SWEEPERS,
+    TOPIC_API_JOB,
+    register_stale_sweeper,
+    sweep_stale_jobs,
+)
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
@@ -120,3 +145,65 @@ async def task_runtime(
         )
     finally:
         await engine.dispose()
+
+
+@dataclass(frozen=True)
+class JobServices:
+    """Everything a job may need. Clients are optional exactly as they are on
+    the API: an unconfigured one fails the job that needs it, nothing else.
+
+    Built per job by the worker (`fdi.workers.tasks`) and by the tests from
+    fakes. Each kind's handler reads its own slice of it, declared as a
+    Protocol next to the handler (checked below)."""
+
+    session_factory: "async_sessionmaker[AsyncSession]"
+    store: ArtifactStore
+    embedder: EmbeddingClient | None
+    vector_store: VectorStore | None
+    graph_store: GraphStore | None
+    agent_client: AgentClient | None
+    extractor_client: ExtractorClient | None
+    entity_threshold: float
+    extraction_schema_path: str
+    candidates: CandidateRegistry
+    # The job lease (see fdi.pipeline.jobs): renewed every quarter of it.
+    lease_seconds: int = 120
+    # Registry R2: an Extraction run pins its prompt and model versions from
+    # it at start; None reads with the in-code prompts and the client's model.
+    llm_registry: LlmRegistry | None = None
+    # Registry R4: what an `llm_eval` job runs with; None fails such a job.
+    llm_eval: EvalServices | None = None
+
+
+def _job_services_serve_every_handler(services: JobServices) -> tuple[object, ...]:
+    """Never called: mypy checks here that `JobServices` provides the slice
+    each registered handler reads."""
+    runtime: JobRuntime = services
+    asking: ask.AskJobServices = services
+    extracting: extractor.ExtractJobServices = services
+    running: extraction_runs.ExtractionJobServices = services
+    evaluating: eval_service.EvalJobServices = services
+    llm_evaluating: llm_eval.LlmEvalJobServices = services
+    return runtime, asking, extracting, running, evaluating, llm_evaluating
+
+
+def _register_job_handlers() -> None:
+    """Every job kind, registered by the module that owns it."""
+    ask.register_job_handlers(JOB_HANDLERS)
+    extractor.register_job_handlers(JOB_HANDLERS)
+    eval_service.register_job_handlers(JOB_HANDLERS)
+    extraction_runs.register_job_handlers(JOB_HANDLERS)
+    research_reports.register_job_handlers(JOB_HANDLERS)
+    llm_eval.register_job_handlers(JOB_HANDLERS)
+
+
+def _register_stale_sweepers() -> None:
+    """In this order: a cancelled run fails its API job before the API-job
+    sweep looks for stale jobs -- the order the sweep always ran in."""
+    agent_runs.register_stale_sweepers(STALE_SWEEPERS)
+    register_stale_sweeper(TOPIC_API_JOB, sweep_stale_jobs)
+
+
+_register_job_handlers()
+_register_stale_sweepers()
+register_candidates(CANDIDATES)

@@ -19,7 +19,7 @@ from fdi.pipeline.outbox import (
     publish_pending,
     sweep_stale,
 )
-from fdi.platform.db.agent_repository import OutboxRepository
+from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.repository import JobRepository
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,
@@ -30,6 +30,13 @@ from tests.integration.agent_runtime.conftest import (
 from tests.integration.conftest import job_services
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _boot_registries() -> None:
+    """The worker's composition root registers the outbox's stale sweepers
+    and the job handlers at import (R3.2), as the relay and worker do."""
+    import fdi.workers.composition  # noqa: F401
 
 
 class Recorder:
@@ -159,7 +166,7 @@ async def test_the_sweep_cancels_a_dead_run_whose_cancel_was_requested(
 async def test_a_job_held_by_a_live_worker_is_not_run_twice(
     session_factory, store, user_id
 ) -> None:
-    from fdi.pipeline import jobs as jobs_mod
+    from fdi.pipeline.jobs import JobHandlerRegistry
 
     ran: list[str] = []
 
@@ -167,27 +174,24 @@ async def test_a_job_held_by_a_live_worker_is_not_run_twice(
         ran.append(ref.job_id)
         return {"ok": True}
 
-    original = jobs_mod._HANDLERS["factsheet"]
-    jobs_mod._HANDLERS["factsheet"] = handler
-    try:
-        job_id = str(uuid.uuid4())
-        async with session_factory() as s:
-            await JobRepository(s).create(job_id=job_id, user_id=user_id, kind="factsheet",
-                                          params={}, correlation_id="c")
-            await s.execute(text("UPDATE api_job SET status='running', lease_token='live', "
-                                 "heartbeat_at = now() WHERE id = :id"), {"id": job_id})
-            await s.commit()
-        services = job_services(session_factory, store)
-        await execute_job(job_id, services)
-        assert ran == []  # a duplicate delivery: left to its holder
+    handlers = JobHandlerRegistry()
+    handlers.register("factsheet", handler)
+    job_id = str(uuid.uuid4())
+    async with session_factory() as s:
+        await JobRepository(s).create(job_id=job_id, user_id=user_id, kind="factsheet",
+                                      params={}, correlation_id="c")
+        await s.execute(text("UPDATE api_job SET status='running', lease_token='live', "
+                             "heartbeat_at = now() WHERE id = :id"), {"id": job_id})
+        await s.commit()
+    services = job_services(session_factory, store)
+    await execute_job(job_id, services, handlers=handlers)
+    assert ran == []  # a duplicate delivery: left to its holder
 
-        async with session_factory() as s:
-            await s.execute(text("UPDATE api_job SET heartbeat_at = now() - interval '1 hour' "
-                                 "WHERE id = :id"), {"id": job_id})
-            await s.commit()
-        await execute_job(job_id, services)  # its worker died: run again
-        assert ran == [job_id]
-        async with session_factory() as s:
-            assert (await JobRepository(s).get(job_id)).status == "succeeded"
-    finally:
-        jobs_mod._HANDLERS["factsheet"] = original
+    async with session_factory() as s:
+        await s.execute(text("UPDATE api_job SET heartbeat_at = now() - interval '1 hour' "
+                             "WHERE id = :id"), {"id": job_id})
+        await s.commit()
+    await execute_job(job_id, services, handlers=handlers)  # its worker died: run again
+    assert ran == [job_id]
+    async with session_factory() as s:
+        assert (await JobRepository(s).get(job_id)).status == "succeeded"

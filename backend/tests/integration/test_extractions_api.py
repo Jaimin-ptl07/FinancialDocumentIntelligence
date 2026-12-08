@@ -376,7 +376,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
     """An unexpected crash marks the job failed (terminal, never redelivered
     to completion), so the run must be failed too -- else it reads `running`
     forever and refuses a retry."""
-    import fdi.pipeline.jobs as jobs
+    import fdi.pipeline.extraction_runs as extraction_runs
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -387,7 +387,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
         async def crash(*_args, **_kwargs):
             raise RuntimeError("worker lost its database")
 
-        monkeypatch.setattr(jobs, "execute_run", crash)
+        monkeypatch.setattr(extraction_runs, "execute_run", crash)
         with pytest.raises(RuntimeError):
             await _work(session_factory, store, fakes, accepted, model)
         monkeypatch.undo()

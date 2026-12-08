@@ -9,15 +9,22 @@ LLM's final content or a locally-built best-effort answer on exhaustion
 import json
 import uuid
 from collections.abc import Mapping
+from typing import Protocol
 
 import structlog
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
 from fdi.core.llm_call import ModelChoice, Operation, Prompt
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool
+from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.graphstore import GraphStore
+from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
+from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.repository import RegistryRepository
 from fdi.platform.model_policy import ModelCallFailed
+from fdi.platform.storage.artifact_store import ArtifactStore
 
 log = structlog.get_logger(__name__)
 
@@ -102,3 +109,51 @@ async def answer_question(
         "citations": dedup_citations(raw_citations),
         "tool_trace": tool_trace,
     }
+
+
+# --------------------------------------------------------------------------
+# The `ask` API job (T5, R3.2: registered with the generic job runner).
+# --------------------------------------------------------------------------
+
+
+class AskJobServices(Protocol):
+    """The slice of a job's services an `ask` job reads."""
+
+    @property
+    def session_factory(self) -> "async_sessionmaker[AsyncSession]": ...
+    @property
+    def store(self) -> ArtifactStore: ...
+    @property
+    def embedder(self) -> EmbeddingClient | None: ...
+    @property
+    def vector_store(self) -> VectorStore | None: ...
+    @property
+    def graph_store(self) -> GraphStore | None: ...
+    @property
+    def agent_client(self) -> AgentClient | None: ...
+    @property
+    def entity_threshold(self) -> float: ...
+
+
+async def _ask(params: dict[str, object], services: AskJobServices, ref: JobRef) -> object:
+    if services.agent_client is None:
+        raise JobRejected("ask is not configured: missing agent_client")
+    max_rounds = params.get("max_rounds")
+    async with services.session_factory() as s:
+        ctx = AgentContext(
+            session=s, store=services.store, embedder=services.embedder,
+            vector_store=services.vector_store, graph_store=services.graph_store,
+            default_entity_threshold=services.entity_threshold,
+            correlation_id=ref.correlation_id, api_job_id=ref.job_id,
+        )
+        result = await answer_question(
+            question=str(params["question"]), ctx=ctx, agent_client=services.agent_client,
+            max_rounds=max_rounds if isinstance(max_rounds, int) else 5,
+        )
+        # answer_question records llm_usage_event rows and only flushes.
+        await s.commit()
+    return result
+
+
+def register_job_handlers(registry: JobHandlerRegistry) -> None:
+    registry.register("ask", _ask)

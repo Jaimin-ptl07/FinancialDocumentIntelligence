@@ -18,22 +18,21 @@ dispatch version); a duplicate loses the claim and exits.
 
 Rows are locked FOR UPDATE SKIP LOCKED while being published, so the fast
 path and any number of relays never publish the same row concurrently.
+
+The stale sweep runs one sweeper per topic (R3.2), registered at boot by the
+composition root in a fixed order: the agent-run sweep (`fdi.pipeline.
+agent_runs`) before the API-job sweep (`sweep_stale_jobs`, below). This
+module names no module that owns a topic.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, Protocol
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent_runtime import EventType, RunStatus, event
-from fdi.platform.db.agent_repository import (
-    AgentRunRepository,
-    JobLeaseRepository,
-    OutboxRepository,
-)
-from fdi.platform.db.repository import JobRepository
+from fdi.platform.db.job_repository import JobLeaseRepository, OutboxRepository
 
 log = structlog.get_logger(__name__)
 
@@ -116,8 +115,46 @@ async def publish_pending(
     return published
 
 
+# A topic's stale sweep: given the sweep's session (one transaction for every
+# topic) and the lease, put that topic's lost work back on the outbox and
+# return how many it swept. It never commits; `sweep_stale` does, once.
+StaleSweeper = Callable[[AsyncSession, int], Awaitable[int]]
+
+
+class StaleSweeperRegistry:
+    """Topic -> its stale sweep, run in registration order."""
+
+    def __init__(self) -> None:
+        self._sweepers: dict[str, StaleSweeper] = {}
+
+    def register(self, topic: str, sweeper: StaleSweeper) -> None:
+        if topic in self._sweepers:
+            raise ValueError(f"outbox topic {topic!r} already has a stale sweeper")
+        self._sweepers[topic] = sweeper
+
+    def get(self, topic: str) -> StaleSweeper:
+        return self._sweepers[topic]
+
+    def topics(self) -> tuple[str, ...]:
+        return tuple(self._sweepers)
+
+    def sweepers(self) -> tuple[StaleSweeper, ...]:
+        return tuple(self._sweepers.values())
+
+
+# The process's sweepers: registered at boot by `fdi.workers.composition`.
+STALE_SWEEPERS = StaleSweeperRegistry()
+
+
+def register_stale_sweeper(topic: str, sweeper: StaleSweeper) -> None:
+    STALE_SWEEPERS.register(topic, sweeper)
+
+
 async def sweep_stale(
-    session_factory: "async_sessionmaker[AsyncSession]", *, lease_seconds: int
+    session_factory: "async_sessionmaker[AsyncSession]",
+    *,
+    lease_seconds: int,
+    sweepers: StaleSweeperRegistry = STALE_SWEEPERS,
 ) -> int:
     """Put work whose worker was lost back on the outbox.
 
@@ -126,35 +163,29 @@ async def sweep_stale(
     and it resumes from its checkpoint) -- unless its cancel was requested,
     in which case it is cancelled here, since no worker will. An API job
     under a stale lease is re-published. Nothing is re-owed twice: a target
-    that already has an unsent message is skipped."""
+    that already has an unsent message is skipped.
+
+    Each topic's sweeper runs in registration order, all in one
+    transaction."""
     swept = 0
     async with session_factory() as s:
-        runs = AgentRunRepository(s)
-        outbox = OutboxRepository(s)
-        for run in await runs.stale_running(stale_seconds=lease_seconds):
-            if run.cancel_requested_at is not None:
-                if await runs.cancel_abandoned(run.id):
-                    await runs.append_event(run.id, event(EventType.RUN_CANCELLED))
-                    await runs.withdraw_pending_approvals(run.id)
-                    if run.api_job_id:
-                        await JobRepository(s).mark_failed(run.api_job_id,
-                                                           "cancelled by the Invitee")
-                log.info("outbox.sweep_cancelled", run_id=run.id)
-                swept += 1
-                continue
-            if await outbox.has_unsent(TOPIC_AGENT_RUN, "run_id", run.id):
-                continue
-            await outbox.add(TOPIC_AGENT_RUN, agent_run_message(
-                run.id, run.dispatch_version, run.correlation_id))
-            log.warning("outbox.sweep_run", run_id=run.id, status=RunStatus.RUNNING.value)
-            swept += 1
-        for job in await JobLeaseRepository(s).stale_running(stale_seconds=lease_seconds):
-            if await outbox.has_unsent(TOPIC_API_JOB, "job_id", job.id):
-                continue
-            await outbox.add(TOPIC_API_JOB, api_job_message(job.id, job.correlation_id))
-            log.warning("outbox.sweep_job", job_id=job.id, kind=job.kind)
-            swept += 1
+        for sweeper in sweepers.sweepers():
+            swept += await sweeper(s, lease_seconds)
         await s.commit()
+    return swept
+
+
+async def sweep_stale_jobs(s: AsyncSession, lease_seconds: int) -> int:
+    """The API-job topic's stale sweep: a job under a stale lease is
+    re-published."""
+    swept = 0
+    outbox = OutboxRepository(s)
+    for job in await JobLeaseRepository(s).stale_running(stale_seconds=lease_seconds):
+        if await outbox.has_unsent(TOPIC_API_JOB, "job_id", job.id):
+            continue
+        await outbox.add(TOPIC_API_JOB, api_job_message(job.id, job.correlation_id))
+        log.warning("outbox.sweep_job", job_id=job.id, kind=job.kind)
+        swept += 1
     return swept
 
 

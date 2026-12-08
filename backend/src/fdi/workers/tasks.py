@@ -46,7 +46,6 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.pipeline import candidates as _candidates  # noqa: F401 - registers eval candidates
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
@@ -54,7 +53,7 @@ from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.companies import resolve_and_commit
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
-from fdi.pipeline.jobs import JobServices, execute_job
+from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, resolve_code_revision
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending
@@ -78,7 +77,7 @@ from fdi.platform.obs.logging import (
 )
 from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.workers.app import AGENT_QUEUE, app
-from fdi.workers.composition import task_runtime
+from fdi.workers.composition import JobServices, task_runtime
 
 log = structlog.get_logger(__name__)
 

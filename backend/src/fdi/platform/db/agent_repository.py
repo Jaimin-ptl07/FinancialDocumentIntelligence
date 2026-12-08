@@ -1,4 +1,6 @@
-"""Persistence for Agent runs and the outbox (S6, migration 0021).
+"""Persistence for Agent runs (S6, migration 0021). The lease discipline's
+`LeaseLost`, the API-job leases and the outbox live in
+`fdi.platform.db.job_repository`.
 
 Every state change a worker makes to a run is CONDITIONAL on the lease it
 holds (`lease_token`): a worker that lost its lease -- because its heartbeat
@@ -18,10 +20,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, text, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import InstrumentedAttribute
 
 from fdi.core.agent_runtime import (
     TERMINAL_RUN_STATUSES,
@@ -30,15 +31,14 @@ from fdi.core.agent_runtime import (
     RunStatus,
     TaskStatus,
 )
+from fdi.platform.db.job_repository import LeaseLost, stale_heartbeat
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentEventRow,
     AgentRunRow,
     AgentTaskRow,
     AgentToolInvocationRow,
-    ApiJob,
     AppUser,
-    OutboxEventRow,
 )
 
 # The Postgres NOTIFY channel a Run event is announced on (payload: run id).
@@ -47,20 +47,6 @@ from fdi.platform.db.models import (
 EVENT_CHANNEL: Final = "fdi_agent_event"
 
 _TERMINAL = tuple(s.value for s in TERMINAL_RUN_STATUSES)
-
-
-class LeaseLost(Exception):
-    """This worker no longer holds the run's (or job's) lease: another
-    delivery resumed it, or it was cancelled/finished elsewhere. Stop
-    without writing anything else."""
-
-
-def _stale(column: InstrumentedAttribute[datetime | None], seconds: int) -> ColumnElement[bool]:
-    """The lease's heartbeat is absent or older than `seconds` (database clock)."""
-    return or_(
-        column.is_(None),
-        column < func.now() - func.make_interval(0, 0, 0, 0, 0, 0, seconds),
-    )
 
 
 @dataclass(frozen=True)
@@ -240,7 +226,7 @@ class AgentRunRepository:
                 or_(
                     AgentRunRow.status == RunStatus.QUEUED.value,
                     and_(AgentRunRow.status == RunStatus.RUNNING.value,
-                         _stale(AgentRunRow.heartbeat_at, stale_seconds)),
+                         stale_heartbeat(AgentRunRow.heartbeat_at, stale_seconds)),
                 ),
             )
             .values(
@@ -404,7 +390,7 @@ class AgentRunRepository:
         rows = await self._s.scalars(
             select(AgentRunRow)
             .where(AgentRunRow.status == RunStatus.RUNNING.value,
-                   _stale(AgentRunRow.heartbeat_at, stale_seconds))
+                   stale_heartbeat(AgentRunRow.heartbeat_at, stale_seconds))
             .order_by(AgentRunRow.heartbeat_at.nulls_first())
             .limit(limit)
             .with_for_update(skip_locked=True)
@@ -557,119 +543,3 @@ class AgentRunRepository:
                    AgentApprovalRow.status == ApprovalStatus.PENDING.value)
             .values(status=ApprovalStatus.WITHDRAWN.value, decided_at=func.now())
         )
-
-
-# --------------------------------------------------------------------------
-# API job leases -- the same claim/renew discipline, on `api_job`.
-# --------------------------------------------------------------------------
-
-
-class JobLeaseRepository:
-    def __init__(self, session: AsyncSession) -> None:
-        self._s = session
-
-    async def claim(self, job_id: str, *, lease_token: str, stale_seconds: int) -> bool:
-        res = (await self._s.execute(
-            update(ApiJob)
-            .where(ApiJob.id == job_id,
-                   or_(ApiJob.status == "queued",
-                       and_(ApiJob.status == "running", _stale(ApiJob.heartbeat_at,
-                                                               stale_seconds))))
-            .values(status="running", lease_token=lease_token, heartbeat_at=func.now())
-            .returning(ApiJob.id)
-        )).first()
-        return res is not None
-
-    async def renew(self, job_id: str, lease_token: str) -> None:
-        res = await self._s.execute(
-            update(ApiJob)
-            .where(ApiJob.id == job_id, ApiJob.lease_token == lease_token,
-                   ApiJob.status == "running")
-            .values(heartbeat_at=func.now())
-        )
-        if res.rowcount != 1:  # type: ignore[attr-defined]
-            raise LeaseLost(job_id)
-
-    async def stale_running(self, *, stale_seconds: int, limit: int = 100) -> list[ApiJob]:
-        """Jobs a lost worker left running. Ask jobs are excluded: their
-        Agent run is what is resumed."""
-        rows = await self._s.scalars(
-            select(ApiJob)
-            .where(ApiJob.status == "running", ApiJob.kind != "ask",
-                   ApiJob.heartbeat_at.is_not(None),
-                   _stale(ApiJob.heartbeat_at, stale_seconds))
-            .order_by(ApiJob.heartbeat_at)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-        return list(rows)
-
-
-# --------------------------------------------------------------------------
-# The outbox (ADR-0010).
-# --------------------------------------------------------------------------
-
-
-class OutboxRepository:
-    def __init__(self, session: AsyncSession) -> None:
-        self._s = session
-
-    async def add(self, topic: str, payload: Mapping[str, object]) -> str:
-        """Owe one message. Call inside the transaction that creates what the
-        message names, so the two commit or vanish together."""
-        event_id = str(uuid.uuid4())
-        self._s.add(OutboxEventRow(id=event_id, topic=topic, payload=dict(payload), attempts=0))
-        await self._s.flush()
-        return event_id
-
-    async def lock_unsent(
-        self, *, limit: int, ids: Sequence[str] | None = None
-    ) -> list[OutboxEventRow]:
-        """Unsent, due rows, locked for this transaction. SKIP LOCKED lets
-        two relays (or a relay and the API's fast path) share the backlog
-        without either publishing a row the other is publishing."""
-        stmt = (
-            select(OutboxEventRow)
-            .where(OutboxEventRow.published_at.is_(None),
-                   OutboxEventRow.available_at <= func.now())
-        )
-        if ids is not None:
-            stmt = stmt.where(OutboxEventRow.id.in_(tuple(ids)))
-        rows = await self._s.scalars(
-            stmt.order_by(OutboxEventRow.available_at, OutboxEventRow.created_at)
-            .limit(limit)
-            .with_for_update(skip_locked=True)
-        )
-        return list(rows)
-
-    async def mark_published(self, event_id: str) -> None:
-        await self._s.execute(
-            update(OutboxEventRow).where(OutboxEventRow.id == event_id)
-            .values(published_at=func.now(), attempts=OutboxEventRow.attempts + 1,
-                    last_error=None)
-        )
-
-    async def mark_failed(self, event_id: str, error: str, *, retry_in_seconds: int) -> None:
-        await self._s.execute(
-            update(OutboxEventRow).where(OutboxEventRow.id == event_id)
-            .values(attempts=OutboxEventRow.attempts + 1, last_error=error[:2000],
-                    available_at=func.now()
-                    + func.make_interval(0, 0, 0, 0, 0, 0, retry_in_seconds))
-        )
-
-    async def has_unsent(self, topic: str, key: str, value: str) -> bool:
-        """Whether a message for this target is already owed (the stale
-        sweep must not pile up re-dispatches of one run)."""
-        found = await self._s.scalar(
-            select(OutboxEventRow.id).where(
-                OutboxEventRow.topic == topic, OutboxEventRow.published_at.is_(None),
-                OutboxEventRow.payload[key].astext == value,
-            ).limit(1)
-        )
-        return found is not None
-
-    async def backlog(self) -> int:
-        return int(await self._s.scalar(
-            select(func.count()).select_from(OutboxEventRow)
-            .where(OutboxEventRow.published_at.is_(None))
-        ) or 0)

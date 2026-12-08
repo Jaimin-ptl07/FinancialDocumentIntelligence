@@ -72,12 +72,13 @@ from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
 from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
-from fdi.pipeline.outbox import TOPIC_AGENT_RUN, agent_run_message
+from fdi.pipeline.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
 from fdi.pipeline.spend import SpendCap, admit_spend
 from fdi.pipeline.usage import EVAL_SOURCE_PREFIX
 from fdi.pipeline.vectorstore import VectorStore
-from fdi.platform.db.agent_repository import AgentRunRepository, LeaseLost, OutboxRepository
+from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
+from fdi.platform.db.job_repository import LeaseLost, OutboxRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.platform.model_policy import (
@@ -1051,3 +1052,46 @@ def _overrides(value: object) -> Overrides | None:
     if not prompt_ids and not model_ids:
         return None
     return Overrides(prompt_ids=prompt_ids, model_ids=model_ids)
+
+
+# --------------------------------------------------------------------------
+# The agent-run topic's stale sweep (R3.2: registered with the outbox relay
+# at boot, before the API-job sweep).
+# --------------------------------------------------------------------------
+
+# The relay's logger: the sweep's lines read as they did when it lived in the
+# outbox.
+_sweep_log = structlog.get_logger("fdi.pipeline.outbox")
+
+
+async def sweep_stale_runs(s: AsyncSession, lease_seconds: int) -> int:
+    """A run `running` under a stale lease is re-dispatched at its CURRENT
+    dispatch version (its claim then succeeds because the lease is stale,
+    and it resumes from its checkpoint) -- unless its cancel was requested,
+    in which case it is cancelled here, since no worker will. A run that
+    already has an unsent message is skipped."""
+    swept = 0
+    runs = AgentRunRepository(s)
+    outbox = OutboxRepository(s)
+    for run in await runs.stale_running(stale_seconds=lease_seconds):
+        if run.cancel_requested_at is not None:
+            if await runs.cancel_abandoned(run.id):
+                await runs.append_event(run.id, event(EventType.RUN_CANCELLED))
+                await runs.withdraw_pending_approvals(run.id)
+                if run.api_job_id:
+                    await JobRepository(s).mark_failed(run.api_job_id,
+                                                       "cancelled by the Invitee")
+            _sweep_log.info("outbox.sweep_cancelled", run_id=run.id)
+            swept += 1
+            continue
+        if await outbox.has_unsent(TOPIC_AGENT_RUN, "run_id", run.id):
+            continue
+        await outbox.add(TOPIC_AGENT_RUN, agent_run_message(
+            run.id, run.dispatch_version, run.correlation_id))
+        _sweep_log.warning("outbox.sweep_run", run_id=run.id, status=RunStatus.RUNNING.value)
+        swept += 1
+    return swept
+
+
+def register_stale_sweepers(registry: StaleSweeperRegistry) -> None:
+    registry.register(TOPIC_AGENT_RUN, sweep_stale_runs)

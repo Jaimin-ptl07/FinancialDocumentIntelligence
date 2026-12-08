@@ -310,6 +310,7 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
         await proxy.up()
         with scenario.recovering():
             await make_stale(session_factory, run_id)
+            import fdi.workers.composition  # noqa: F401 -- registers the sweepers
             from fdi.pipeline.outbox import sweep_stale
 
             await sweep_stale(session_factory, lease_seconds=30)

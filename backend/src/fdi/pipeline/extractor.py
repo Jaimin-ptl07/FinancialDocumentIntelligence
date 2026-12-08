@@ -62,7 +62,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import structlog
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.basis import page_basis, resolve_effective_basis
 from fdi.core.evidence import Basis, Evidence, RetrievalPath
@@ -90,12 +90,14 @@ from fdi.core.extractor import (
     build_unit_messages,
     filter_candidates,
     group_fields_by_unit,
+    parse_field_specs,
     prompt_text_version,
     prompt_version,
     rerank_candidates,
     unit_needs_tables,
     unit_top_k,
 )
+from fdi.core.factsheet import document_factsheet
 from fdi.core.llm_call import CallMeta, Operation, Prompt
 from fdi.core.notes import (
     NoteMap,
@@ -107,20 +109,23 @@ from fdi.core.pricing import LlmCallUsage
 from fdi.core.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.core.table_render import render_table_markdown, repair_headers
+from fdi.core.xbrl import calculation_arcs, export_instance
 from fdi.pipeline.agent import require_meta
 from fdi.pipeline.embeddings import EmbeddingClient
+from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.keys import extraction_key, output_hash
 from fdi.pipeline.retrieval import read_chunks
 from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
+from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
-from fdi.platform.db.models import FieldRead
-from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.models import Document, FieldRead
+from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 from fdi.platform.model_policy import ModelCallFailed
 from fdi.platform.storage.artifact_store import ArtifactStore
 
 if TYPE_CHECKING:
-    from fdi.pipeline.llm_registry import PinnedVersions
+    from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions
 
 log = structlog.get_logger(__name__)
 
@@ -1112,3 +1117,130 @@ async def _persist_extraction(
         non_null_count=record.get("non_null_count"),
     )
     return key
+
+
+# --------------------------------------------------------------------------
+# The `extract` and `factsheet` API jobs (T5, R3.2: registered with the
+# generic job runner) and their submit-time check.
+# --------------------------------------------------------------------------
+
+
+class DocumentNotFound(JobRejected):
+    pass
+
+
+class DocumentNotIndexed(JobRejected):
+    pass
+
+
+async def indexed_document(session: AsyncSession, doc_key: str) -> Document:
+    """The latest version of `doc_key`, provided its pipeline reached `index`.
+
+    Until `index` is done, Milvus holds nothing searchable for the document,
+    so extraction would quietly answer null for every field -- refusing is the
+    only honest response. Shared by the submit-time check and the runner (a
+    document can be deleted, or reprocessed, between the two).
+    """
+    versions = await DocumentRepository(session).list_by_doc_key(doc_key)
+    if not versions:
+        raise DocumentNotFound(f"no documents for doc_key {doc_key!r}")
+    doc = versions[-1]  # ordered by version ascending -> last is latest
+    if doc.version is None:
+        # Intake always sets a version; a NULL here is corrupt state, not a 4xx.
+        raise RuntimeError(f"document {doc.id} has no version")
+    index_run = await RegistryRepository(session).latest_run(doc.id, "index")
+    if index_run is None or index_run.status != "done":
+        raise DocumentNotIndexed(
+            "this document's pipeline has not finished indexing yet -- "
+            "retrieval would find nothing. Wait for all stages to complete, "
+            "then try again"
+        )
+    return doc
+
+
+class ExtractJobServices(Protocol):
+    """The slice of a job's services an `extract` or `factsheet` job reads."""
+
+    @property
+    def session_factory(self) -> "async_sessionmaker[AsyncSession]": ...
+    @property
+    def store(self) -> ArtifactStore: ...
+    @property
+    def embedder(self) -> EmbeddingClient | None: ...
+    @property
+    def vector_store(self) -> VectorStore | None: ...
+    @property
+    def extractor_client(self) -> ExtractorClient | None: ...
+    @property
+    def extraction_schema_path(self) -> str: ...
+    # Registry R2: pins the prompt and model versions; None reads with the
+    # in-code prompts and the client's model.
+    @property
+    def llm_registry(self) -> "LlmRegistry | None": ...
+
+
+async def _extract_records(
+    params: dict[str, object],
+    services: ExtractJobServices,
+    ref: JobRef,
+    *,
+    whole_schema: bool,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """(the schema, extract_document's result) -- shared by extract and factsheet."""
+    if services.extractor_client is None:
+        raise JobRejected("extraction is not configured: missing extractor_client")
+    doc_key = str(params["doc_key"])
+    module = params.get("module")
+    # Registry R2: pin the prompt and model versions once, as an Extraction
+    # run does; no registry reads with the in-code prompts and client model.
+    pinned = await services.llm_registry.pin() if services.llm_registry is not None else None
+    async with services.session_factory() as s:
+        doc = await indexed_document(s, doc_key)
+        assert doc.version is not None  # indexed_document guarantees it
+        schema, _source = await load_schema(
+            store=services.store, seed_path=services.extraction_schema_path
+        )
+        fields = parse_field_specs(
+            schema, None if whole_schema or not isinstance(module, str) else module
+        )
+        ctx = ExtractContext(
+            session=s, store=services.store, embedder=services.embedder,
+            vector_store=services.vector_store, doc_id=doc.id, doc_key=doc_key,
+            version=doc.version, correlation_id=ref.correlation_id, api_job_id=ref.job_id,
+            pinned=pinned,
+        )
+        result = await extract_document(
+            ctx=ctx, fields=fields, client=services.extractor_client,
+            force=bool(params.get("force", False)),
+        )
+        # usage rows only flush; the extraction record itself is in the store.
+        await s.commit()
+    return schema, result
+
+
+async def _extract(params: dict[str, object], services: ExtractJobServices,
+                   ref: JobRef) -> object:
+    _schema, result = await _extract_records(params, services, ref, whole_schema=False)
+    return {"doc_key": params["doc_key"], "module": params.get("module"), **result}
+
+
+async def _factsheet(params: dict[str, object], services: ExtractJobServices,
+                     ref: JobRef) -> object:
+    schema, result = await _extract_records(params, services, ref, whole_schema=True)
+    records = result.get("fields")
+    bundle = document_factsheet(schema, records if isinstance(records, list) else [])
+    doc_key = str(params["doc_key"])
+    if params.get("format") == "xbrl":
+        facts = bundle.get("facts")
+        return export_instance(
+            facts if isinstance(facts, dict) else {}, entity=f"urn:fdi:{doc_key}"
+        )
+    derived = bundle.get("derived")
+    bundle["calculation_arcs"] = calculation_arcs(derived if isinstance(derived, dict) else {})
+    bundle["doc_key"] = doc_key
+    return bundle
+
+
+def register_job_handlers(registry: JobHandlerRegistry) -> None:
+    registry.register("extract", _extract)
+    registry.register("factsheet", _factsheet)

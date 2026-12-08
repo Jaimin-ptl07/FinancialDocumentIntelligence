@@ -4,6 +4,7 @@ from typing import Protocol, runtime_checkable
 
 from fdi.core.eval_types import CaseResult, Dataset, EvalOutcome
 from fdi.core.metrics import Metric
+from fdi.pipeline.candidates.uppercase import UppercaseCandidate
 
 
 @runtime_checkable
@@ -27,6 +28,13 @@ class CandidateRegistry:
 
 
 CANDIDATES = CandidateRegistry()
+
+
+def register_candidates(registry: CandidateRegistry) -> None:
+    """The built-in eval candidates (R3.2: evaluation registers them; the
+    candidate modules name no registry). Called once at boot by the
+    composition root."""
+    registry.register(UppercaseCandidate())
 
 
 def run_eval(candidate: Candidate, dataset: Dataset, metric: Metric) -> EvalOutcome:

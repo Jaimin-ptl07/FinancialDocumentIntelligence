@@ -236,6 +236,9 @@
 "fdi.api.job_submit" = "fdi.modules.jobs.submission"
 # R3.6 (spec: usage): job admission -- daily quotas and the in-flight cap counted from api_job
 "fdi.api.limits" = "fdi.modules.jobs.limits"
+# R3.2 (Task 4): LeaseLost, JobLeaseRepository and OutboxRepository, cut out of
+# db/agent_repository; the jobs task adds JobRepository's slice of db/repository to it
+"fdi.platform.db.job_repository" = "fdi.modules.jobs.repository"
 
 # ----------------------------------------------------------------------- agents
 # R3.1: agents = the generic agent runtime (runs, tool registry/toolbox, generic
@@ -265,7 +268,7 @@
 "fdi.pipeline.agent_tools" = "fdi.modules.agents.tools.retrieval"
 "fdi.pipeline.agent_tools_analytics" = "fdi.modules.agents.tools.analytics"
 "fdi.pipeline.agent_prompts" = "fdi.modules.agents.prompts"
-# JobLeaseRepository / OutboxRepository / LeaseLost are cut out into jobs' repository by the jobs task
+# JobLeaseRepository / OutboxRepository / LeaseLost were cut out into db/job_repository (Task 4, R3.2)
 "fdi.platform.db.agent_repository" = "fdi.modules.agents.repositories.runs"
 # R3.1 (spec: research)
 "fdi.platform.db.conversation_repository" = "fdi.modules.agents.repositories.conversations"
@@ -363,7 +366,7 @@
 "fdi.pipeline.filings" = "R3.4: ReportEraseHook registry (register_erase_hook); retrieval (vector delete) and facts (rebuild_after_erase) register at boot, same call order"
 "fdi.pipeline.financial_facts" = "R3.5: the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository (Option 1)"
 "fdi.pipeline.spend" = "R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1)"
-"fdi.platform.db.agent_repository" = "jobs task: JobLeaseRepository, OutboxRepository, LeaseLost -> jobs' repository"
+"fdi.platform.db.agent_repository" = "R3.2 (done in Task 4): JobLeaseRepository, OutboxRepository, LeaseLost -> fdi.platform.db.job_repository (jobs' repository)"
 "fdi.core.agent_plan" = "R3.8: json_object -> fdi.shared.llm"
 "fdi.platform.agent" = "R3.8: chat_reply, effective_model, call_usage -> fdi.infrastructure.llm (beside model_policy)"
 "fdi.pipeline.agent" = "R3.8: require_meta -> fdi.shared.llm.call"

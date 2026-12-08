@@ -200,18 +200,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
     app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
 
-    # `api -> pipeline` is a legal edge in the import contract (only
-    # `api -> workers` is the one exemption carved out above), so this import
-    # is ordinary, not a composition-root special case. It is still done here,
-    # not at module level, so that importing `fdi.api.app` for its FastAPI type
-    # alone does not have the side effect of registering candidates.
-    #
-    # `fdi.pipeline.candidates` is imported for its side effect: importing
-    # `uppercase` registers `UppercaseCandidate` into the module-level
-    # `CANDIDATES` registry. Without this import the registry stays empty in
-    # this process and every `/eval` call 404s with "candidate not found",
-    # even for `"uppercase"`.
-    import fdi.pipeline.candidates  # noqa: F401
+    # `CANDIDATES` is filled at boot (R3.2): importing `fdi.workers.tasks`
+    # above imports the worker's composition root, `fdi.workers.composition`,
+    # which registers the built-in eval candidates (`UppercaseCandidate`)
+    # along with every job kind's handler and every outbox sweeper. Without
+    # that import the registry stays empty in this process and every `/eval`
+    # call 404s with "candidate not found", even for `"uppercase"`. It is
+    # done here, not at module level, so that importing `fdi.api.app` for its
+    # FastAPI type alone does not have the side effect of registering them.
     from fdi.pipeline.evaluation import CANDIDATES
 
     app.state.candidates = CANDIDATES

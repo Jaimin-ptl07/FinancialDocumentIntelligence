@@ -115,6 +115,7 @@ from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
+from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
 from fdi.pipeline.filings import erase_report, rebuild_after_erase
 from fdi.pipeline.graphquery import (
     document_structure as document_structure_query,
@@ -126,12 +127,7 @@ from fdi.pipeline.graphquery import (
     reading_order as reading_order_query,
 )
 from fdi.pipeline.intake import document_key, intake_document
-from fdi.pipeline.jobs import (
-    DocumentNotFound,
-    DocumentNotIndexed,
-    JobKind,
-    indexed_document,
-)
+from fdi.pipeline.jobs import JobKind
 from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
