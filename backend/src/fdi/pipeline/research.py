@@ -30,7 +30,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
 from fdi.core.claims import claim_from_body
-from fdi.core.evidence import parse_evidence_id
 from fdi.core.research import (
     Finding,
     finding_of,
@@ -39,6 +38,7 @@ from fdi.core.research import (
     session_memory,
 )
 from fdi.modules.companies.models import Company
+from fdi.modules.facts.domain.evidence import parse_evidence_id
 from fdi.pipeline.agent_runs import AgentRunService, RunNotFound, RunRejected
 from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.platform.db.conversation_repository import ConversationRepository

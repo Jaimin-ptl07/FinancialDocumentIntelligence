@@ -1,6 +1,6 @@
 """Mapping memory: reuse a resolution, but only where reuse is safe."""
 
-from fdi.core.memory import (
+from fdi.modules.facts.domain.fog.memory import (
     InMemoryStore,
     MemoryKey,
     confirm,

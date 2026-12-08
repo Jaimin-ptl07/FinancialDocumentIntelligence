@@ -2,8 +2,8 @@
 deterministic, so a second run of the same document costs less and returns the
 same answer."""
 
-from fdi.core.concepts import ConceptCandidate
-from fdi.core.fog_mapping import (
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate
+from fdi.modules.facts.domain.fog.mapping import (
     MapUnit,
     Resolution,
     mapping_edges,
@@ -11,7 +11,7 @@ from fdi.core.fog_mapping import (
     resolve_lexical,
     units_from_fog,
 )
-from fdi.core.memory import InMemoryStore, MemoryKey, observe
+from fdi.modules.facts.domain.fog.memory import InMemoryStore, MemoryKey, observe
 
 
 def _c(tag: str, name: str, aliases: tuple[str, ...] = ()) -> ConceptCandidate:
@@ -305,7 +305,7 @@ def test_a_currency_line_still_maps_onto_a_currency_concept():
 def test_a_weak_token_overlap_is_refused_rather_than_guessed():
     """Below the floor, silence beats a guess: an unmapped label is visible and
     a wrong value is not."""
-    from fdi.core.fog_mapping import LEXICAL_FLOOR
+    from fdi.modules.facts.domain.fog.mapping import LEXICAL_FLOOR
 
     assert LEXICAL_FLOOR > 0.5
     unit = MapUnit(
@@ -427,7 +427,7 @@ def test_a_section_the_taxonomy_does_not_split_on_still_resolves():
 
 
 def _cd(tag: str, name: str, aliases: tuple[str, ...] = (), origin: str = "extracted"):
-    from fdi.core.concepts import ConceptCandidate
+    from fdi.modules.facts.domain.fog.concepts import ConceptCandidate
 
     return ConceptCandidate(tag=tag, name=name, field_path=f"x.{tag}", depth=1,
                             origin=origin, aliases=aliases)
@@ -573,7 +573,7 @@ def test_a_NOTE_keeps_both_twins_because_its_schedule_has_a_gross_column():
         unit_id="nt:consolidated:10", kind="note", title="Property, plant and equipment",
         labels=("Goodwill",), candidates=cands,
     )
-    from fdi.core.fog_mapping import drop_gross_twins
+    from fdi.modules.facts.domain.fog.mapping import drop_gross_twins
     assert len(drop_gross_twins(cands)) == 1
     assert len(note.candidates) == 2
 
@@ -581,7 +581,7 @@ def test_a_NOTE_keeps_both_twins_because_its_schedule_has_a_gross_column():
 def test_a_gross_concept_with_no_net_twin_survives_on_the_face():
     """The filter drops a GROSS twin only when a NET one shares the name. A
     gross concept that is the only claimant of its name must still resolve."""
-    from fdi.core.fog_mapping import drop_gross_twins
+    from fdi.modules.facts.domain.fog.mapping import drop_gross_twins
     cands = (_c("GRSONLY", "Capital work in progress"), _c("NETGW", "Goodwill"))
     assert len(drop_gross_twins(cands)) == 2
 
@@ -711,8 +711,8 @@ def test_a_cash_flow_tax_expense_add_back_is_not_taxes_paid():
     import json
     from pathlib import Path
 
-    from fdi.core.concepts import all_concepts
-    from fdi.core.fog_mapping import candidates_for_statement
+    from fdi.modules.facts.domain.fog.concepts import all_concepts
+    from fdi.modules.facts.domain.fog.mapping import candidates_for_statement
 
     standard = Path(__file__).resolve().parents[3] / "docs" / "architecture" / \
         "field-extraction-schema.v4_3.json"

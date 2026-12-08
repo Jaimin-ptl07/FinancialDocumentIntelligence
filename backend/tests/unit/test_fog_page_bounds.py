@@ -12,7 +12,7 @@ Every test here reproduces a silent loss -- one that leaves the diagnostics
 reading exactly as they would for an issuer who filed nothing.
 """
 
-from fdi.core.fog_build import build_fog, build_note_index, build_statement_index
+from fdi.modules.facts.domain.fog.build import build_fog, build_note_index, build_statement_index
 
 
 def _head(text: str, page: int, offset: int) -> dict[str, object]:

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from fdi.core.financial_facts import (
+from fdi.modules.facts.domain.financial_facts import (
     Column,
     FactStatus,
     GapReason,

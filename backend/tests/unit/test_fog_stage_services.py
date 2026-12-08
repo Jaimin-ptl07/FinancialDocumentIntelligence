@@ -4,7 +4,7 @@ architecture exists to eliminate."""
 
 import pytest
 
-from fdi.pipeline.stages.fog_mapping import build_mapping
+from fdi.modules.facts.stages.fog_mapping import build_mapping
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 

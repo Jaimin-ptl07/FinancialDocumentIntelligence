@@ -27,7 +27,7 @@ from decimal import ROUND_HALF_EVEN, Decimal, DivisionByZero, InvalidOperation, 
 from enum import StrEnum
 from typing import Final
 
-from fdi.core.financial_facts import FactStatus, FinancialFact, previous_fiscal_year
+from fdi.modules.facts.domain.financial_facts import FactStatus, FinancialFact, previous_fiscal_year
 
 
 class MetricUnit(StrEnum):

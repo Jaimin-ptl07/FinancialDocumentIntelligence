@@ -3,7 +3,7 @@
 import json
 import pathlib
 
-from fdi.core.concepts import (
+from fdi.modules.facts.domain.fog.concepts import (
     MAX_CANDIDATES,
     all_concepts,
     build_concept_index,
@@ -236,7 +236,7 @@ def test_aliases_are_read_under_either_schema_generation():
     by default names it `aliases` -- 190 of them. Reading only one key left the
     FREE lexical tier permanently silent against the other generation, sending
     every label to the paid tier."""
-    from fdi.core.concepts import all_concepts
+    from fdi.modules.facts.domain.fog.concepts import all_concepts
 
     v43 = {"modules": [{"module_id": "pl", "statement": "pl", "retrieval_units": [
         {"unit_id": "RU", "fields": [
@@ -252,7 +252,7 @@ def test_aliases_are_read_under_either_schema_generation():
 
 
 def test_the_v4_3_alias_key_wins_when_a_node_carries_both():
-    from fdi.core.concepts import all_concepts
+    from fdi.modules.facts.domain.fog.concepts import all_concepts
 
     both = {"modules": [{"module_id": "pl", "statement": "pl", "retrieval_units": [
         {"unit_id": "RU", "fields": [
@@ -262,7 +262,7 @@ def test_the_v4_3_alias_key_wins_when_a_node_carries_both():
 
 
 def test_a_malformed_alias_list_degrades_to_empty_never_raises():
-    from fdi.core.concepts import all_concepts
+    from fdi.modules.facts.domain.fog.concepts import all_concepts
 
     bad = {"modules": [{"module_id": "pl", "statement": "pl", "retrieval_units": [
         {"unit_id": "RU", "fields": [

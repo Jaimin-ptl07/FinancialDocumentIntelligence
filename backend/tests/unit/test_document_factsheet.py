@@ -3,7 +3,7 @@
 import json
 import pathlib
 
-from fdi.core.factsheet import document_factsheet, rows_from_schema
+from fdi.modules.facts.domain.factsheet import document_factsheet, rows_from_schema
 
 _SCHEMA = json.loads(
     (pathlib.Path(__file__).resolve().parents[3]

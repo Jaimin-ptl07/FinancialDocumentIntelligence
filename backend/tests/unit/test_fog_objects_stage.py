@@ -1,7 +1,7 @@
 """The whole deterministic FOG, assembled per basis, with the diagnostics that
 make `absent` distinguishable from `missed`."""
 
-from fdi.core.fog_build import build_fog, build_note_index, build_statement_index
+from fdi.modules.facts.domain.fog.build import build_fog, build_note_index, build_statement_index
 
 
 def _cell(r: int, c: int, text: str) -> dict[str, object]:
@@ -125,7 +125,7 @@ def test_the_body_hashes_the_same_under_a_different_hash_seed():
 
     script = (
         "import json,sys;"
-        "from fdi.core.fog_build import build_fog,build_note_index,build_statement_index;"
+        "from fdi.modules.facts.domain.fog.build import build_fog,build_note_index,build_statement_index;"
         "ocr,basis=json.loads(sys.stdin.read());"
         "si=build_statement_index(ocr,basis);ni=build_note_index(ocr,basis);"
         "sys.stdout.write(json.dumps(build_fog(ocr,si,ni,doc_id='doc-1'),"

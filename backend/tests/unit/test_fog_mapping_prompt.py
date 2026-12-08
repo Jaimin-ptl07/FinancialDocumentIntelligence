@@ -2,8 +2,8 @@
 is -- never "what is the value of GRSPNE?". Unseen vocabulary stops being fatal,
 and a label with no home surfaces as unmapped instead of vanishing."""
 
-from fdi.core.concepts import ConceptCandidate
-from fdi.core.fog_mapping import MapUnit, build_map_prompt, read_map_reply
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate
+from fdi.modules.facts.domain.fog.mapping import MapUnit, build_map_prompt, read_map_reply
 
 
 def _c(tag: str, name: str, aliases: tuple[str, ...] = ()) -> ConceptCandidate:
@@ -54,7 +54,7 @@ def test_the_system_prompt_forbids_inventing_values():
 
 
 def test_a_unit_within_the_cap_drops_nothing():
-    """MAX_CANDIDATES is 40 (fdi.core.concepts); `_UNIT` offers 2."""
+    """MAX_CANDIDATES is 40 (fdi.modules.facts.domain.fog.concepts); `_UNIT` offers 2."""
     _system, _user, dropped = build_map_prompt(_UNIT)
     assert dropped == 0
 
@@ -65,7 +65,7 @@ def test_candidates_beyond_the_cap_are_dropped_and_the_drop_is_reported():
     the `MAX_CANDIDATES` cap every other candidate-set builder respects. A
     silent cap would read as "considered everything"; `dropped` is what makes
     the truncation visible to a caller."""
-    from fdi.core.concepts import MAX_CANDIDATES
+    from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES
 
     many = tuple(
         _c(f"T{i}", f"Concept {i}") for i in range(MAX_CANDIDATES + 5)
@@ -140,7 +140,7 @@ def test_the_cap_keeps_the_RELEVANT_candidates_not_the_first_declared():
     leaves the model answering from a set that is 92% blind, and the right
     concept is almost never in it -- a confidently wrong answer from a blind
     shortlist is worse than the cost the cap was saving."""
-    from fdi.core.concepts import MAX_CANDIDATES
+    from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES
 
     noise = tuple(
         _c(f"NOISE{i}", f"Wholly unrelated concept {i}")
@@ -238,8 +238,8 @@ def test_a_reply_may_only_name_a_candidate_the_prompt_ACTUALLY_SHOWED():
     TCS while the prompt renders the top MAX_CANDIDATES (~40) -- validating
     against the former accepted a tag from the ~537 the model never saw,
     which is precisely the answer the shortlist exists to make impossible."""
-    from fdi.core.concepts import MAX_CANDIDATES
-    from fdi.core.fog_mapping import shown_candidates
+    from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES
+    from fdi.modules.facts.domain.fog.mapping import shown_candidates
 
     # One label, so affinity ranking is well defined; far more candidates than
     # the cap, with the decoy deliberately ranked last by having no overlap.

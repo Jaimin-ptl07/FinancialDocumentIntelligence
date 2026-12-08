@@ -1,6 +1,6 @@
 """Statement discovery and face parsing -- the deterministic bootstrap."""
 
-from fdi.core.statements import (
+from fdi.modules.facts.domain.fog.statements import (
     MIN_ANCHORS,
     find_statement_tables,
     note_windows,

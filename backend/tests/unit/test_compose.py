@@ -1,6 +1,6 @@
 """Composition: reported wins, partial sums are marked, ties must be conclusive."""
 
-from fdi.core.compose import (
+from fdi.modules.facts.domain.fog.compose import (
     Formula,
     certify,
     compose,

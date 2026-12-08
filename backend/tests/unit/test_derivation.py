@@ -3,8 +3,8 @@
 import json
 import pathlib
 
-from fdi.core.derivation import derive_facts
-from fdi.core.taxonomy import parse_taxonomy
+from fdi.modules.facts.domain.derivation import derive_facts
+from fdi.modules.facts.domain.taxonomy import parse_taxonomy
 
 
 def _row(tag, sr, particulars, origin="extracted", block="PL01"):

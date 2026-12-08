@@ -1,7 +1,7 @@
 """Pure confidence calibration + triangulation (M3)."""
 
-from fdi.core.confidence import calibrate, triangulate
-from fdi.core.factsheet import build_factsheet
+from fdi.modules.facts.domain.confidence import calibrate, triangulate
+from fdi.modules.facts.domain.factsheet import build_factsheet
 
 
 def _facts(**kw):

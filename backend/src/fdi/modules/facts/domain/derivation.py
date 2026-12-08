@@ -1,5 +1,5 @@
 """Pure computation of derived Facts (the `do not tag` subtotals) from extracted
-values, using each subtotal's own formula (fdi.core.formula) resolved to sibling
+values, using each subtotal's own formula (fdi.modules.facts.domain.fog.formula) resolved to sibling
 tags by sr_no within the same statement block. No I/O; total.
 
 Accuracy-first policy: a subtotal is computed ONLY when its formula parses AND
@@ -15,7 +15,7 @@ Confidence propagates as the MIN of input confidences.
 
 from collections.abc import Mapping, Sequence
 
-from fdi.core.formula import operand_matches, parse_formula, parse_sr
+from fdi.modules.facts.domain.fog.formula import operand_matches, parse_formula, parse_sr
 
 _SrTuple = tuple[int, ...]
 _BlockMap = Mapping[_SrTuple, str]

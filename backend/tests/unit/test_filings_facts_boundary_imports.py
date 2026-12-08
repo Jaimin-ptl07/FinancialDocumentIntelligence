@@ -12,7 +12,7 @@ import pytest
 
 import fdi.modules.companies.erase as erase
 import fdi.modules.companies.services.filings as filings
-import fdi.pipeline.financial_facts as financial_facts
+import fdi.modules.facts.service as financial_facts
 
 PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathmap.toml"
 
@@ -46,9 +46,9 @@ def _imports(path: str) -> set[str]:
 
 @pytest.mark.parametrize(("module", "owners", "guard"), [
     (filings, ("facts", "retrieval"),
-     {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
+     {"fdi.modules.facts.service", "fdi.pipeline.vectorstore"}),
     (erase, ("facts", "retrieval"),
-     {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
+     {"fdi.modules.facts.service", "fdi.pipeline.vectorstore"}),
     (financial_facts, ("extraction",), {"fdi.platform.db.extraction_repository"}),
 ])
 def test_the_module_imports_nothing_the_map_sends_above_it(

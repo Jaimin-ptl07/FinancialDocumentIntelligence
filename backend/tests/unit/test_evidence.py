@@ -1,9 +1,9 @@
-"""fdi.core.evidence: the Evidence id grammar, Evidence assembly, Fiscal-year
+"""fdi.modules.facts.domain.evidence: the Evidence id grammar, Evidence assembly, Fiscal-year
 grouping, Report status, and the vector-store filter builder (S4)."""
 
 import pytest
 
-from fdi.core.evidence import (
+from fdi.modules.facts.domain.evidence import (
     Evidence,
     EvidenceKind,
     EvidenceRef,

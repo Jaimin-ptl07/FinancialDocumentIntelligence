@@ -1,6 +1,11 @@
 """Pure parsing of subtotal formulas out of Particulars text."""
 
-from fdi.core.formula import operand_matches, parse_formula, parse_sr, sr_in_range
+from fdi.modules.facts.domain.fog.formula import (
+    operand_matches,
+    parse_formula,
+    parse_sr,
+    sr_in_range,
+)
 
 
 def test_parse_sr():

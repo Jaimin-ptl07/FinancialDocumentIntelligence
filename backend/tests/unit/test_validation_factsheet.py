@@ -1,7 +1,7 @@
 """Pure validation + factsheet orchestration."""
 
-from fdi.core.factsheet import build_factsheet
-from fdi.core.validation import validate
+from fdi.modules.facts.domain.factsheet import build_factsheet
+from fdi.modules.facts.domain.validation import validate
 
 
 def _v(**kw):

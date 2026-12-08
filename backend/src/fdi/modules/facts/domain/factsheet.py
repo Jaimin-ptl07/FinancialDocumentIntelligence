@@ -10,11 +10,11 @@ validation, XBRL export) reads one map where each entry knows its own origin.
 
 from collections.abc import Mapping, Sequence
 
-from fdi.core.confidence import calibrate
-from fdi.core.coverage import coverage_report
-from fdi.core.derivation import derive_facts
-from fdi.core.ratios import compute_ratios
-from fdi.core.validation import validate
+from fdi.modules.facts.domain.confidence import calibrate
+from fdi.modules.facts.domain.coverage import coverage_report
+from fdi.modules.facts.domain.derivation import derive_facts
+from fdi.modules.facts.domain.ratios import compute_ratios
+from fdi.modules.facts.domain.validation import validate
 
 
 def rows_from_schema(schema: Mapping[str, object]) -> list[dict[str, object]]:

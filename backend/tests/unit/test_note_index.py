@@ -2,7 +2,7 @@
 offset 897,095 and 13(b) at 897,486, so a page fetch hands both to whichever
 concept asks first."""
 
-from fdi.core.fog_build import build_note_index
+from fdi.modules.facts.domain.fog.build import build_note_index
 
 
 def _head(text: str, page: int, offset: int) -> dict[str, object]:

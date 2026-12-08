@@ -7,8 +7,8 @@ index would point at the wrong `table_index`)."""
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.core.fog_build import build_statement_index
 from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.facts.domain.fog.build import build_statement_index
 
 
 class StatementIndexStage:

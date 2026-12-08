@@ -19,7 +19,7 @@ step (not this one) applies what a human confirms.
 
 WHY "CERTAINTY" AND NOT JUST "resolve_lexical says something": the real
 mapping pipeline's `LEXICAL_FLOOR` (0.75) also accepts a token-overlap
-guess, which `fdi.core.mapping.lexical_match` itself calls "a judgement"
+guess, which `fdi.modules.facts.domain.fog.line_mapping.lexical_match` itself calls "a judgement"
 (only an exact name or exact alias hit is "certain"). A judgement-tier hit
 is exactly the shaky ground this harvester exists to firm up with a real,
 curated alias -- treating it as settled would hide the coverage gap behind
@@ -48,9 +48,9 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fdi.core.concepts import ConceptCandidate, all_concepts, build_concept_index
-from fdi.core.fog_mapping import MapUnit, resolve_lexical, units_from_fog
-from fdi.core.mapping import lexical_match
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate, all_concepts, build_concept_index
+from fdi.modules.facts.domain.fog.mapping import MapUnit, resolve_lexical, units_from_fog
+from fdi.modules.facts.domain.fog.line_mapping import lexical_match
 
 # How many ranked concepts to carry per proposal -- enough for a human to
 # weigh the runner-up without wading through the whole taxonomy.
@@ -63,7 +63,7 @@ _CERTAIN = 0.95
 
 
 def _note_candidates(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ...]:
-    """Mirrors `fdi.pipeline.stages.fog_mapping._note_candidates`: every
+    """Mirrors `fdi.modules.facts.stages.fog_mapping._note_candidates`: every
     tagged concept, since note rows are DETAIL and match descendants.
 
     Kept as a local copy rather than an import: `scripts/` depends on
@@ -117,7 +117,7 @@ def _certainly_mapped_ids(units: Sequence[MapUnit]) -> set[str]:
 def _statement_titles(region: Mapping[str, object]) -> dict[str, str]:
     """statement node id -> the name a proposal should show as `statement`:
     the statement's own name where present, its title otherwise -- the same
-    fallback `fdi.core.fog_mapping.units_from_fog` uses for a unit's title."""
+    fallback `fdi.modules.facts.domain.fog.mapping.units_from_fog` uses for a unit's title."""
     out: dict[str, str] = {}
     raw = region.get("statements")
     for node in raw if isinstance(raw, list) else []:

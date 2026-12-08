@@ -4,20 +4,20 @@ Invitee's Report yields, as printed, with unit, period and validation."""
 from datetime import date
 from decimal import Decimal
 
-from fdi.core.compose import Formula
-from fdi.core.fact_projection import (
-    ExtractedValue,
-    ReportIdentity,
-    line_item_evidence_id,
-    project_report,
-)
-from fdi.core.financial_facts import (
+from fdi.modules.facts.domain.financial_facts import (
     Column,
     Concept,
     Observation,
     PeriodKind,
     Source,
     Validation,
+)
+from fdi.modules.facts.domain.fog.compose import Formula
+from fdi.modules.facts.domain.projection import (
+    ExtractedValue,
+    ReportIdentity,
+    line_item_evidence_id,
+    project_report,
 )
 
 DOC = "0b6f1a52-9b3c-4f3e-8a55-2d6c1f1e7a10"

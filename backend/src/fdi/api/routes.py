@@ -604,7 +604,7 @@ async def extract_document_route(
 # M4 (audit surface): POST /factsheet/document -- the self-explaining,
 # self-validating Fact bundle. Runs the same extraction as /extract/document,
 # then layers the pure derivation/validation/confidence/coverage engines
-# (fdi.core.factsheet.document_factsheet) and an XBRL instance on top. `format`
+# (fdi.modules.facts.domain.factsheet.document_factsheet) and an XBRL instance on top. `format`
 # selects the payload: "json" (default) returns the full bundle; "xbrl" returns
 # the XBRL instance document as application/xml.
 # --------------------------------------------------------------------------

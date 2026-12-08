@@ -35,9 +35,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.concepts import ConceptCandidate, ConceptIndex, normalize
-from fdi.core.mapping import ReportLine, map_lines
-from fdi.core.statements import FaceRow, NoteWindow
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate, ConceptIndex, normalize
+from fdi.modules.facts.domain.fog.line_mapping import ReportLine, map_lines
+from fdi.modules.facts.domain.fog.statements import FaceRow, NoteWindow
 
 
 @dataclass(frozen=True)

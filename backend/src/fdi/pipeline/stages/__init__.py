@@ -14,6 +14,11 @@ from fdi.modules.companies import (
 from fdi.modules.documents import (
     stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )
+from fdi.modules.facts.stages import fog_mapping as fog_mapping
+from fdi.modules.facts.stages import fog_objects as fog_objects
+from fdi.modules.facts.stages import fog_reason as fog_reason
+from fdi.modules.facts.stages import note_index as note_index
+from fdi.modules.facts.stages import statement_index as statement_index
 from fdi.pipeline.stages import (
     chunks as chunks,  # noqa: F401 - import for its registration side effect
 )
@@ -21,23 +26,8 @@ from fdi.pipeline.stages import (
     embedding as embedding,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
-    fog_mapping as fog_mapping,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    fog_objects as fog_objects,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    fog_reason as fog_reason,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
     graphload as graphload,  # noqa: F401 - import for its registration side effect
 )
 from fdi.pipeline.stages import (
     index as index,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    note_index as note_index,  # noqa: F401 - import for its registration side effect
-)
-from fdi.pipeline.stages import (
-    statement_index as statement_index,  # noqa: F401 - import for its registration side effect
 )

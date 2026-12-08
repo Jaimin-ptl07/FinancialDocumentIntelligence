@@ -3,7 +3,7 @@
 import json
 import pathlib
 
-from fdi.core.taxonomy import parse_taxonomy
+from fdi.modules.facts.domain.taxonomy import parse_taxonomy
 
 # A hand-built mini P&L-shaped sheet exercising every mapping rule.
 _MINI = {

@@ -17,8 +17,8 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from fdi.core.agent_runtime import WriteClass
-from fdi.core.calculation import CATALOGUE, MetricResult
-from fdi.core.comparison import (
+from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult
+from fdi.modules.facts.domain.comparison import (
     Comparison,
     ComparisonError,
     Mode,
@@ -27,7 +27,8 @@ from fdi.core.comparison import (
     compare,
     order_subjects,
 )
-from fdi.core.financial_facts import FinancialFact
+from fdi.modules.facts.domain.financial_facts import FinancialFact
+from fdi.modules.facts.service import FinancialFactsError
 from fdi.pipeline.agent_tool_registry import (
     ANALYTICS,
     COMPARISON,
@@ -38,7 +39,6 @@ from fdi.pipeline.agent_tool_registry import (
     _dec,
     fact_evidence_id,
 )
-from fdi.pipeline.financial_facts import FinancialFactsError
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 _FY = Annotated[str, StringConstraints(pattern=r"^FY\d{4}(-\d{2})?$")]

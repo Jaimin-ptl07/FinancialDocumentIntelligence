@@ -95,7 +95,7 @@ def _validate_concept_schema(doc: Mapping[str, object]) -> list[str]:
 
     The gate's PURPOSE is unchanged -- refuse a schema that parses to nothing
     usable. For a concept schema "nothing usable" means no tagged concept,
-    because `fdi.core.concepts.all_concepts` is what reads it. Pure and
+    because `fdi.modules.facts.domain.fog.concepts.all_concepts` is what reads it. Pure and
     total."""
     errors: list[str] = []
     version = doc.get("version")

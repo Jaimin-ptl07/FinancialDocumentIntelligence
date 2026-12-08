@@ -13,8 +13,8 @@ graph."""
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.core.fog_build import build_fog
 from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.facts.domain.fog.build import build_fog
 
 
 class FogObjectsStage:

@@ -1035,7 +1035,7 @@ async def _map(services: EvalServices, ev: _Eval, side: Side, pin: PinnedVersion
     as `eval_fog_mapping`, owned by the eval's admin, with no stage run."""
     # Imported here: importing the module registers the stage in the global
     # REGISTRY, which merely importing `jobs` must not do.
-    from fdi.pipeline.stages.fog_mapping import FogMappingStage
+    from fdi.modules.facts.stages.fog_mapping import FogMappingStage
 
     stage = FogMappingStage()
     usage = UsageAccumulator()

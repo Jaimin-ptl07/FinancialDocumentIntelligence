@@ -27,7 +27,7 @@ Scope is resolved HERE, never taken from a model: Company and Fiscal year
 resolve to Document versions through Postgres at query time (the S2
 registry); basis/kind/section come from closed enums; the vector-store filter
 is built only from resolved ids and enum literals
-(fdi.core.evidence.scope_filter_expression). Workspaces are not a boundary
+(fdi.modules.facts.domain.evidence.scope_filter_expression). Workspaces are not a boundary
 and every Invitee may read every Report, so scope is about correctness, not
 authorization.
 
@@ -62,7 +62,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core import evidence_context as ctxv
-from fdi.core.evidence import (
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies import CompanyRegistry
+from fdi.modules.documents import DocumentRepository, RegistryRepository, read_artifact
+from fdi.modules.documents.domain.basis import page_basis
+from fdi.modules.documents.domain.semantic import SectionType
+from fdi.modules.documents.models import Document
+from fdi.modules.facts.domain.evidence import (
     Basis,
     Evidence,
     EvidenceKind,
@@ -85,18 +91,12 @@ from fdi.core.evidence import (
     report_status,
     table_ref,
 )
-from fdi.core.financial_facts import Observation, Source
-from fdi.core.fog_reason import fact_claims
-from fdi.core.statements import STATEMENT_ANCHORS
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies import CompanyRegistry
-from fdi.modules.documents import DocumentRepository, RegistryRepository, read_artifact
-from fdi.modules.documents.domain.basis import page_basis
-from fdi.modules.documents.domain.semantic import SectionType
-from fdi.modules.documents.models import Document
+from fdi.modules.facts.domain.financial_facts import Observation, Source
+from fdi.modules.facts.domain.fog.reason import fact_claims
+from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS
+from fdi.modules.facts.service import FinancialFactService
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.financial_facts import FinancialFactService
 from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search
 from fdi.pipeline.vectorstore import VectorStore
 

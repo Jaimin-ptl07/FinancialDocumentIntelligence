@@ -8,7 +8,7 @@ intangibles is not. "Investments" means something different in the current and
 non-current sections. A memory keyed on the label alone would confidently carry
 the wrong answer across contexts, which is worse than having no memory at all.
 The key is therefore (label, section, basis) -- and `section` is exactly what
-the note resolution in `fdi.core.notes` already establishes.
+the note resolution in `fdi.modules.facts.domain.fog.notes` already establishes.
 
 WHAT IT BUYS
 ------------
@@ -33,7 +33,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
-from fdi.core.concepts import normalize
+from fdi.modules.facts.domain.fog.concepts import normalize
 
 # A mapping seen and confirmed this many times is treated as settled and applied
 # without review. Below it, the mapping is used but still surfaced for checking.
@@ -208,7 +208,7 @@ def stats(store: MemoryStore) -> dict[str, object]:
 
 
 def key_for(record: Mapping[str, object]) -> MemoryKey:
-    """Build a key from a mapped record (see fdi.core.mapping.to_records)."""
+    """Build a key from a mapped record (see fdi.modules.facts.domain.fog.line_mapping.to_records)."""
     return MemoryKey.of(
         record.get("source_label"), record.get("section"), record.get("basis")
     )

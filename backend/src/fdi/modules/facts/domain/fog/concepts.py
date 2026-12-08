@@ -39,7 +39,7 @@ MAX_CANDIDATES = 40
 
 
 def normalize(text: object) -> str:
-    """Case/punctuation-insensitive key, shared with fdi.core.notes."""
+    """Case/punctuation-insensitive key, shared with fdi.modules.facts.domain.fog.notes."""
     if not isinstance(text, str):
         return ""
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", text.lower())).strip()
@@ -60,7 +60,7 @@ class ConceptCandidate:
     # The schema module's `statement` ("profit_and_loss", "cash_flow", ...),
     # or "" when unknown. Appended LAST with a default so every existing
     # construction site is unaffected. It is what lets a statement FACE refuse
-    # a concept from another statement (fdi.core.fog_mapping): the cash-flow
+    # a concept from another statement (fdi.modules.facts.domain.fog.mapping): the cash-flow
     # statement restates P&L captions verbatim, so a name alone cannot tell
     # CFPBT ("Profit before tax") from PBTR.
     statement: str = ""

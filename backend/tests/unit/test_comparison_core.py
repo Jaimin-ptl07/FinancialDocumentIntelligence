@@ -1,4 +1,4 @@
-"""Comparisons across Fiscal years and Companies (fdi.core.comparison, S8):
+"""Comparisons across Fiscal years and Companies (fdi.modules.facts.domain.comparison, S8):
 S5's comparability rule judges every pair; a missing value or mixed bases is
 `not_comparable` with the reason, never a misleading comparison."""
 
@@ -7,8 +7,8 @@ from decimal import Decimal
 
 import pytest
 
-from fdi.core.calculation import MetricResult, MetricStatus
-from fdi.core.comparison import (
+from fdi.modules.facts.domain.calculation import MetricResult, MetricStatus
+from fdi.modules.facts.domain.comparison import (
     ComparisonError,
     Mode,
     Subject,

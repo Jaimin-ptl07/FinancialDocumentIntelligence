@@ -119,7 +119,7 @@ def test_registry_rejects_a_duplicate_hook_name() -> None:
 
 def test_boot_registers_vector_then_facts_hooks() -> None:
     import fdi.workers.composition  # noqa: F401 -- boot: registers the hooks
-    from fdi.pipeline.financial_facts import rebuild_after_erase
+    from fdi.modules.facts.service import rebuild_after_erase
     from fdi.pipeline.vector_erase import delete_vectors
 
     registered = filings.ERASE_HOOKS.hooks()
@@ -155,7 +155,7 @@ async def test_the_vector_hook_deletes_the_reports_vectors_when_configured() -> 
 async def test_the_facts_hook_rebuilds_the_company_only_when_there_is_one(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fdi.pipeline import financial_facts
+    from fdi.modules.facts import service as financial_facts
 
     rebuilt: list[tuple[object, object, str]] = []
 

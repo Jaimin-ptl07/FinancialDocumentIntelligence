@@ -7,7 +7,7 @@ basis was a unique key, which produced duplicate node ids, duplicate CONTAINS
 edges, and notes that vanished without any diagnostic saying so.
 """
 
-from fdi.core.fog_build import build_fog, build_note_index, build_statement_index
+from fdi.modules.facts.domain.fog.build import build_fog, build_note_index, build_statement_index
 
 
 def _cell(r: int, c: int, text: str) -> dict[str, object]:

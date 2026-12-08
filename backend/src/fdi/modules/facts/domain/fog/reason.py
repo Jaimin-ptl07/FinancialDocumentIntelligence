@@ -12,7 +12,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from fdi.core.compose import (
+from fdi.modules.facts.domain.confidence import calibrate
+from fdi.modules.facts.domain.coverage import coverage_report
+from fdi.modules.facts.domain.factsheet import rows_from_schema
+from fdi.modules.facts.domain.fog.compose import (
     Composed,
     certify,
     compose,
@@ -20,10 +23,7 @@ from fdi.core.compose import (
     reconcile,
     summarise,
 )
-from fdi.core.confidence import calibrate
-from fdi.core.coverage import coverage_report
-from fdi.core.factsheet import rows_from_schema
-from fdi.core.validation import validate
+from fdi.modules.facts.domain.validation import validate
 
 
 def _region(doc: Mapping[str, object], basis: str) -> Mapping[str, object]:

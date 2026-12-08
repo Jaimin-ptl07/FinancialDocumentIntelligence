@@ -33,13 +33,15 @@ from typing import TYPE_CHECKING, cast
 
 import structlog
 
-from fdi.core.concepts import (
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.facts.domain.fog.concepts import (
     MAX_CANDIDATES,
     ConceptCandidate,
     all_concepts,
     build_concept_index,
 )
-from fdi.core.fog_mapping import (
+from fdi.modules.facts.domain.fog.mapping import (
     MAP_PROMPT,
     MapUnit,
     Resolution,
@@ -52,9 +54,7 @@ from fdi.core.fog_mapping import (
     units_from_fog,
     unmapped_labels,
 )
-from fdi.core.memory import MemoryStore
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.facts.domain.fog.memory import MemoryStore
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.shared.llm.usage import UsageAccumulator
@@ -105,7 +105,7 @@ def _resolve_unit(
         resolved.setdefault(row_id, resolution)
 
     # `resolved` and `unmapped_labels`'s return are both keyed by
-    # `row_ids(unit)` (fdi.core.fog_mapping) -- the item id, not the label,
+    # `row_ids(unit)` (fdi.modules.facts.domain.fog.mapping) -- the item id, not the label,
     # so two rows sharing one caption ("Lease liabilities" under both
     # Non-current and Current liabilities) are tracked as two rows here.
     residue = unmapped_labels(unit, resolved)
@@ -248,7 +248,7 @@ def build_mapping(
         tally = {"memory": 0, "lexical": 0, "llm": 0}
         for record in proof:
             # `resolve_lexical` qualifies its method as "lexical:name" or
-            # "lexical:alias" (fdi.core.fog_mapping) -- the tier prefix, not
+            # "lexical:alias" (fdi.modules.facts.domain.fog.mapping) -- the tier prefix, not
             # the exact string, is what diagnostics buckets on.
             method = str(record.get("method", "")).split(":", 1)[0]
             if method in tally:

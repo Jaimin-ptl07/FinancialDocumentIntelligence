@@ -9,7 +9,7 @@ computes -- for two or more **subjects** (a Company x Fiscal year x basis):
   first.
 
 Whether two values may be compared is S5's comparability rule
-(`fdi.core.calculation.comparability`: same basis, same unit after
+(`fdi.modules.facts.domain.calculation.comparability`: same basis, same unit after
 normalisation, no unresolved Restatement, comparable period ends). A subject
 FDI has no value for makes every pair it is in `not_comparable`, with the
 reason; mixed bases are a reason even then. Units are never converted here or
@@ -21,8 +21,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import StrEnum
 
-from fdi.core.calculation import MetricResult, MetricStatus, comparability
-from fdi.core.financial_facts import FinancialFact
+from fdi.modules.facts.domain.calculation import MetricResult, MetricStatus, comparability
+from fdi.modules.facts.domain.financial_facts import FinancialFact
 
 
 class Mode(StrEnum):

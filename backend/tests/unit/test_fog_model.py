@@ -3,7 +3,7 @@ artifact whose ids move between identical runs breaks caching silently."""
 
 import pytest
 
-from fdi.core.fog import (
+from fdi.modules.facts.domain.fog.objects import (
     EDGE_TYPES,
     Edge,
     LineItem,

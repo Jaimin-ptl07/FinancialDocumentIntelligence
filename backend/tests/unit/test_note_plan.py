@@ -1,13 +1,13 @@
 """Planning: which notes get opened, and what each is asked."""
 
-from fdi.core.concepts import ConceptCandidate, ConceptGroup, ConceptIndex
-from fdi.core.note_plan import (
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate, ConceptGroup, ConceptIndex
+from fdi.modules.facts.domain.fog.note_plan import (
     build_note_prompt,
     plan_from_face,
     read_note_reply,
     unmapped_face_labels,
 )
-from fdi.core.statements import FaceRow, NoteWindow
+from fdi.modules.facts.domain.fog.statements import FaceRow, NoteWindow
 
 
 def _cand(tag, name, aliases=(), definition=""):

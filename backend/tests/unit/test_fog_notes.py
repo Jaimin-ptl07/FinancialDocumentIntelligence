@@ -1,7 +1,7 @@
 """Note rows become objects too. Today they vanish; as LineItems they are
 visible, and the note's own total becomes the arbiter for its components."""
 
-from fdi.core.fog_build import build_note_index, note_line_items
+from fdi.modules.facts.domain.fog.build import build_note_index, note_line_items
 
 
 def _cell(r: int, c: int, text: str) -> dict[str, object]:
@@ -223,7 +223,7 @@ def test_malformed_input_never_raises():
 def test_a_share_count_note_row_is_not_currency():
     """MEASURED: the weighted average share count competed with share capital
     for EQWVR and won, with a contested spread of 3.6 billion."""
-    from fdi.core.fog_build import build_note_index, note_line_items
+    from fdi.modules.facts.domain.fog.build import build_note_index, note_line_items
 
     table = {
         "bounding_regions": [{"page_number": 300}],

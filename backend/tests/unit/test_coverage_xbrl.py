@@ -2,8 +2,8 @@
 
 from xml.etree import ElementTree as ET
 
-from fdi.core.coverage import coverage_report
-from fdi.core.xbrl import calculation_arcs, export_instance
+from fdi.modules.facts.domain.coverage import coverage_report
+from fdi.modules.facts.domain.xbrl import calculation_arcs, export_instance
 
 _STATEMENTS = [{
     "sheet": "S", "statement": "assets",

@@ -1,8 +1,8 @@
 """Push-model mapping: place the REPORT's lines on taxonomy concepts, and let
 the parent total prove the assignment."""
 
-from fdi.core.concepts import ConceptCandidate
-from fdi.core.mapping import (
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate
+from fdi.modules.facts.domain.fog.line_mapping import (
     ReportLine,
     arbitrate,
     lexical_match,

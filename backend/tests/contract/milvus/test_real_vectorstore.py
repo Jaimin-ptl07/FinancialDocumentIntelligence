@@ -90,7 +90,7 @@ def test_real_milvus_filters_by_basis_and_kind() -> None:
         )
     except Exception as exc:  # noqa: BLE001  # pragma: no cover - environment-dependent
         pytest.skip(f"Milvus not reachable at the configured URI: {exc}")
-    from fdi.core.evidence import scope_filter_expression
+    from fdi.modules.facts.domain.evidence import scope_filter_expression
 
     dim = settings.embed_dim
     vector = [1.0] + [0.0] * (dim - 1)

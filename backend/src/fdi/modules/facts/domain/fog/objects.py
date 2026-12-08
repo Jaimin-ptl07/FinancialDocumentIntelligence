@@ -6,7 +6,7 @@ taxonomy tags. `MAPS_TO` edges are the single seam where the issuer's model
 meets the taxonomy, which is what lets document parsing be swapped without
 touching financial reasoning.
 
-This module owns shapes only; the algorithms live in `fdi.core.fog_build`.
+This module owns shapes only; the algorithms live in `fdi.modules.facts.domain.fog.build`.
 
 Pure (`fdi.core` law): no I/O, deterministic, total -- except `edge_body`,
 which raises on an unknown edge type ON PURPOSE (see its docstring).

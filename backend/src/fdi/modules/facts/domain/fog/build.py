@@ -1,7 +1,7 @@
 """Build the Financial Object Graph's indices and nodes from OCR artifacts.
 
-The algorithms; `fdi.core.fog` owns the shapes. Everything here composes the
-already-measured primitives in `fdi.core.statements` / `notes` / `numbers`
+The algorithms; `fdi.modules.facts.domain.fog.objects` owns the shapes. Everything here composes the
+already-measured primitives in `fdi.modules.facts.domain.fog.statements` / `notes` / `numbers`
 rather than reimplementing them -- those carry scars (the comma bug, the RITES
 note grammar, the caption rule) that are expensive to re-earn.
 
@@ -14,9 +14,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.fog import Edge, LineItem, build_fog_artifact, line_item_id
-from fdi.core.notes import find_statement_pages
-from fdi.core.statements import (
+from fdi.modules.documents.domain.basis import basis_regions
+from fdi.modules.facts.domain.fog.notes import find_statement_pages
+from fdi.modules.facts.domain.fog.objects import Edge, LineItem, build_fog_artifact, line_item_id
+from fdi.modules.facts.domain.fog.statements import (
     STATEMENT_ANCHORS,
     FaceRow,
     StatementTable,
@@ -27,7 +28,6 @@ from fdi.core.statements import (
     table_rows,
     tables_in_window,
 )
-from fdi.modules.documents.domain.basis import basis_regions
 from fdi.shared.numbers import is_nil_marker, parse_amount
 from fdi.shared.quantity import classify_quantity
 

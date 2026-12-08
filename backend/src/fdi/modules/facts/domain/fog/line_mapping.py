@@ -11,7 +11,7 @@ report label directly.
 This module asks the "push" question instead -- *which of THESE concepts does
 each REPORT line belong to?* Three things follow:
 
-  * the candidate set is bounded (fdi.core.concepts supplies the parent's
+  * the candidate set is bounded (fdi.modules.facts.domain.fog.concepts supplies the parent's
     children, not all ~500 tags);
   * we classify the issuer's words rather than searching for ours, so unseen
     vocabulary stops being fatal;
@@ -40,7 +40,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.concepts import ConceptCandidate, normalize
+from fdi.modules.facts.domain.fog.concepts import ConceptCandidate, normalize
 
 # A lexical hit must cover most of the shorter string; below this, "Other
 # assets" would happily claim "Other financial assets".

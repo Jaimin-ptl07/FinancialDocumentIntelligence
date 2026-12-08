@@ -7,14 +7,14 @@ from decimal import Decimal
 
 import pytest
 
-from fdi.core.calculation import (
+from fdi.modules.facts.domain.calculation import (
     CATALOGUE,
     MetricStatus,
     calculate,
     calculate_one,
     comparability,
 )
-from fdi.core.financial_facts import (
+from fdi.modules.facts.domain.financial_facts import (
     Column,
     FactStatus,
     FinancialFact,

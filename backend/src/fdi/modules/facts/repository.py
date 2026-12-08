@@ -3,7 +3,7 @@
 A Report's reviewed Extracted values are Observations' second source: facts
 reads extraction's `field_read`, `value_review` and `extraction_field` here,
 joined on extraction's ORM models alone, so the Financial fact service
-(`fdi.pipeline.financial_facts`) names nothing of extraction's. Task 12 moves
+(`fdi.modules.facts.service`) names nothing of extraction's. Task 12 moves
 this file to `fdi.modules.facts.repository`.
 """
 
@@ -14,7 +14,7 @@ from typing import cast
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.fact_projection import ExtractedValue
+from fdi.modules.facts.domain.projection import ExtractedValue
 from fdi.platform.db.models import (
     ExtractionField,
     FieldRead,

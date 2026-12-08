@@ -7,7 +7,7 @@ Both the non-current lease liability (9,453) and the current one (1,830) ended
 up with caption 'Financial liabilities', so nothing could tell them apart and
 LTOLR resolved to 2,077 from an unrelated note."""
 
-from fdi.core.statements import parse_face_table
+from fdi.modules.facts.domain.fog.statements import parse_face_table
 
 
 def _cell(r: int, c: int, text: str) -> dict[str, object]:

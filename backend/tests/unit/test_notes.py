@@ -1,7 +1,7 @@
 """Note-reference index: heading scan, face-table binding, and the
 missing-top-level-heading case that made TCS file PPE under the wrong note."""
 
-from fdi.core.notes import build_note_map, face_note_refs, normalize_label
+from fdi.modules.facts.domain.fog.notes import build_note_map, face_note_refs, normalize_label
 
 
 def _head(page: int, text: str) -> dict[str, object]:
@@ -109,7 +109,7 @@ def test_normalize_label_is_punctuation_insensitive():
 
 
 def test_find_statement_pages_bounds_at_the_agm_notice():
-    from fdi.core.notes import find_statement_pages
+    from fdi.modules.facts.domain.fog.notes import find_statement_pages
 
     paras = [
         _head(252, "Standalone Balance Sheet"),
@@ -124,7 +124,7 @@ def test_find_statement_pages_bounds_at_the_agm_notice():
 
 
 def test_find_statement_pages_degrades_when_absent():
-    from fdi.core.notes import find_statement_pages
+    from fdi.modules.facts.domain.fog.notes import find_statement_pages
 
     assert find_statement_pages([]).face_pages == []
     assert find_statement_pages([None, 3]).page_hi == 0

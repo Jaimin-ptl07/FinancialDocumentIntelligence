@@ -1,6 +1,6 @@
 """Pure ratio/CARO computation over Facts."""
 
-from fdi.core.ratios import compute_ratio, compute_ratios
+from fdi.modules.facts.domain.ratios import compute_ratio, compute_ratios
 
 
 def _v(**kw):

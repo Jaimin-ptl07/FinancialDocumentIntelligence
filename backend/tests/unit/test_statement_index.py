@@ -1,7 +1,7 @@
 """Find the face by CONTENT, per basis. Heading detection returned three false
 positives on TCS and could not say WHICH statement it had found."""
 
-from fdi.core.fog_build import build_statement_index
+from fdi.modules.facts.domain.fog.build import build_statement_index
 
 
 def _cell(r: int, c: int, text: str) -> dict[str, object]:

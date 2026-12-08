@@ -1,7 +1,7 @@
 """Face rows become persistent objects, and the note column becomes REFERENCES
 edges -- printed navigation the issuer asserted, never a similarity guess."""
 
-from fdi.core.fog_build import (
+from fdi.modules.facts.domain.fog.build import (
     build_note_index,
     build_statement_index,
     face_line_items,

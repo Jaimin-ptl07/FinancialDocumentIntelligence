@@ -1,7 +1,7 @@
 """Footing is what PROVES the right face table was chosen, whatever found it.
 `income - expenses = PBT` ties on TCS, RITES and RIL."""
 
-from fdi.core.statements import FaceRow, describe_footing
+from fdi.modules.facts.domain.fog.statements import FaceRow, describe_footing
 
 
 def _row(label: str, current: float | None) -> FaceRow:
@@ -192,7 +192,7 @@ def test_the_total_expenditure_spelling_is_recognised():
 
 def test_no_pl_target_label_contains_another():
     """What makes the ordering safe -- asserted, not assumed."""
-    from fdi.core.statements import _PL_TARGETS
+    from fdi.modules.facts.domain.fog.statements import _PL_TARGETS
 
     for outer in _PL_TARGETS:
         others = [t for t in _PL_TARGETS if t != outer]

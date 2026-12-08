@@ -41,7 +41,7 @@ _FOG = {
 
 
 async def _run(client) -> Mapping[str, object]:
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     return build_mapping(_FOG, _SCHEMA, client=client, store=None)
 
@@ -84,7 +84,7 @@ async def test_two_rows_sharing_a_label_resolve_to_two_different_concepts():
     into ONE LLM call, and the reply -- keyed by ROW NUMBER, not by the
     shared label -- assigns each its own tag. Before the fix, the second row
     silently overwrote the first at every one of these tables."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     client = FakeExtractorClient([{"1": "SEGA", "2": "SEGB"}])
     body = build_mapping(_FOG_DUP, _SCHEMA_DUP, client=client, store=None)
@@ -99,7 +99,7 @@ async def test_a_label_the_free_tiers_settle_costs_no_llm_call():
     client = FakeExtractorClient([{"1": "FACEXP"}])
     body = await _run(client)
     proof = {p["label"]: p for p in body["bases"]["consolidated"]["proof"]}
-    # resolve_lexical (fdi.core.fog_mapping) qualifies its tier as
+    # resolve_lexical (fdi.modules.facts.domain.fog.mapping) qualifies its tier as
     # "lexical:name" or "lexical:alias" -- the tier, not the exact suffix.
     assert proof["Travel expenses"]["method"].startswith("lexical")
 
@@ -129,7 +129,7 @@ async def test_no_llm_call_is_made_when_the_free_tiers_settle_everything():
                         "origin": "note", "label": "Travel expenses",
                         "current": 1000.0}],
     }}}
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     client = FakeExtractorClient([])
     body = build_mapping(fog, _SCHEMA, client=client, store=None)
@@ -206,8 +206,8 @@ async def test_prompt_candidates_dropped_is_recorded_when_the_cap_bites():
     ~12.3k tokens/unit, ~INR 218/document -- `build_map_prompt` was the one
     place that bypassed `MAX_CANDIDATES`. The stage now records what the cap
     cut, so a silent truncation cannot pass as "considered everything"."""
-    from fdi.core.concepts import MAX_CANDIDATES
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     fields = [
         {"tag": f"T{i}", "field_name": f"Concept {i}", "origin": "extracted"}
@@ -234,7 +234,7 @@ async def test_prompt_candidates_dropped_is_recorded_when_the_cap_bites():
 
 
 async def test_the_body_is_deterministic():
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
     from fdi.shared.serialization import canonical_json_bytes
 
     a = build_mapping(_FOG, _SCHEMA,
@@ -277,7 +277,7 @@ async def test_a_recorded_llm_call_appears_on_the_accumulator():
     """The costing addition beyond the brief: a real `.usage` reaches the
     accumulator under source "fog_mapping", tagged for the billed stage."""
     from fdi.core.extractor import ExtractResult
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
     from fdi.shared.llm.pricing import LlmCallUsage
     from fdi.shared.llm.usage import UsageAccumulator
 
@@ -299,7 +299,7 @@ async def test_a_recorded_llm_call_appears_on_the_accumulator():
 async def test_a_none_accumulator_is_harmless():
     """Most callers pass nothing (every test above does) -- costing must
     degrade quietly, never take the mapping result down with it."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     client = FakeExtractorClient([{"1": "FACEXP"}])
     body = build_mapping(_FOG, _SCHEMA, client=client, store=None, usage=None)
@@ -313,7 +313,7 @@ def test_a_schema_with_no_concepts_is_recorded_not_silent():
     failure, and per-basis diagnostics byte-identical to an honest "this
     document discloses nothing". The concept count is what separates "the
     schema is wrong" from "the report is empty"."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     body = build_mapping(_FOG, {"modules": []}, client=None, store=None)
     assert body["schema"]["usable"] is False
@@ -321,7 +321,7 @@ def test_a_schema_with_no_concepts_is_recorded_not_silent():
 
 
 def test_a_usable_schema_reports_its_concept_count():
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     body = build_mapping(_FOG, _SCHEMA, client=None, store=None)
     assert body["schema"]["usable"] is True
@@ -331,7 +331,7 @@ def test_a_usable_schema_reports_its_concept_count():
 async def test_a_refusal_and_an_outage_are_distinguishable():
     """They previously produced byte-identical bodies AND diagnostics, so a dead
     Azure endpoint read exactly like a model honestly declining to guess."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     class Boom:
         calls: list[tuple[str, str]] = []
@@ -354,7 +354,7 @@ async def test_a_refusal_and_an_outage_are_distinguishable():
 
 
 async def test_no_client_is_its_own_reason():
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     body = build_mapping(_FOG, _SCHEMA, client=None, store=None)
     entry = next(u for u in body["bases"]["consolidated"]["unmapped"]
@@ -412,7 +412,7 @@ def _tag_of(body: Mapping[str, object], item_id: str) -> str | None:
 
 
 def test_the_PL_face_profit_before_tax_maps_to_PBTR_not_the_cash_flow_CFPBT():
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     body = build_mapping(
         _fog_pbt("profit_and_loss", "PROFIT BEFORE TAX"), _SCHEMA_PBT,
@@ -424,7 +424,7 @@ def test_the_PL_face_profit_before_tax_maps_to_PBTR_not_the_cash_flow_CFPBT():
 def test_the_cash_flow_face_profit_before_tax_still_maps_to_CFPBT():
     """The same boundary, the other way: the cash-flow statement's opening
     line belongs to the cash-flow concept, never to the P&L's PBTR."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     body = build_mapping(
         _fog_pbt("cash_flow", "Profit before tax"), _SCHEMA_PBT,
@@ -436,7 +436,7 @@ def test_the_cash_flow_face_profit_before_tax_still_maps_to_CFPBT():
 def test_the_PL_face_never_SHOWS_the_model_a_cash_flow_concept():
     """The boundary is on the unit's candidate set, so it binds every tier --
     the paid one included -- and not only the lexical match."""
-    from fdi.pipeline.stages.fog_mapping import build_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
 
     client = FakeExtractorClient([{"1": "CFPBT"}])
     body = build_mapping(

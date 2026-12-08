@@ -6,9 +6,9 @@ from collections.abc import Mapping
 import pytest
 
 from fdi.modules.documents import StageContext
-from fdi.pipeline.stages.fog_objects import FogObjectsStage
-from fdi.pipeline.stages.note_index import NoteIndexStage
-from fdi.pipeline.stages.statement_index import StatementIndexStage
+from fdi.modules.facts.stages.fog_objects import FogObjectsStage
+from fdi.modules.facts.stages.note_index import NoteIndexStage
+from fdi.modules.facts.stages.statement_index import StatementIndexStage
 from fdi.shared.serialization import canonical_json_bytes
 
 pytestmark = pytest.mark.integration

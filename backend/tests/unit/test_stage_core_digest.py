@@ -42,7 +42,7 @@ from fdi.modules.documents import REGISTRY
 # current one.
 #
 # statement_index, note_index and fog_objects have DIFFERENT digests over the
-# SAME fdi.core closure -- all three are built from fdi.core.fog_build, and
+# SAME fdi.core closure -- all three are built from fdi.modules.facts.domain.fog.build, and
 # each contributes its own stage module. An edit to fog_build still moves all
 # three at once, which is the load-bearing part: it must be considered against
 # every stage that reads it, not only the one being worked on.

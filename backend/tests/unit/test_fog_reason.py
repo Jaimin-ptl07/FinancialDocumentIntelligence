@@ -1,7 +1,7 @@
 """Pure and free. Every input is already on the graph; nothing here calls a
 model, so a rule change re-runs at zero marginal cost."""
 
-from fdi.core.fog_reason import facts_from_mapping, reason
+from fdi.modules.facts.domain.fog.reason import facts_from_mapping, reason
 
 _FOG = {
     "bases": {"consolidated": {
@@ -90,7 +90,7 @@ def test_arbitrate_runs_once_per_reason_call(monkeypatch):
     """`_arbitrate` used to run twice per `reason()` call -- once for `facts`,
     once inside `contested_tags` -- over identical inputs for an identical
     answer. `reason` must compute it once and pass it to both."""
-    import fdi.core.fog_reason as fog_reason_mod
+    import fdi.modules.facts.domain.fog.reason as fog_reason_mod
 
     calls: list[str] = []
     original = fog_reason_mod._arbitrate
@@ -205,7 +205,7 @@ def test_arbitration_is_stable_across_runs():
 
 
 def test_a_single_claimant_is_not_reported_as_contested():
-    from fdi.core.fog_reason import contested_tags
+    from fdi.modules.facts.domain.fog.reason import contested_tags
 
     fog = _fog_with([{"id": "li:a", "parent": "st", "origin": "face",
                       "label": "X", "current": 1.0}])
@@ -215,7 +215,7 @@ def test_a_single_claimant_is_not_reported_as_contested():
 
 def test_a_contested_tag_names_its_winner_and_its_losers():
     """Corroboration and mis-mapping look identical from the fact map alone."""
-    from fdi.core.fog_reason import contested_tags
+    from fdi.modules.facts.domain.fog.reason import contested_tags
 
     fog = _fog_with([
         {"id": "li:a", "parent": "st", "origin": "face",
@@ -271,7 +271,7 @@ def test_corroboration_and_mis_mapping_are_distinguishable():
     """Recording only the LABELS was not enough: a face row and its note agreeing
     on 11,027, and a face row losing 11,027 to an unrelated -109, produced the
     SAME record. `spread` is what separates them."""
-    from fdi.core.fog_reason import contested_tags
+    from fdi.modules.facts.domain.fog.reason import contested_tags
 
     agree = _fog_with([
         {"id": "li:face", "parent": "st", "origin": "face",
@@ -295,7 +295,7 @@ def test_corroboration_and_mis_mapping_are_distinguishable():
 
 def test_a_contested_tag_with_three_claimants_does_not_raise_on_sorting():
     """Dicts are not orderable; a naive sorted() over loser records raised."""
-    from fdi.core.fog_reason import contested_tags
+    from fdi.modules.facts.domain.fog.reason import contested_tags
 
     fog = _fog_with([
         {"id": f"li:{c}", "parent": "st", "origin": "face", "label": c, "current": v}

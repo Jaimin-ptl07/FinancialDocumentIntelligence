@@ -49,6 +49,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
+from fdi.modules.facts.service import project_document
+from fdi.modules.facts.stages.fog_reason import FogReasonStage
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
 from fdi.modules.llmops import (
     LlmRegistry,
@@ -62,10 +64,8 @@ from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.evaluation import CANDIDATES
-from fdi.pipeline.financial_facts import project_document
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import Settings, get_settings

@@ -70,7 +70,7 @@ STANDARD_FIELD_NAMESPACE: Final = uuid.UUID("5b0f2c1e-4d6a-4c55-9a3f-0f4d1e2a7c1
 
 DEFAULT_REVIEW_THRESHOLD: Final = 0.60
 """Confidence below which a value is marked `needs_review` unless the schema
-sets its own -- `fdi.core.confidence.REVIEW`, today's engine's band edge."""
+sets its own -- `fdi.modules.facts.domain.confidence.REVIEW`, today's engine's band edge."""
 
 
 @dataclass(frozen=True)

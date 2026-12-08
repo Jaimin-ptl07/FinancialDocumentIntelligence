@@ -33,7 +33,7 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core import extractor as core_extractor
-from fdi.core import fog_mapping, judge
+from fdi.core import judge
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
@@ -41,6 +41,8 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+from fdi.modules.facts import service as financial_facts
+from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (
     JOB_HANDLERS,
     STALE_SWEEPERS,
@@ -57,7 +59,6 @@ from fdi.pipeline import (
     eval_service,
     extraction_runs,
     extractor,
-    financial_facts,
     llm_eval,
     research_reports,
     vector_erase,

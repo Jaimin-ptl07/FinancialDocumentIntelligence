@@ -26,13 +26,13 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from fdi.core.calculation import CATALOGUE, MetricResult, Verdict
-from fdi.core.fact_projection import line_item_evidence_id
-from fdi.core.financial_facts import FinancialFact, Observation
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.companies.models import Company
 from fdi.modules.documents import StoreDep
-from fdi.pipeline.financial_facts import (
+from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult, Verdict
+from fdi.modules.facts.domain.financial_facts import FinancialFact, Observation
+from fdi.modules.facts.domain.projection import line_item_evidence_id
+from fdi.modules.facts.service import (
     FactsResult,
     FinancialFactService,
     Gap,

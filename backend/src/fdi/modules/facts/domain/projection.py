@@ -39,9 +39,8 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Final
 
-from fdi.core.compose import Formula
-from fdi.core.evidence import fact_ref, ref_for_fog_node
-from fdi.core.financial_facts import (
+from fdi.modules.facts.domain.evidence import fact_ref, ref_for_fog_node
+from fdi.modules.facts.domain.financial_facts import (
     Column,
     Concept,
     Observation,
@@ -50,8 +49,9 @@ from fdi.core.financial_facts import (
     previous_fiscal_year,
     previous_period_end,
 )
-from fdi.core.fog_reason import fact_claims
-from fdi.core.statements import printed_amounts, table_rows
+from fdi.modules.facts.domain.fog.compose import Formula
+from fdi.modules.facts.domain.fog.reason import fact_claims
+from fdi.modules.facts.domain.fog.statements import printed_amounts, table_rows
 from fdi.shared.numbers import is_nil_marker, parse_amount, parse_decimal
 from fdi.shared.quantity import classify_quantity
 from fdi.shared.reporting_unit import (
@@ -412,7 +412,7 @@ def _compose(
 ) -> None:
     """Every subtotal whose inputs are ALL stated, in exact decimals.
 
-    Mirrors `fdi.core.compose`'s complete sums: a printed parent keeps its
+    Mirrors `fdi.modules.facts.domain.fog.compose`'s complete sums: a printed parent keeps its
     printed value inside the chain (REPORTED WINS), and its own children's sum
     is emitted beside it as a `graph_composed` Observation. A partial sum is
     never emitted -- it would be a number the inputs do not support. Inputs in

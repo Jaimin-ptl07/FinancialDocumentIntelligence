@@ -5,8 +5,8 @@ Two jobs:
 
 * **project a Report** -- read its graph, reasoning and OCR artifacts and its
   Invitees' reviewed Extracted values, turn them into Observations and
-  validation results (`fdi.core.fact_projection`, pure), store them, and
-  re-derive its Company's Financial facts (`fdi.core.financial_facts`, pure).
+  validation results (`fdi.modules.facts.domain.projection`, pure), store them, and
+  re-derive its Company's Financial facts (`fdi.modules.facts.domain.financial_facts`, pure).
   Called when the reasoning stage completes, after a Report's Company or
   Fiscal year changes, and by `fdi-facts backfill`. Projecting unchanged
   inputs again is a no-op, and projecting a Report twice never duplicates a
@@ -34,7 +34,12 @@ import sqlalchemy as sa
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.calculation import (
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies import CompanyRepository, EraseContext, ReportEraseHook, ReportEraseHooks
+from fdi.modules.companies.models import Company
+from fdi.modules.documents import RegistryRepository, read_artifact
+from fdi.modules.documents.models import Document
+from fdi.modules.facts.domain.calculation import (
     CATALOGUE,
     Metric,
     MetricResult,
@@ -42,16 +47,7 @@ from fdi.core.calculation import (
     calculate,
     comparability,
 )
-from fdi.core.compose import read_formulas
-from fdi.core.fact_projection import (
-    PROJECTION_VERSION,
-    ExtractedValue,
-    Projection,
-    ReportIdentity,
-    ValidationResult,
-    project_report,
-)
-from fdi.core.financial_facts import (
+from fdi.modules.facts.domain.financial_facts import (
     Column,
     Concept,
     FinancialFact,
@@ -65,12 +61,16 @@ from fdi.core.financial_facts import (
     previous_fiscal_year,
     select_facts,
 )
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies import CompanyRepository, EraseContext, ReportEraseHook, ReportEraseHooks
-from fdi.modules.companies.models import Company
-from fdi.modules.documents import RegistryRepository, read_artifact
-from fdi.modules.documents.models import Document
-from fdi.platform.db.facts_repository import reviewed_extracted_values
+from fdi.modules.facts.domain.fog.compose import read_formulas
+from fdi.modules.facts.domain.projection import (
+    PROJECTION_VERSION,
+    ExtractedValue,
+    Projection,
+    ReportIdentity,
+    ValidationResult,
+    project_report,
+)
+from fdi.modules.facts.repository import reviewed_extracted_values
 from fdi.platform.db.models import (
     ConceptRow,
     FinancialFactRow,

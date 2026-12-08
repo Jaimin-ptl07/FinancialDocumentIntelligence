@@ -81,7 +81,7 @@ fdi-schemas = "fdi.workers.schemas_cli:main"
 # Rebuilds the vector index into schema v3 for the Retrieval service (S4, ADR-0005).
 fdi-retrieval = "fdi.workers.retrieval_cli:main"
 # Projects Reports into Observations and Financial facts (S5, ADR-0006).
-fdi-facts = "fdi.workers.facts_cli:main"
+fdi-facts = "fdi.cli.facts:main"
 # Reloads Reports' structure graphs into Postgres from their `graph` artifacts (ADR-0026).
 fdi-graph = "fdi.workers.graph_cli:main"
 # Operates the agent runtime: checkpoint setup (deploy step), the outbox

@@ -22,14 +22,14 @@ _SCHEMA = {"modules": []}
 
 
 def test_the_body_is_keyed_by_basis():
-    from fdi.pipeline.stages.fog_reason import build_reasoning
+    from fdi.modules.facts.stages.fog_reason import build_reasoning
 
     body = build_reasoning(_FOG, _MAPPING, _SCHEMA)
     assert body["bases"]["consolidated"]["facts"]["TCEXP"] == 1000.0
 
 
 def test_the_body_carries_doc_id_and_schema_version():
-    from fdi.pipeline.stages.fog_reason import build_reasoning
+    from fdi.modules.facts.stages.fog_reason import build_reasoning
 
     body = build_reasoning(_FOG, _MAPPING, _SCHEMA)
     assert body["doc_id"] == "doc-1"
@@ -39,7 +39,7 @@ def test_the_body_carries_doc_id_and_schema_version():
 
 
 def test_every_basis_present_in_the_fog_is_reasoned_over():
-    from fdi.pipeline.stages.fog_reason import build_reasoning
+    from fdi.modules.facts.stages.fog_reason import build_reasoning
 
     fog = {**_FOG, "bases": {**_FOG["bases"], "standalone": {
         "statements": [], "notes": [], "line_items": [], "edges": []}}}
@@ -48,14 +48,14 @@ def test_every_basis_present_in_the_fog_is_reasoned_over():
 
 
 def test_the_body_is_deterministic():
-    from fdi.pipeline.stages.fog_reason import build_reasoning
+    from fdi.modules.facts.stages.fog_reason import build_reasoning
 
     assert canonical_json_bytes(build_reasoning(_FOG, _MAPPING, _SCHEMA)) == \
         canonical_json_bytes(build_reasoning(_FOG, _MAPPING, _SCHEMA))
 
 
 def test_malformed_input_never_raises():
-    from fdi.pipeline.stages.fog_reason import build_reasoning
+    from fdi.modules.facts.stages.fog_reason import build_reasoning
 
     assert build_reasoning({}, {}, {})["bases"] == {}
 

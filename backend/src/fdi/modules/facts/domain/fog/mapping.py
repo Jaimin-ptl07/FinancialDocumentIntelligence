@@ -25,10 +25,10 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.concepts import MAX_CANDIDATES, ConceptCandidate, normalize
-from fdi.core.fog import Edge
-from fdi.core.mapping import lexical_match
-from fdi.core.memory import MemoryKey, MemoryStore, recall
+from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES, ConceptCandidate, normalize
+from fdi.modules.facts.domain.fog.line_mapping import lexical_match
+from fdi.modules.facts.domain.fog.memory import MemoryKey, MemoryStore, recall
+from fdi.modules.facts.domain.fog.objects import Edge
 from fdi.shared.llm.call import Prompt
 
 _UNMAPPED = {"unmapped", "none", "null", "n/a", "-", ""}
@@ -163,7 +163,7 @@ def build_map_prompt(unit: MapUnit) -> tuple[str, str, int]:
     bare labels cannot ask the model to tell them apart. `read_map_reply`
     reads the reply back by that same number.
 
-    Candidates are capped at `MAX_CANDIDATES` (fdi.core.concepts): an
+    Candidates are capped at `MAX_CANDIDATES` (fdi.modules.facts.domain.fog.concepts): an
     uncapped note-candidate set MEASURED at ~519 concepts, ~12.3k tokens/unit,
     ~INR 218/document -- `build_map_prompt` was the one place in the mapper
     that bypassed the cap every other candidate-set builder already respects.
