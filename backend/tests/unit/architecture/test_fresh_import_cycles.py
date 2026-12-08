@@ -17,6 +17,7 @@ name the same set, and `dir()` must list `__all__` before any name has been used
 """
 
 import ast
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -51,8 +52,19 @@ def _lazy_inits() -> list[Path]:
 
 
 def _run(code: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                          timeout=120, cwd=SRC.parent, check=False)
+    """Run `code` in a fresh interpreter against THIS tree's `fdi`. A borrowed venv's
+    editable install could point at another worktree, so SRC goes first on PYTHONPATH,
+    and the child asserts that `fdi` really came from SRC."""
+    env = {**os.environ,
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(SRC),
+                                                       os.environ.get("PYTHONPATH")]))}
+    guard = (
+        "import fdi, pathlib\n"
+        f"assert pathlib.Path(fdi.__file__).resolve().is_relative_to({str(SRC)!r}), "
+        "fdi.__file__\n"
+    )
+    return subprocess.run([sys.executable, "-c", guard + code], capture_output=True,
+                          text=True, timeout=120, cwd=SRC.parent, env=env, check=False)
 
 
 def test_targets_are_discovered() -> None:
