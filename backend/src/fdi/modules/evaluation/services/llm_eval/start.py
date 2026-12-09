@@ -261,7 +261,7 @@ async def reap_abandoned(session: AsyncSession) -> list[str]:
     """Mark every eval still queued or running past `EVAL_DEADLINE_SECONDS`
     failed with `ABANDONED` (an Audit event each), in the caller's
     transaction; their ids. The worker that ran one is gone -- a live one
-    fails its eval at the deadline itself -- and a late `_finish` or `_fail`
+    fails its eval at the deadline itself -- and a late `finish` or `fail`
     of it changes nothing (both write only a `running` row). FOR UPDATE
     re-checks the condition on a row another transaction just finished."""
     repo = LlmEvalRunRepository(session)

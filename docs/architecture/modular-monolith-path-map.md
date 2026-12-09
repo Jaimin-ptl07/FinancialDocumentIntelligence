@@ -8,6 +8,13 @@
 > "Task N" refer to the restructure plan's tasks. For the layout as it is now,
 > read [modular-monolith.md](modular-monolith.md).
 
+> **Moved after the freeze.** The final review's fix wave moved four entries
+> below once more:
+> `fdi.modules.identity.routers.auth` -> `fdi.modules.identity.router`;
+> `fdi.modules.llmops.services.registry.*` -> `fdi.modules.llmops.services.*`;
+> `fdi.modules.extraction.services.values` -> `fdi.modules.extraction.services.views`;
+> `fdi.shared.facts` -> `fdi.modules.documents.domain.run_facts`.
+
 Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
