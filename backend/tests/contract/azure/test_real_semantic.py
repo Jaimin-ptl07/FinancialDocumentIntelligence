@@ -10,9 +10,9 @@ import os
 
 import pytest
 
+from fdi.core.config import get_settings
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, SectionType
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 
 pytestmark = [

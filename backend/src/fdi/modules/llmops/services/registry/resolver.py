@@ -21,9 +21,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings
 from fdi.infrastructure.db.listener import PgListener
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 log = structlog.get_logger(__name__)

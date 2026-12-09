@@ -15,6 +15,7 @@ import time
 
 from openai import AzureOpenAI
 
+from fdi.core.config import Settings
 from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
@@ -23,7 +24,6 @@ from fdi.infrastructure.llm.model_policy import (
     effective_model,
 )
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import CallMeta
 
 

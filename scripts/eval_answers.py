@@ -147,7 +147,7 @@ from fdi.modules.evaluation.domain.retrieval_scoring import (
 )
 from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.usage import UsagePrices

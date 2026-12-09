@@ -25,11 +25,11 @@ import structlog
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.rules import PROMPT_SUBJECT
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import Operation, Prompt
 
 log = structlog.get_logger(__name__)

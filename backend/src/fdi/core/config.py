@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import EnvSettingsSource, PydanticBaseSettingsSource
 
 # Repo root, computed from THIS file's own on-disk location
-# (backend/src/fdi/platform/config.py -> platform -> fdi -> src -> backend ->
+# (backend/src/fdi/core/config.py -> core -> fdi -> src -> backend ->
 # repo root), not a bare relative string. A bare "docs/architecture/..."
 # default only resolves when cwd happens to BE the repo root, which is
 # neither of this project's two real execution contexts: `uv run --directory
@@ -43,9 +43,9 @@ def _default_schema_path() -> Path:
     """Where the seed extraction schema lives, in BOTH execution contexts.
 
     `_REPO_ROOT` is `parents[4]` of this file, which is the repo root only
-    for the editable install (`backend/src/fdi/platform/config.py`). Inside
+    for the editable install (`backend/src/fdi/core/config.py`). Inside
     the built image the package is at
-    `/app/.venv/lib/python3.13/site-packages/fdi/platform/config.py`, so
+    `/app/.venv/lib/python3.13/site-packages/fdi/core/config.py`, so
     `parents[4]` is `/app/.venv/lib` and the default pointed at a file that
     has never existed there.
 
@@ -206,7 +206,7 @@ class Settings(BaseSettings):
 
     # Browser origins allowed to read this API's responses cross-origin. The
     # default is the Next.js dev server (SP-1/SP-18) -- the exact value that
-    # was hardcoded in fdi.api.app until SP-19 -- so an unset environment
+    # was hardcoded in fdi.main until SP-19 -- so an unset environment
     # behaves identically to before.
     #
     # This is a REPLACEMENT, not an extension: setting it drops localhost:3000

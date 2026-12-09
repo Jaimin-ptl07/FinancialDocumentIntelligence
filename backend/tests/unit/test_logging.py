@@ -1,7 +1,7 @@
 import asyncio
 import json
 
-from fdi.platform.obs.logging import (
+from fdi.core.logging import (
     bind_correlation_id,
     configure_logging,
     get_correlation_id,

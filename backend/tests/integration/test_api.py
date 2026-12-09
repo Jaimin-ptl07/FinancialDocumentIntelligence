@@ -21,7 +21,7 @@ from contextlib import asynccontextmanager
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate, job_services
 
@@ -72,7 +72,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
 
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         if dependency_overrides:
@@ -309,7 +309,7 @@ async def test_accepted_request_id_reaches_the_synchronous_response_and_log(
     `configure_logging()` here, in the test body, is load-bearing -- see
     `test_log_line_cannot_be_forged_through_the_header` below for why.
     """
-    from fdi.platform.obs.logging import configure_logging
+    from fdi.core.logging import configure_logging
 
     configure_logging("INFO")
     value = "b" * 36
@@ -341,7 +341,7 @@ async def test_log_line_cannot_be_forged_through_the_header(
     with `--- Logging error --- ValueError: I/O operation on closed file`, and a
     test asserting on log output would silently read an empty string.
     """
-    from fdi.platform.obs.logging import configure_logging
+    from fdi.core.logging import configure_logging
 
     configure_logging("INFO")
     accepted = "x-level-critical-evil"  # same shape, inside the charset rule
@@ -2114,11 +2114,11 @@ async def test_analytics_reports_total_cost_inr(
 async def test_job_usage_prices_the_callers_own_job_and_404s_for_anyone_else(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
+    from fdi.core.security import hash_password
     from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
     from fdi.modules.agents.ports import FakeAgentClient
     from fdi.modules.identity.repository import UserRepository
-    from fdi.platform.security import hash_password
     from fdi.shared.llm.pricing import LlmCallUsage
     from tests.integration.conftest import INVITEE_PASSWORD
 

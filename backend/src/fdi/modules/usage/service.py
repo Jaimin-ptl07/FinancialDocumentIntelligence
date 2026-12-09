@@ -58,10 +58,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from fdi.core.config import Settings
 from fdi.modules.llmops import RETIRED_PRICE_WINDOW_SECONDS, LlmRegistryRepository
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.modules.usage.repository import UsagePrices, UsageRepository, usage_cost_usd
-from fdi.platform.config import Settings
 from fdi.shared.llm.pricing import llm_cost_inr
 
 log = structlog.get_logger(__name__)

@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
@@ -38,7 +39,6 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import job_services
 
@@ -108,7 +108,7 @@ async def indexed_doc(session_factory, store):
 @pytest.fixture
 def app_factory(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch):
     """`create_app` wired to the real containers (test_jobs.py's env)."""
-    from fdi.api.app import create_app
+    from fdi.main import create_app
 
     def _make():
         for key, value in {
@@ -277,7 +277,7 @@ async def test_the_azure_judge_bills_each_call_under_eval_judge(session_factory)
         model="gpt-4o", input_tokens=4_000, output_tokens=100, duration_ms=900,
     ))])
     run_id = str(uuid.uuid4())
-    from fdi.platform.config import Settings
+    from fdi.core.config import Settings
 
     settings = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",  # unused: sessions injected
@@ -318,9 +318,9 @@ async def test_each_judge_call_is_an_eval_judge_trace(session_factory) -> None:
     from eval_answers import AzureJudge
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+    from fdi.core.config import Settings
     from fdi.observability import tracing
     from fdi.observability.langfuse import LangfuseConfig, LangfuseSpanProcessor
-    from fdi.platform.config import Settings
     from fdi.shared.llm.pricing import LlmCallUsage
     from tests.harness.faults import FlakyModel
 

@@ -1,7 +1,7 @@
 """`POST /eval` and `GET /datasets/{name}/leaderboard` (T5): queue one
 candidate against one dataset version as an `eval` API job, and rank the
 candidates' latest runs. Cut out of `fdi.api.routes` (its `eval_router`) in
-Task 18; `fdi.api.app` includes this router where `eval_router` was, behind
+Task 18; `fdi.main` includes this router where `eval_router` was, behind
 the same access-token gate."""
 
 from fastapi import APIRouter, HTTPException, Query, Response, status

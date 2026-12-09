@@ -10,10 +10,10 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 
+from fdi.core.config import get_settings
+from fdi.core.security import BEARER_SCHEME, InvalidTokenError, verify_access_token
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.identity.models import AppUser
-from fdi.platform.config import get_settings
-from fdi.platform.security import BEARER_SCHEME, InvalidTokenError, verify_access_token
 
 
 def require_access_token(request: Request) -> str:

@@ -26,11 +26,11 @@ import argparse
 import asyncio
 import sys
 
+from fdi.core.config import Settings, get_settings
+from fdi.core.logging import new_correlation_id
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.retrieval.stages.index import IndexStage
-from fdi.platform.config import Settings, get_settings
-from fdi.platform.obs.logging import new_correlation_id
 
 
 async def _plan(settings: Settings) -> list[tuple[str, list[str]]]:

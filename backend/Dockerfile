@@ -74,4 +74,4 @@ WORKDIR /app
 USER fdi
 EXPOSE 8000
 
-CMD ["uvicorn", "fdi.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "fdi.main:app", "--host", "0.0.0.0", "--port", "8000"]

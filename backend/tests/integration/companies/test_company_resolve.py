@@ -11,9 +11,9 @@ import uuid
 
 import pytest
 
+from fdi.core.security import hash_password
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.identity.repository import UserRepository
-from fdi.platform.security import hash_password
 from tests.integration.conftest import fresh_cin, ingest
 
 pytestmark = pytest.mark.integration

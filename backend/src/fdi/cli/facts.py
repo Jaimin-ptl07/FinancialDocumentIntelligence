@@ -36,6 +36,7 @@ import sys
 import sqlalchemy as sa
 from minio import Minio
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.models import Document
@@ -47,7 +48,6 @@ from fdi.modules.facts.models import (
     FinancialProjection,
     FinancialValidationRow,
 )
-from fdi.platform.config import Settings, get_settings
 
 
 async def _store(settings: Settings) -> ArtifactStore:

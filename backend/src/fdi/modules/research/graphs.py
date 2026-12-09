@@ -34,6 +34,7 @@ import structlog
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 
+from fdi.core.config import Settings
 from fdi.modules.agents import (
     GraphSpec,
     RunCancelled,
@@ -62,7 +63,6 @@ from fdi.modules.agents.domain.runtime import (
     tool_result_preview,
 )
 from fdi.modules.agents.models import AgentRunRow, AgentToolInvocationRow
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import Operation
 
 log = structlog.get_logger(__name__)

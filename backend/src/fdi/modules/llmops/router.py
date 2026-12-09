@@ -41,6 +41,7 @@ from types import SimpleNamespace
 import openai
 from fastapi import APIRouter, HTTPException, Response, status
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
 from fdi.modules.audit import audited, record_audit
@@ -99,7 +100,6 @@ from fdi.modules.llmops.services.registry.gate import (
     rollback,
 )
 from fdi.modules.llmops.services.registry.rules import MODEL_SUBJECT, PROMPT_SUBJECT
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 

@@ -4,8 +4,8 @@ architecture exists to eliminate."""
 
 import pytest
 
+from fdi.core.config import get_settings
 from fdi.modules.facts.stages.fog_mapping import build_mapping
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
 # Registry R2: these reach fdi.workers.tasks' per-process registry resolver.

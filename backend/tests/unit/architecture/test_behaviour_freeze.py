@@ -21,13 +21,13 @@ from typing import Any
 
 import pytest
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
 # Public entry points, as "module:attr". Later tasks move code and edit ONLY
 # these strings.
 ENTRY = {
-    "api_app": "fdi.api.app:app",
+    "api_app": "fdi.main:app",
     "celery_app": "fdi.workers.app:app",
     "orm_base": "fdi.infrastructure.db.models_registry:Base",
     "stage_registry": "fdi.modules.documents.pipeline.registry:REGISTRY",

@@ -29,9 +29,9 @@ pytestmark = [
 
 
 def test_real_azure_ocr_extracts_content() -> None:
+    from fdi.core.config import get_settings
     from fdi.infrastructure.ocr.azure import AzureOcrClient
     from fdi.modules.documents.domain.ocr_schema import normalize_ocr
-    from fdi.platform.config import get_settings
 
     client = AzureOcrClient.from_settings(get_settings())
     assert client is not None

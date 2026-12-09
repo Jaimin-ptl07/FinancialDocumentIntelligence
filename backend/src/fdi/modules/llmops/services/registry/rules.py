@@ -14,9 +14,9 @@ from typing import Any, Final
 
 import structlog
 
+from fdi.core.config import Settings
 from fdi.modules.llmops.domain.gate import PROMPT_OPERATION
 from fdi.modules.llmops.repository import RegistryKind
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import Operation
 
 log = structlog.get_logger(__name__)

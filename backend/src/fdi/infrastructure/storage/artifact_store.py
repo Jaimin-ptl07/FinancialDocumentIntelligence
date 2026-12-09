@@ -16,8 +16,8 @@ from typing import Any
 
 from minio import Minio
 
+from fdi.core.config import Settings
 from fdi.observability import tracing
-from fdi.platform.config import Settings
 from fdi.shared.serialization import canonical_json
 
 

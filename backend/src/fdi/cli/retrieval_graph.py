@@ -27,11 +27,11 @@ import sys
 
 from minio import Minio
 
+from fdi.core.config import Settings, get_settings
+from fdi.core.logging import new_correlation_id
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import RegistryRepository
-from fdi.platform.config import Settings, get_settings
-from fdi.platform.obs.logging import new_correlation_id
 
 GRAPH = "graph"
 GRAPH_LOAD = "graph_load"

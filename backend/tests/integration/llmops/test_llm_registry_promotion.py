@@ -27,6 +27,7 @@ import pytest
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.agents.prompts import SYNTHESIZE
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, bound_details
@@ -47,7 +48,6 @@ from fdi.modules.llmops.services.registry.promotion import (
 )
 from fdi.modules.llmops.services.registry.rules import draft_fingerprint
 from fdi.modules.llmops.services.registry.seed import seed_registry
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS
 

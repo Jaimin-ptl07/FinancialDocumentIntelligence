@@ -1,7 +1,7 @@
 """`POST /ask` (RT-8, S7): the supervisor answers one question as an Agent run, admitted
 as an API job. Cut out of `fdi.api.routes` (its `router`, the rest of which had
 already moved) in Task 17: the body serves research's supervisor graph, so it is
-research's route. `fdi.api.app` includes this router where `routes.router` was,
+research's route. `fdi.main` includes this router where `routes.router` was,
 behind the same access-token gate."""
 
 from fastapi import APIRouter, HTTPException, Response, status

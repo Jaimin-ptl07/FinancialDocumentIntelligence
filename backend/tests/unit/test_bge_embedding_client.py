@@ -59,8 +59,8 @@ def test_bge_client_exposes_model_name() -> None:
 def test_from_settings_always_returns_a_client_with_no_model_load(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from fdi.core.config import Settings
     from fdi.infrastructure.embeddings import bge as emb
-    from fdi.platform.config import Settings
 
     def _boom(*args: object, **kwargs: object) -> None:
         raise AssertionError("TextEmbedding must not be constructed by from_settings")

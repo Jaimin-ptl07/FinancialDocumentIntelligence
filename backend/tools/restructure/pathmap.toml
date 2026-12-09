@@ -44,7 +44,15 @@
 "fdi.platform.obs.langfuse" = "fdi.observability.langfuse"
 "fdi.platform.obs.request" = "fdi.observability.correlation"
 
+# ------------------------------------------------- core (app plumbing, Task 19)
+# The old pure-domain fdi.core is empty by now; it is re-created as app plumbing.
+"fdi.platform.config" = "fdi.core.config"
+"fdi.platform.security" = "fdi.core.security"
+"fdi.platform.obs.logging" = "fdi.core.logging"
+
 # ------------------------------------------------------------- api / cli roots
+# Task 19: the app factory; its lifespan is cut out by hand into fdi.lifespan
+"fdi.api.app" = "fdi.main"
 "fdi.api.v1.openapi" = "fdi.api.openapi"
 # cross-store deploy tool, no owning module
 "fdi.workers.mirror_cli" = "fdi.cli.mirror"
@@ -467,14 +475,10 @@
 "fdi.modules.agents.runtime.execution" = "new in Task 16, cut out of fdi.pipeline.agent_runs: the per-execution context section (NodeFn, traced_node, RunContext, task_started_event, task_completed_event)"
 "fdi.modules.agents.repositories.ops" = "new in Task 16: AgentOpsRepository, the reads fdi.pipeline.agent_ops ran inline on other modules' tables (jobs' outbox backlog, usage's ledger sums and spend rows joined with agent runs, llmops' code-drafted prompt versions), statements unchanged (Option 1)"
 # entrypoints
-"fdi.api.app" = "fdi.main (create_app, app) + fdi.lifespan (Task 19)"
 "fdi.api.v1" = "package __init__ holding v1_router -> fdi.api.router (Task 19)"
 "fdi.workers.tasks" = "task bodies -> fdi.modules.<m>.tasks (Tasks 12, 16); the four pinned @app.task shims stay in fdi.workers.tasks. R15.2 (Task 15): fdi.run_job has no module task body -- its service wiring is composition and stays in fdi.workers; jobs owns execute_job (fdi.modules.jobs.service). Task 12 (R15.2 precedent): fdi.project_facts likewise -- _project_facts/_project_facts_async only load the schema, read settings and open task_runtime, then call facts' project_document; no facts/tasks.py. Task 16 (R15.2): fdi.run_agent likewise -- its RuntimeDeps wiring (checkpointer, clients, score sink, registry) is composition; agents owns AgentRunService.execute; no agents/tasks.py"
 "fdi.workers.app" = "stays: fdi.workers.app"
 "fdi.workers.composition" = "stays: fdi.workers.composition (collects every module's stages, job handlers, outbox sweepers, erase hooks and prompts: R3.2-R3.4)"
-"fdi.platform.config" = "fdi.core.config (Task 19)"
-"fdi.platform.security" = "fdi.core.security (Task 19)"
-"fdi.platform.obs.logging" = "fdi.core.logging (Task 19)"
 "fdi.pipeline.stages" = "package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19). Task 10: fdi.modules.documents.stages registers documents' stages; this package imports it first (a transitional allowed importer) until Task 19. Task 11: likewise fdi.modules.companies.stages (the issuer stage). Task 12: likewise fdi.modules.facts.stages (fog_objects, fog_mapping, fog_reason, note_index, statement_index). Task 14: likewise fdi.modules.retrieval.stages (chunks, embedding, graphload, index); the package now registers no stage of its own"
 # unchanged
 "fdi.api.errors" = "stays: fdi.api.errors"

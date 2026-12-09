@@ -31,6 +31,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents import (
     AgentBudgetDep,
@@ -88,7 +89,6 @@ from fdi.modules.research.services.sessions import ResearchService
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.platform.config import get_settings
 
 router = APIRouter(tags=["research"])
 

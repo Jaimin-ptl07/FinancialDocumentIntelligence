@@ -3,7 +3,7 @@
 `UsageLedger` is what the registry's admin test call needs from the usage
 ledger: one write. llmops sits below usage in the module order, so it names
 this Protocol and never usage's repository; usage's `UsageRepository`
-satisfies it structurally, and the composition root (`fdi.api.app`'s
+satisfies it structurally, and the composition root (`fdi.main`'s
 lifespan) wires it in as `app.state.usage_ledger`, a factory taking the
 request's session -- so the ledger row commits with the route's Audit
 event, in one transaction, exactly as before.

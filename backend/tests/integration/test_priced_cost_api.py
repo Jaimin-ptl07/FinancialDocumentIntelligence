@@ -10,13 +10,13 @@ from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from fdi.core.config import get_settings
+from fdi.core.security import hash_password
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.agents.runtime.ops import spend_report
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.usage import SpendCap, UsageRepository
-from fdi.platform.config import get_settings
-from fdi.platform.security import hash_password
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate
 
@@ -45,7 +45,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         async with (app.router.lifespan_context(app),

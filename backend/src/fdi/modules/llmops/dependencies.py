@@ -12,6 +12,7 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Request, status
 
+from fdi.core.config import Settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.ports import ModelProbe, UsageLedger, UsageLedgerFactory
@@ -23,7 +24,6 @@ from fdi.modules.llmops.repository import (
 from fdi.modules.llmops.schemas import Kind
 from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry
-from fdi.platform.config import Settings
 
 KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 # What a registry route catches and maps to HTTP (`registry_refused`).

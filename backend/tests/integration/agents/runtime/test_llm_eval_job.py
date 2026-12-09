@@ -20,6 +20,7 @@ import pytest
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core.config import get_settings
 from fdi.modules.agents.domain.responses import AgentResponse
 from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.agents.prompts import SYNTHESIZE
@@ -52,7 +53,6 @@ from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS

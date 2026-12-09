@@ -73,7 +73,7 @@ build-backend = "hatchling.build"
 # fdi-admin ...`.
 fdi-admin = "fdi.cli.admin:main"
 # The deploy-day data-mirror check and graph/vector replay (T10 runbook).
-fdi-mirror = "fdi.workers.mirror_cli:main"
+fdi-mirror = "fdi.cli.mirror:main"
 # Files already-ingested Reports under their Companies (S2.1, ADR-0003).
 fdi-companies = "fdi.cli.companies:main"
 # Imports the FDI standard Extraction schema as its next version (S3, ADR-0004).

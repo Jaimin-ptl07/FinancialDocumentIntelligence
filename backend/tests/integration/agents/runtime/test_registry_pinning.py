@@ -18,6 +18,7 @@ from pydantic import BaseModel
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.llm.model_policy import ModelCallPolicy, effective_model
 from fdi.modules.agents.domain.responses import AgentResponse
 from fdi.modules.agents.domain.runtime import WriteClass
@@ -40,7 +41,6 @@ from fdi.modules.research.tools.specialists import agent_registry
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.observability import tracing
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, RecordingAgent, run_row

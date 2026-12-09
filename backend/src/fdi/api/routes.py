@@ -8,10 +8,10 @@ import structlog
 from fastapi import APIRouter, Response, status
 
 from fdi.api.schemas import ReadyView
+from fdi.core.config import get_settings
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import StoreDep
-from fdi.platform.config import get_settings
 
 log = structlog.get_logger(__name__)
 

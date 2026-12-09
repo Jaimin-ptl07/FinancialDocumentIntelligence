@@ -33,10 +33,10 @@ from typing import NoReturn
 
 from sqlalchemy.exc import IntegrityError
 
+from fdi.core.config import get_settings
+from fdi.core.security import hash_password
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.identity.repository import UserRepository
-from fdi.platform.config import get_settings
-from fdi.platform.security import hash_password
 
 # The generated-password alphabet: unambiguous characters only -- no 0/O or
 # 1/l/I -- because the password's consumer is a human reading an invitation.

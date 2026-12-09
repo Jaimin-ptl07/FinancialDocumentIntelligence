@@ -28,10 +28,10 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
+from fdi.core.config import get_settings
 from fdi.modules.identity.dependencies import require_admin
 from fdi.modules.jobs import JobRepository
 from fdi.modules.research.repository import ResearchRepository
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import RecordingAgent, new_user, submit_run
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate
@@ -83,7 +83,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.app import create_app
+        from fdi.main import create_app
         from fdi.modules.agents.dependencies import get_agent_client
 
         async with session_factory() as s:

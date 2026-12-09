@@ -18,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings, get_settings
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import is_admin
@@ -32,7 +33,6 @@ from fdi.modules.llmops.services.registry.rules import (
     operation_for,
     subject_of,
 )
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
 
 log = structlog.get_logger(__name__)

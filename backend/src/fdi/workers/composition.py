@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
@@ -74,7 +75,6 @@ from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_hooks
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Prompt
 
 # Every Prompt in the codebase -- the nine agent prompts, then extraction's,

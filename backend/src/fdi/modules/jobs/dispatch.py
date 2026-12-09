@@ -7,7 +7,7 @@ time, which also makes dispatch trivially testable with no broker.
 
 The one import of `fdi.workers.tasks` from `api` lives in `api/app.py`'s
 lifespan -- the composition root -- and is the single edge exempted in
-`.importlinter`. That exemption names exactly `fdi.api.app -> fdi.workers.tasks`;
+`.importlinter`. That exemption names exactly `fdi.main -> fdi.workers.tasks`;
 it does not make `api -> workers` legal in general, and the route module going
 back to importing the task still breaks the contract. Verified by re-introducing
 that import against the exemption in place, not assumed from the syntax.

@@ -37,7 +37,7 @@ from testcontainers.redis import RedisContainer
 if TYPE_CHECKING:
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -233,9 +233,9 @@ async def invitee(migrated_engine: AsyncEngine, _alembic_applied: None) -> tuple
     Unique per test on purpose: the container's Postgres is session-scoped,
     so a fixed email would collide with sibling tests' logins via the unique
     constraint."""
+    from fdi.core.security import hash_password
     from fdi.infrastructure.db.engine import make_session_factory
     from fdi.modules.identity.repository import UserRepository
-    from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
     factory = make_session_factory(migrated_engine)
@@ -441,7 +441,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
 
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         async with app.router.lifespan_context(app):
@@ -457,8 +457,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 @pytest.fixture
 async def another_invitee(session_factory) -> tuple[str, str]:
     """A second Invitee's (email, password), beside `invitee`."""
+    from fdi.core.security import hash_password
     from fdi.modules.identity.repository import UserRepository
-    from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
     async with session_factory() as s:

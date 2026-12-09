@@ -20,6 +20,7 @@ from typing import Any, Final
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings, get_settings
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, ActorKind, AuditPath
 from fdi.modules.llmops.domain.gate import MAX_PROMPT_CHARS
@@ -35,7 +36,6 @@ from fdi.modules.llmops.services.registry.rules import (
     subject_of,
 )
 from fdi.modules.llmops.services.registry.seed import SEED_LOCK_KEY
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation, prompt_hash
 
 # --- promotion: local -> prod (R5 Task 5.3, spec sec 5.8) -------------------

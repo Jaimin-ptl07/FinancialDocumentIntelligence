@@ -4,7 +4,7 @@ idempotent, and one relay tick publishes what the API never did."""
 import pytest
 from sqlalchemy import text
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import submit_run
 

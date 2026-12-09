@@ -1,6 +1,6 @@
 """The `/api/v1` OpenAPI document, built offline (S9, #38).
 
-The running app serves no `/openapi.json` (see `fdi.api.app.create_app`: an
+The running app serves no `/openapi.json` (see `fdi.main.create_app`: an
 anonymous route inventory is reconnaissance the auth gate exists to
 prevent). The frontend still needs the shapes, so the document is built here
 from `v1_router` alone -- no settings, no database -- and committed beside
@@ -8,7 +8,7 @@ the frontend's generated types (`frontend/lib/api/v1-openapi.json`).
 `tests/unit/test_v1_openapi_snapshot.py` fails when the committed copy is
 stale, so a backend shape change cannot land without the frontend seeing it.
 
-    python -m fdi.api.v1.openapi > ../frontend/lib/api/v1-openapi.json
+    python -m fdi.api.openapi > ../frontend/lib/api/v1-openapi.json
 """
 
 from __future__ import annotations

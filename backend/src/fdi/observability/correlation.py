@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from fdi.platform.obs.logging import get_correlation_id as _get_bound_correlation_id
+from fdi.core.logging import get_correlation_id as _get_bound_correlation_id
 
 
 def get_correlation_id() -> str:
@@ -26,7 +26,7 @@ def get_correlation_id() -> str:
     if not correlation_id:
         raise RuntimeError(
             "No correlation id bound for this request. CorrelationIdMiddleware "
-            "must be installed on the app -- see fdi.api.app.create_app."
+            "must be installed on the app -- see fdi.main.create_app."
         )
     return correlation_id
 

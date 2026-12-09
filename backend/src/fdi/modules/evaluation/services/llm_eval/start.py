@@ -14,6 +14,7 @@ from typing import Any, cast
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings, get_settings
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import RegistryRepository
@@ -62,7 +63,6 @@ from fdi.modules.usage import (
     UsagePrices,
     spend_today,
 )
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
 
 # --------------------------------------------------------------------------

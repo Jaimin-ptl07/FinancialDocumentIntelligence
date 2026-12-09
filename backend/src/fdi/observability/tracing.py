@@ -277,8 +277,8 @@ def setup_process_tracing(service: str, *, sentry_active: bool, celery: bool = F
     to receive it (or the debug switch asks). Settings that cannot be built
     (pytest collection) mean off. Returns whether tracing is on."""
     try:
+        from fdi.core.config import get_settings
         from fdi.observability.langfuse import LangfuseConfig
-        from fdi.platform.config import get_settings
 
         settings = get_settings()
         ratio = settings.trace_sample_ratio

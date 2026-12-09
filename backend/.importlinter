@@ -73,9 +73,9 @@ exhaustive_ignores =
 # `unmatched_ignore_imports_alerting = error` fails the run if the named import
 # stops existing, so a stale exemption cannot outlive the wiring it excuses.
 # Verified by deleting the lifespan import:
-#   "No matches for ignored import fdi.api.app -> fdi.workers.tasks." -> exit 1
+#   "No matches for ignored import fdi.main -> fdi.workers.tasks." -> exit 1
 ignore_imports =
-    fdi.api.app -> fdi.workers.tasks
+    fdi.main -> fdi.workers.tasks
 
 # S6 (ADR-0008): the agent runtime is LangGraph, and it stays out of `core`.
 # Budget arithmetic, Run event payloads and write classes are pure
@@ -154,7 +154,7 @@ allow_indirect_imports = True
 # exhaustive = true
 #
 # The composition root may name ONE worker module, the task shims, and nothing
-# else of `workers` (the narrow successor of today's fdi.api.app ->
+# else of `workers` (the narrow successor of today's fdi.main ->
 # fdi.workers.tasks exemption). Task 19 names the side that holds the import
 # (main or lifespan) in full; unmatched_ignore_imports_alerting keeps it honest.
 #
@@ -215,7 +215,7 @@ layers =
 # core-no-observability). Task 5 switches it on for fdi.shared; each module task
 # adds `fdi.modules.<m>.domain` to source_modules. Task 19 adds the new
 # `fdi.core.config` to forbidden_modules once it exists (until then the config
-# module is fdi.platform.config).
+# module is fdi.core.config).
 [importlinter:contract:fdi-domain-purity]
 name = Domain and shared kernel are pure
 type = forbidden
@@ -246,7 +246,7 @@ forbidden_modules =
     sentry_sdk
     fdi.infrastructure
     fdi.observability
-    fdi.platform.config
+    fdi.core.config
 
 # --- Rule 1, the part that can be expressed already: infrastructure sits above
 # observability, which sits above the shared kernel. Not exhaustive: the rest of

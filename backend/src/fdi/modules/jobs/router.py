@@ -1,6 +1,6 @@
 """The caller's API jobs: `GET /jobs` (T5), cut out of `fdi.api.routes`.
 
-Unversioned, no prefix or tags, exactly as it was. `fdi.api.app` includes this
+Unversioned, no prefix or tags, exactly as it was. `fdi.main` includes this
 router between the route before `/jobs` (documents' `ping_router`) and the
 app-level job status/result routes (`fdi.api.routers.job_results`, R15.1), so
 the route table keeps its order.

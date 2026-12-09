@@ -140,8 +140,8 @@ def test_milvus_store_search_returns_empty_when_collection_missing(
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.core.config import Settings
     from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
-    from fdi.platform.config import Settings
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",

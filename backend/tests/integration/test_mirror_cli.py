@@ -18,10 +18,10 @@ from alembic.config import Config
 from minio import Minio
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.documents import RegistryRepository, document_key
 from fdi.modules.documents.domain.keys import artifact_key
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import _SETTINGS_STUBS, BACKEND_DIR
 
@@ -140,7 +140,7 @@ def _objects(minio_client: Minio, bucket: str) -> set[str]:
 async def test_check_passes_when_every_recorded_artifact_is_in_the_store(
     mirror_env, seed, capsys
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     await seed({"ocr": True, "semantic": True})
 
@@ -153,7 +153,7 @@ async def test_check_passes_when_every_recorded_artifact_is_in_the_store(
 async def test_check_names_each_missing_artifact_and_fails(
     mirror_env, seed, capsys
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     doc_id = await seed({"ocr": True, "semantic": False})
 
@@ -171,7 +171,7 @@ async def test_check_names_each_missing_artifact_and_fails(
 async def test_check_reports_a_missing_source_document(
     mirror_env, seed, capsys
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     doc_id = await seed({"ocr": True}, source_present=False)
 
@@ -205,7 +205,7 @@ def dispatched(monkeypatch) -> list[tuple[str, str]]:
 async def test_replay_clears_side_effect_receipts_and_redispatches_them(
     mirror_env, seed, minio_client, bucket, dispatched
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     doc_id = await seed(
         {"embedding": True, "chunks": True, "index": True, "graph": True, "graph_load": True}
@@ -226,7 +226,7 @@ async def test_replay_clears_side_effect_receipts_and_redispatches_them(
 async def test_replay_only_dispatches_stages_the_document_had_reached(
     mirror_env, seed, dispatched
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     indexed_only = await seed({"embedding": True, "chunks": True, "index": True})
     untouched = await seed({"ocr": True})
@@ -240,7 +240,7 @@ async def test_replay_only_dispatches_stages_the_document_had_reached(
 async def test_replay_dry_run_changes_nothing(
     mirror_env, seed, minio_client, bucket, dispatched, capsys
 ) -> None:
-    from fdi.workers.mirror_cli import amain
+    from fdi.cli.mirror import amain
 
     doc_id = await seed({"embedding": True, "chunks": True, "index": True})
     before = _objects(minio_client, bucket)

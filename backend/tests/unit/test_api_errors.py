@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from fdi.api.errors import install_error_handlers
-from fdi.platform.obs.logging import bind_correlation_id, configure_logging
+from fdi.core.logging import bind_correlation_id, configure_logging
 
 
 def _build_app() -> FastAPI:

@@ -19,6 +19,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query, status
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
 from fdi.modules.evaluation.presenters import refused
@@ -39,7 +40,6 @@ from fdi.modules.llmops import (
     refuse_drafting_in_prod,
 )
 from fdi.modules.llmops.domain.gate import EVAL_FOR
-from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 

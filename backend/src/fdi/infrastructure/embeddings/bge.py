@@ -39,7 +39,7 @@ through numpy's `tolist()` -- same discipline as MilvusVectorStore
 
 from fastembed import TextEmbedding
 
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 
 _EMBED_BATCH_SIZE = 32
 

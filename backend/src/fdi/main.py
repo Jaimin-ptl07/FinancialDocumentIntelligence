@@ -20,6 +20,8 @@ from fdi.api.routers.analytics import router as analytics_router
 from fdi.api.routers.job_results import router as job_results_router
 from fdi.api.routes import public_router
 from fdi.api.v1 import v1_router
+from fdi.core.config import get_settings
+from fdi.core.logging import configure_logging
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
@@ -54,8 +56,6 @@ from fdi.modules.retrieval.router import search_router as retrieval_search_route
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
-from fdi.platform.config import get_settings
-from fdi.platform.obs.logging import configure_logging
 
 log = structlog.get_logger(__name__)
 
@@ -151,10 +151,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     #
     # Deliberately a local import, not a module-level one. At module level it
     # would import the Celery app -- which builds Settings in its own module body
-    # -- at `import fdi.api.app` time, i.e. during test COLLECTION, before any
+    # -- at `import fdi.main` time, i.e. during test COLLECTION, before any
     # fixture has set the environment.
     #
-    # `.importlinter` exempts exactly `fdi.api.app -> fdi.workers.tasks`. It does
+    # `.importlinter` exempts exactly `fdi.main -> fdi.workers.tasks`. It does
     # NOT make `api -> workers` legal: putting this import back in routes.py
     # breaks the contract again, which was re-run and confirmed rather than
     # inferred from the config syntax.
@@ -234,7 +234,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # along with every job kind's handler and every outbox sweeper. Without
     # that import the registry stays empty in this process and every `/eval`
     # call 404s with "candidate not found", even for `"uppercase"`. It is
-    # done here, not at module level, so that importing `fdi.api.app` for its
+    # done here, not at module level, so that importing `fdi.main` for its
     # FastAPI type alone does not have the side effect of registering them.
     from fdi.modules.evaluation import CANDIDATES
 

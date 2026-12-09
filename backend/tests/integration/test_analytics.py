@@ -32,8 +32,8 @@ import pytest
 import sqlalchemy
 from httpx import ASGITransport, AsyncClient
 
+from fdi.core.config import get_settings
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate
 
@@ -57,7 +57,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
 
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         async with app.router.lifespan_context(app):

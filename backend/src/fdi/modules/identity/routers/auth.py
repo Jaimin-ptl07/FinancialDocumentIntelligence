@@ -14,7 +14,7 @@ Token model (ADR-0002):
   (one access TTL) that revocation-by-deactivation is already bounded by.
 - REFRESH: opaque 256-bit value in an httpOnly/Secure/SameSite=Lax cookie
   scoped to the /auth path (FDI_AUTH_COOKIE_PATH), remembered server-side as its SHA-256
-  (fdi.platform.security). Rotation invalidates the predecessor; logout
+  (fdi.core.security). Rotation invalidates the predecessor; logout
   revokes; deactivation is noticed at the next refresh.
 
 Deactivated-Invitee semantics (deliberate, documented): an access token keeps
@@ -29,17 +29,17 @@ from fastapi import APIRouter, HTTPException, Request, Response, status
 from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.identity.repository import UserRepository
-from fdi.modules.identity.schemas import LoginRequest, TokenView
-from fdi.platform.config import get_settings
-from fdi.platform.security import (
+from fdi.core.config import get_settings
+from fdi.core.security import (
     create_access_token,
     hash_password,
     hash_refresh_token,
     mint_refresh_token,
     verify_password,
 )
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.identity.repository import UserRepository
+from fdi.modules.identity.schemas import LoginRequest, TokenView
 
 auth_router = APIRouter(prefix="/auth")
 

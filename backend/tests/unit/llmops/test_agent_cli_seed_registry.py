@@ -1,8 +1,8 @@
 """`fdi-agent seed-registry` records the code revision (registry R1, #117):
 the option, else the build's git sha (FDI_RELEASE)."""
 
+from fdi.core.config import Settings
 from fdi.modules.llmops.services.registry.seed import resolve_code_revision
-from fdi.platform.config import Settings
 
 
 def _settings(release: str | None) -> Settings:

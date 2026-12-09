@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
+from fdi.core.config import Settings
 from fdi.modules.llmops.services.registry.resolver import (
     LlmRegistry,
     Overrides,
@@ -17,7 +18,6 @@ from fdi.modules.llmops.services.registry.resolver import (
     fallback_versions,
     raw_dsn,
 )
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.workers.composition import ALL_PROMPTS
 

@@ -22,6 +22,7 @@ from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.logging import get_correlation_id
 from fdi.modules.audit.domain.events import (
     ActorKind,
     AuditPath,
@@ -36,7 +37,6 @@ from fdi.modules.audit.domain.events import (
 )
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.models import AppUser
-from fdi.platform.obs.logging import get_correlation_id
 
 # Deterministic ids for backfilled rows: uuid5(namespace, "table:id").
 BACKFILL_NAMESPACE: Final = uuid.UUID("6f1c2a0e-9a51-4c43-8d1e-0d6c3f0a8b27")

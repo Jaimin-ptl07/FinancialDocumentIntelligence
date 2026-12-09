@@ -27,10 +27,10 @@ from sqlalchemy import Numeric, and_, delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
+from fdi.core.config import Settings
 from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.jobs.models import ApiJob
 from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import CallMeta
 
 # llm_usage_event.status (migration 0033).

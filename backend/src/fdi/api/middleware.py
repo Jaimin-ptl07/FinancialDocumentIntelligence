@@ -19,14 +19,14 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from fdi.api.errors import problem
-from fdi.observability.sentry import tag_correlation_id
-from fdi.platform.obs.logging import (
+from fdi.core.logging import (
     CORRELATION_ID_MAX_LENGTH,
     bind_correlation_id,
     clear_correlation_id,
     is_valid_correlation_id,
     new_correlation_id,
 )
+from fdi.observability.sentry import tag_correlation_id
 
 HEADER = "x-request-id"
 

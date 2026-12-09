@@ -2,7 +2,7 @@
 
 New resources land here rather than in the single all-routes module
 (`fdi.api.routes`); moving the existing unversioned routes is Epic #17's.
-`v1_router` is included by `fdi.api.app` behind the same access-token gate as
+`v1_router` is included by `fdi.main` behind the same access-token gate as
 every other protected route."""
 
 from fastapi import APIRouter

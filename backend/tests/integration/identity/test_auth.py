@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 
 pytestmark = pytest.mark.integration
@@ -46,7 +46,7 @@ def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch):
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
 
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         async with app.router.lifespan_context(app):
@@ -106,8 +106,8 @@ async def _create_invitee(
     not reaching around the app -- it is the one writer that exists by design,
     used before the CLI's argparse surface is built.
     """
+    from fdi.core.security import hash_password
     from fdi.modules.identity.repository import UserRepository
-    from fdi.platform.security import hash_password
 
     async with session_factory() as s:
         await UserRepository(s).create(

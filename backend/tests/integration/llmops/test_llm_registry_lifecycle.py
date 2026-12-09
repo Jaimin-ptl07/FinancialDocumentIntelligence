@@ -25,6 +25,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.agents.prompts import SYNTHESIZE
 from fdi.modules.audit.models import AuditEventRow
@@ -46,7 +47,6 @@ from fdi.modules.llmops.services.registry.resolver import RETIRED_PRICE_WINDOW_S
 from fdi.modules.llmops.services.registry.rules import draft_fingerprint
 from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.modules.usage import SpendCap, admit_spend, dearest_live_usd_per_mtok
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 

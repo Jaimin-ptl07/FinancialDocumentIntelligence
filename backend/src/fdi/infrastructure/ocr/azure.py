@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from azure.ai.documentintelligence import DocumentIntelligenceClient
 from azure.core.credentials import AzureKeyCredential
 
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 
 
 class AzureOcrClient:
