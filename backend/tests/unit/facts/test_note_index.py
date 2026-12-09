@@ -205,7 +205,7 @@ def test_malformed_input_never_raises():
 
 
 def test_the_stage_is_registered_with_the_right_deps():
-    import fdi.pipeline.stages  # noqa: F401 - triggers registration
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("note_index")

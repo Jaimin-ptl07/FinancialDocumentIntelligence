@@ -2,9 +2,7 @@
 mapping, reasoning -- and the statement and note indexes, R3.9) into
 `fdi.modules.documents.pipeline.registry.REGISTRY`.
 
-The process-wide collector imports it (today `fdi.pipeline.stages`, which also
-registers the stages not yet moved into their modules; Task 19 hands the
-collecting to `fdi.workers.composition`)."""
+The process-wide collector, `fdi.workers.composition`, imports it."""
 
 from fdi.modules.facts.stages import (
     fog_mapping as fog_mapping,  # noqa: F401 - import for its registration side effect

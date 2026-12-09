@@ -32,7 +32,7 @@ ENTRY = {
     "orm_base": "fdi.infrastructure.db.models_registry:Base",
     "stage_registry": "fdi.modules.documents.pipeline.registry:REGISTRY",
     # Importing these registers things: the built-in stages, the Celery tasks.
-    "stages_package": "fdi.pipeline.stages",
+    "stages_package": "fdi.workers.composition",
     "worker_tasks": "fdi.workers.tasks",
 }
 

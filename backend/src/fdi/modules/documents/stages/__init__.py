@@ -1,9 +1,7 @@
 """Importing this package registers every documents stage (OCR through the
 structure graph) into `fdi.modules.documents.pipeline.registry.REGISTRY`.
 
-The process-wide collector imports it (today `fdi.pipeline.stages`, which also
-registers the stages not yet moved into their modules; Task 19 hands the
-collecting to `fdi.workers.composition`)."""
+The process-wide collector, `fdi.workers.composition`, imports it."""
 
 from fdi.modules.documents.stages import (
     ast as ast,  # noqa: F401 - import for its registration side effect

@@ -20,7 +20,7 @@ from typing import Any
 from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
-from fdi.api.v1 import v1_router
+from fdi.api.router import v1_router
 from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
 
 TITLE = "Financial Document Intelligence /api/v1"

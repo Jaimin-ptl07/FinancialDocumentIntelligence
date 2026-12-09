@@ -247,7 +247,7 @@ async def test_the_body_is_deterministic():
 
 
 def test_the_stage_is_registered_with_the_right_deps():
-    import fdi.pipeline.stages  # noqa: F401
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("fog_mapping")
@@ -266,7 +266,7 @@ def test_the_stage_is_registered_with_the_right_deps():
 
 
 def test_the_dag_orders_fog_mapping_after_fog_objects():
-    import fdi.pipeline.stages  # noqa: F401
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY, DagResolver
 
     order = DagResolver(REGISTRY.all()).topological_order()

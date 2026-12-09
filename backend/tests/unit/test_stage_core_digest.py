@@ -29,7 +29,7 @@ import pathlib
 
 import pytest
 
-import fdi.pipeline.stages  # noqa: F401  -- registers every stage
+import fdi.workers.composition  # noqa: F401 - registers every module's stages
 from fdi.modules.documents import REGISTRY
 
 # stage name -> (version, digest of its fdi.core closure)

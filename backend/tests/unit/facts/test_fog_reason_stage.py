@@ -61,7 +61,7 @@ def test_malformed_input_never_raises():
 
 
 def test_the_stage_declares_both_artifacts_it_reads():
-    import fdi.pipeline.stages  # noqa: F401
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("fog_reason")
@@ -70,7 +70,7 @@ def test_the_stage_declares_both_artifacts_it_reads():
 
 
 def test_the_dag_orders_fog_reason_last():
-    import fdi.pipeline.stages  # noqa: F401
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY, DagResolver
 
     order = DagResolver(REGISTRY.all()).topological_order()

@@ -77,7 +77,6 @@ from fdi.modules.research.graphs import budget_from_settings, default_graphs
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
-from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.workers.app import AGENT_QUEUE, app
 from fdi.workers.composition import ALL_PROMPTS, JobServices, task_runtime
 

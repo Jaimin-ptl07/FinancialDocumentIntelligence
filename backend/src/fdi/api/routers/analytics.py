@@ -4,20 +4,65 @@
 It stays at app level, not in a module: the totals and stage throughput are
 documents' (its repositories), the costs are priced with usage's prices, and the
 chunk count is retrieval's vector store -- no one module owns the screen.
-`fdi.main` includes this router right after extraction's schema-document router
+`fdi.api.router` includes this router right after extraction's schema-document router
 (which itself took the place after `/ask`), where the route sat, so the route table
 keeps its order.
 """
 
-from fastapi import APIRouter
+from datetime import datetime
 
-from fdi.api.schemas import AnalyticsView, CorpusTotalsView, StageThroughputView
+from fastapi import APIRouter
+from pydantic import BaseModel
+
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.retrieval import VectorStoreDep
 from fdi.modules.usage import UsagePrices
 from fdi.shared.llm.pricing import ocr_cost_inr
+
+
+# The response views (were in `fdi.api.schemas`, Task 19).
+class CorpusTotalsView(BaseModel):
+    """Whole-corpus intake figures. `document_count` counts rows,
+    `doc_key_count` counts filings (rows grouped on `coalesce(doc_key, id)`),
+    so the two differ by exactly the number of re-uploaded versions."""
+
+    document_count: int
+    doc_key_count: int
+    total_bytes: int
+    latest_ingested_at: datetime | None
+
+
+class StageThroughputView(BaseModel):
+    """One pipeline stage, counted over the LATEST run per (document, stage).
+    `median_seconds` covers the `done` runs only, and is null when there are
+    none -- a stage that has never succeeded has no throughput, which is not
+    the same as a throughput of zero. `cost_inr` (costing feature) is the
+    corpus-wide total for this stage's billable calls, priced at read time --
+    0.0 for every stage except "ocr" and "semantic", the only two that ever
+    make a real Azure call."""
+
+    name: str
+    done: int
+    running: int
+    queued: int
+    failed: int
+    median_seconds: float | None
+    cost_inr: float
+
+
+class AnalyticsView(BaseModel):
+    """`GET /analytics`. Corpus-wide and never paginated: the screen that
+    reads it shows totals, and a page of totals is not a total."""
+
+    corpus: CorpusTotalsView
+    stages: list[StageThroughputView]
+    documents_complete: int
+    documents_failed: int
+    chunk_count: int
+    total_cost_inr: float
+
 
 router = APIRouter()
 

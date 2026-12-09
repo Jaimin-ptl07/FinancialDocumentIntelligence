@@ -5,7 +5,7 @@ They stay at app level, not in jobs: the status falls back to a ping job (a
 stage run, read through documents' repository and artifact store), and the
 result is re-validated through the view of the module that owns the job's
 kind (agents' `/ask`, extraction's `/extract/document`, evaluation's `/eval`).
-jobs sits below all of those. `fdi.main` includes this router right after
+jobs sits below all of those. `fdi.api.router` includes this router right after
 jobs' `GET /jobs`, so the route table keeps its order.
 """
 

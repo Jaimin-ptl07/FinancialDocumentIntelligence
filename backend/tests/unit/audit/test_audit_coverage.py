@@ -16,7 +16,7 @@ from typing import Any
 
 from fastapi.routing import iter_route_contexts
 
-from fdi.api.v1 import v1_router
+from fdi.api.router import v1_router
 from fdi.modules.audit.dependencies import AUDITED
 
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}

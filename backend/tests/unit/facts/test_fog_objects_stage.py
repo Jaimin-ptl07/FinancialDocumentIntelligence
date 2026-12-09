@@ -157,7 +157,7 @@ def test_malformed_input_yields_a_well_formed_empty_fog():
 
 
 def test_the_stage_is_registered_with_the_right_deps():
-    import fdi.pipeline.stages  # noqa: F401 - triggers registration
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("fog_objects")
@@ -168,7 +168,7 @@ def test_the_stage_is_registered_with_the_right_deps():
 
 
 def test_the_dag_resolves_and_orders_fog_objects_after_its_indices():
-    import fdi.pipeline.stages  # noqa: F401
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY, DagResolver
 
     order = DagResolver(REGISTRY.all()).topological_order()

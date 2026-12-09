@@ -2,8 +2,7 @@
 chunks, their embeddings, the vector index and the structure-graph load) into
 `fdi.modules.documents.pipeline.registry.REGISTRY`.
 
-The process-wide collector imports it (today `fdi.pipeline.stages`; Task 19
-hands the collecting to `fdi.workers.composition`)."""
+The process-wide collector, `fdi.workers.composition`, imports it."""
 
 from fdi.modules.retrieval.stages import (
     chunks as chunks,  # noqa: F401 - import for its registration side effect
