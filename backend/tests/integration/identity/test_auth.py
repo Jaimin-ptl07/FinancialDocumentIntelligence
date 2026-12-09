@@ -389,7 +389,7 @@ async def test_admin_cli_creates_an_invitee_who_can_log_in(
     working login. The whole invitation flow in one test, because the parts
     are worthless separately: a hash nobody can log in with proves nothing,
     and a login proves nothing about what was stored."""
-    from fdi.cli.admin import amain
+    from fdi.modules.identity.cli import amain
     from fdi.modules.identity.repository import UserRepository
 
     email = f"cli-{uuid.uuid4().hex}@example.test"
@@ -415,7 +415,7 @@ async def test_admin_cli_generates_a_password_when_none_is_given(
     thinking up a password. The generated value is printed exactly once, to
     be pasted into the invite -- so it must be recoverable from stdout and
     sufficient for a login."""
-    from fdi.cli.admin import amain
+    from fdi.modules.identity.cli import amain
 
     email = f"genpw-{uuid.uuid4().hex}@example.test"
     await amain(["create-user", "--email", email])
@@ -433,7 +433,7 @@ async def test_admin_cli_generates_a_password_when_none_is_given(
 
 
 async def test_admin_cli_refuses_a_duplicate_email(cli_env, _alembic_applied) -> None:
-    from fdi.cli.admin import amain
+    from fdi.modules.identity.cli import amain
 
     email = f"dup-{uuid.uuid4().hex}@example.test"
     await amain(["create-user", "--email", email, "--password", "first"])
@@ -447,7 +447,7 @@ async def test_admin_cli_deactivates_an_invitee(
 ) -> None:
     """User story 8: access is revocable. Deactivation + the login refusal,
     one flow."""
-    from fdi.cli.admin import amain
+    from fdi.modules.identity.cli import amain
 
     email = f"deact-{uuid.uuid4().hex}@example.test"
     await amain(["create-user", "--email", email, "--password", PASSWORD])
@@ -464,7 +464,7 @@ async def test_admin_cli_deactivates_an_invitee(
 async def test_admin_cli_deactivate_of_an_unknown_email_fails_loudly(
     cli_env, _alembic_applied,
 ) -> None:
-    from fdi.cli.admin import amain
+    from fdi.modules.identity.cli import amain
 
     with pytest.raises(SystemExit) as missing:
         await amain(["deactivate-user", "--email", f"nobody-{uuid.uuid4().hex}@example.test"])
