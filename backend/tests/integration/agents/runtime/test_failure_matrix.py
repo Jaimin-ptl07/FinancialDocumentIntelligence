@@ -32,7 +32,8 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RuntimeDeps
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.modules.research.graphs import AskGraph
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.workers.composition import ALL_PROMPTS
 from tests.harness.faults import (

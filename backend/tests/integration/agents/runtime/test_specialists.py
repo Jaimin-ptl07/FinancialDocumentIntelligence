@@ -30,17 +30,18 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.extraction.models import ExtractionRun
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schemas import SchemaService
-from fdi.modules.research.repository import ResearchRepository
-from fdi.modules.research.services.sessions import ResearchService
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
-from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.platform.db.models import (
+from fdi.modules.research.models import (
     AnalyticsResultRow,
     ComparisonResultRow,
     ResearchFindingRow,
     ResearchReportRow,
 )
+from fdi.modules.research.repository import ResearchRepository
+from fdi.modules.research.services.sessions import ResearchService
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agents.runtime.supervisor_support import (
     Acme,

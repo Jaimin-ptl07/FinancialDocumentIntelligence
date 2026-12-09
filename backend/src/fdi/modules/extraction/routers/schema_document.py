@@ -2,8 +2,8 @@
 stored Extraction schema): `POST /extract/document` and `POST /factsheet/document`
 queue a job; `GET`/`PUT /schema` and `POST /schema/validate` read and edit the
 document. Cut out of `fdi.api.routes` (Task 13); `fdi.api.app` includes `router`
-right after `fdi.api.routes.router` (/ask), where these routes sat, so the route
-table keeps its order."""
+right after `/ask` (research's ask router since Task 17), where these routes sat, so
+the route table keeps its order."""
 
 from collections.abc import Mapping
 

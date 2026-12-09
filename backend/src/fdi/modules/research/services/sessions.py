@@ -32,7 +32,7 @@ from fdi.modules.agents import AgentRunService, ConversationRepository, RunNotFo
 from fdi.modules.agents.domain.claims import claim_from_body
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
 from fdi.modules.agents.models import AgentToolInvocationRow
-from fdi.modules.companies.models import Company
+from fdi.modules.companies import CompanyRepository
 from fdi.modules.facts.domain.evidence import parse_evidence_id
 from fdi.modules.research.domain.findings import (
     Finding,
@@ -41,15 +41,15 @@ from fdi.modules.research.domain.findings import (
     result_key,
     session_memory,
 )
-from fdi.modules.research.repository import ResearchRepository
-from fdi.modules.retrieval import RetrievalService
-from fdi.platform.db.models import (
+from fdi.modules.research.models import (
     AnalyticsResultRow,
     ComparisonResultRow,
     EvidenceSnapshotRow,
     ResearchFindingRow,
     ResearchSessionRow,
 )
+from fdi.modules.research.repository import ResearchRepository
+from fdi.modules.retrieval import RetrievalService
 
 log = structlog.get_logger(__name__)
 
@@ -91,7 +91,7 @@ class ResearchService:
                      retrieval: RetrievalService | None = None) -> ResearchSessionRow:
         """A new session; saving a Conversation attaches it and imports what
         its answers established (one Finding per answer that carries Claims)."""
-        if company_id is not None and await self._s.get(Company, company_id) is None:
+        if company_id is not None and await CompanyRepository(self._s).get(company_id) is None:
             raise RunRejected(f"no Company {company_id}")
         conversation = None
         if conversation_id is not None:

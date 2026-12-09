@@ -27,25 +27,56 @@ same as for something that does not exist. Generating a report and extending
 a session are admitted like `/ask` (one admission path, the same limits).
 """
 
-from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
-from pydantic import BaseModel, Field
 
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
-from fdi.modules.agents.domain.runtime import RunStatus
-from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.specs import RunNotFound, RunRejected
+from fdi.modules.agents import (
+    AgentBudgetDep,
+    AgentClientDep,
+    AgentGraphsDep,
+    RunNotFound,
+    RunRejected,
+)
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.research.domain.report import ReportKind
+from fdi.modules.research.models import (
+    ResearchReportRow,
+)
+from fdi.modules.research.presenters import (
+    analytics_out,
+    comparison_out,
+    finding_out,
+    refused,
+    report_out,
+    session_out,
+    snapshot_out,
+)
 from fdi.modules.research.repository import ResearchRepository
-from fdi.modules.research.routers.conversations import MessageIn, PostedOut
+from fdi.modules.research.schemas import (
+    AnalyticsResultOut,
+    ComparisonResultOut,
+    ExportOut,
+    FindingListOut,
+    FindingOut,
+    MessageIn,
+    PostedOut,
+    ReportAccepted,
+    ReportIn,
+    ReportListOut,
+    ReportOut,
+    ResultsOut,
+    SessionIn,
+    SessionListOut,
+    SessionOut,
+    SessionPatch,
+    SnapshotListOut,
+    _Id,
+)
 from fdi.modules.research.services.conversations import ConversationService, Posted
 from fdi.modules.research.services.reports import (
     FORMATS,
@@ -54,245 +85,12 @@ from fdi.modules.research.services.reports import (
     submit_report,
 )
 from fdi.modules.research.services.sessions import ResearchService
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import (
-    AnalyticsResultRow,
-    ComparisonResultRow,
-    EvidenceSnapshotRow,
-    ResearchFindingRow,
-    ResearchReportRow,
-    ResearchSessionRow,
-)
 
 router = APIRouter(tags=["research"])
-
-_Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
-
-
-# --------------------------------------------------------------------------
-# Shapes
-# --------------------------------------------------------------------------
-
-
-class SessionIn(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    description: str = Field(default="", max_length=2_000)
-    company_id: _Id | None = None
-    conversation_id: _Id | None = None
-
-
-class SessionPatch(BaseModel):
-    title: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=2_000)
-    status: Literal["active", "archived"] | None = None
-
-
-class SessionOut(BaseModel):
-    research_session_id: str
-    title: str
-    description: str
-    status: str
-    company_id: str | None
-    conversation_id: str | None
-    created_at: datetime
-    updated_at: datetime
-
-
-class SessionListOut(BaseModel):
-    sessions: list[SessionOut]
-
-
-class FindingOut(BaseModel):
-    finding_id: str
-    research_session_id: str
-    run_id: str | None
-    title: str
-    description: str
-    type: str
-    status: str
-    claims: list[dict[str, object]]
-    concepts: list[str]
-    fiscal_years: list[str]
-    evidence_ids: list[str]
-    created_at: datetime
-
-
-class FindingListOut(BaseModel):
-    research_session_id: str
-    findings: list[FindingOut]
-
-
-class SnapshotOut(BaseModel):
-    evidence_id: str
-    kind: str
-    found: bool
-    doc_id: str | None
-    doc_key: str | None
-    report_version: int | None
-    company_id: str | None
-    fiscal_year: str | None
-    page: int | None
-    section: str | None
-    basis: str | None
-    location: dict[str, object]
-    content: str
-    created_at: datetime
-
-
-class SnapshotListOut(BaseModel):
-    research_session_id: str
-    evidence: list[SnapshotOut]
-
-
-class AnalyticsResultOut(BaseModel):
-    analytics_result_id: str
-    research_session_id: str
-    run_id: str | None
-    metric: str
-    company_id: str
-    fiscal_year: str
-    basis: str
-    status: str
-    value: str | None
-    unit: str
-    formula: str
-    inputs: list[dict[str, object]]
-    reasons: list[str]
-    warnings: list[str]
-    created_at: datetime
-
-
-class ComparisonResultOut(BaseModel):
-    comparison_result_id: str
-    research_session_id: str
-    run_id: str | None
-    mode: str
-    measure_kind: str
-    measure: str
-    comparable: bool
-    subjects: list[dict[str, object]]
-    values: list[dict[str, object]]
-    verdicts: list[dict[str, object]]
-    reasons: list[str]
-    created_at: datetime
-
-
-class ResultsOut(BaseModel):
-    research_session_id: str
-    analytics: list[AnalyticsResultOut]
-    comparisons: list[ComparisonResultOut]
-
-
-class ReportIn(BaseModel):
-    research_session_id: _Id
-    kind: ReportKind = ReportKind.FINANCIAL_ANALYSIS
-    title: str | None = Field(default=None, min_length=1, max_length=200)
-    instructions: str = Field(default="", max_length=4_000)
-
-
-class ReportAccepted(BaseModel):
-    research_report_id: str
-    research_session_id: str
-    run_id: str
-    job_id: str
-    status: str = "generating"
-
-
-class ReportOut(BaseModel):
-    research_report_id: str
-    research_session_id: str
-    run_id: str | None
-    kind: str
-    title: str
-    instructions: str
-    status: str
-    error: str | None
-    body: dict[str, object] | None
-    formats: list[str]
-    created_at: datetime
-    updated_at: datetime
-
-
-class ReportListOut(BaseModel):
-    reports: list[ReportOut]
-
-
-class ExportOut(BaseModel):
-    research_report_id: str
-    format: str
-    object_key: str
-    url: str
-    expires_in: int
-
-
-# --------------------------------------------------------------------------
-# Mapping
-# --------------------------------------------------------------------------
-
-
-def _refused(exc: Exception) -> HTTPException:
-    if isinstance(exc, RunNotFound):
-        return HTTPException(status_code=404, detail=str(exc))
-    return HTTPException(status_code=422, detail=str(exc))
-
-
-def _session_out(r: ResearchSessionRow) -> SessionOut:
-    return SessionOut(research_session_id=r.id, title=r.title, description=r.description,
-                      status=r.status, company_id=r.company_id,
-                      conversation_id=r.conversation_id, created_at=r.created_at,
-                      updated_at=r.updated_at)
-
-
-def _finding_out(f: ResearchFindingRow) -> FindingOut:
-    return FindingOut(finding_id=f.id, research_session_id=f.session_id, run_id=f.run_id,
-                      title=f.title, description=f.description, type=f.type, status=f.status,
-                      claims=list(f.claims), concepts=list(f.concepts),
-                      fiscal_years=list(f.fiscal_years), evidence_ids=list(f.evidence_ids),
-                      created_at=f.created_at)
-
-
-def _snapshot_out(s: EvidenceSnapshotRow) -> SnapshotOut:
-    return SnapshotOut(evidence_id=s.evidence_id, kind=s.kind, found=s.found, doc_id=s.doc_id,
-                       doc_key=s.doc_key, report_version=s.report_version,
-                       company_id=s.company_id, fiscal_year=s.fiscal_year, page=s.page,
-                       section=s.section, basis=s.basis, location=dict(s.location),
-                       content=s.content, created_at=s.created_at)
-
-
-def _analytics_out(a: AnalyticsResultRow) -> AnalyticsResultOut:
-    return AnalyticsResultOut(
-        analytics_result_id=a.id, research_session_id=a.session_id, run_id=a.run_id,
-        metric=a.metric, company_id=a.company_id, fiscal_year=a.fiscal_year, basis=a.basis,
-        status=a.status, value=a.value, unit=a.unit, formula=a.formula,
-        inputs=list(a.inputs), reasons=list(a.reasons), warnings=list(a.warnings),
-        created_at=a.created_at)
-
-
-def _comparison_out(c: ComparisonResultRow) -> ComparisonResultOut:
-    return ComparisonResultOut(
-        comparison_result_id=c.id, research_session_id=c.session_id, run_id=c.run_id,
-        mode=c.mode, measure_kind=c.measure_kind, measure=c.measure, comparable=c.comparable,
-        subjects=list(c.subjects), values=list(c.values), verdicts=list(c.verdicts),
-        reasons=list(c.reasons), created_at=c.created_at)
-
-
-async def _report_out(session: SessionDep, r: ResearchReportRow) -> ReportOut:
-    """A report still `generating` whose run ended without saving one is
-    shown `failed`, with the run's reason."""
-    state, error = r.status, r.error
-    if state == "generating" and r.run_id:
-        run = await AgentRunRepository(session).get(r.run_id)
-        if run is not None and run.status in (RunStatus.FAILED.value,
-                                              RunStatus.CANCELLED.value):
-            state, error = "failed", run.error or f"the run was {run.status}"
-    return ReportOut(research_report_id=r.id, research_session_id=r.session_id,
-                     run_id=r.run_id, kind=r.kind, title=r.title, instructions=r.instructions,
-                     status=state, error=error, body=r.body if state == "ready" else None,
-                     formats=sorted(r.exports), created_at=r.created_at,
-                     updated_at=r.updated_at)
 
 
 # --------------------------------------------------------------------------
@@ -324,13 +122,13 @@ async def create_session(body: SessionIn, session: SessionDep, user_id: CurrentU
             retrieval=retrieval)
     except RunRejected as exc:
         await session.rollback()
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     _audit(session, user_id, "research_session.created", row.id, row.company_id,
            f"saved the Research session {row.title}",
            {"title": row.title, "conversation_id": row.conversation_id})
     await session.commit()
     await session.refresh(row)
-    return _session_out(row)
+    return session_out(row)
 
 
 @router.get("/research", response_model=SessionListOut)
@@ -339,7 +137,7 @@ async def list_sessions(session: SessionDep, user_id: CurrentUserDep,
                         limit: Annotated[int, Query(ge=1, le=200)] = 50) -> SessionListOut:
     rows = await ResearchService(session).list_for(user_id, company_id=company_id,
                                                    limit=limit)
-    return SessionListOut(sessions=[_session_out(r) for r in rows])
+    return SessionListOut(sessions=[session_out(r) for r in rows])
 
 
 @router.get("/companies/{company_id}/research", response_model=SessionListOut)
@@ -347,16 +145,16 @@ async def company_sessions(company_id: str, session: SessionDep, user_id: Curren
                            limit: Annotated[int, Query(ge=1, le=200)] = 50) -> SessionListOut:
     rows = await ResearchService(session).list_for(user_id, company_id=company_id,
                                                    limit=limit)
-    return SessionListOut(sessions=[_session_out(r) for r in rows])
+    return SessionListOut(sessions=[session_out(r) for r in rows])
 
 
 @router.get("/research/{session_id}", response_model=SessionOut)
 async def get_session(session_id: str, session: SessionDep,
                       user_id: CurrentUserDep) -> SessionOut:
     try:
-        return _session_out(await ResearchService(session).get(session_id, user_id))
+        return session_out(await ResearchService(session).get(session_id, user_id))
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
 
 
 @router.patch("/research/{session_id}", response_model=SessionOut)
@@ -369,14 +167,14 @@ async def update_session(session_id: str, body: SessionPatch, session: SessionDe
             status=body.status)
     except RunRejected as exc:
         await session.rollback()
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     verb = "archived" if body.status == "archived" else "updated"
     _audit(session, user_id, "research_session.updated", session_id, row.company_id,
            f"{verb} the Research session {body.title or row.title}",
            body.model_dump(exclude_none=True))
     await session.commit()
     await session.refresh(row)
-    return _session_out(row)
+    return session_out(row)
 
 
 @router.delete("/research/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -390,7 +188,7 @@ async def delete_session(session_id: str, session: SessionDep,
         await service.delete(session_id, user_id)
     except RunRejected as exc:
         await session.rollback()
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     _audit(session, user_id, "research_session.deleted", session_id, company_id,
            f"deleted the Research session {title}", {"title": title})
     await session.commit()
@@ -403,9 +201,9 @@ async def list_findings(session_id: str, session: SessionDep,
     try:
         rows = await ResearchService(session).findings(session_id, user_id)
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     return FindingListOut(research_session_id=session_id,
-                          findings=[_finding_out(f) for f in rows])
+                          findings=[finding_out(f) for f in rows])
 
 
 @router.get("/research/{session_id}/findings/{finding_id}", response_model=FindingOut)
@@ -414,10 +212,10 @@ async def get_finding(session_id: str, finding_id: str, session: SessionDep,
     try:
         row = await ResearchService(session).finding(finding_id, user_id)
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     if row.session_id != session_id:
         raise HTTPException(status_code=404, detail=f"finding {finding_id} not found")
-    return _finding_out(row)
+    return finding_out(row)
 
 
 @router.get("/research/{session_id}/evidence", response_model=SnapshotListOut)
@@ -426,9 +224,9 @@ async def list_evidence(session_id: str, session: SessionDep,
     try:
         rows = await ResearchService(session).snapshots(session_id, user_id)
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     return SnapshotListOut(research_session_id=session_id,
-                           evidence=[_snapshot_out(s) for s in rows])
+                           evidence=[snapshot_out(s) for s in rows])
 
 
 @router.get("/research/{session_id}/results", response_model=ResultsOut)
@@ -437,10 +235,10 @@ async def list_results(session_id: str, session: SessionDep,
     try:
         analytics, comparisons = await ResearchService(session).results(session_id, user_id)
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     return ResultsOut(research_session_id=session_id,
-                      analytics=[_analytics_out(a) for a in analytics],
-                      comparisons=[_comparison_out(c) for c in comparisons])
+                      analytics=[analytics_out(a) for a in analytics],
+                      comparisons=[comparison_out(c) for c in comparisons])
 
 
 @router.post("/research/{session_id}/messages", response_model=PostedOut,
@@ -463,7 +261,7 @@ async def extend_session(
         conversation_id = await research.ensure_conversation(session_id, user_id)
         company_id = (await research.get(session_id, user_id)).company_id
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     posted: list[Posted] = []
 
     async def enqueue(job_id: str) -> str:
@@ -487,7 +285,7 @@ async def extend_session(
                     "research_session_id": session_id},
             correlation_id=correlation_id, enqueue=enqueue)
     except RunRejected as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     p = posted[0]
     return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
                      run_id=p.run_id, job_id=accepted.job_id)
@@ -502,20 +300,20 @@ async def extend_session(
 async def get_analytics_result(result_id: str, session: SessionDep,
                                user_id: CurrentUserDep) -> AnalyticsResultOut:
     try:
-        return _analytics_out(await ResearchService(session).analytics_result(result_id,
+        return analytics_out(await ResearchService(session).analytics_result(result_id,
                                                                               user_id))
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
 
 
 @router.get("/comparisons/results/{result_id}", response_model=ComparisonResultOut)
 async def get_comparison_result(result_id: str, session: SessionDep,
                                 user_id: CurrentUserDep) -> ComparisonResultOut:
     try:
-        return _comparison_out(await ResearchService(session).comparison_result(result_id,
+        return comparison_out(await ResearchService(session).comparison_result(result_id,
                                                                                 user_id))
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
 
 
 # --------------------------------------------------------------------------
@@ -542,7 +340,7 @@ async def generate_report(
         research_session = await ResearchService(session).get(body.research_session_id,
                                                                user_id)
     except RunNotFound as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     company_id, session_title = research_session.company_id, research_session.title
     kind_label = body.kind.value.replace("_", " ")
     made: list[ReportSubmitted] = []
@@ -571,7 +369,7 @@ async def generate_report(
             params={"research_session_id": body.research_session_id, "kind": body.kind.value},
             correlation_id=correlation_id, enqueue=enqueue)
     except RunRejected as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     m = made[0]
     return ReportAccepted(research_report_id=m.report_id,
                           research_session_id=body.research_session_id,
@@ -584,7 +382,7 @@ async def list_reports(session: SessionDep, user_id: CurrentUserDep,
                        limit: Annotated[int, Query(ge=1, le=200)] = 50) -> ReportListOut:
     rows = await ResearchRepository(session).reports_for_user(
         user_id, session_id=research_session_id, limit=limit)
-    return ReportListOut(reports=[await _report_out(session, r) for r in rows])
+    return ReportListOut(reports=[await report_out(session, r) for r in rows])
 
 
 async def _own_report(session: SessionDep, report_id: str, user_id: str) -> ResearchReportRow:
@@ -596,7 +394,7 @@ async def _own_report(session: SessionDep, report_id: str, user_id: str) -> Rese
 
 @router.get("/research-reports/{report_id}", response_model=ReportOut)
 async def get_report(report_id: str, session: SessionDep, user_id: CurrentUserDep) -> ReportOut:
-    return await _report_out(session, await _own_report(session, report_id, user_id))
+    return await report_out(session, await _own_report(session, report_id, user_id))
 
 
 @router.get("/research-reports/{report_id}/export", response_model=None,

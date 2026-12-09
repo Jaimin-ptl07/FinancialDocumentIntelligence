@@ -380,7 +380,8 @@ def default_graphs(*, ask_max_tool_calls: int = 25) -> dict[str, GraphSpec]:
     so a run queued before S7 deployed still finishes on the graph it was
     submitted for."""
     from fdi.modules.research.services.reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
-    from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+    from fdi.modules.research.supervisor.graph import SupervisorGraph
+    from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
     from fdi.modules.research.tools.specialists import agent_registry
 
     registry = agent_registry()

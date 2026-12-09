@@ -10,7 +10,8 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from fdi.modules.research.services.reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import new_user, run_row

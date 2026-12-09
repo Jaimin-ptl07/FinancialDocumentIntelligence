@@ -77,9 +77,9 @@ from fdi.modules.research.domain.report import (
     render_markdown,
     validate_body,
 )
+from fdi.modules.research.models import ResearchReportRow
 from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.usage import SpendCap
-from fdi.platform.db.models import ResearchReportRow
 from fdi.shared.llm.call import REPAIR, Operation, json_object
 
 log = structlog.get_logger(__name__)

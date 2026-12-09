@@ -10,7 +10,8 @@ import pytest
 
 from fdi.modules.agents.domain.runtime import Budget
 from fdi.modules.agents.runtime.runs import AgentRunService
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import DailySpendExceeded, SpendCap, spend_today
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, new_user, run_row
 from tests.integration.agents.runtime.hardening_support import seed_spend

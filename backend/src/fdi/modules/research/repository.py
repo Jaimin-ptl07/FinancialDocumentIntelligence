@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.platform.db.models import (
+from fdi.modules.research.models import (
     AgentWriteRow,
     AnalyticsResultRow,
     ComparisonResultRow,

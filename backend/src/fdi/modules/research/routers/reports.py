@@ -9,7 +9,6 @@ when, and re-processing the Report never undoes it. Everything goes through
 
 import structlog
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_report, fiscal_year_of_report, record_audit
@@ -27,6 +26,7 @@ from fdi.modules.companies import (
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import FactProjectionDispatcher, FactsDispatcherDep
+from fdi.modules.research.schemas import CompanyLinkIn, FiscalYearIn
 from fdi.platform.obs.logging import get_correlation_id
 
 router = APIRouter(prefix="/reports", tags=["reports"])
@@ -44,15 +44,6 @@ def _reproject(dispatcher: FactProjectionDispatcher | None, doc_id: str) -> None
         dispatcher.dispatch(doc_id, get_correlation_id() or "")
     except Exception as exc:  # noqa: BLE001 -- the correction stands either way
         log.warning("facts.reproject_dispatch_failed", doc_id=doc_id, error=repr(exc))
-
-
-class CompanyLinkIn(BaseModel):
-    company_id: str
-
-
-class FiscalYearIn(BaseModel):
-    # "FY2024-25" (also "2024-25", "FY2024-2025").
-    fiscal_year: str
 
 
 def _not_found(doc_id: str) -> HTTPException:

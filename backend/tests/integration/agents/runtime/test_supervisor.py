@@ -13,7 +13,8 @@ from fdi.modules.agents import prompts as prompts
 from fdi.modules.agents.domain.runtime import Budget
 from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.shared.llm.call import Operation
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agents.runtime.supervisor_support import (

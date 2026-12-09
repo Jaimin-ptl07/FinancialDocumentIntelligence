@@ -18,7 +18,8 @@ import pytest
 from sqlalchemy import text as sql
 
 from fdi.modules.agents.runtime.runs import AgentRunService
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from tests.integration.agents.runtime import supervisor_support
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, run_row
 from tests.integration.agents.runtime.supervisor_support import (

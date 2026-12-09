@@ -138,7 +138,7 @@ from fdi.modules.llmops.domain.gate import (
     regression,
 )
 from fdi.modules.llmops.models import LlmEvalRun
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
+from fdi.modules.research import SUPERVISOR_GRAPH
 from fdi.modules.usage import (
     DailySpendExceeded,
     SpendCap,

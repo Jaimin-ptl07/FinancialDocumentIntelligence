@@ -14,8 +14,11 @@ research's supervisor, graphs, specialist tools, sessions, reports and conversat
 and evaluation's `llm_eval` job, which build on the runtime. Never ORM models, never
 routers (the composition root imports the routers directly), never the adapters
 (`infrastructure/`: the composition roots build the Azure client, the checkpointer,
-the Run-event notifier and the Langfuse score sink). The pure domain is public
-through `fdi.modules.agents.domain`.
+the Run-event notifier and the Langfuse score sink) -- except `RunEventNotifier` as a
+type: research's Conversation event stream checks whether the notifier its
+dependency gave it can wake it (Task 17). Research's routes also use the request
+dependencies (`AgentBudgetDep` .. `RunEventNotifierDep`) and `/ask`'s `AskRequest`.
+The pure domain is public through `fdi.modules.agents.domain`.
 
 The names load on first use (PEP 562, the default template since R12.1), not when
 the package is imported. Importing any `fdi.modules.agents.domain` module runs this
@@ -38,6 +41,15 @@ if TYPE_CHECKING:
     # errors, the per-execution context and node wrapper), the toolboxes and RT-8's
     # exhausted answer, the tool registry, the repositories research reads and
     # writes runs and Conversations through, and the prompts' data fence.
+    # The request dependencies, the /ask request body and the Run-event notifier's
+    # type research's routes use (Task 17).
+    from fdi.modules.agents.dependencies import (
+        AgentBudgetDep,
+        AgentClientDep,
+        AgentGraphsDep,
+        RunEventNotifierDep,
+    )
+    from fdi.modules.agents.infrastructure.notify import RunEventNotifier
     from fdi.modules.agents.ports import AgentClient
     from fdi.modules.agents.prompts import as_data
     from fdi.modules.agents.repositories.conversations import (
@@ -57,6 +69,7 @@ if TYPE_CHECKING:
         RunRejected,
     )
     from fdi.modules.agents.runtime.toolbox import ToolBox, retrieval_toolbox
+    from fdi.modules.agents.schemas import AskRequest
     from fdi.modules.agents.tools.analytics import analytics_tools
     from fdi.modules.agents.tools.registry import (
         ANALYTICS,
@@ -77,6 +90,11 @@ if TYPE_CHECKING:
     from fdi.modules.agents.tools.registry import _Args as Args
 
 _EXPORTS: dict[str, str] = {
+    "AgentBudgetDep": "fdi.modules.agents.dependencies",
+    "AgentClientDep": "fdi.modules.agents.dependencies",
+    "AgentGraphsDep": "fdi.modules.agents.dependencies",
+    "RunEventNotifierDep": "fdi.modules.agents.dependencies",
+    "RunEventNotifier": "fdi.modules.agents.infrastructure.notify",
     "AgentClient": "fdi.modules.agents.ports",
     "as_data": "fdi.modules.agents.prompts",
     "ConversationPage": "fdi.modules.agents.repositories.conversations",
@@ -95,6 +113,7 @@ _EXPORTS: dict[str, str] = {
     "RunRejected": "fdi.modules.agents.runtime.specs",
     "ToolBox": "fdi.modules.agents.runtime.toolbox",
     "retrieval_toolbox": "fdi.modules.agents.runtime.toolbox",
+    "AskRequest": "fdi.modules.agents.schemas",
     "analytics_tools": "fdi.modules.agents.tools.analytics",
     "ANALYTICS": "fdi.modules.agents.tools.registry",
     "COMPARISON": "fdi.modules.agents.tools.registry",
@@ -130,6 +149,13 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    # request dependencies, the /ask request body and the Run-event notifier's type
+    "AgentBudgetDep",
+    "AgentClientDep",
+    "AgentGraphsDep",
+    "AskRequest",
+    "RunEventNotifier",
+    "RunEventNotifierDep",
     # the model-call seam
     "AgentClient",
     # the runtime

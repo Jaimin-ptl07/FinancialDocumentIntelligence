@@ -42,7 +42,7 @@ from fdi.modules.extraction.models import (
     ValueReview,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.platform.db.models import ResearchReportRow, ResearchSessionRow
+from fdi.modules.research.models import ResearchReportRow, ResearchSessionRow
 
 MAX_PAGE: Final = 200
 MAX_EXPORT: Final = 50_000

@@ -195,9 +195,12 @@ containers =
     fdi.modules.retrieval
     fdi.modules.extraction
     fdi.modules.agents
+    fdi.modules.research
 layers =
     (routers) | (router) | (tasks)
-    (dependencies)
+# R11.5 (Task 17): presenters (response mappers, refusal helpers) sit beside the
+# request dependencies, above the services whose values they map.
+    (dependencies) : (presenters)
     (graphs)
     (supervisor)
     (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
@@ -223,6 +226,7 @@ source_modules =
     fdi.modules.retrieval.domain
     fdi.modules.extraction.domain
     fdi.modules.agents.domain
+    fdi.modules.research.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -542,10 +546,6 @@ allowed_importers =
 # Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
 # read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
     fdi.cli.facts
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
-    fdi.modules.research.supervisor.graph
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain
@@ -553,6 +553,7 @@ type = protected
 protected_modules =
     fdi.modules.companies.routers
     fdi.modules.companies.dependencies
+    fdi.modules.companies.presenters
     fdi.modules.companies.services
     fdi.modules.companies.stages
     fdi.modules.companies.repositories
@@ -581,10 +582,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 17 (research) deletes this entry (a research session checks its Company exists).
-    fdi.modules.research.services.sessions
 
 [importlinter:contract:fdi-public-api-facts]
 name = facts is reached only through its __init__ and domain
@@ -717,20 +714,63 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
+# Row-type use (R11.1, Task 17): research annotates with the rows agents' public API
+# returns -- the run a graph's `initial_state` is given, the tool calls
+# `RunContext.invocations()` gives back, the Conversations and messages
+# `ConversationRepository` / `ConversationService` return -- and reads their
+# attributes; it never queries or mutates them. Named per file, never a wildcard.
+# The three graphs also BUILD an AgentToolInvocationRow, only as the argument of
+# agents' public `RunContext.record_tool_call(row, *events)`, which writes it
+# (agents' API takes the row itself; R10.1: agents does the write).
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.graphs
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.supervisor.graph
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.services.reports
+# row-type use (R11.1): AgentToolInvocationRow; no queries
+    fdi.modules.research.services.sessions
+# row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
+    fdi.modules.research.services.conversations
+# row-type use (R11.1): ConversationRow; no queries
+    fdi.modules.research.routers.conversations
+# row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
+    fdi.modules.research.presenters
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 17 (research) deletes this entry (the ask/report graphs read their run and tool calls).
-    fdi.modules.research.graphs
-# Task 17 (research) deletes this entry (conversations create and page their threads).
-    fdi.modules.research.services.conversations
-# Task 17 (research) deletes this entry (a research session reads its runs' tool calls).
-    fdi.modules.research.services.sessions
-# Task 17 (research) deletes this entry (the report writer reads its run and tool calls).
-    fdi.modules.research.services.reports
-# Task 17 (research) deletes this entry (the supervisor reads its run and tool calls).
-    fdi.modules.research.supervisor.graph
 # Task 18 (evaluation) deletes this entry (the eval job reads its child runs).
     fdi.pipeline.llm_eval
+
+[importlinter:contract:fdi-public-api-research]
+name = research is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.research.routers
+    fdi.modules.research.presenters
+    fdi.modules.research.graphs
+    fdi.modules.research.supervisor
+    fdi.modules.research.services
+    fdi.modules.research.tools
+    fdi.modules.research.repository
+    fdi.modules.research.schemas
+allowed_importers =
+    fdi.modules.research
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-research-models]
+name = research's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.research.models
+allowed_importers =
+    fdi.modules.research
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
 
 # R10.1 (Task 10 fix round 1): documents writes usage's ledger only through usage's
 # public repository (UsageRepository.record_ocr_usage / delete_for_document). Its one

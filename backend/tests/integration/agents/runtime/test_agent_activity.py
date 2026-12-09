@@ -27,7 +27,8 @@ from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
 from fdi.modules.agents.runtime.toolbox import Tool, retrieval_toolbox
 from fdi.modules.audit.repositories.log import agent_run_summary
 from fdi.modules.research.graphs import AskGraph
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import (

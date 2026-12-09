@@ -34,7 +34,8 @@ from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.modules.research.graphs import AskGraph
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.research.tools.specialists import agent_registry
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore

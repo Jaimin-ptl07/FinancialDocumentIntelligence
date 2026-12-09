@@ -42,25 +42,26 @@ the same calls when resumed -- never a fresh model turn that might ask for
 different ones. State holds the plan, each task's tool calls (not their
 results -- those are on `agent_tool_invocation`) and the Claims; Report
 content never enters it.
+
+The graph is assembled and its nodes are methods of `SupervisorGraph`, here. What
+the nodes share sits beside it: the names, limits and checkpointed state
+(`supervisor.state`), the structured model output (`supervisor.output`), the plan
+and work helpers (`supervisor.tasks`) and the scope readers (`supervisor.scope`).
+The deterministic figure checks are `supervisor.verification`.
 """
 
 import asyncio
 import json
-import re
 import uuid
-from collections.abc import Awaitable, Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, Final, Literal, TypedDict
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-import openai
 import structlog
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import ValidationError
 
 from fdi.modules.agents import (
-    ANALYTICS,
-    COMPARISON,
     EXTRACTION,
     REPORTING,
     RESEARCH,
@@ -99,7 +100,6 @@ from fdi.modules.agents.domain.plan import (
     single_task_plan,
     validate_plan,
 )
-from fdi.modules.agents.domain.responses import fence_report_data, tool_message_content
 from fdi.modules.agents.domain.runtime import (
     ApprovalStatus,
     Budget,
@@ -115,14 +115,52 @@ from fdi.modules.agents.domain.runtime import (
 )
 from fdi.modules.agents.models import AgentRunRow, AgentToolInvocationRow
 from fdi.modules.companies import CompanyRegistry
-from fdi.modules.companies.domain.issuer import fiscal_year_period
-from fdi.modules.documents.models import Document
 from fdi.modules.facts import FinancialFactService
 from fdi.modules.research.domain.findings import TaskOutput, assemble_findings
-from fdi.modules.research.domain.report import ReportKind
 from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.research.services.reports import ReportWriter
 from fdi.modules.research.services.sessions import ResearchService
+from fdi.modules.research.supervisor.output import (
+    Understanding,
+    _data_tool_message,
+    _fiscal_years,
+    _report_kind,
+)
+from fdi.modules.research.supervisor.scope import (
+    _outside_scope,
+    _scope_line,
+    _scoped,
+    _single_company,
+)
+from fdi.modules.research.supervisor.state import (
+    _ENDING_STOPS,
+    _FINISH_ITERATIONS,
+    _HARD_STOPS,
+    _REPORT_STEP,
+    EXTRA_RESEARCH_ROUNDS,
+    MAX_PLANNED_TASKS,
+    RESEARCH_AGENT,
+    SOURCE_RESEARCH,
+    SOURCE_SUPERVISOR,
+    SOURCE_VERIFICATION,
+    SOURCES,
+    SPECIALISTS,
+    SUPERVISOR,
+    SUPERVISOR_GRAPH,
+    SupervisorState,
+    _Called,
+    _int,
+    _list,
+    _map,
+    _retry_on,
+)
+from fdi.modules.research.supervisor.tasks import (
+    _defer_reporting,
+    _in_task,
+    _specialist_prompt,
+    _task_state,
+    _unmade_tool_span,
+)
 from fdi.modules.research.supervisor.verification import (
     ask_citation,
     citations_for,
@@ -135,151 +173,6 @@ from fdi.observability import tracing
 from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, Prompt, json_object
 
 log = structlog.get_logger(__name__)
-
-SUPERVISOR_GRAPH: Final = "supervisor"
-SUPERVISOR: Final = "supervisor"
-RESEARCH_AGENT: Final = RESEARCH
-SOURCE_SUPERVISOR: Final = "agent_supervisor"
-SOURCE_RESEARCH: Final = "agent_research"
-SOURCE_VERIFICATION: Final = "agent_verification"
-# The specialists a plan may delegate to (design §3.2).
-SPECIALISTS: Final = (RESEARCH, EXTRACTION, ANALYTICS, COMPARISON, REPORTING)
-# The tool-using specialists: each runs the same loop with its own prompt
-# (by name: the run's pinned version is used, registry R2), tools and usage
-# source.
-AGENT_PROMPTS: Final[Mapping[str, str]] = {
-    RESEARCH: "research", EXTRACTION: "extraction",
-    ANALYTICS: "analytics", COMPARISON: "comparison",
-}
-SOURCES: Final[Mapping[str, str]] = {
-    RESEARCH: SOURCE_RESEARCH, EXTRACTION: "agent_extraction",
-    ANALYTICS: "agent_analytics", COMPARISON: "agent_comparison",
-}
-# Extra research rounds after verification when key figures failed.
-EXTRA_RESEARCH_ROUNDS: Final = 1
-# The most tasks one plan may hold (the dispatch budget also bounds it; the
-# verification task and the extra round need dispatches too).
-MAX_PLANNED_TASKS: Final = 5
-# A task's iteration cap above its tool budget: room to report findings.
-_FINISH_ITERATIONS: Final = 2
-# Tool-call steps of a deferred reporting task (never collide with planned
-# tasks' ordinal * 1000 + iteration).
-_REPORT_STEP: Final = 900_000
-_TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.RateLimitError,
-                     openai.InternalServerError, ConnectionError, TimeoutError)
-# Stops after which no model may be called again in this run.
-_HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
-                                StopReason.DAILY_SPEND_CAP.value})
-# Stops that end the research (UX4, #85): the hard ones, and the Invitee
-# rejecting an Approval. Unlike a hard stop, a rejection still lets the writer
-# answer from what was verified.
-_ENDING_STOPS: Final = _HARD_STOPS | {StopReason.APPROVAL_REJECTED.value}
-
-
-@dataclass(frozen=True)
-class _Called:
-    """How one tool call went: waiting on an Approval, or rejected."""
-
-    awaiting: str | None = None
-    rejected: bool = False
-
-
-def _list(value: object) -> list[Any]:
-    return list(value) if isinstance(value, list | tuple) else []
-
-
-def _int(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def _map(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, Mapping) else {}
-
-
-def _retry_on(exc: Exception) -> bool:
-    return isinstance(exc, _TRANSIENT) and not isinstance(exc, RunCancelled)
-
-
-# --------------------------------------------------------------------------
-# State
-# --------------------------------------------------------------------------
-
-
-class TaskState(TypedDict, total=False):
-    key: str
-    specialist: str
-    description: str
-    depends_on: list[str]
-    ordinal: int
-    task_id: str | None
-    status: str  # pending | running | done | stopped
-    iteration: int
-    tool_calls: int
-    rounds: list[dict[str, object]]
-    # The tool calls the last model turn asked for, made in the next step.
-    pending: dict[str, object] | None
-    claims: list[dict[str, object]]
-    summary: str
-
-
-class SupervisorState(TypedDict, total=False):
-    question: str
-    memory: dict[str, object]
-    hint: dict[str, object]
-    intent: str
-    understanding: dict[str, object]
-    scope: dict[str, object]
-    tasks: list[TaskState]
-    claims: list[dict[str, object]]
-    research_rounds: int
-    outcome: dict[str, object]
-    stop_reason: str | None
-    # S8: a deferred reporting task, and what `record` / `report` did.
-    report: dict[str, object]
-    research_session_id: str | None
-    recorded: dict[str, object]
-    report_written: dict[str, object]
-
-
-# --------------------------------------------------------------------------
-# Structured model output
-# --------------------------------------------------------------------------
-
-
-class _Lenient(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-
-class Understanding(_Lenient):
-    intent: Intent = Intent.LOOKUP
-    company_names: list[str] = Field(default_factory=list)
-    fiscal_years: list[str] = Field(default_factory=list)
-    basis: Literal["consolidated", "standalone"] | None = None
-    clarification: str | None = None
-    reason: str = ""
-
-
-def _fiscal_years(values: Sequence[object]) -> list[str]:
-    out: list[str] = []
-    for v in values:
-        if isinstance(v, str):
-            period = fiscal_year_period(v.replace("FY", "").strip()) or fiscal_year_period(v)
-            label = period[0] if period else (v if re.fullmatch(r"FY\d{4}", v) else None)
-            if label and label not in out:
-                out.append(label)
-    return out[:10]
-
-
-def _data_tool_message(result: object) -> str:
-    """A tool result as the model sees it: bounded, inside a data block."""
-    return fence_report_data(tool_message_content(result))
-
-
-def _report_kind(value: object) -> ReportKind:
-    try:
-        return ReportKind(str(value))
-    except ValueError:
-        return ReportKind.FINANCIAL_ANALYSIS
 
 
 # --------------------------------------------------------------------------
@@ -1249,161 +1142,3 @@ class SupervisorGraph:
             versions={**ctx.pinned.as_record(), "graph": SUPERVISOR_GRAPH},
             task_flags=task_flags,
         )
-
-
-def _specialist_prompt(ctx: RunContext, specialist: str) -> Prompt:
-    """The run's pinned prompt for a tool-using specialist; an unknown one
-    runs as research."""
-    return ctx.prompt(AGENT_PROMPTS.get(specialist, AGENT_PROMPTS[RESEARCH]))
-
-
-def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] | None
-                     ) -> tuple[list[PlannedTask], dict[str, object]]:
-    """The plan without its reporting task (at most one; it runs after
-    `record`, from the saved Findings), and that task's request. Dependencies
-    on it are dropped: nothing may wait on the report."""
-    raw = {str(t.get("key")): t for t in _list(_map(body).get("tasks")) if isinstance(t, Mapping)}
-    report: dict[str, object] = {}
-    kept: list[PlannedTask] = []
-    reporting = {t.key for t in planned if t.specialist == REPORTING}
-    for t in planned:
-        if t.specialist == REPORTING:
-            if not report:
-                report = {"key": t.key, "instructions": t.description,
-                          "kind": _report_kind(_map(raw.get(t.key)).get("report_kind")).value}
-            continue
-        kept.append(replace(t, depends_on=tuple(d for d in t.depends_on if d not in reporting)))
-    return kept, report
-
-
-def _unmade_tool_span(name: str, specialist: str, *, outside_scope: bool = False,
-                      approval: str = "none", error_kind: str | None = None) -> None:
-    """An `agent.tool` span for a call the supervisor did not make -- outside
-    the pinned scope, or held for (or refused by) the Invitee's Approval --
-    so the trace shows every call the model asked for (O2)."""
-    with tracing.span("agent.tool", {
-            "fdi.tool": name, "fdi.specialist": specialist, "fdi.outside_scope": outside_scope,
-            "fdi.approval": approval, "fdi.tool.ok": False if error_kind else None,
-            "fdi.tool.error_kind": error_kind, "fdi.evidence_count": 0}):
-        pass
-
-
-async def _in_task(operation: str, t: Mapping[str, object],
-                   work: Awaitable[dict[str, object]]) -> dict[str, object]:
-    """One specialist's turn in its own `agent.specialist` span, with its
-    Agent task bound for every span and log line under it (S10)."""
-    task_id = t.get("task_id")
-    with tracing.bind(task_id=str(task_id) if task_id else None), tracing.span(
-            "agent.specialist", {"fdi.specialist": str(t.get("specialist") or ""),
-                                 "fdi.operation": operation}):
-        return await work
-
-
-def _task_state(t: PlannedTask, ordinal: int) -> TaskState:
-    return {"key": t.key, "specialist": t.specialist, "description": t.description,
-            "depends_on": list(t.depends_on), "ordinal": ordinal + 1, "task_id": None,
-            "status": "pending", "iteration": 0, "tool_calls": 0, "rounds": [],
-            "pending": None, "claims": [], "summary": ""}
-
-
-def _single_company(state: SupervisorState) -> str | None:
-    """The run's Company when its scope holds exactly one (a tool's default)."""
-    scope = state.get("scope") or {}
-    ids = [c for c in _list(scope.get("company_ids")) if isinstance(c, str)]
-    company = scope.get("company_id")
-    if len(ids) > 1:
-        return None
-    return company if isinstance(company, str) else None
-
-
-def _report_companies(state: SupervisorState) -> dict[str, str]:
-    """doc_id -> company_id over the scope's Reports."""
-    return {str(r["doc_id"]): str(r["company_id"])
-            for r in _list((state.get("scope") or {}).get("reports"))
-            if isinstance(r, Mapping) and r.get("doc_id") and r.get("company_id")}
-
-
-def _evidence_company(claim: Claim, state: SupervisorState) -> str | None:
-    """The one scope Company every cited Evidence's Report belongs to."""
-    by_doc = _report_companies(state)
-    found = {by_doc.get(e.split(":", 1)[0]) for e in claim.evidence_ids}
-    return found.pop() if len(found) == 1 else None
-
-
-# The tool arguments that name a Company, a Report or an Evidence (which
-# names its Report), anywhere in a call's arguments.
-_COMPANY_KEYS: Final = frozenset({"company_id", "company_ids"})
-_DOC_KEYS: Final = frozenset({"doc_id", "doc_ids", "report_ids"})
-_EVIDENCE_KEYS: Final = frozenset({"evidence_id", "evidence_ids"})
-
-
-def _named(arguments: object, keys: frozenset[str]) -> list[str]:
-    out: list[str] = []
-    if isinstance(arguments, Mapping):
-        for k, v in arguments.items():
-            if k in keys:
-                out += [x for x in (v if isinstance(v, list | tuple) else [v])
-                        if isinstance(x, str)]
-            else:
-                out += _named(v, keys)
-    elif isinstance(arguments, list | tuple):
-        for v in arguments:
-            out += _named(v, keys)
-    return out
-
-
-async def _outside_scope(s: Any, state: SupervisorState,
-                         arguments: Mapping[str, object]) -> str | None:
-    """Why a call reaches outside the Conversation's pinned Companies (UX3,
-    ADR-0019), or None when it does not (or nothing is pinned)."""
-    scope = state.get("scope") or {}
-    if not scope.get("restricted"):
-        return None
-    allowed = {c for c in _list(scope.get("pinned_ids")) if isinstance(c, str)}
-    names = ", ".join(str(_map(c).get("name")) for c in _list(scope.get("companies")))
-    refusal = (f"outside this conversation's scope ({names}); use only its Companies' "
-               "Reports")
-    if any(c not in allowed for c in _named(arguments, _COMPANY_KEYS)):
-        return refusal
-    by_doc = _report_companies(state)
-    docs = set(_named(arguments, _DOC_KEYS))
-    docs |= {e.split(":", 1)[0] for e in _named(arguments, _EVIDENCE_KEYS) if ":" in e}
-    for doc_id in docs - set(by_doc):
-        document = await s.get(Document, doc_id)
-        if document is None or document.company_id not in allowed:
-            return refusal
-    return None
-
-
-def _scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) -> Claim:
-    """A proposed Claim completed from the run's scope: its Company (the
-    scope's one Company, or the one its Evidence's Reports belong to), and the
-    basis when the scope fixed one and the Claim named none."""
-    scope = state.get("scope") or {}
-    basis = scope.get("basis")
-    return replace(
-        claim, claim_id=claim_id, task_id=task_key, status=ClaimStatus.PENDING, checks=(),
-        company_id=claim.company_id or _single_company(state)
-        or _evidence_company(claim, state),
-        basis=claim.basis or (basis if isinstance(basis, str) else None),
-    )
-
-
-def _scope_line(state: SupervisorState) -> str:
-    scope = state.get("scope") or {}
-    name = scope.get("company_name")
-    names = [str(_map(c).get("name")) for c in _list(scope.get("companies"))
-             if _map(c).get("name")]
-    years = scope.get("fiscal_years") or []
-    reports = scope.get("reports") or []
-    basis = scope.get("basis")
-    if not name and not names:
-        return "Scope: all Reports FDI holds."
-    covered = _list(years) or sorted({str(r.get("fiscal_year")) for r in _list(reports)
-                                      if isinstance(r, Mapping) and r.get("fiscal_year")},
-                                     reverse=True)
-    parts = [f"Companies: {', '.join(names)}" if len(names) > 1 else f"Company: {name}"]
-    if covered:
-        parts.append(f"Fiscal years: {', '.join(str(y) for y in covered)}")
-    parts.append(f"Basis: {basis}" if basis else "Basis: as each figure states")
-    return "Scope -- " + "; ".join(parts) + "."

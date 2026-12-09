@@ -4,8 +4,9 @@
 It stays at app level, not in a module: the totals and stage throughput are
 documents' (its repositories), the costs are priced with usage's prices, and the
 chunk count is retrieval's vector store -- no one module owns the screen.
-`fdi.api.app` includes this router right after `fdi.api.routes.router`, where the
-route sat, so the route table keeps its order.
+`fdi.api.app` includes this router right after extraction's schema-document router
+(which itself took the place after `/ask`), where the route sat, so the route table
+keeps its order.
 """
 
 from fastapi import APIRouter

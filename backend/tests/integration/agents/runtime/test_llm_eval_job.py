@@ -37,7 +37,8 @@ from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
-from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.supervisor.graph import SupervisorGraph
+from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline import llm_eval
