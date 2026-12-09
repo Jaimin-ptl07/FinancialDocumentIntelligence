@@ -413,9 +413,6 @@ allowed_importers =
 # gave it, annotated as such; it never queries, constructs or mutates one.
 # row-type use (R11.1): Document; no queries
     fdi.modules.extraction.services.extractor.orchestrator
-# Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
-# read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
-    fdi.cli.facts
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain
@@ -476,9 +473,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-# Entrypoint (R3.7): `fdi-facts rebuild` drops facts' own projection tables (covered by
-# fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
-    fdi.cli.facts
 
 [importlinter:contract:fdi-public-api-retrieval]
 name = retrieval is reached only through its __init__ and domain

@@ -33,21 +33,15 @@ import asyncio
 import json
 import sys
 
-import sqlalchemy as sa
 from minio import Minio
 
 from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents.models import Document
+from fdi.modules.documents import DocumentRepository
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FinancialFactService, project_document, read_json_document
-from fdi.modules.facts.models import (
-    FinancialFactRow,
-    FinancialObservationRow,
-    FinancialProjection,
-    FinancialValidationRow,
-)
+from fdi.modules.facts.repository import drop_projection
 
 
 async def _store(settings: Settings) -> ArtifactStore:
@@ -83,10 +77,7 @@ async def project(
         schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
         if doc_ids is None:
             async with session_factory() as s:
-                doc_ids = list((await s.execute(
-                    sa.select(Document.id).where(Document.company_id.is_not(None))
-                    .order_by(Document.created_at, Document.id)
-                )).scalars())
+                doc_ids = await DocumentRepository(s).filed_document_ids()
         for doc_id in doc_ids:
             if dry_run:
                 print(f"{doc_id}\twould project")
@@ -109,9 +100,7 @@ async def rebuild(settings: Settings) -> list[str]:
     engine = make_engine(settings.database_url)
     try:
         async with make_session_factory(engine)() as s:
-            for model in (FinancialFactRow, FinancialValidationRow, FinancialObservationRow,
-                          FinancialProjection):
-                await s.execute(sa.delete(model))
+            await drop_projection(s)
             await s.commit()
     finally:
         await engine.dispose()

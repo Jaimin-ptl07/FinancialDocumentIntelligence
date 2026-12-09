@@ -1,4 +1,5 @@
-"""Facts' reads over other modules' tables (R3.5; Option 1, read only).
+"""Facts' reads over other modules' tables (R3.5; Option 1, read only), and
+dropping facts' own projection (`drop_projection`, for `fdi-facts rebuild`).
 
 A Report's reviewed Extracted values are Observations' second source: facts
 reads extraction's `field_read`, `value_review` and `extraction_field` here,
@@ -21,6 +22,20 @@ from fdi.modules.extraction.models import (
     authoritative_read,
 )
 from fdi.modules.facts.domain.projection import ExtractedValue
+from fdi.modules.facts.models import (
+    FinancialFactRow,
+    FinancialObservationRow,
+    FinancialProjection,
+    FinancialValidationRow,
+)
+
+
+async def drop_projection(session: AsyncSession) -> None:
+    """Delete every Observation, fact, validation result and projection record:
+    the "drop" of drop-and-regenerate. The caller commits."""
+    for model in (FinancialFactRow, FinancialValidationRow, FinancialObservationRow,
+                  FinancialProjection):
+        await session.execute(sa.delete(model))
 
 
 async def reviewed_extracted_values(session: AsyncSession, doc_id: str) -> list[ExtractedValue]:
