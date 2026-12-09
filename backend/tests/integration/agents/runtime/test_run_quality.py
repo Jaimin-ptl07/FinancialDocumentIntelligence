@@ -18,8 +18,8 @@ from fdi.modules.llmops.domain.run_quality import Score
 from fdi.observability import tracing
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, run_row
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, run_row
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,

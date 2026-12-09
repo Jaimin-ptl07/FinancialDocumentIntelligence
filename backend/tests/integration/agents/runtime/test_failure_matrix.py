@@ -8,7 +8,7 @@ asserts what an Invitee and an operator observe -- run status, published
 content, events -- with the recovery time recorded. None publishes an
 unverified finding; none executes anything twice.
 
-    pytest tests/integration/agent_runtime/test_failure_matrix.py -m harness \\
+    pytest tests/integration/agents/runtime/test_failure_matrix.py -m harness \\
         --harness-report eval-runs/failure-matrix.json
     python scripts/failure_matrix.py eval-runs/failure-matrix.json
 """
@@ -28,7 +28,8 @@ from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.modules.agents.domain.runtime import Budget, WriteClass
 from fdi.modules.agents.infrastructure.checkpointer import open_checkpointer
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RuntimeDeps
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.runtime.specs import RuntimeDeps
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.pipeline.agent_graphs import AskGraph
@@ -43,7 +44,7 @@ from tests.harness.faults import (
     timed_out,
     unreachable_store,
 )
-from tests.integration.agent_runtime.conftest import (
+from tests.integration.agents.runtime.conftest import (
     BIG_BUDGET,
     RecordingAgent,
     dispatch_version,
@@ -52,14 +53,14 @@ from tests.integration.agent_runtime.conftest import (
     run_row,
     submit_run,
 )
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,
     reply,
     seed_acme,
 )
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.supervisor_support import (
     text as say,
 )
 

@@ -40,8 +40,10 @@ from fdi.modules.agents.domain.runtime import (
     RunStatus,
 )
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
+from fdi.modules.agents.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RunConflict, RunNotFound, RunRejected
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.runtime.specs import RunConflict, RunNotFound, RunRejected
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import RegistryRepository
@@ -49,7 +51,6 @@ from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep
 from fdi.modules.usage import UsagePrices
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import AgentApprovalRow, AgentEventRow, AgentRunRow
 
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
 

@@ -13,7 +13,7 @@ per-Invitee resource -- they answer 403 to every non-admin, which their own
 suite checks route by route -- so they are not probed either; each one
 skipped must really depend on `require_admin`, so a per-Invitee route
 misplaced under such a prefix cannot hide there. What an agent
-can reach through TOOL arguments is tests/integration/agent_runtime/
+can reach through TOOL arguments is tests/integration/agents/runtime/
 test_tool_security.py."""
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from fdi.modules.jobs import JobRepository
 from fdi.platform.config import get_settings
 from fdi.platform.db.research_repository import ResearchRepository
 from tests.conftest import TEST_SIGNING_SECRET
-from tests.integration.agent_runtime.conftest import RecordingAgent, new_user, submit_run
+from tests.integration.agents.runtime.conftest import RecordingAgent, new_user, submit_run
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate
 
 pytestmark = pytest.mark.integration
@@ -46,9 +46,9 @@ PUBLIC_PARAMS = frozenset({"company_id", "doc_id", "doc_key", "evidence_id", "co
 COVERED_ELSEWHERE = {
     ("/api/v1/extractions/", "run_id"): "tests/integration/extraction/test_extractions_api.py",
     ("/api/v1/analytics/results/", "result_id"):
-        "tests/integration/agent_runtime/test_research_api.py",
+        "tests/integration/agents/runtime/test_research_api.py",
     ("/api/v1/comparisons/results/", "result_id"):
-        "tests/integration/agent_runtime/test_research_api.py",
+        "tests/integration/agents/runtime/test_research_api.py",
 }
 # Admin-only path prefixes, with the suite that checks every route under them
 # answers 403 to a non-admin. Each route skipped here must depend on

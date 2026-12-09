@@ -54,7 +54,8 @@ from fdi.modules.agents.infrastructure.checkpointer import (
 )
 from fdi.modules.agents.infrastructure.langfuse_api import score_sink
 from fdi.modules.agents.ports import AgentClient
-from fdi.modules.agents.runtime.runs import AgentRunService, RunRejected, RuntimeDeps
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
 from fdi.modules.extraction.services.schema_store import load_schema

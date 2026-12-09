@@ -25,7 +25,8 @@ from sqlalchemy import func, select
 from fdi.modules.agents.domain.responses import AgentResponse
 from fdi.modules.agents.domain.runtime import Budget
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RunContext
+from fdi.modules.agents.runtime.execution import RunContext
+from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.extraction.models import ExtractionRun
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schemas import SchemaService
@@ -40,8 +41,8 @@ from fdi.platform.db.models import (
     ResearchReportRow,
 )
 from fdi.platform.db.research_repository import ResearchRepository
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, event_types, run_row
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,

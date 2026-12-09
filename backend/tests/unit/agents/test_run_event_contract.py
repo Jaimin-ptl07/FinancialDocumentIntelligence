@@ -22,7 +22,7 @@ from fdi.modules.agents.domain.runtime import (
     tool_result_preview,
 )
 from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
-from fdi.modules.agents.runtime.runs import task_completed_event, task_started_event
+from fdi.modules.agents.runtime.execution import task_completed_event, task_started_event
 
 # --- the bounded helpers -----------------------------------------------------
 

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import String
 
 from fdi.modules.agents.domain.conversations import PageCursor, like_contains
-from fdi.platform.db.models import AgentRunRow, ConversationMessageRow, ConversationRow
+from fdi.modules.agents.models import AgentRunRow, ConversationMessageRow, ConversationRow
 
 
 @dataclass(frozen=True)

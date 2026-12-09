@@ -39,7 +39,7 @@ from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.modules.agents.domain.runtime import RunStatus
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import RunNotFound, RunRejected
+from fdi.modules.agents.runtime.specs import RunNotFound, RunRejected
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep

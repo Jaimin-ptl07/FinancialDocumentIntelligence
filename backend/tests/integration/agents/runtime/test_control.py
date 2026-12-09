@@ -17,11 +17,12 @@ import pytest
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RunConflict
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.runtime.specs import RunConflict
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.modules.jobs import JobRepository
 from fdi.pipeline.agent_graphs import AskGraph
-from tests.integration.agent_runtime.conftest import (
+from tests.integration.agents.runtime.conftest import (
     RecordingAgent,
     event_types,
     run_row,
@@ -205,7 +206,7 @@ async def test_a_rejected_approval_skips_the_action_and_stops_the_run(
 async def test_an_approval_is_decided_once_and_only_by_the_runs_invitee(
     session_factory, make_runtime, user_id
 ) -> None:
-    from tests.integration.agent_runtime.conftest import new_user
+    from tests.integration.agents.runtime.conftest import new_user
 
     graph = _approval_graph([])
     service = make_runtime(RecordingAgent(_script()), graphs={"ask": graph})
@@ -213,7 +214,7 @@ async def test_an_approval_is_decided_once_and_only_by_the_runs_invitee(
     await service.execute(run_id, 1)
     approval = await _pending_approval(session_factory, run_id)
     stranger = await new_user(session_factory)
-    from fdi.modules.agents.runtime.runs import RunNotFound
+    from fdi.modules.agents.runtime.specs import RunNotFound
 
     async with session_factory() as s:
         with pytest.raises(RunNotFound):

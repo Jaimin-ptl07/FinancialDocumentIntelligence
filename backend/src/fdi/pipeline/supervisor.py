@@ -60,6 +60,24 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_report import ReportKind
+from fdi.modules.agents import (
+    ANALYTICS,
+    COMPARISON,
+    EXTRACTION,
+    REPORTING,
+    RESEARCH,
+    VERIFICATION,
+    AgentRunRepository,
+    ConversationReply,
+    ConversationRepository,
+    RunCancelled,
+    RunContext,
+    RunOutcome,
+    ToolEnv,
+    ToolRegistry,
+    as_data,
+    traced_node,
+)
 from fdi.modules.agents.domain.answer_policy import enforce, not_verified_section, render_answer
 from fdi.modules.agents.domain.claims import (
     Claim,
@@ -97,26 +115,7 @@ from fdi.modules.agents.domain.runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.modules.agents.prompts import Prompt, as_data
-from fdi.modules.agents.repositories.conversations import ConversationRepository
-from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import (
-    ConversationReply,
-    RunCancelled,
-    RunContext,
-    RunOutcome,
-    traced_node,
-)
-from fdi.modules.agents.tools.registry import (
-    ANALYTICS,
-    COMPARISON,
-    EXTRACTION,
-    REPORTING,
-    RESEARCH,
-    VERIFICATION,
-    ToolEnv,
-    ToolRegistry,
-)
+from fdi.modules.agents.models import AgentRunRow, AgentToolInvocationRow
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.documents.models import Document
@@ -127,9 +126,8 @@ from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.research_reports import ReportWriter
 from fdi.pipeline.verification import ask_citation, citations_for, evidence_views, verify_figures
-from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.research_repository import ResearchRepository
-from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, json_object
+from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, Prompt, json_object
 
 log = structlog.get_logger(__name__)
 

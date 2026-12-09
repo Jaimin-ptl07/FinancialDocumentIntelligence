@@ -21,7 +21,7 @@ from fdi.modules.jobs import (
     publish_pending,
     sweep_stale,
 )
-from tests.integration.agent_runtime.conftest import (
+from tests.integration.agents.runtime.conftest import (
     RecordingAgent,
     make_stale,
     run_row,

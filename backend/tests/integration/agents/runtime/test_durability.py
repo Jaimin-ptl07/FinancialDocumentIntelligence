@@ -24,12 +24,14 @@ from sqlalchemy import text
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.modules.agents.domain.runtime import Budget, RunStatus, WriteClass
 from fdi.modules.agents.infrastructure.checkpointer import delete_threads, open_checkpointer
+from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RunContext, RunOutcome
+from fdi.modules.agents.runtime.execution import RunContext
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.runtime.specs import RunOutcome
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.platform.db.models import AgentRunRow
-from tests.integration.agent_runtime.conftest import (
+from tests.integration.agents.runtime.conftest import (
     RecordingAgent,
     dispatch_version,
     event_types,

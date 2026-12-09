@@ -35,15 +35,14 @@ from fdi.core.research import (
     result_key,
     session_memory,
 )
+from fdi.modules.agents import AgentRunService, ConversationRepository, RunNotFound, RunRejected
 from fdi.modules.agents.domain.claims import claim_from_body
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
-from fdi.modules.agents.repositories.conversations import ConversationRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, RunNotFound, RunRejected
+from fdi.modules.agents.models import AgentToolInvocationRow
 from fdi.modules.companies.models import Company
 from fdi.modules.facts.domain.evidence import parse_evidence_id
 from fdi.modules.retrieval import RetrievalService
 from fdi.platform.db.models import (
-    AgentToolInvocationRow,
     AnalyticsResultRow,
     ComparisonResultRow,
     EvidenceSnapshotRow,
@@ -157,7 +156,7 @@ class ResearchService:
         """Delete the session and everything saved in it. Runs still writing
         into it are cancelled first; finished runs stay, unlinked, as audit."""
         await self.get(session_id, user_id)
-        from fdi.modules.agents.repositories.runs import AgentRunRepository  # no cycle at import
+        from fdi.modules.agents import AgentRunRepository  # no cycle at import
 
         for run in await AgentRunRepository(self._s).runs_for_research_session(session_id):
             if run.status not in TERMINAL_RUN_STATUSES:

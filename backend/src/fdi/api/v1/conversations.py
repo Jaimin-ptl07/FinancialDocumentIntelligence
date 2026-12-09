@@ -45,9 +45,10 @@ from fdi.modules.agents.domain.conversations import (
 )
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
+from fdi.modules.agents.models import ConversationMessageRow, ConversationRow
 from fdi.modules.agents.repositories.conversations import ConversationRepository
 from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import RunNotFound, RunRejected
+from fdi.modules.agents.runtime.specs import RunNotFound, RunRejected
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.identity import CurrentUserDep
@@ -55,7 +56,6 @@ from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 

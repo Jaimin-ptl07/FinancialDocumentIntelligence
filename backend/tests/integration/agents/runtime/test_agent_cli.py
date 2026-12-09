@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
-from tests.integration.agent_runtime.conftest import submit_run
+from tests.integration.agents.runtime.conftest import submit_run
 
 pytestmark = pytest.mark.integration
 

@@ -12,9 +12,9 @@ from fdi.modules.agents.domain.runtime import Budget
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.usage import DailySpendExceeded, SpendCap, spend_today
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, new_user, run_row
-from tests.integration.agent_runtime.hardening_support import seed_spend
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, new_user, run_row
+from tests.integration.agents.runtime.hardening_support import seed_spend
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,
@@ -121,7 +121,7 @@ async def client_for(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypa
 
     from fdi.platform.config import get_settings
     from tests.conftest import TEST_SIGNING_SECRET
-    from tests.integration.agent_runtime.conftest import RecordingAgent
+    from tests.integration.agents.runtime.conftest import RecordingAgent
     from tests.integration.conftest import INVITEE_PASSWORD, authenticate
 
     @asynccontextmanager

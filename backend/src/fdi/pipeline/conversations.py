@@ -20,6 +20,14 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.agents import (
+    AgentRunService,
+    ConversationPage,
+    ConversationRepository,
+    GraphSpec,
+    RunNotFound,
+    RunRejected,
+)
 from fdi.modules.agents.domain.conversations import (
     DEFAULT_TITLE,
     ChatInputError,
@@ -28,11 +36,9 @@ from fdi.modules.agents.domain.conversations import (
     normalise_company_ids,
 )
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget
-from fdi.modules.agents.repositories.conversations import ConversationPage, ConversationRepository
-from fdi.modules.agents.runtime.runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
-from fdi.modules.companies.models import Company
+from fdi.modules.agents.models import ConversationMessageRow, ConversationRow
+from fdi.modules.companies import CompanyRepository
 from fdi.modules.usage import SpendCap
-from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.research_repository import ResearchRepository
 
 MAX_TITLE = 200
@@ -73,7 +79,7 @@ class ConversationService:
         except ChatInputError as exc:
             raise RunRejected(str(exc)) from exc
         for company_id in ids:
-            if await self._s.get(Company, company_id) is None:
+            if await CompanyRepository(self._s).get(company_id) is None:
                 raise RunRejected(f"no Company {company_id}")
         return ids
 

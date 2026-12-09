@@ -58,12 +58,15 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.agents.domain.runtime import RunStatus
-from fdi.modules.jobs.models import OutboxEventRow
-from fdi.modules.llmops.models import PromptVersionRow
-from fdi.modules.usage import SpendCap, cost_usd_expr
-from fdi.modules.usage.models import LlmUsageEvent
+from fdi.modules.agents.models import (
+    AgentEventRow,
+    AgentRunRow,
+    AgentTaskRow,
+    AgentToolInvocationRow,
+)
+from fdi.modules.agents.repositories.ops import AgentOpsRepository
+from fdi.modules.usage import SpendCap
 from fdi.platform.config import Settings
-from fdi.platform.db.models import AgentEventRow, AgentRunRow, AgentTaskRow, AgentToolInvocationRow
 
 log = structlog.get_logger(__name__)
 
@@ -168,9 +171,7 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
             {"run_ids": ",".join(stuck)}))
 
     # Outbox backlog.
-    unsent, oldest = (await session.execute(
-        select(func.count(OutboxEventRow.id), func.min(OutboxEventRow.created_at))
-        .where(OutboxEventRow.published_at.is_(None)))).one()
+    unsent, oldest = await AgentOpsRepository(session).outbox_backlog()
     unsent = int(unsent or 0)
     age = (now - oldest).total_seconds() if oldest is not None else 0.0
     if unsent > thresholds.outbox_backlog or age > thresholds.outbox_age_seconds:
@@ -196,9 +197,7 @@ async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, price
     # Today's total spend.
     if thresholds.daily_spend_inr > 0:
         start, _ = prices.window(now)
-        usd = (await session.execute(
-            select(func.coalesce(func.sum(cost_usd_expr(LlmUsageEvent, prices)), 0))
-            .where(LlmUsageEvent.created_at >= start))).scalar_one()
+        usd = await AgentOpsRepository(session).spend_usd_since(prices, start)
         spent = float(usd) * prices.usd_to_inr
         if spent > thresholds.daily_spend_inr:
             alerts.append(Alert(
@@ -216,10 +215,7 @@ async def _code_draft_alerts(session: AsyncSession) -> list[Alert]:
     Informational: a deploy routinely brings them (only local drafts them;
     prod logs code drift instead), and the owner approves them on the
     screen -- nothing is broken until then, live keeps serving."""
-    rows = (await session.execute(
-        select(PromptVersionRow.prompt_name, PromptVersionRow.code_revision)
-        .where(PromptVersionRow.status == "draft", PromptVersionRow.origin == "code")
-        .order_by(PromptVersionRow.prompt_name))).all()
+    rows = await AgentOpsRepository(session).code_drafts()
     if not rows:
         return []
     parts = [f"{name} (from code {rev[:7]})" if rev else f"{name} (from code)"
@@ -231,12 +227,7 @@ async def _code_draft_alerts(session: AsyncSession) -> list[Alert]:
 async def _llm_call_alerts(session: AsyncSession, thresholds: AlertThresholds,
                            since: datetime) -> list[Alert]:
     """`llm_failure_rate` and `llm_retry_rate`, from the usage ledger."""
-    e = LlmUsageEvent
-    calls, failed, retried = (await session.execute(
-        select(func.count(e.id),
-               func.count(e.id).filter(e.status == "failed"),
-               func.count(e.id).filter(e.attempts > 1))
-        .where(e.created_at >= since))).one()
+    calls, failed, retried = await AgentOpsRepository(session).call_counts(since)
     calls, failed, retried = int(calls or 0), int(failed or 0), int(retried or 0)
     out: list[Alert] = []
     if calls < thresholds.llm_min_calls:
@@ -422,15 +413,8 @@ async def spend_report(session: AsyncSession, prices: SpendCap, *, days: int = 7
     and Agent-run spend per completed Agent task."""
     now = now or datetime.now(UTC)
     since = now - timedelta(days=days)
-    e = LlmUsageEvent
-    day = func.to_char(func.date_trunc("day", e.created_at), "YYYY-MM-DD")
-    owner = func.coalesce(e.user_id, AgentRunRow.user_id)
-    cost = cost_usd_expr(e, prices)
-    rows = (await session.execute(
-        select(day, owner, func.count(e.id), func.sum(e.input_tokens), func.sum(e.output_tokens),
-               func.sum(cost))
-        .select_from(e).outerjoin(AgentRunRow, AgentRunRow.id == e.agent_run_id)
-        .where(e.created_at >= since).group_by(day, owner).order_by(day, owner))).all()
+    ledger = AgentOpsRepository(session)
+    rows = await ledger.spend_by_day_and_owner(prices, since)
 
     def row(d: object, u: object, n: int | None, i: int | None, o: int | None,
             usd: Decimal | None) -> SpendRow:
@@ -444,9 +428,7 @@ async def spend_report(session: AsyncSession, prices: SpendCap, *, days: int = 7
     by_day = [SpendRow(d, None, sum(x.calls for x in rs), sum(x.input_tokens for x in rs),
                        sum(x.output_tokens for x in rs), round(sum(x.inr for x in rs), 4))
               for d, rs in sorted(days_map.items())]
-    agent_usd = (await session.execute(
-        select(func.coalesce(func.sum(cost), 0))
-        .where(e.created_at >= since, e.agent_run_id.is_not(None)))).scalar_one()
+    agent_usd = await ledger.agent_spend_usd_since(prices, since)
     completed = int((await session.execute(
         select(func.count(AgentTaskRow.id))
         .where(AgentTaskRow.status == "completed", AgentTaskRow.finished_at >= since)

@@ -20,14 +20,14 @@ from fdi.modules.jobs import JobRepository
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.shared.llm.pricing import LlmCallUsage
-from tests.integration.agent_runtime.conftest import (
+from tests.integration.agents.runtime.conftest import (
     BIG_BUDGET,
     RecordingAgent,
     event_types,
     run_row,
     submit_run,
 )
-from tests.integration.test_ask import marked_doc  # noqa: F401 -- fixture
+from tests.integration.agents.test_ask import marked_doc  # noqa: F401 -- fixture
 
 pytestmark = pytest.mark.integration
 

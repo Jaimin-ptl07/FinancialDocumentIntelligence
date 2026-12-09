@@ -42,15 +42,15 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,
     reply,
     seed_acme,
 )
-from tests.integration.agent_runtime.supervisor_support import text as say
+from tests.integration.agents.runtime.supervisor_support import text as say
 from tests.integration.extraction_support import AnsweringClient, indexed_report
 
 pytestmark = pytest.mark.integration

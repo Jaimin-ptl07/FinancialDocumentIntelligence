@@ -86,14 +86,15 @@ from fdi.core.judge import (
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
-from fdi.modules.agents.ports import AgentClient
-from fdi.modules.agents.repositories.runs import AgentRunRepository
-from fdi.modules.agents.runtime.runs import (
+from fdi.modules.agents import (
+    AgentClient,
+    AgentRunRepository,
     AgentRunService,
     GraphSpec,
     RunRejected,
 )
+from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
+from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StageContext
@@ -149,7 +150,6 @@ from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 

@@ -21,6 +21,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.agents.prompts import SYNTHESIZE
 from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.agents.runtime.runs import AgentRunService
@@ -50,19 +51,18 @@ from fdi.pipeline.llm_eval import (
 )
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, submit_run
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, submit_run
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,
     reply,
     seed_acme,
 )
-from tests.integration.agent_runtime.supervisor_support import text as say
+from tests.integration.agents.runtime.supervisor_support import text as say
 from tests.integration.conftest import job_services
 from tests.integration.financial_fixtures import put_artifact
 

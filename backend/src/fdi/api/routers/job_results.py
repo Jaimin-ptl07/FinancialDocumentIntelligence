@@ -11,8 +11,9 @@ jobs' `GET /jobs`, so the route table keeps its order.
 
 from fastapi import APIRouter, HTTPException, Response
 
-from fdi.api.schemas import AskResponse, EvalResultView
+from fdi.api.schemas import EvalResultView
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.agents.schemas import AskResponse
 from fdi.modules.documents import RegistryRepository, StoreDep
 from fdi.modules.extraction.schemas import ExtractDocumentView
 from fdi.modules.identity import CurrentUserDep

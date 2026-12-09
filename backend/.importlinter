@@ -194,6 +194,7 @@ containers =
     fdi.modules.facts
     fdi.modules.retrieval
     fdi.modules.extraction
+    fdi.modules.agents
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -221,6 +222,7 @@ source_modules =
     fdi.modules.facts.domain
     fdi.modules.retrieval.domain
     fdi.modules.extraction.domain
+    fdi.modules.agents.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -348,9 +350,6 @@ allowed_importers =
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry.
     fdi.pipeline.llm_eval
-# Task 16 (agents) deletes this entry when it moves fdi.modules.agents.repositories.runs (extraction's
-# repository left fdi.platform.db in Task 13; it reads AppUser as fdi.modules.*.repository).
-    fdi.platform.db
     fdi.cli
 
 [importlinter:contract:fdi-public-api-audit]
@@ -410,8 +409,6 @@ allowed_importers =
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
     fdi.pipeline.llm_eval
-# Task 16 (agents) deletes this entry (agent_ops lists pending code drafts).
-    fdi.modules.agents.runtime.ops
 
 [importlinter:contract:fdi-public-api-usage]
 name = usage is reached only through its __init__
@@ -443,8 +440,6 @@ allowed_importers =
     fdi.workers
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (agent_ops sums the ledger for the spend alert).
-    fdi.modules.agents.runtime.ops
 # Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
     fdi.pipeline.llm_eval
 
@@ -482,8 +477,6 @@ allowed_importers =
     fdi.workers
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (agent_ops counts unsent outbox rows).
-    fdi.modules.agents.runtime.ops
 # Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
     fdi.pipeline.llm_eval
 
@@ -590,8 +583,6 @@ allowed_importers =
     fdi.workers
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (a conversation checks its Company exists).
-    fdi.pipeline.conversations
 # Task 17 (research) deletes this entry (a research session checks its Company exists).
     fdi.pipeline.research
 
@@ -694,6 +685,52 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
+
+[importlinter:contract:fdi-public-api-agents]
+name = agents is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.agents.routers
+    fdi.modules.agents.dependencies
+    fdi.modules.agents.runtime
+    fdi.modules.agents.tools
+    fdi.modules.agents.prompts
+    fdi.modules.agents.repositories
+    fdi.modules.agents.infrastructure
+    fdi.modules.agents.ports
+    fdi.modules.agents.schemas
+allowed_importers =
+    fdi.modules.agents
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-agents-models]
+name = agents' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.agents.models
+allowed_importers =
+    fdi.modules.agents
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 17 (research) deletes this entry (the ask/report graphs read their run and tool calls).
+    fdi.pipeline.agent_graphs
+# Task 17 (research) deletes this entry (conversations create and page their threads).
+    fdi.pipeline.conversations
+# Task 17 (research) deletes this entry (a research session reads its runs' tool calls).
+    fdi.pipeline.research
+# Task 17 (research) deletes this entry (the report writer reads its run and tool calls).
+    fdi.pipeline.research_reports
+# Task 17 (research) deletes this entry (the supervisor reads its run and tool calls).
+    fdi.pipeline.supervisor
+# Task 18 (evaluation) deletes this entry (the eval job reads its child runs).
+    fdi.pipeline.llm_eval
 
 # R10.1 (Task 10 fix round 1): documents writes usage's ledger only through usage's
 # public repository (UsageRepository.record_ocr_usage / delete_for_document). Its one

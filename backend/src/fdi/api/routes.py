@@ -15,7 +15,6 @@ from fastapi import (
 
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.schemas import (
-    AskRequest,
     EvalRequest,
     LeaderboardEntry,
     LeaderboardView,
@@ -25,6 +24,7 @@ from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.schemas import AskRequest
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (

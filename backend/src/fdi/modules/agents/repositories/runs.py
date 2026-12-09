@@ -31,15 +31,15 @@ from fdi.modules.agents.domain.runtime import (
     RunStatus,
     TaskStatus,
 )
-from fdi.modules.identity.models import AppUser
-from fdi.modules.jobs import LeaseLost, stale_heartbeat
-from fdi.platform.db.models import (
+from fdi.modules.agents.models import (
     AgentApprovalRow,
     AgentEventRow,
     AgentRunRow,
     AgentTaskRow,
     AgentToolInvocationRow,
 )
+from fdi.modules.identity.models import AppUser
+from fdi.modules.jobs import LeaseLost, stale_heartbeat
 
 # The Postgres NOTIFY channel a Run event is announced on (payload: run id).
 # The SSE endpoint's listener wakes on it; the event itself is read from the

@@ -23,6 +23,7 @@ from typing import Final
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.modules.agents.models import AgentApprovalRow, AgentRunRow, ConversationRow
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, Cursor, clip
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.audit.repositories.events import (
@@ -41,13 +42,7 @@ from fdi.modules.extraction.models import (
     ValueReview,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.platform.db.models import (
-    AgentApprovalRow,
-    AgentRunRow,
-    ConversationRow,
-    ResearchReportRow,
-    ResearchSessionRow,
-)
+from fdi.platform.db.models import ResearchReportRow, ResearchSessionRow
 
 MAX_PAGE: Final = 200
 MAX_EXPORT: Final = 50_000

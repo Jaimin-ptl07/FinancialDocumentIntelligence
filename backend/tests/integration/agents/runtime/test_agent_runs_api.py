@@ -5,7 +5,7 @@ consumes the broker, so a test plays the worker by executing the run
 eagerly -- the same split as tests/integration/test_jobs.py.
 
 Since S7, `/ask` submits a `supervisor` run (its whole-graph contract is
-tests/integration/agent_runtime/test_conversations_api.py). The API tests
+tests/integration/agents/runtime/test_conversations_api.py). The API tests
 here drive a plain `ask` graph run, submitted directly: they are about the
 runtime's HTTP surface, which is the same for every graph.
 """
@@ -22,7 +22,7 @@ from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
-from tests.integration.agent_runtime.conftest import RecordingAgent, new_user, submit_run
+from tests.integration.agents.runtime.conftest import RecordingAgent, new_user, submit_run
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate
 
 pytestmark = pytest.mark.integration

@@ -25,15 +25,9 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from fdi.modules.agents import EXTRACTION, Gate, RegisteredTool, ToolEnv, ToolResult
+from fdi.modules.agents import Args as _Args
 from fdi.modules.agents.domain.runtime import WriteClass
-from fdi.modules.agents.tools.registry import (
-    EXTRACTION,
-    Gate,
-    RegisteredTool,
-    ToolEnv,
-    ToolResult,
-    _Args,
-)
 from fdi.modules.extraction import (
     EngineDeps,
     ExtractionService,

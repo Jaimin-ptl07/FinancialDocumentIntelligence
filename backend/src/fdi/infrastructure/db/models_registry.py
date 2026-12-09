@@ -5,6 +5,7 @@ freeze test reads `Base` through it. Each module's `models` is added here when t
 module moves in.
 """
 
+import fdi.modules.agents.models  # noqa: F401
 import fdi.modules.audit.models  # noqa: F401
 import fdi.modules.companies.models  # noqa: F401
 import fdi.modules.documents.models  # noqa: F401

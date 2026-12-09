@@ -14,9 +14,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.observability import tracing
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from tests.integration.agent_runtime.conftest import BIG_BUDGET
-from tests.integration.agent_runtime.hardening_support import FlakyModel, rate_limited
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET
+from tests.integration.agents.runtime.hardening_support import FlakyModel, rate_limited
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,

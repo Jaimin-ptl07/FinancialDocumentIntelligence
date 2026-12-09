@@ -6,7 +6,7 @@ and injection-shaped arguments, and as a write the registry must refuse.
 No database and no model: every probe here must be refused by the registry
 before a tool runs (`ToolEnv` is a stub that fails loudly if touched). That
 refused calls never write is proven against Postgres in
-tests/integration/agent_runtime/test_tool_security.py."""
+tests/integration/agents/runtime/test_tool_security.py."""
 
 from __future__ import annotations
 

@@ -16,8 +16,8 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
-from tests.integration.agent_runtime.conftest import new_user
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import new_user
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,

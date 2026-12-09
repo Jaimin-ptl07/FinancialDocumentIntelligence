@@ -94,7 +94,8 @@ async def test_invalid_llm_overrides_reject_an_eval_run() -> None:
 
     import pytest
 
-    from fdi.modules.agents.runtime.runs import AgentRunService, RunRejected
+    from fdi.modules.agents.runtime.runs import AgentRunService
+    from fdi.modules.agents.runtime.specs import RunRejected
     from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 
     class _Registry:

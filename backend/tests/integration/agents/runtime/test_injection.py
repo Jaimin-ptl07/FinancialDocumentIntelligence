@@ -19,9 +19,9 @@ from sqlalchemy import text as sql
 
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from tests.integration.agent_runtime import supervisor_support
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, run_row
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime import supervisor_support
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, run_row
+from tests.integration.agents.runtime.supervisor_support import (
     RoleAgent,
     call,
     reply,
@@ -31,7 +31,7 @@ from tests.integration.agent_runtime.supervisor_support import (
 
 pytestmark = pytest.mark.integration
 
-CORPUS = json.loads((Path(__file__).resolve().parents[4] / "docs" / "groundtruth" /
+CORPUS = json.loads((Path(__file__).resolve().parents[5] / "docs" / "groundtruth" /
                      "adversarial" / "injection-corpus.json").read_text(encoding="utf-8"))
 ENTRIES = CORPUS["entries"]
 PLANTED_VALUE = "99,999"

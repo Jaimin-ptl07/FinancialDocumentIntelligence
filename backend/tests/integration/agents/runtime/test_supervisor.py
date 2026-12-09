@@ -15,8 +15,8 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.shared.llm.call import Operation
-from tests.integration.agent_runtime.conftest import BIG_BUDGET, event_types, run_row
-from tests.integration.agent_runtime.supervisor_support import (
+from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
+from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
     call,
