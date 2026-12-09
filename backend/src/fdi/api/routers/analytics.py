@@ -1,5 +1,5 @@
-"""`GET /analytics`: corpus totals and per-stage pipeline throughput, cut out of
-`fdi.api.routes` (restructure Task 14, R15.1) with its body verbatim.
+"""`GET /analytics`: corpus totals and per-stage pipeline throughput: an app-level
+composition router (R15.1).
 
 It stays at app level, not in a module: the totals and stage throughput are
 documents' (its repositories), the costs are priced with usage's prices, and the
@@ -22,7 +22,7 @@ from fdi.modules.usage import UsagePrices
 from fdi.shared.llm.pricing import ocr_cost_inr
 
 
-# The response views (were in `fdi.api.schemas`, Task 19).
+# The response views.
 class CorpusTotalsView(BaseModel):
     """Whole-corpus intake figures. `document_count` counts rows,
     `doc_key_count` counts filings (rows grouped on `coalesce(doc_key, id)`),

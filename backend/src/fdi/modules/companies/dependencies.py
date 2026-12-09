@@ -1,7 +1,7 @@
 """Companies' request-scoped dependencies (ruling R3.7): what a Report's
-erase hooks read, and the entity-resolution threshold. Moved out of
-`fdi.api.deps`. The HTTP glue companies' and research's routers share (R11.3) --
-`refused` and the response mappers -- is in `presenters` (R11.5, Task 17)."""
+erase hooks read, and the entity-resolution threshold. The HTTP glue
+companies' and research's routers share (R11.3) -- `refused` and the response
+mappers -- is in `presenters` (R11.5)."""
 
 from collections.abc import Mapping
 from typing import Annotated

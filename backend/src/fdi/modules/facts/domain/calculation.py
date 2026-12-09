@@ -15,7 +15,7 @@ with the reason. A gap is never silently filled.
 Metric results -- what S8's Comparison agent returns `not_comparable` on: the
 rules decide, not judgement.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

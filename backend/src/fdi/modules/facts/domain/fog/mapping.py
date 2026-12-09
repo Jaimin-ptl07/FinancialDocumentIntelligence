@@ -16,7 +16,7 @@ The mapper assigns CONCEPTS ONLY. Every value already sits on a LineItem,
 parsed by `fdi.shared.numbers.parse_amount`; letting the model restate one
 reintroduces the comma bug this codebase already paid for.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ def row_ids(unit: MapUnit) -> tuple[str, ...]:
 
     `unit.item_ids` when it covers every label -- the normal path, populated
     by `units_from_fog` -- otherwise `unit.labels` itself, so a `MapUnit`
-    built without ids (an older caller, a test) still works. `fdi.core` is
+    built without ids (an older caller, a test) still works. The `domain` is
     pure and TOTAL: this never raises and never lets a short `item_ids`
     desync a row from its id."""
     if len(unit.item_ids) == len(unit.labels):

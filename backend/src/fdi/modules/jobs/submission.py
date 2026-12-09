@@ -1,9 +1,10 @@
 """Admitting, persisting and publishing an API job (T5, T7, S6).
 
 Shared by every route that queues expensive work -- the unversioned routes
-(`fdi.api.routes`) and the `/api/v1/` resources (Extraction runs) -- so there
-is exactly one admission path: one rate limit, one refund rule, one place
-the job row becomes visible before its message is published.
+(`/ask`, `/extract/document`, `/eval`, ...) and the `/api/v1/` resources
+(Extraction runs) -- so there is exactly one admission path: one rate limit,
+one refund rule, one place the job row becomes visible before its message is
+published.
 
 Publishing goes through the transactional outbox (ADR-0010): the job row and
 its outbox row commit together, then the outbox row is published. A crash or

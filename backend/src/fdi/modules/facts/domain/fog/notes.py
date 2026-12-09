@@ -36,7 +36,7 @@ PAGE BOUNDING is mandatory, not cosmetic: the AGM notice that follows the
 financial statements restarts its own ``1)``, ``4)``, ``7)`` numbering and would
 collide with the statement notes.
 
-Pure (`fdi.core` law): takes already-parsed OCR structures, performs no I/O, is
+Pure (`domain` law): takes already-parsed OCR structures, performs no I/O, is
 deterministic, and never raises -- malformed input degrades to an empty index.
 """
 

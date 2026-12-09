@@ -1,8 +1,7 @@
-"""Jobs' persistence: the API jobs themselves (`JobRepository`, T5; cut out of
-`fdi.platform.db.repository`), their leases and the transactional outbox (S6,
-migration 0021; ADR-0010). The lease and outbox classes were cut out of
-`fdi.modules.agents.repositories.runs` (R3.2): the job runner and the outbox relay sit
-below the agent runtime.
+"""Jobs' persistence: the API jobs themselves (`JobRepository`, T5), their
+leases and the transactional outbox (S6, migration 0021; ADR-0010). The lease
+and outbox classes live here, not in agents (R3.2): the job runner and the
+outbox relay sit below the agent runtime.
 
 A worker's writes are CONDITIONAL on the lease it holds (`lease_token`): one
 that lost its lease finds its writes match no row and stops (`LeaseLost`) --

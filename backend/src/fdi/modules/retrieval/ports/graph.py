@@ -3,8 +3,8 @@ three read methods (`neighbors`, `document_structure`, `reading_order`) every
 graph retrieval tool (RT-5) calls, and `delete_document`. All async: every
 caller is already `async def`, and a sync store would block the event loop.
 
-`PostgresGraphStore` (platform, does I/O; ADR-0026) structurally satisfies this
-without importing it -- `platform` may not import `pipeline`. `FakeGraphStore`
+`PostgresGraphStore` (`retrieval.infrastructure.postgres_graph`, does I/O;
+ADR-0026) structurally satisfies this without importing it. `FakeGraphStore`
 lives here for tests and is the reference semantics the Postgres store is
 checked against (tests/integration/test_postgres_graphstore.py). Node ids are
 namespaced `{doc_id}:{bare_id}` by `GraphLoadStage` before ever reaching `load`

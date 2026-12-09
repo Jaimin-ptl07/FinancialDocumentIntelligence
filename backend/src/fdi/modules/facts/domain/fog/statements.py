@@ -23,7 +23,7 @@ THREE THINGS MEASUREMENT FORCED
    alone is undecidable, and mapping caption rows as if they were values
    produced several wrong assignments.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

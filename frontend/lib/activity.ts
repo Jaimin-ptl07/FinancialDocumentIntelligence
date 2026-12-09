@@ -6,7 +6,7 @@
  *  Pure and order-free: events are de-duplicated by id and folded in `seq`
  *  order, so the same events -- delivered out of order, twice, or replayed
  *  from the start after a reload -- always make the same block. The payload
- *  fields read here are the backend's contract (`fdi.api.v1.run_events`,
+ *  fields read here are the backend's contract (`fdi.modules.agents.routers.events`,
  *  generated into `lib/api/v1.d.ts`); a field an older run's events lack is
  *  treated as absent, never trusted. */
 

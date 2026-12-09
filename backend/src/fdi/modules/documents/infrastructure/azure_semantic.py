@@ -1,9 +1,10 @@
 """AzureOpenAIClient -- SemanticClient backed by Azure OpenAI (GPT).
 
-Lives in `platform` (does I/O), not `pipeline`: the `SemanticClient` protocol,
-`SemanticStage`, and `FakeSemanticClient` live in `fdi.modules.documents.ports.semantic`. This
-module structurally satisfies that protocol without importing it -- `platform`
-may not import `pipeline` per the layered architecture contract.
+Lives in documents' `infrastructure/` (does I/O): the `SemanticClient`
+protocol, `SemanticStage`, and `FakeSemanticClient` live in
+`fdi.modules.documents.ports.semantic`, and this adapter satisfies that
+protocol structurally (rule 2: `infrastructure` sits beside `ports`, below the
+services).
 
 `AzureOpenAI` is imported at module level (rather than inside `classify`) so
 tests can monkeypatch
@@ -28,7 +29,7 @@ from fdi.shared.llm.call import CallMeta
 
 
 class AzureOpenAIClient:
-    """SemanticClient backed by Azure OpenAI. Lives in platform (does I/O)."""
+    """SemanticClient backed by Azure OpenAI (does I/O)."""
 
     def __init__(
         self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,

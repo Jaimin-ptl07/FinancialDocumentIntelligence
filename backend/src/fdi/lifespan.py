@@ -1,9 +1,9 @@
 """The API process's lifespan: engine, clients and registries startup + shutdown.
 
-Cut out of the app factory (`fdi.main`, was `fdi.api.app`) in Task 19, body
-verbatim. It is the API's composition root: the one place that builds the
-concrete clients and hands them to routes through `app.state`, and the one
-place `api` may name `fdi.workers` (see the local import below).
+Kept apart from the app factory (`fdi.main`). It is the API's composition
+root: the one place that builds the concrete clients and hands them to routes
+through `app.state`, and the one place the API process may name `fdi.workers`
+(see the local import below).
 """
 
 import contextlib

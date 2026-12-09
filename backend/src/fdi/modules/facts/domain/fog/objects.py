@@ -8,7 +8,7 @@ touching financial reasoning.
 
 This module owns shapes only; the algorithms live in `fdi.modules.facts.domain.fog.build`.
 
-Pure (`fdi.core` law): no I/O, deterministic, total -- except `edge_body`,
+Pure (`domain` law): no I/O, deterministic, total -- except `edge_body`,
 which raises on an unknown edge type ON PURPOSE (see its docstring).
 """
 
@@ -44,7 +44,7 @@ class LineItem:
     the VALUED rows of the table -- it is what `line_item_id` hashes on, so it
     must not move when a header or caption row is reclassified. `source_row` is
     the RAW `cell.row_index` in the OCR grid, and it is the only one that can
-    address a cell: `core/provenance.py::_table_row_regions` indexes the raw
+    address a cell: `documents/domain/provenance.py::_table_row_regions` indexes the raw
     grid, so handing it a valued-row ordinal returns the geometry of a
     different line (or `None`) and draws the highlight box on the wrong row."""
 
@@ -104,7 +104,7 @@ def line_item_body(item: LineItem) -> dict[str, object]:
 def edge_body(edge: Edge) -> dict[str, object]:
     """An Edge as a JSON-safe mapping.
 
-    Raises on an unknown type -- the ONE deliberate exception to the `fdi.core`
+    Raises on an unknown type -- the ONE deliberate exception to the `domain`
     totality law. An edge type is authored in code, never read from a document,
     so a bad one is a programming error; degrading it to a silent skip would
     produce a graph that nothing traverses and no test notices."""

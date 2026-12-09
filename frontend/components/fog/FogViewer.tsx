@@ -14,7 +14,7 @@
  *  `PdfCanvas` always gets `regions={null}`: a FOG line item carries its
  *  ADDRESS (page, table_index, source_row), not its geometry. Resolving
  *  `structure.tables[i].grid.cell_regions[row]` here would be a second
- *  implementation of `core/provenance.py` in TypeScript (spec §4) -- two
+ *  implementation of `documents/domain/provenance.py` in TypeScript (spec §4) -- two
  *  representations of one rule drifting apart is the shape of the RITES
  *  note-grammar bug, where all 10 references silently resolved to nothing. */
 

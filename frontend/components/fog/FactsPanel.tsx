@@ -2,7 +2,7 @@
  *  proves it.
  *
  *  Presentational only: props in, markup out. Method weight tracks evidence
- *  tier, mirroring `core/fog_reason.py::_tier` EXACTLY: memory, a section-
+ *  tier, mirroring `facts/domain/fog/reason.py::_tier` EXACTLY: memory, a section-
  *  confirmed lexical hit, and an EXACT lexical hit (score >= 0.95) are the
  *  heaviest evidence; an LLM judgement is mid; a bare token overlap is the
  *  lightest.
@@ -21,7 +21,7 @@ import { formatInr } from "@/lib/format";
 
 const NO_PROOF = "no proof recorded";
 
-/** Mirrors `core/fog_reason.py::_EXACT_SCORE`. */
+/** Mirrors `facts/domain/fog/reason.py::_EXACT_SCORE`. */
 const EXACT_SCORE = 0.95;
 
 function methodWeight(method: string, score: number): number {

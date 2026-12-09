@@ -15,9 +15,8 @@ verification step checks a claim against.
 Every Invitee may read every Report (public filings); the access-token gate
 on `v1_router` is the only check.
 
-Retrieval's unversioned routes live here too, cut out of `fdi.api.routes`
-(restructure Task 14) with their bodies verbatim, on two routers the
-composition root includes where `fdi.api.routes` registered them:
+Retrieval's unversioned routes live here too, on two routers the composition
+root (`fdi.api.router.include_routers`) includes at their original positions:
 `search_router` (`/search`, `/retrieve/vector`) right after documents' `router`,
 then companies' `POST /entities/resolve`, then `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`),

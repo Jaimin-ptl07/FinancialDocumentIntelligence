@@ -1,6 +1,6 @@
 """The agent runtime's request-scoped dependencies (ruling R3.7): the run
 budget, the graph catalogue, the run-event notifier and the model client,
-all built in lifespan. Moved out of `fdi.api.deps`."""
+all built in lifespan (`fdi.lifespan`)."""
 
 from typing import Annotated
 

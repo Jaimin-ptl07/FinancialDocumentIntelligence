@@ -1,5 +1,4 @@
-"""Usage's request-scoped dependencies (ruling R3.7). Moved out of
-`fdi.api.deps`."""
+"""Usage's request-scoped dependencies (ruling R3.7)."""
 
 from typing import Annotated
 

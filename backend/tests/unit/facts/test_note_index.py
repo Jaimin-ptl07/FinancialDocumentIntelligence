@@ -129,7 +129,7 @@ def test_front_matter_numbering_cannot_hijack_a_note_reference():
 
 
 def test_two_regions_of_one_basis_are_merged_not_overwritten():
-    """`core/basis.py` collapses only CONSECUTIVE same-basis anchors, so
+    """`documents/domain/basis.py` collapses only CONSECUTIVE same-basis anchors, so
     [standalone, consolidated, standalone] is a real shape. Assigning per region
     threw the first region's notes away silently."""
     basis = {

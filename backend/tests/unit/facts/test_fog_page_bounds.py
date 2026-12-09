@@ -288,7 +288,7 @@ def test_the_bodies_are_deterministic_with_the_new_region_records():
 
 
 def test_malformed_input_still_never_raises_through_the_new_bound():
-    """`fdi.core` is TOTAL. The per-region bound scans paragraphs once per
+    """A `domain` is TOTAL. The per-region bound scans paragraphs once per
     region, so a malformed paragraph list gets more chances to raise, not
     fewer."""
     for ocr in (

@@ -579,7 +579,7 @@ async def _basis_artifact_for(ctx: ExtractContext) -> Mapping[str, object]:
     unreadable body to `{}`, and `page_basis` treats an empty/malformed
     artifact as 'every page is unknown' -- which `_basis_keep` always keeps,
     so extraction proceeds unscoped by basis rather than failing. Logged
-    here (pipeline layer; fdi.core stays log-free) so an absent artifact is
+    here (service layer; the pure `domain` stays log-free) so an absent artifact is
     distinguishable from one with `regions: []` (a document with no
     standalone/consolidated anchors, legitimately unscoped)."""
     basis = await _read_latest_artifact(ctx, "basis")

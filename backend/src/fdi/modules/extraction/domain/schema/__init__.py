@@ -9,7 +9,7 @@ or a stored row (`field_from_mapping`), what makes a set of Fields valid
 the FDI standard v4.3 document becomes version 1 of the standard schema
 (`compile_standard_schema`).
 
-Pure (`fdi.core` law): no I/O, no clock, no RNG. Field ids for NEW user
+Pure (`domain` law): no I/O, no clock, no RNG. Field ids for NEW user
 Fields are minted by the caller; the standard schema's ids are derived from
 its tags (uuid5), so re-importing a later standard version keeps each Field's
 identity and therefore its cached reads.

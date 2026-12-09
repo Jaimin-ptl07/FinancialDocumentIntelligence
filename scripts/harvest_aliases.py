@@ -31,7 +31,7 @@ Only FACE rows (`origin == "face"`) are candidates: a note's rows are
 detail, and aliasing them would bind a concept to one issuer's schedule
 wording rather than the caption an auditor actually recognises.
 
-Pure and total, like `fdi.core`: `propose_aliases` does no I/O, malformed
+Pure and total, like a backend `domain`: `propose_aliases` does no I/O, malformed
 input returns `[]`, and it never raises. `main()` is the only place that
 touches a filesystem.
 
@@ -67,7 +67,7 @@ def _note_candidates(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ..
     tagged concept, since note rows are DETAIL and match descendants.
 
     Kept as a local copy rather than an import: `scripts/` depends on
-    `fdi.core` only, and this one small function is cheap to keep in sync
+    the pure `fdi.modules.*.domain` packages only, and this one small function is cheap to keep in sync
     by hand. It only matters here because `units_from_fog` needs a note
     candidate set to build note `MapUnit`s at all -- this harvester never
     proposes for a note row, so which concepts fill it does not otherwise

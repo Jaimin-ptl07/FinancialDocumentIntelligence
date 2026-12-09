@@ -1,6 +1,6 @@
 """evaluation's ORM rows: an eval run of a candidate over a dataset version
-(`eval_run`) and its per-case scores (`eval_case_result`). Cut out of
-`fdi.platform.db.models`; timestamps are server-side."""
+(`eval_run`) and its per-case scores (`eval_case_result`). Timestamps are
+server-side."""
 
 from datetime import datetime
 

@@ -1,6 +1,5 @@
 """Eval persistence: `eval_run` and `eval_case_result`. The caller owns the
-transaction — commit is theirs, not ours. Cut out of
-`fdi.platform.db.repository`."""
+transaction — commit is theirs, not ours."""
 
 import uuid
 

@@ -1,5 +1,5 @@
 """A job's status and result: `GET /jobs/{job_id}` and `GET /jobs/{job_id}/result`
-(T5), cut out of `fdi.api.routes` (R15.1).
+(T5): an app-level composition router (R15.1).
 
 They stay at app level, not in jobs: the status falls back to a ping job (a
 stage run, read through documents' repository and artifact store), and the

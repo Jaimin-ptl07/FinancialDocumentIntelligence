@@ -4,7 +4,7 @@
 router in the exact order the app always registered them (FastAPI matches in
 that order, and the route-table freeze test records it), each at the prefix it
 has today. `v1_router` is the versioned API, `/api/v1/`, one router module per
-resource (was `fdi.api.v1`); `fdi.api.openapi` builds the frontend's OpenAPI
+resource; `fdi.api.openapi` builds the frontend's OpenAPI
 document from it alone.
 
 Public by design (ADR-0002): the three /auth session routes, plus /health and

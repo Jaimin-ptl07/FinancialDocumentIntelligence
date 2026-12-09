@@ -5,7 +5,7 @@ already-measured primitives in `fdi.modules.facts.domain.fog.statements` / `note
 rather than reimplementing them -- those carry scars (the comma bug, the RITES
 note grammar, the caption rule) that are expensive to re-earn.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from fdi.modules.facts.domain.fog.statements import (
 from fdi.shared.numbers import is_nil_marker, parse_amount
 from fdi.shared.quantity import classify_quantity
 
-# A document with no basis anchors is a real shape (see core/basis.py): it
+# A document with no basis anchors is a real shape (see documents/domain/basis.py): it
 # yields `regions: []`. Indexing nothing would silently lose the whole filing,
 # so the fallback is ONE region of unknown basis spanning every page.
 _UNKNOWN_REGION = ("unknown", 1, 100_000)
@@ -68,7 +68,7 @@ def _bounded_regions(
 ) -> list[_Bounded]:
     """Each basis region, narrowed by the statement span found INSIDE IT.
 
-    The basis region alone is not a bound. `core/basis.py` gives a document that
+    The basis region alone is not a bound. `documents/domain/basis.py` gives a document that
     anchors only ONE basis (REMC, standalone-only) the whole filing as its
     region, and `_UNKNOWN_REGION` does the same for a document with no anchors
     at all. Scanning that span picks up the Board's Report and the Notice of
@@ -193,7 +193,7 @@ def build_statement_index(
     share vocabulary. Keeping several would give the FOG two competing
     balance sheets and no rule for choosing.
 
-    ONE PER (basis, statement) ACROSS ALL REGIONS, not per region. `core/basis.py`
+    ONE PER (basis, statement) ACROSS ALL REGIONS, not per region. `documents/domain/basis.py`
     collapses only CONSECUTIVE same-basis anchors, so
     `[standalone, consolidated, standalone]` is a supported document shape and
     used to emit `st:standalone:profit_and_loss` TWICE -- duplicate statement
@@ -286,7 +286,7 @@ def build_note_index(
     at 897,486, so a page-granular fetch hands both to whichever concept asks
     first.
 
-    A BASIS MAY OWN SEVERAL REGIONS. `core/basis.py` collapses only CONSECUTIVE
+    A BASIS MAY OWN SEVERAL REGIONS. `documents/domain/basis.py` collapses only CONSECUTIVE
     same-basis anchors, so `[standalone, consolidated, standalone]` is a
     supported shape. Assigning `bases[basis]` once per region made the LAST
     region overwrite the first -- notes silently vanished, and the resulting

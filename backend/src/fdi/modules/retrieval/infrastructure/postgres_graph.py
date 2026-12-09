@@ -4,10 +4,10 @@ ADR-0026). It replaced Neo4j: the graph is a strict two-level tree per Report
 read only one hop at a time, which a pair of indexed tables serves without a
 separate service.
 
-Lives in `platform` (does I/O), not `pipeline`: the `GraphStore` protocol and
-`FakeGraphStore` live in `fdi.modules.retrieval.ports.graph`, and this module satisfies
-that protocol structurally without importing it -- `platform` may not import
-`pipeline` per the layered architecture contract.
+Lives in retrieval's `infrastructure/` (does I/O): the `GraphStore` protocol
+and `FakeGraphStore` live in `fdi.modules.retrieval.ports.graph`, and this
+adapter satisfies that protocol structurally (rule 2: `infrastructure` sits
+beside `ports`, below the services).
 
 It owns an `async_sessionmaker` and opens one short transaction per call:
 pipeline stages get no database session, and a read must not ride on a caller's
@@ -62,7 +62,7 @@ def _validate(nodes: Sequence[Mapping[str, object]], edges: Sequence[Mapping[str
 
 
 class PostgresGraphStore:
-    """GraphStore backed by Postgres. Lives in platform (does I/O)."""
+    """GraphStore backed by Postgres (does I/O)."""
 
     def __init__(self, session_factory: "async_sessionmaker[AsyncSession]") -> None:
         self._sessions = session_factory

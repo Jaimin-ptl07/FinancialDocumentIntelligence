@@ -22,7 +22,7 @@ descendant, not only its direct leaves, because issuers report at varying
 granularity: one filing lists "Raw materials" (the parent), another splits it
 into "Imported"/"Indigenous" (the leaves), and both must be mappable.
 
-Pure (`fdi.core` law): no I/O, deterministic, total -- malformed input yields an
+Pure (`domain` law): no I/O, deterministic, total -- malformed input yields an
 empty index rather than raising.
 """
 

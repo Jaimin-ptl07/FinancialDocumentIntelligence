@@ -39,7 +39,7 @@ number reported, never silently dropped. A scored item whose retrieval call
 failed is run and failed: it counts against every metric with a reciprocal
 rank of 0, the same way a failed answer counts against accuracy.
 
-Pure (`fdi.core` law): no I/O, no LLM, deterministic.
+Pure (`domain` law): no I/O, no LLM, deterministic.
 """
 
 from __future__ import annotations

@@ -28,7 +28,7 @@ strings, the projection reads the very cells the graph parsed its floats from
 (`statements.printed_amounts`) and keeps the text only when it parses back to
 the graph's value -- so the two can never describe different cells.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

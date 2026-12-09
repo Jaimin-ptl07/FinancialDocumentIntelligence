@@ -5,7 +5,7 @@ follows (statement -> table, table -> note, line item -> REFERENCES -> note).
 Every function reads already-loaded artifact bodies (`ocr`, `structure`,
 `fog_objects`, `chunks`) as plain Mappings and is total: malformed input
 degrades to None / [] / "" -- an inspect of a damaged artifact says "nothing
-there", it never raises. No I/O (`fdi.core` law).
+there", it never raises. No I/O (`domain` law).
 """
 
 from __future__ import annotations

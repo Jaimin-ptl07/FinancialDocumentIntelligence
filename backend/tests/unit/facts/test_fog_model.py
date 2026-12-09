@@ -53,7 +53,7 @@ def test_ids_from_different_parents_never_collide():
 def test_the_valued_row_ordinal_and_the_raw_grid_row_are_both_carried():
     """`row_index` is what the id hashes on and must not move when a header row
     is reclassified; `source_row` is the only one that can address a cell,
-    because `core/provenance.py` indexes the RAW grid."""
+    because `documents/domain/provenance.py` indexes the RAW grid."""
     body = line_item_body(_ITEM)
     assert body["row_index"] == 4
     assert body["source_row"] == 6

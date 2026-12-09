@@ -1,6 +1,5 @@
 """Retrieval's request-scoped dependencies (ruling R3.7): the embedder, the
-vector store and the graph store, all built in lifespan. Moved out of
-`fdi.api.deps`."""
+vector store and the graph store, all built in lifespan (`fdi.lifespan`)."""
 
 from typing import Annotated
 

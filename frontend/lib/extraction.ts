@@ -3,7 +3,7 @@
 import type { CompanyReport, ExtractedValue, ExtractionRun, ExtractionSchemaSummary, Region, ResultTable } from "./api/schema";
 import type { EvidenceTarget } from "./evidence";
 
-/** A value's status (`fdi.core.extracted_values.value_status`). */
+/** A value's status (`fdi.modules.extraction.domain.values.value_status`). */
 export const VALUE_STATUS: Record<string, { label: string; review: boolean; read: boolean }> = {
   extracted: { label: "Read", review: false, read: true },
   derived: { label: "Derived", review: false, read: true },
@@ -126,7 +126,7 @@ export function filingsByYear(reports: readonly CompanyReport[]): { year: string
     .map(([year, rs]) => ({ year, reports: rs }));
 }
 
-/** How a compared cell changed (`fdi.core.extraction_compare`). */
+/** How a compared cell changed (`fdi.modules.extraction.domain.compare`). */
 export const CHANGE: Record<string, { label: string; mark: string }> = {
   changed: { label: "Changed", mark: "≠" },
   new: { label: "Newly found", mark: "+" },

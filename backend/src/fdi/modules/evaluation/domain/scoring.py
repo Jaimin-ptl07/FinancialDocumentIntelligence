@@ -9,7 +9,7 @@ breadth, not the extractor's reach. Ground truth must state, per statement, both
 what the issuer reports AND what it genuinely does not -- which is the only way
 to tell ABSENT from MISSED.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

@@ -1,10 +1,10 @@
 """MilvusVectorStore -- VectorStore backed by a real Milvus instance via
 pymilvus's MilvusClient.
 
-Lives in `platform` (does I/O), not `pipeline`: the `VectorStore` protocol and
-`FakeVectorStore` live in `fdi.modules.retrieval.ports.vector`. This module structurally
-satisfies that protocol without importing it -- `platform` may not import
-`pipeline` per the layered architecture contract.
+Lives in retrieval's `infrastructure/` (does I/O): the `VectorStore` protocol
+and `FakeVectorStore` live in `fdi.modules.retrieval.ports.vector`, and this
+adapter satisfies that protocol structurally (rule 2: `infrastructure` sits
+beside `ports`, below the services).
 
 `MilvusClient` is imported at module level (rather than inside `__init__`) so
 tests can monkeypatch `fdi.modules.retrieval.infrastructure.milvus.MilvusClient` with a fake --
@@ -54,7 +54,7 @@ _TEXT_MAX_LENGTH = 65535
 
 
 class MilvusVectorStore:
-    """VectorStore backed by Milvus. Lives in platform (does I/O)."""
+    """VectorStore backed by Milvus (does I/O)."""
 
     def __init__(self, *, uri: str, collection: str, dim: int) -> None:
         self._client = MilvusClient(uri=uri)

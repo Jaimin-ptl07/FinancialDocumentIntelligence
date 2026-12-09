@@ -4,7 +4,7 @@
  *  latest published run against a draft dry run, over the same filings.
  *  Per Field: what changed, what is newly found and what was lost, so a
  *  schema edit is judged by its effect. Fields match across versions by
- *  their stable Field id, else by a unique tag (`fdi.core.extraction_compare`). */
+ *  their stable Field id, else by a unique tag (`fdi.modules.extraction.domain.compare`). */
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";

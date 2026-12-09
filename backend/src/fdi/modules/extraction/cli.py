@@ -9,8 +9,8 @@ this explicit command, so a deploy never changes the standard schema behind
 anyone's back. Idempotent: an unchanged document publishes nothing, and each
 Field keeps its identity (derived from its tag), so its cached reads survive.
 
-Lives in `workers`, beside `fdi-companies`, because `platform` may not import
-`pipeline`. Run it where the FDI_ environment lives:
+The console script `fdi-schemas` (`fdi.cli.schemas`) is a thin root that
+delegates here. Run it where the FDI_ environment lives:
 
     docker compose exec worker fdi-schemas import-standard
 

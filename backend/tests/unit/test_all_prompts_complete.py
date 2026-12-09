@@ -1,4 +1,4 @@
-"""Every module-level `Prompt` in fdi.core / fdi.pipeline / fdi.modules is in ALL_PROMPTS, so
+"""Every module-level `Prompt` in fdi.modules is in ALL_PROMPTS, so
 the prompt registry seeds it (R1, #117). A source scan: importing every module
 would need Settings.
 

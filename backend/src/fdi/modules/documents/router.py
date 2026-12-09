@@ -2,9 +2,9 @@
 status and staleness, artifact and source-file reads, and the costing routes
 (per Report, per API job, corpus-wide).
 
-Its routes were interleaved with other modules' routes in the single
-`fdi.api.routes` router, so they are split into several routers that
-`fdi.main` includes at their original positions (the route table records
+Its routes are interleaved with other modules' routes in the app's route
+table, so they are split into several routers that
+`fdi.api.router.include_routers` includes at their original positions (the route table records
 registration order):
 
 - `ping_router`: POST /ping-job, before jobs' GET /jobs.

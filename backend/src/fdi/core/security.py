@@ -1,7 +1,8 @@
 """Password and token primitives for the app-level JWT gate (ADR-0002).
 
-Lives in `platform`, not `core`: core is pure (no clock, no RNG, no I/O) by the
-layered-purity contract, and every function here needs at least one of those --
+App plumbing (`fdi.core`), not a module's `domain`: a domain is pure (no clock,
+no RNG, no I/O) by the domain-purity contract, and every function here needs at
+least one of those --
 argon2 salts every hash, the access token stamps `iat`/`exp`, and a refresh
 token is nothing but RNG. The module still takes everything it needs as
 arguments (no Settings, no DB), so it stays trivially testable and the routes

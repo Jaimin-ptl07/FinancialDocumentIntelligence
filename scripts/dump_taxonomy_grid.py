@@ -1,5 +1,6 @@
 """One-time-ish tool: dump the taxonomy xlsx into a committed raw JSON grid so
-all downstream parsing lives in pure `fdi.core` (no openpyxl in the backend).
+all downstream parsing lives in a pure backend `domain` (no openpyxl in the
+backend).
 
 Run with a Python that has openpyxl (NOT the backend venv):
     python scripts/dump_taxonomy_grid.py

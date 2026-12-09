@@ -40,8 +40,8 @@ search, client.extract) individually, so one UNIT's failure degrades that
 unit's fields to well-formed null records, never the whole document's batch
 -- extract_field does the same at field granularity for its own callers.
 The basis/render helpers below are pure guarded-total functions (never
-raise on any input shape), matching fdi.core's own posture even though they
-live in this pipeline module (they read the two artifacts extract_document
+raise on any input shape), matching the pure `domain` posture even though
+they live in this service module (they read the two artifacts extract_document
 already fetched, not fresh I/O of their own).
 
 ExtractContext carries doc_id AND doc_key AND version (resolved ONCE by the

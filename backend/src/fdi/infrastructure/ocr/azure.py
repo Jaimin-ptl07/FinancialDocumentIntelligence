@@ -1,9 +1,10 @@
 """AzureOcrClient -- OcrClient backed by Azure Document Intelligence.
 
-Lives in `platform` (does I/O), not `pipeline`: the `OcrClient` protocol,
-`OcrStage`, and `FakeOcrClient` live in `fdi.modules.documents.ports.ocr`. This module
-structurally satisfies that protocol without importing it -- `platform` may
-not import `pipeline` per the layered architecture contract.
+Lives in `fdi.infrastructure` (does I/O): the `OcrClient` protocol and
+`FakeOcrClient` live in `fdi.modules.documents.ports.ocr`, `OcrStage` in
+`fdi.modules.documents.stages.ocr`. This module structurally satisfies that
+protocol without importing it -- `fdi.infrastructure` sits below the modules
+and may not import them (import-linter rule 1).
 
 The SDK client and credential are imported at module level (rather than
 inside `analyze`) so tests can monkeypatch `fdi.infrastructure.ocr.azure.
@@ -20,7 +21,7 @@ from fdi.core.config import Settings
 
 
 class AzureOcrClient:
-    """OcrClient backed by Azure Document Intelligence. Lives in platform (does I/O)."""
+    """OcrClient backed by Azure Document Intelligence (does I/O)."""
 
     def __init__(
         self,

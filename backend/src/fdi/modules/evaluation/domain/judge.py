@@ -30,7 +30,7 @@ exactly once) is the judge's failure, not the answer's. It is counted in
 unsupported would charge the endpoint for the judge's mistake. A rate is
 None, never 0.0, when nothing was judged.
 
-Pure (`fdi.core` law): no I/O, no LLM, deterministic.
+Pure (`domain` law): no I/O, no LLM, deterministic.
 """
 
 from __future__ import annotations

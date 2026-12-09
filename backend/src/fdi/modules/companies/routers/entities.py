@@ -1,6 +1,6 @@
 """`POST /entities/resolve`: corpus-level cross-document entity resolution.
 
-Moved out of `fdi.api.routes`' `router` (R11.2, Task 11). The composition root
+A companies router (R11.2). The composition root (`fdi.api.router`)
 includes it at the same position, between retrieval's `search_router`
 (`/search`, `/retrieve/vector`) and retrieval's `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`;

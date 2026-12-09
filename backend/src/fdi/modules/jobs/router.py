@@ -1,4 +1,4 @@
-"""The caller's API jobs: `GET /jobs` (T5), cut out of `fdi.api.routes`.
+"""The caller's API jobs: `GET /jobs` (T5).
 
 Unversioned, no prefix or tags, exactly as it was. `fdi.main` includes this
 router between the route before `/jobs` (documents' `ping_router`) and the

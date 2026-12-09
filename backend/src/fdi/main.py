@@ -1,4 +1,4 @@
-"""FastAPI application factory (was `fdi.api.app`).
+"""FastAPI application factory (`uvicorn fdi.main:app`).
 
 `create_app` builds the app: monitoring, error handlers, middleware and the
 route table (`fdi.api.router`). Its lifespan -- the API process's composition

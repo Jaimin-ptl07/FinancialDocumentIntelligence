@@ -3,8 +3,8 @@
  *
  *  A few v1 bodies carry JSON objects the backend types as `dict` (a Claim,
  *  a citation, a bounding region): those are stored documents with a shape
- *  defined in the backend's core (`fdi.core.claims.claim_body`,
- *  `fdi.pipeline.verification.citation_of`), not request models. Their
+ *  defined in the backend's domain (`fdi.modules.agents.domain.claims.claim_body`,
+ *  `fdi.modules.research.supervisor.verification.citation_of`), not request models. Their
  *  shapes are written out below, beside the function that produces them, and
  *  every reader treats a missing key as absent rather than trusting it. */
 
@@ -87,7 +87,7 @@ export type Approval = Schemas["ApprovalOut"];
 export type RunEvent = Schemas["RunEventOut"];
 export type RunEventPage = Schemas["RunEventPageOut"];
 /** The Run event payloads the chat's activity block reads (UX4, #85; the
- *  backend's `fdi.api.v1.run_events`). */
+ *  backend's `fdi.modules.agents.routers.events`). */
 export type PlanCreatedPayload = Schemas["PlanCreatedPayload"];
 export type TaskStartedPayload = Schemas["TaskStartedPayload"];
 export type TaskCompletedPayload = Schemas["TaskCompletedPayload"];
@@ -117,7 +117,7 @@ export type ResearchReportExport = Schemas["ExportOut"];
 
 export type ClaimStatus = "pending" | "verified" | "unsupported" | "contradicted" | "inconclusive";
 
-/** One verification check of a Claim (`fdi.core.claims.CheckResult`).
+/** One verification check of a Claim (`fdi.modules.agents.domain.claims.CheckResult`).
  *  `passed: null` means the check did not apply. */
 export interface ClaimCheck {
   check: string;
@@ -125,7 +125,7 @@ export interface ClaimCheck {
   detail: string;
 }
 
-/** A Claim as `fdi.core.claims.claim_body` writes it. */
+/** A Claim as `fdi.modules.agents.domain.claims.claim_body` writes it. */
 export interface Claim {
   claim_id: string;
   text: string;
@@ -144,7 +144,7 @@ export interface Claim {
   task_id: string | null;
 }
 
-/** An answer's "not verified" entry (`fdi.core.answer_policy.not_verified_section`). */
+/** An answer's "not verified" entry (`fdi.modules.agents.domain.answer_policy.not_verified_section`). */
 export interface NotVerified {
   claim_id: string;
   text: string;
@@ -161,7 +161,7 @@ export interface Region {
   polygon: number[];
 }
 
-/** A cited Evidence of an answer (`fdi.pipeline.verification.citation_of`).
+/** A cited Evidence of an answer (`fdi.modules.research.supervisor.verification.citation_of`).
  *  `claims` are the 1-based numbers of the verified Claims it supports --
  *  the `[n]` marks in the answer text. */
 export interface Citation {
@@ -184,7 +184,7 @@ export interface Citation {
 }
 
 /** Where a Research report's cited Evidence was found
- *  (`fdi.core.research_report.Citation`, from its Evidence snapshot). */
+ *  (`fdi.modules.research.domain.report.Citation`, from its Evidence snapshot). */
 export interface ReportCitation {
   evidence_id: string;
   doc_id: string | null;
@@ -196,7 +196,7 @@ export interface ReportCitation {
   column_header: string | null;
 }
 
-/** A Research report's body (`fdi.core.research_report.body_to_dict`): every
+/** A Research report's body (`fdi.modules.research.domain.report.body_to_dict`): every
  *  paragraph and table cites verified Claims by their number `n`. */
 export interface ReportBody {
   title: string;
@@ -254,7 +254,7 @@ export type AuditEventDetail = Schemas["AuditEventDetailOut"];
 export type AuditSubject = Schemas["AuditSubjectOut"];
 
 /** An Approval as the Audit log's run summary carries it
- *  (`fdi.pipeline.audit.agent_run_summary`): who answered it, when, and
+ *  (`fdi.modules.audit.repositories.log.agent_run_summary`): who answered it, when, and
  *  the note they wrote with the decision (#85; absent before it). */
 export interface AuditApproval {
   approval_id: string;
@@ -267,7 +267,7 @@ export interface AuditApproval {
 }
 
 /** The linked Agent run's summary on `GET /audit-events/{id}`
- *  (`fdi.pipeline.audit.agent_run_summary`), untyped JSON on the wire. A
+ *  (`fdi.modules.audit.repositories.log.agent_run_summary`), untyped JSON on the wire. A
  *  run that is gone has only `id` and `exists: false`. */
 export interface AuditRunSummary {
   id: string;

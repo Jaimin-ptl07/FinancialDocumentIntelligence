@@ -25,8 +25,9 @@ other artifact is the corpus itself, and deleting it would re-pay Azure for it.
 (`graph_load` used to be replayed too, for Neo4j. The structure graph now lives
 in Postgres -- ADR-0026 -- so it travels inside the database dump.)
 
-Lives in `workers`, not beside `fdi-admin` in `platform`: replay publishes the
-worker's own stage task, and `platform` may not import upward. Run it in the
+Lives in `fdi.cli`, not in a module: replay publishes the worker's own stage
+task (`fdi.workers.tasks`), and only the `cli` layer sits above `workers`
+(import-linter rule 1). Run it in the
 api or worker container, where the FDI_ environment and broker live:
 
     docker compose -f docker/compose.prod.yml exec api fdi-mirror check

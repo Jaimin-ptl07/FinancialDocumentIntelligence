@@ -1,13 +1,13 @@
 """Publishing seam.
 
 `api` and `workers` are independent siblings -- neither may import the other, so
-the API cannot import the task object directly. `pipeline` sits below both and
-owns dispatch. The API depends on this; the concrete task is injected at wiring
+the API cannot import the task object directly. The jobs module sits below
+both and owns dispatch. The API depends on this; the concrete task is injected at wiring
 time, which also makes dispatch trivially testable with no broker.
 
-The one import of `fdi.workers.tasks` from `api` lives in `api/app.py`'s
-lifespan -- the composition root -- and is the single edge exempted in
-`.importlinter`. That exemption names exactly `fdi.main -> fdi.workers.tasks`;
+The one import of `fdi.workers.tasks` from the API process lives in
+`fdi.lifespan` -- the composition root -- and is the single edge exempted in
+`.importlinter`. That exemption names exactly `fdi.lifespan -> fdi.workers.tasks`;
 it does not make `api -> workers` legal in general, and the route module going
 back to importing the task still breaks the contract. Verified by re-introducing
 that import against the exemption in place, not assumed from the syntax.
@@ -55,7 +55,7 @@ from typing import Protocol
 class TaskSender(Protocol):
     """The slice of a Celery task this seam needs: publish, ignore the handle.
 
-    The return is `object`, not Celery's `AsyncResult`, so that `pipeline` states
+    The return is `object`, not Celery's `AsyncResult`, so that this module states
     no dependency on Celery's result API -- and so that a caller cannot start
     reaching through the dispatcher for one.
     """

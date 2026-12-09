@@ -19,7 +19,7 @@ facts rebuild -- the order an erase always ran them in). The worker, the
 relay CLI and the API (through `fdi.workers.tasks`) all import it, so the
 registries are filled once per process.
 
-It collects every module's stages, too (Task 19; was `fdi.pipeline.stages`):
+It collects every module's stages, too:
 importing each module's `stages` package registers its built-in stages into
 documents' stage registry, so any process that imports this module -- the
 worker, the relay, the API through `fdi.workers.tasks` -- has the full DAG.

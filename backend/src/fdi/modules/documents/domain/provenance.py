@@ -10,7 +10,7 @@ node's own paragraph -- never a text/label match, never ambiguous.
 Chunk resolution (`resolve_chunk_regions`, `resolve_evidence_regions`) is the
 read side an answer-highlighting UI needs. It reads `provenance` and
 `structure` as plain Mappings -- no import of fdi.modules.retrieval.domain.chunks/graph/
-table_grid, no import of fdi.pipeline.*/fdi.platform.* -- and is explicit
+table_grid, no import of any service or infrastructure -- and is explicit
 about where the join is lossy; see `resolve_chunk_regions`'s docstring."""
 
 import re

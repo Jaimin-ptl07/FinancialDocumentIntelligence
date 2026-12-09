@@ -5,7 +5,7 @@
 import type { FieldInput, SchemaField, SchemaGroup, ValidationIssue } from "@/lib/api/schema";
 
 /** A statement key as an analyst reads it (mirrors the backend's
- *  `fdi.core.extraction_schema.STATEMENT_LABELS`). */
+ *  `fdi.modules.extraction.domain.schema.STATEMENT_LABELS`). */
 export const STATEMENT_LABELS: Record<string, string> = {
   profit_and_loss: "Profit and Loss",
   assets: "Assets",

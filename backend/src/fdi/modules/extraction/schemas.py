@@ -1,8 +1,7 @@
 """Extraction's request and response views for the configured schema document's
 routes (`fdi.modules.extraction.routers.schema_document`) and the `extract` job's
-result (re-validated by `GET /jobs/{job_id}/result`). Cut out of
-`fdi.api.schemas` (Task 13). Also the `/api/v1/extraction-schemas` and
-`/api/v1/extractions` views, cut out of those two routers (Task 19)."""
+result (re-validated by `GET /jobs/{job_id}/result`). Also the
+`/api/v1/extraction-schemas` and `/api/v1/extractions` views."""
 
 from datetime import datetime
 from typing import Literal

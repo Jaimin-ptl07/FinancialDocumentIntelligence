@@ -85,7 +85,12 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # repointed three docstrings in these closures at the new paths (documents'
     # basis.py, facts' factsheet.py and the fog_mapping stage). Docstrings only: every
     # digest below was re-recorded, no body changed, no version bumped.
-    "fog_mapping": (11, "17545223d1b67d19"),
+    # restructure Task 20 (docs sweep) repointed docstrings and comments in these
+    # closures from the old `fdi.core`/`pipeline`/`platform` names to the current
+    # paths (e.g. "Pure (`domain` law)", `documents/domain/basis.py`). The ASTs with
+    # docstrings stripped are identical: every digest below was re-recorded, no body
+    # changed, no version bumped.
+    "fog_mapping": (11, "863ef0a3b5dad6cb"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -96,10 +101,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "5341d98f736a16a2"),
-    "fog_reason": (4, "f1b489b7ade7934a"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "8c177c5059f46022"),
-    "statement_index": (4, "dac0a8e48313f576"),
+    "fog_objects": (6, "da845ba15a402bdb"),
+    "fog_reason": (4, "b44b6b4a96bfbdec"),  # S4: fact_claims added; reason() body unchanged
+    "note_index": (3, "b86a3739dcd30aee"),
+    "statement_index": (4, "75a460adb8091768"),
 }
 
 

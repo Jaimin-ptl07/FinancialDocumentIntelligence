@@ -6,7 +6,7 @@ Every protected route lives in a module (or an app-level router beside this one)
 at the include site, not by each route remembering. /health and /ready live on
 `public_router` because infrastructure probes must never depend on credentials -- an
 unauthenticated kubelet restarting the API is worse than any hole the probe could
-leak. Was `fdi.api.routes` (with `ReadyView` from `fdi.api.schemas`), Task 19.
+leak.
 """
 
 import contextlib

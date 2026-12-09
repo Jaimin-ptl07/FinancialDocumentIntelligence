@@ -6,7 +6,7 @@
 import type { CompanyReport } from "./api/schema";
 
 /** The report types an Invitee may upload as. Mirrors the backend's
- *  `fdi.pipeline.companies.REPORT_TYPES`; the backend refuses anything else. */
+ *  `fdi.modules.companies.services.reports.REPORT_TYPES`; the backend refuses anything else. */
 export const REPORT_TYPES = [{ value: "annual_report", label: "Annual report" }] as const;
 export type ReportType = (typeof REPORT_TYPES)[number]["value"];
 

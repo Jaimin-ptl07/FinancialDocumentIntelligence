@@ -221,8 +221,8 @@ async def hybrid_search(
     keyword-mandatory/vector-optional split, both retrieval channels now live
     behind the same VectorStore seam, so there is nothing to degrade to; a
     caller with no configured vector_store has no channel to call at all
-    (its 503 branch lives in fdi/api/routes.py, not here). Pipeline layer:
-    imports platform + core, no I/O left inline -- fusion itself lives in
+    (its 503 branch lives in the router, not here). Service layer:
+    imports ports + domain, no I/O left inline -- fusion itself lives in
     fdi.modules.retrieval.domain.chunks, pure and independently unit-tested."""
     fetch_k = k * _FUSE_OVERFETCH_FACTOR
     resolved_filters = dict(filters or {})

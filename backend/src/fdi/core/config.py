@@ -178,7 +178,7 @@ class Settings(BaseSettings):
     embed_dim: int = 384
     # Milvus (vector index, SP-14). URI defaults to None so the stack boots
     # without Milvus configured (the `vector` Compose profile is opt-in, never
-    # part of `core`); the index stage and the /search route using it are wired
+    # part of the default stack); the index stage and the /search route using it are wired
     # separately. See docker/compose.yml x-backend-env and .env.example.
     # .env.example ships a REAL working value here (self-hosted via Compose);
     # Milvus standalone has no bootstrap credential of its own to keep in sync,

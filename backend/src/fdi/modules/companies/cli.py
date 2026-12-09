@@ -10,8 +10,8 @@ rather than publishing it: the issuer stage reads two small artifacts and
 calls no external service, and running inline lets the command report each
 Report's outcome as it happens. Idempotent; safe to re-run.
 
-Lives in `workers`, beside `fdi-mirror`, for the same reason: it drives
-pipeline stages, and `platform` may not import upward. Run it where the FDI_
+The console script `fdi-companies` (`fdi.cli.companies`) is a thin root that
+delegates here; it drives pipeline stages in-process. Run it where the FDI_
 environment lives:
 
     docker compose exec worker fdi-companies backfill
