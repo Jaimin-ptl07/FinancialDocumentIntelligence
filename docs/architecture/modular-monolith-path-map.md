@@ -1,7 +1,13 @@
 # Modular-monolith path map (old -> new)
 
-Generated from `backend/tools/restructure/pathmap.toml` by
-`backend/tools/restructure/pathmap_doc.py`; do not edit by hand.
+> **Historical record (frozen 2026-12-09).** This is where every pre-restructure
+> file went in the modular-monolith restructure (ADR-0027). It was generated
+> from `backend/tools/restructure/pathmap.toml` by `pathmap_doc.py`; both, and
+> the rest of that move tool, were deleted when the restructure finished, so
+> this file is no longer regenerated and is not edited. Entries that say
+> "Task N" refer to the restructure plan's tasks. For the layout as it is now,
+> read [modular-monolith.md](modular-monolith.md).
+
 Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
