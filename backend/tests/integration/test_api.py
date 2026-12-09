@@ -1701,8 +1701,8 @@ async def test_extract_document_503_when_extractor_client_unconfigured(
 
 
 async def test_extract_document_404_unknown_doc_key(make_client, _alembic_applied) -> None:
-    from fdi.api.extraction_deps import get_extractor_client
-    from fdi.pipeline.extractor import FakeExtractorClient
+    from fdi.modules.extraction.dependencies import get_extractor_client
+    from fdi.modules.extraction.services.extractor import FakeExtractorClient
 
     async with make_client(
         dependency_overrides={get_extractor_client: lambda: FakeExtractorClient([])}
@@ -1720,9 +1720,9 @@ async def test_extract_document_409_when_index_not_done(
     route must refuse instead."""
     import uuid
 
-    from fdi.api.extraction_deps import get_extractor_client
     from fdi.modules.documents import intake_document
-    from fdi.pipeline.extractor import FakeExtractorClient
+    from fdi.modules.extraction.dependencies import get_extractor_client
+    from fdi.modules.extraction.services.extractor import FakeExtractorClient
 
     marker = uuid.uuid4().hex
     await intake_document(
@@ -1745,7 +1745,6 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     import json
     import uuid
 
-    from fdi.api.extraction_deps import get_extraction_schema_path, get_extractor_client
     from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -1757,11 +1756,12 @@ async def test_extract_document_happy_path_with_fake_extractor_client_override(
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from fdi.modules.extraction.dependencies import get_extraction_schema_path, get_extractor_client
+    from fdi.modules.extraction.services.extractor import FakeExtractorClient
     from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
     from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
     from fdi.modules.retrieval.ports.vector import FakeVectorStore
     from fdi.modules.retrieval.stages.chunks import ChunksStage
-    from fdi.pipeline.extractor import FakeExtractorClient
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()

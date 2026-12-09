@@ -17,7 +17,7 @@ Execution contract (`execute_run`), at-least-once like every job here:
   run ends `succeeded`, `partial` (something failed) or `failed` (nothing
   could be read).
 
-Values are judged when shown (`fdi.core.extracted_values`), never stored:
+Values are judged when shown (`fdi.modules.extraction.domain.values`), never stored:
 review status from the version's rules and threshold, derived Fields from
 the effective (accepted/corrected) values of their inputs.
 
@@ -43,8 +43,10 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.extracted_values import compute_derived, validate_value, value_status
-from fdi.core.extraction_compare import (
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit.domain.events import spreadsheet_safe
+from fdi.modules.documents import DocumentRepository, RegistryRepository
+from fdi.modules.extraction.domain.compare import (
     CHANGES,
     Change,
     CompareCell,
@@ -52,38 +54,36 @@ from fdi.core.extraction_compare import (
     classify,
     match_fields,
 )
-from fdi.core.extraction_plan import (
+from fdi.modules.extraction.domain.extractor import build_extraction_record
+from fdi.modules.extraction.domain.plan import (
     PlannedField,
     StoredRead,
     plan_extraction,
 )
-from fdi.core.extraction_schema import (
+from fdi.modules.extraction.domain.schema import (
     FieldDefinition,
     field_from_mapping,
     resolve_group,
     to_field_spec,
 )
-from fdi.core.extractor import build_extraction_record
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.audit.domain.events import spreadsheet_safe
-from fdi.modules.documents import DocumentRepository, RegistryRepository
-from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.modules.retrieval import EmbeddingClient, VectorStore
-from fdi.observability import tracing
-from fdi.pipeline.extraction_schemas import (
-    SchemaService,
-    VersionView,
-    draft_snapshot,
-    snapshot_view,
-)
-from fdi.pipeline.extractor import (
+from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
+from fdi.modules.extraction.repository import ExtractionRepository
+from fdi.modules.extraction.services.extractor import (
     EngineField,
     ExtractContext,
     ExtractorClient,
     engine_versions,
     extract_fields,
 )
-from fdi.platform.db.extraction_repository import ExtractionRepository
+from fdi.modules.extraction.services.schemas import (
+    SchemaService,
+    VersionView,
+    draft_snapshot,
+    snapshot_view,
+)
+from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.retrieval import EmbeddingClient, VectorStore
+from fdi.observability import tracing
 from fdi.platform.db.models import (
     ExtractionField,
     ExtractionRun,
@@ -274,7 +274,7 @@ class CompareReport:
 @dataclass(frozen=True)
 class CompareView:
     """Two runs, Field by Field over the Reports both covered
-    (`fdi.core.extraction_compare` says how Fields match and cells are
+    (`fdi.modules.extraction.domain.compare` says how Fields match and cells are
     classified)."""
 
     run_a: RunView
@@ -783,7 +783,7 @@ class ExtractionService:
 
     async def compare(self, run_a: str, run_b: str) -> CompareView:
         """Run A against run B, Field by Field over the Reports both covered.
-        Both must be the caller's. See `fdi.core.extraction_compare`."""
+        Both must be the caller's. See `fdi.modules.extraction.domain.compare`."""
         if run_a == run_b:
             raise RunRejected("compare two different runs")
         view_a, view_b = await self._run_views(

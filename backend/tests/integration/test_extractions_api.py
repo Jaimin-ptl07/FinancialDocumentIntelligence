@@ -47,7 +47,7 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.extraction_deps import get_extractor_client
+        from fdi.modules.extraction.dependencies import get_extractor_client
         from fdi.modules.llmops.dependencies import get_llm_registry
         from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 
@@ -255,7 +255,7 @@ async def test_a_redelivered_run_pays_nothing_twice(
 ) -> None:
     from sqlalchemy import update
 
-    from fdi.pipeline.extraction_runs import EngineDeps, execute_run
+    from fdi.modules.extraction.services.runs import EngineDeps, execute_run
     from fdi.platform.db.models import ExtractionRun, ExtractionRunReport
 
     model = AnsweringClient()
@@ -373,7 +373,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
     """An unexpected crash marks the job failed (terminal, never redelivered
     to completion), so the run must be failed too -- else it reads `running`
     forever and refuses a retry."""
-    import fdi.pipeline.extraction_runs as extraction_runs
+    import fdi.modules.extraction.services.runs as extraction_runs
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -479,7 +479,7 @@ async def test_extraction_uses_pinned_extract_model(
 
     from sqlalchemy import delete
 
-    from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.extraction.domain.extractor import EXTRACT_UNIT_PROMPT
     from fdi.modules.jobs import execute_job
     from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
     from fdi.modules.llmops.repository import LlmRegistryRepository

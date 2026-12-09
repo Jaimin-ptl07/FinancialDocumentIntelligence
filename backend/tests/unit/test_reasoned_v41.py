@@ -4,8 +4,8 @@ formula inputs (not just sr_no ranges)."""
 import json
 import pathlib
 
-from fdi.core.extractor import parse_field_specs
 from fdi.modules.documents.domain.schema import validate_extraction_schema
+from fdi.modules.extraction.domain.extractor import parse_field_specs
 from fdi.modules.facts.domain.derivation import derive_facts
 from fdi.modules.facts.domain.factsheet import document_factsheet, rows_from_schema
 

@@ -25,7 +25,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from fdi.core.extraction_schema import NUMERIC_DATA_TYPES, FieldDefinition
+from fdi.modules.extraction.domain.schema import NUMERIC_DATA_TYPES, FieldDefinition
 
 READ_STATUSES: Final = frozenset({"extracted", "not_found", "failed"})
 REVIEW_ACTIONS: Final = frozenset({"accepted", "corrected", "rejected"})

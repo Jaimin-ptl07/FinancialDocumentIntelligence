@@ -23,7 +23,7 @@ stage over one flagged paragraph is disproportionate and blocks every
 downstream stage. Each section's classify() call is therefore guarded
 individually: a failure degrades THAT section to SectionType.OTHER and logs
 a warning, matching the "never crash the whole job over one bad input"
-posture fdi.core.extractor already uses throughout. No response means no
+posture fdi.modules.extraction.domain.extractor already uses throughout. No response means no
 usage to bill (costing spec decision 4) -- a guarded failure records
 nothing, exactly like a request that errored before any response arrived.
 

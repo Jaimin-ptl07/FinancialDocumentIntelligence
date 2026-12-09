@@ -69,6 +69,7 @@ from fdi.infrastructure.llm.model_policy import (
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import RegistryRepository
+from fdi.modules.extraction.services.extractor import ExtractorClient
 from fdi.modules.jobs import (
     TOPIC_AGENT_RUN,
     JobRepository,
@@ -88,7 +89,6 @@ from fdi.modules.usage import SpendCap, admit_spend
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
-from fdi.pipeline.extractor import ExtractorClient
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow

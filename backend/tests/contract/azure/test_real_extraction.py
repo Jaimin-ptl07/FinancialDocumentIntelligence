@@ -6,14 +6,14 @@ import os
 
 import pytest
 
-from fdi.core.extractor import (
+from fdi.modules.extraction.domain.extractor import (
     EXTRACT_FIELD_PROMPT,
     Candidate,
     FieldSpec,
     build_extraction_messages,
 )
+from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.platform.config import get_settings
-from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.shared.llm.call import Operation
 
 pytestmark = [

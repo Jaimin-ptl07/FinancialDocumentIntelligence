@@ -3,7 +3,7 @@
 WHY THIS EXISTS
 ---------------
 v4.3 ships split by statement (pl / assets / liabilities / equity / cashflow),
-but `fdi.pipeline.schema_store.load_schema` returns exactly ONE document, and a
+but `fdi.modules.extraction.services.schema_store.load_schema` returns exactly ONE document, and a
 document's mapping must reach every statement's concepts at once -- a balance
 sheet label cannot resolve against the P&L module alone.
 

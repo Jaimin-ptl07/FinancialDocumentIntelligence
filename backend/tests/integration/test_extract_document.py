@@ -8,7 +8,7 @@ that build_chunks emits from the `structure` artifact's tables and
 index_chunks_fts indexes right alongside section chunks, no separate
 get_tables injection (a get_tables table-blob candidate was measured to
 flood the rerank with same-scored whole-table renders and HURT top-20
-recall; removed, see fdi.pipeline.extractor's module docstring); an
+recall; removed, see fdi.modules.extraction.services.extractor's module docstring); an
 unmatchable, non-numeric field's pool is empty and still yields a
 well-formed {value: None, confidence: 0.0} record (decision 10).
 
@@ -23,7 +23,6 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.extractor import ExtractResult, FieldSpec, parse_field_specs
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import (
@@ -43,18 +42,19 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
+from fdi.modules.extraction.domain.extractor import ExtractResult, FieldSpec, parse_field_specs
+from fdi.modules.extraction.services.extractor import (
+    ExtractContext,
+    FakeExtractorClient,
+    extract_document,
+    extract_unit,
+)
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.modules.usage import UsagePrices
-from fdi.pipeline.extractor import (
-    ExtractContext,
-    FakeExtractorClient,
-    extract_document,
-    extract_unit,
-)
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration
@@ -325,8 +325,8 @@ async def test_extract_field_blank_query_pool_is_empty_and_well_formed(
     rejects blank retrieval_query at parse time, see Task 1) -- this
     exercises extract_field's OWN defensive guard directly, for a
     hand-built FieldSpec bypassing the parser."""
-    from fdi.core.extractor import FieldSpec
-    from fdi.pipeline.extractor import extract_field
+    from fdi.modules.extraction.domain.extractor import FieldSpec
+    from fdi.modules.extraction.services.extractor import extract_field
 
     doc, _, _, _ = processed_doc
     blank = FieldSpec(
@@ -759,7 +759,7 @@ async def test_extract_unit_records_usage_when_client_returns_it(
     source="extract_document", carrying the real usage a client returns --
     proven end to end via RegistryRepository.document_cost_by_source, the
     same read path GET /analytics/documents/{doc_id}/cost will use."""
-    from fdi.core.extractor import UnitSpec
+    from fdi.modules.extraction.domain.extractor import UnitSpec
 
     doc, marker, embedder, vector_store = processed_doc
     field = FieldSpec(

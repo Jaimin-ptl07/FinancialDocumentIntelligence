@@ -77,7 +77,7 @@ fdi-mirror = "fdi.workers.mirror_cli:main"
 # Files already-ingested Reports under their Companies (S2.1, ADR-0003).
 fdi-companies = "fdi.cli.companies:main"
 # Imports the FDI standard Extraction schema as its next version (S3, ADR-0004).
-fdi-schemas = "fdi.workers.schemas_cli:main"
+fdi-schemas = "fdi.cli.schemas:main"
 # Rebuilds the vector index into schema v3 for the Retrieval service (S4, ADR-0005).
 fdi-retrieval = "fdi.cli.retrieval:main"
 # Projects Reports into Observations and Financial facts (S5, ADR-0006).

@@ -1,4 +1,4 @@
-from fdi.core.extractor import (
+from fdi.modules.extraction.domain.extractor import (
     Candidate,
     FieldSpec,
     UnitSpec,

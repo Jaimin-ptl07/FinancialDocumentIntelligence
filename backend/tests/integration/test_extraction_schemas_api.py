@@ -198,7 +198,7 @@ async def test_unknown_schema_and_version_are_404(make_client, invitee) -> None:
 async def test_importing_the_standard_document_again_publishes_nothing(
     session_factory,
 ) -> None:
-    from fdi.pipeline.extraction_schemas import import_standard_schema_file
+    from fdi.modules.extraction.services.schemas import import_standard_schema_file
     from fdi.platform.config import _default_standard_schema_path
 
     async with session_factory() as s:

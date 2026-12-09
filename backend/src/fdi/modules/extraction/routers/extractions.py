@@ -34,16 +34,12 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from fdi.api.extraction_deps import ExtractorClientDep
-from fdi.core.extraction_schema import SchemaInputError
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.llmops import LlmRegistryDep
-from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.extraction_runs import (
+from fdi.modules.extraction.dependencies import ExtractorClientDep
+from fdi.modules.extraction.domain.schema import SchemaInputError
+from fdi.modules.extraction.services.runs import (
     CompareValue,
     CompareView,
     DraftValue,
@@ -59,7 +55,11 @@ from fdi.pipeline.extraction_runs import (
     RunView,
     ValueView,
 )
-from fdi.pipeline.extraction_schemas import SchemaNotFound, VersionNotFound
+from fdi.modules.extraction.services.schemas import SchemaNotFound, VersionNotFound
+from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
+from fdi.modules.llmops import LlmRegistryDep
+from fdi.observability.correlation import CorrelationIdDep
 
 router = APIRouter(tags=["extractions"])
 
@@ -527,7 +527,7 @@ async def compare_extractions(
     per Field and Report `changed`, `new` (only B found a value), `lost`
     (only A did) or `unchanged`, with counts. Fields match by their stable
     Field id, else by tag when the tag is unique on both sides
-    (`fdi.core.extraction_compare`). Values compare as read. A read: not
+    (`fdi.modules.extraction.domain.compare`). Values compare as read. A read: not
     audited."""
     service = _service(request, session, user_id)
     return _compare_out(await _call(lambda: service.compare(run_a, run_b)))

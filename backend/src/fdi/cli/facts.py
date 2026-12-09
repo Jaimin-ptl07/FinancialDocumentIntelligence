@@ -39,6 +39,7 @@ from minio import Minio
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.models import Document
+from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FinancialFactService, project_document, read_json_document
 from fdi.modules.facts.models import (
     FinancialFactRow,
@@ -46,7 +47,6 @@ from fdi.modules.facts.models import (
     FinancialProjection,
     FinancialValidationRow,
 )
-from fdi.pipeline.schema_store import load_schema
 from fdi.platform.config import Settings, get_settings
 
 

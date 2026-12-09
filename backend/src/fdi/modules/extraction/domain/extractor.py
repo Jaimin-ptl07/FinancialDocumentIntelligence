@@ -44,7 +44,7 @@ step that keeps a unit's pool restricted to the document's Standalone
 section (see the constants' own docstrings below for the table-of-contents
 false-positive this guards against) and, independently, drops whole-table
 chunks from units that have no numeric/list field. Both filters run between
-pooling and reranking, in fdi.pipeline.extractor's extract_unit.
+pooling and reranking, in fdi.modules.extraction.services.extractor's extract_unit.
 
 Schema v3.2 (TR-1 P4a, design spec sec 6.1) adds a per-UNIT
 `basis_preference` in {"standalone", "consolidated", "both"}, defaulting to

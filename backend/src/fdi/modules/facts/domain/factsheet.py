@@ -2,7 +2,7 @@
 compute ratios, and validate -- returning one self-explaining, self-validating
 bundle. No I/O; this is what the API layer (Milestone 4) serialises.
 
-`extracted` is the tag-keyed extraction view (fdi.core.extractor.index_by_tag),
+`extracted` is the tag-keyed extraction view (fdi.modules.extraction.domain.extractor.index_by_tag),
 one period at a time: {tag: {"value", "confidence"}}. The returned bundle merges
 extracted + derived into `facts`, so every downstream consumer (ratios,
 validation, XBRL export) reads one map where each entry knows its own origin.

@@ -1,12 +1,12 @@
 """Extraction schemas as data (S3): parsing, rules, hashing, the standard
-schema import -- the pure half (`fdi.core.extraction_schema`)."""
+schema import -- the pure half (`fdi.modules.extraction.domain.schema`)."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from fdi.core.extraction_schema import (
+from fdi.modules.extraction.domain.schema import (
     GroupDefinition,
     SchemaInputError,
     compile_standard_schema,
@@ -215,7 +215,7 @@ def test_an_empty_standard_document_is_refused() -> None:
 
 
 def test_review_reports_the_publish_errors_with_the_field_they_are_about() -> None:
-    from fdi.core.extraction_schema import review_fields
+    from fdi.modules.extraction.domain.schema import review_fields
 
     fields = [_field("1", tag="A"), _field("2", tag="A"), _field("3", group="nowhere")]
     issues = review_fields(fields, [])
@@ -226,7 +226,7 @@ def test_review_reports_the_publish_errors_with_the_field_they_are_about() -> No
 
 
 def test_review_warns_where_the_legacy_gate_refused_but_publishing_never_did() -> None:
-    from fdi.core.extraction_schema import review_fields
+    from fdi.modules.extraction.domain.schema import review_fields
 
     assert [i.message for i in review_fields([], [])] == [
         "the schema has no Fields; a run would read nothing"]
@@ -238,7 +238,7 @@ def test_review_warns_where_the_legacy_gate_refused_but_publishing_never_did() -
 
 
 def test_review_warns_about_formulas_and_rules_that_can_never_apply() -> None:
-    from fdi.core.extraction_schema import review_fields
+    from fdi.modules.extraction.domain.schema import review_fields
 
     fields = [
         _field("1", tag="A"),
@@ -262,7 +262,7 @@ def test_review_warns_about_formulas_and_rules_that_can_never_apply() -> None:
 
 
 def test_the_standard_schema_reviews_without_errors() -> None:
-    from fdi.core.extraction_schema import review_fields
+    from fdi.modules.extraction.domain.schema import review_fields
 
     compiled = compile_standard_schema(json.loads(STANDARD.read_text(encoding="utf-8")))
     issues = review_fields(compiled.fields, compiled.groups)

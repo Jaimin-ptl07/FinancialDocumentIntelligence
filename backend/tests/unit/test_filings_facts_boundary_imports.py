@@ -49,7 +49,7 @@ def _imports(path: str) -> set[str]:
      {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
     (erase, ("facts", "retrieval"),
      {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
-    (financial_facts, ("extraction",), {"fdi.platform.db.extraction_repository"}),
+    (financial_facts, ("extraction",), {"fdi.modules.extraction.repository"}),
 ])
 def test_the_module_imports_nothing_the_map_sends_above_it(
     module: object, owners: tuple[str, ...], guard: set[str]

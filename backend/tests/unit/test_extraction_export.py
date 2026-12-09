@@ -6,15 +6,15 @@ import io
 import zipfile
 from datetime import UTC, datetime
 
-from fdi.core.extraction_schema import field_from_mapping, group_from_mapping
-from fdi.pipeline.extraction_runs import (
+from fdi.modules.extraction.domain.schema import field_from_mapping, group_from_mapping
+from fdi.modules.extraction.services.runs import (
     ExtractionService,
     FieldColumn,
     ReportRow,
     ResultTable,
     ValueView,
 )
-from fdi.pipeline.extraction_schemas import DraftView, draft_snapshot, snapshot_view
+from fdi.modules.extraction.services.schemas import DraftView, draft_snapshot, snapshot_view
 
 
 def _value(field_id: str, value: object) -> ValueView:
@@ -67,7 +67,7 @@ def test_a_draft_snapshot_reads_back_as_the_same_fields() -> None:
                             "derivation": {"inputs": ["REV"]}},
                            field_id="22222222-2222-2222-2222-222222222222"),
     )
-    from fdi.core.extraction_schema import diff_fields
+    from fdi.modules.extraction.domain.schema import diff_fields
 
     draft = DraftView(schema_id="s", revision=7, base_version=2, review_threshold=0.7,
                       groups=(group,), fields=fields, changes=diff_fields((), fields),

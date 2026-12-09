@@ -1,7 +1,7 @@
-"""`fdi.core.extraction_compare` -- how two runs' Fields are paired and how
+"""`fdi.modules.extraction.domain.compare` -- how two runs' Fields are paired and how
 each cell is classified (#87, ADR-0023)."""
 
-from fdi.core.extraction_compare import (
+from fdi.modules.extraction.domain.compare import (
     CompareCell,
     CompareField,
     classify,

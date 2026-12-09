@@ -2,8 +2,8 @@
 
 import pytest
 
-from fdi.core.extractor import ExtractResult
-from fdi.pipeline import extractor as ex
+from fdi.modules.extraction.domain.extractor import ExtractResult
+from fdi.modules.extraction.services import extractor as ex
 from fdi.shared.llm.pricing import LlmCallUsage
 
 

@@ -13,7 +13,7 @@ META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def _client_returning(monkeypatch: pytest.MonkeyPatch, content: str | None) -> dict[str, object]:
-    from fdi.platform import extractor as ex
+    from fdi.modules.extraction.infrastructure import azure_extractor as ex
 
     calls: dict[str, object] = {}
     # A separate name, not `content` -- inside a class body defined here, an
@@ -58,7 +58,7 @@ def _client_returning(monkeypatch: pytest.MonkeyPatch, content: str | None) -> d
 
 
 def test_extract_parses_json_content(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 
     payload = {
         "value": 42, "source": {"page": 3, "snippet": "s", "evidence_ids": ["e1"]},
@@ -78,7 +78,7 @@ def test_extract_parses_json_content(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_extract_malformed_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 
     _client_returning(monkeypatch, "{not valid json")
     c = AzureOpenAIExtractorClient(
@@ -88,7 +88,7 @@ def test_extract_malformed_json_returns_empty_dict(monkeypatch: pytest.MonkeyPat
 
 
 def test_extract_empty_content_returns_empty_dict(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 
     _client_returning(monkeypatch, None)
     c = AzureOpenAIExtractorClient(
@@ -98,7 +98,7 @@ def test_extract_empty_content_returns_empty_dict(monkeypatch: pytest.MonkeyPatc
 
 
 def test_extract_non_dict_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 
     _client_returning(monkeypatch, json.dumps([1, 2, 3]))
     c = AzureOpenAIExtractorClient(
@@ -108,8 +108,8 @@ def test_extract_non_dict_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatc
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
     from fdi.platform.config import Settings
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",

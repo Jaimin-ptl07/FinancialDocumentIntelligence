@@ -36,7 +36,7 @@ from typing import Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.extraction_schema import (
+from fdi.modules.extraction.domain.schema import (
     DEFAULT_REVIEW_THRESHOLD,
     CompiledSchema,
     FieldDefinition,
@@ -57,7 +57,7 @@ from fdi.core.extraction_schema import (
     schema_hash,
     validate_fields,
 )
-from fdi.platform.db.extraction_repository import ExtractionRepository
+from fdi.modules.extraction.repository import ExtractionRepository
 from fdi.platform.db.models import (
     ExtractionField,
     ExtractionSchema,

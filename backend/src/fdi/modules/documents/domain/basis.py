@@ -13,7 +13,7 @@ DIFFERENT basis (exclusive) or the document's last page.
 
 Pure, no I/O; total -- never raises, whatever shape `ast`/`provenance` are.
 This module generalizes the old `find_consolidated_start_page` single-cutoff
-filter (`fdi.core.extractor`) into a labeled-region model: a table/section in
+filter (`fdi.modules.extraction.domain.extractor`) into a labeled-region model: a table/section in
 `unknown` (front/back matter, or a document with no anchors at all) is
 surfaced to both bases rather than silently dropped.
 """

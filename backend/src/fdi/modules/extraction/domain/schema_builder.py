@@ -2,7 +2,7 @@
 
 No I/O. Consumes `fdi.modules.facts.domain.taxonomy.parse_taxonomy`'s output and emits a schema
 document in the same `modules -> retrieval_units -> fields` shape the pipeline
-already parses (`fdi.core.extractor.parse_field_specs`) and validates
+already parses (`fdi.modules.extraction.domain.extractor.parse_field_specs`) and validates
 (`fdi.modules.documents.domain.schema.validate_extraction_schema`), plus v4 additions:
 
 * module = statement (profit_and_loss / assets / liabilities / equity)

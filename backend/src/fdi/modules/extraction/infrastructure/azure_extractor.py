@@ -1,10 +1,11 @@
 """AzureOpenAIExtractorClient -- ExtractorClient backed by Azure OpenAI
 (GPT), JSON mode. Lives in platform (does I/O), not pipeline: the
 ExtractorClient protocol and FakeExtractorClient live in
-fdi.pipeline.extractor. This module structurally satisfies that protocol
+fdi.modules.extraction.services.extractor. This module structurally satisfies that protocol
 without importing it -- platform may not import pipeline per the layered
 architecture contract. AzureOpenAI is imported at module level so tests
-can monkeypatch fdi.platform.extractor.AzureOpenAI -- no live Azure OpenAI
+can monkeypatch fdi.modules.extraction.infrastructure.azure_extractor.AzureOpenAI --
+no live Azure OpenAI
 call in the default suite. Reuses the SAME FDI_GPT_* settings the semantic
 stage (fdi.modules.documents.infrastructure.azure_semantic) and the agent
 (fdi.platform.agent) already use -- no new config."""
@@ -15,7 +16,6 @@ from dataclasses import replace
 
 from openai import AzureOpenAI
 
-from fdi.core.extractor import ExtractResult
 from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
@@ -23,6 +23,7 @@ from fdi.infrastructure.llm.model_policy import (
     chat_reply,
     effective_model,
 )
+from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.platform.config import Settings
 from fdi.shared.llm.call import CallMeta
 

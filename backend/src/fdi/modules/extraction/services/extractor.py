@@ -8,7 +8,7 @@ EmbeddingStage embeds all of them; a separate get_tables table-blob
 injection was measured to flood the rerank with same-scored whole-table
 renders and HURT top-20 recall, 78.8% -> 88.1% once removed -- see
 docs/architecture/2026-07-19-ingestion-audit-and-improvement-plan.md),
-scopes the pool with fdi.core.extractor's `filter_candidates` (drops
+scopes the pool with fdi.modules.extraction.domain.extractor's `filter_candidates` (drops
 whole-table chunks for units with no numeric/list field) plus TR-1 P4b's
 own `_filter_by_basis` (drops candidates whose basis is the OPPOSITE of the
 unit's `basis_preference` -- replacing the old single-cutoff "drop
@@ -26,7 +26,8 @@ and runs one retrieval + one LLM call per unit, then restores the caller's
 field order -- NOT one call per field, the pre-batching behaviour.
 ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
 mirroring fdi.pipeline.agent.AgentClient.complete exactly.
-AzureOpenAIExtractorClient (fdi.platform.extractor, does I/O) structurally
+AzureOpenAIExtractorClient (fdi.modules.extraction.infrastructure.azure_extractor, does
+I/O) structurally
 satisfies this protocol without importing it -- platform may not import
 pipeline. FakeExtractorClient lives here for tests: no live Azure OpenAI
 call anywhere in the default suite. extract_field (single-field pooling/
@@ -64,16 +65,15 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.extraction_plan import (
-    EngineVersions,
-    PlanItem,
-    PlannedField,
-    StoredRead,
-    cache_key,
-    plan_extraction,
-    summarize,
-)
-from fdi.core.extractor import (
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import DocumentRepository, RegistryRepository
+from fdi.modules.documents.domain.basis import page_basis, resolve_effective_basis
+from fdi.modules.documents.domain.keys import extraction_key, output_hash
+from fdi.modules.documents.domain.provenance import resolve_evidence_regions, resolve_field_regions
+from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
+from fdi.modules.documents.models import Document
+from fdi.modules.extraction.domain.extractor import (
     EXTRACT_FIELD_PROMPT,
     EXTRACT_UNIT_PROMPT,
     EXTRACTION_RECORD_VERSION,
@@ -95,14 +95,17 @@ from fdi.core.extractor import (
     unit_needs_tables,
     unit_top_k,
 )
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents import DocumentRepository, RegistryRepository
-from fdi.modules.documents.domain.basis import page_basis, resolve_effective_basis
-from fdi.modules.documents.domain.keys import extraction_key, output_hash
-from fdi.modules.documents.domain.provenance import resolve_evidence_regions, resolve_field_regions
-from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
-from fdi.modules.documents.models import Document
+from fdi.modules.extraction.domain.plan import (
+    EngineVersions,
+    PlanItem,
+    PlannedField,
+    StoredRead,
+    cache_key,
+    plan_extraction,
+    summarize,
+)
+from fdi.modules.extraction.repository import ExtractionRepository
+from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts.domain.evidence import Basis, Evidence, RetrievalPath
 from fdi.modules.facts.domain.factsheet import document_factsheet
 from fdi.modules.facts.domain.fog.notes import (
@@ -122,8 +125,6 @@ from fdi.modules.retrieval import (
     VectorStore,
     read_chunks,
 )
-from fdi.pipeline.schema_store import load_schema
-from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import FieldRead
 from fdi.shared.llm.call import CallMeta, Operation, Prompt, require_meta
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -801,7 +802,7 @@ async def _basis_artifact_for(ctx: ExtractContext) -> Mapping[str, object]:
 # ---------------------------------------------------------------------------
 # The engine's one entry point (S3): extract these Fields from this Report.
 #
-# `extract_fields` plans (fdi.core.extraction_plan -- the only place staleness
+# `extract_fields` plans (fdi.modules.extraction.domain.plan -- the only place staleness
 # is decided), reuses every fresh read, reads ONLY the stale Fields (one
 # retrieval + one call per group, carrying just those Fields), and stores each
 # group's reads as soon as that group finishes -- so a crashed run keeps what
@@ -812,7 +813,7 @@ RETRIEVAL_CONFIG_VERSION = "1"
 """Bump when pooling, filtering, reranking, note-follow or table rendering
 changes what context a group's call receives: every read becomes stale
 (ADR-0004). Field-independent prompt wording is versioned automatically
-(`fdi.core.extractor.prompt_version`)."""
+(`fdi.modules.extraction.domain.extractor.prompt_version`)."""
 
 _NOT_ANSWERED = "the model returned no answer for this Field"
 

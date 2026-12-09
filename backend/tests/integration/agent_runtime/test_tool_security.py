@@ -12,9 +12,9 @@ import pytest
 from sqlalchemy import text
 
 from fdi.core.agent_runtime import WriteClass
+from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.agent_tool_registry import ToolEnv
-from fdi.pipeline.extraction_schemas import SchemaService
 from tests.integration.agent_runtime.conftest import new_user
 from tests.integration.agent_runtime.supervisor_support import Acme, seed_acme
 

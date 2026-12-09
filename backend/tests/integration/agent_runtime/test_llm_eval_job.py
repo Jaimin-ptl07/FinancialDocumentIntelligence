@@ -21,10 +21,10 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
-from fdi.core.extractor import ExtractResult
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.jobs import JobRepository, execute_job
 from fdi.modules.jobs.models import OutboxEventRow
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow

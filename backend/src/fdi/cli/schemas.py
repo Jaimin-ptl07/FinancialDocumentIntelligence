@@ -22,9 +22,9 @@ import argparse
 import asyncio
 import sys
 
-from fdi.core.extraction_schema import SchemaInputError
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
-from fdi.pipeline.extraction_schemas import import_standard_schema_file
+from fdi.modules.extraction.domain.schema import SchemaInputError
+from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.platform.config import get_settings
 
 

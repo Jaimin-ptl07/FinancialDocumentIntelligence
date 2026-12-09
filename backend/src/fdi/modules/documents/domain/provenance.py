@@ -267,7 +267,7 @@ def resolve_evidence_regions(
     """Union of `resolve_chunk_regions` over an extracted field's
     evidence_ids, in citation order, deduplicated on (page_number, polygon).
 
-    An evidence_id is `f"{doc_id}:{chunk_id}"` (fdi.pipeline.extractor). A
+    An evidence_id is `f"{doc_id}:{chunk_id}"` (fdi.modules.extraction.services.extractor). A
     bare chunk id with no prefix is accepted too; an id prefixed with a
     DIFFERENT document's id is not this document's geometry and contributes
     nothing. Non-str entries are skipped. Pure, total, never raises."""

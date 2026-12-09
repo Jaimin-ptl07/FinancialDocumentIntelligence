@@ -103,7 +103,7 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.extraction_deps import get_extractor_client
+        from fdi.modules.extraction.dependencies import get_extractor_client
         from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 
         app = create_app()

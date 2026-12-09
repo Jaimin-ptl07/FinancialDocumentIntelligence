@@ -122,7 +122,7 @@ class ExtractionSchemaVersion(Base):
 class ExtractionField(Base):
     """One Field of one published version. `field_id` is the identity the
     Field keeps across versions; `definition` is
-    `fdi.core.extraction_schema.field_to_mapping`."""
+    `fdi.modules.extraction.domain.schema.field_to_mapping`."""
 
     __tablename__ = "extraction_field"
     __table_args__ = (

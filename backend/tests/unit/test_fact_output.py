@@ -1,6 +1,6 @@
 """M1 Fact shape: extraction records carry tag + origin, indexable by tag."""
 
-from fdi.core.extractor import FieldSpec, assemble_result, index_by_tag
+from fdi.modules.extraction.domain.extractor import FieldSpec, assemble_result, index_by_tag
 
 
 def _spec(tag: str, origin: str = "extracted") -> FieldSpec:

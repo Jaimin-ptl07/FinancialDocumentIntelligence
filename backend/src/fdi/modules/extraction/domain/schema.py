@@ -35,7 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Final
 
-from fdi.core.extractor import FieldSpec
+from fdi.modules.extraction.domain.extractor import FieldSpec
 
 DATA_TYPES: Final = frozenset(
     {"string", "integer", "decimal", "date", "enum", "text", "list", "boolean"}

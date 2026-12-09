@@ -541,7 +541,7 @@ def assemble():
         return 1
     out.write_text(json.dumps(schema, ensure_ascii=False, indent=1), "utf-8")
 
-    from fdi.core.extractor import parse_field_specs
+    from fdi.modules.extraction.domain.extractor import parse_field_specs
     specs = parse_field_specs(schema)
     print(f"OK  modules={len(modules)}  extracted fields={len(specs)}  -> {out.name}")
     return 0

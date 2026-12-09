@@ -1,6 +1,6 @@
 """A dropped answer must not read as a company disclosing nothing."""
 
-from fdi.core.extractor import FieldSpec, UnitSpec, assemble_unit_results
+from fdi.modules.extraction.domain.extractor import FieldSpec, UnitSpec, assemble_unit_results
 from fdi.modules.facts.domain.coverage import coverage_report
 
 

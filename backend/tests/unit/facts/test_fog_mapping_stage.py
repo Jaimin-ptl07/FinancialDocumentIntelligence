@@ -3,7 +3,7 @@ tiers could not settle."""
 
 from collections.abc import Mapping
 
-from fdi.pipeline.extractor import FakeExtractorClient
+from fdi.modules.extraction.services.extractor import FakeExtractorClient
 
 _SCHEMA = {
     "modules": [{
@@ -276,7 +276,7 @@ def test_the_dag_orders_fog_mapping_after_fog_objects():
 async def test_a_recorded_llm_call_appears_on_the_accumulator():
     """The costing addition beyond the brief: a real `.usage` reaches the
     accumulator under source "fog_mapping", tagged for the billed stage."""
-    from fdi.core.extractor import ExtractResult
+    from fdi.modules.extraction.domain.extractor import ExtractResult
     from fdi.modules.facts.stages.fog_mapping import build_mapping
     from fdi.shared.llm.pricing import LlmCallUsage
     from fdi.shared.llm.usage import UsageAccumulator

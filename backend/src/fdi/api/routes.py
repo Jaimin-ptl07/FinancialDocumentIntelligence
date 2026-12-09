@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.evaluation_deps import CandidatesDep
-from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.schemas import (
     AskRequest,
     EvalRequest,
@@ -29,11 +28,18 @@ from fdi.api.schemas import (
     SchemaView,
     SchemaWriteRequest,
 )
-from fdi.core.extractor import parse_field_specs
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import StoreDep
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
+from fdi.modules.extraction.dependencies import ExtractionSchemaPathDep, ExtractorClientDep
+from fdi.modules.extraction.domain.extractor import parse_field_specs
+from fdi.modules.extraction.services.extractor import (
+    DocumentNotFound,
+    DocumentNotIndexed,
+    indexed_document,
+)
+from fdi.modules.extraction.services.schema_store import load_schema, save_schema
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     JobAccepted,
@@ -43,8 +49,6 @@ from fdi.modules.jobs import (
 from fdi.modules.jobs import submit_job as _submit_job
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
-from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import EvalRepository
@@ -234,13 +238,13 @@ async def ask(
 # --------------------------------------------------------------------------
 # SP-17: POST /extract/document -- schema-driven RAG field extraction,
 # built on the retrieval layer (RT-1..RT-8). Reads FDI_EXTRACTION_SCHEMA_
-# PATH, parses it (fdi.core.extractor.parse_field_specs, pure), resolves
+# PATH, parses it (fdi.modules.extraction.domain.extractor.parse_field_specs, pure), resolves
 # doc_key to its latest document version ONCE (doc_id/doc_key/version all
 # thread into ExtractContext, so extract_field can scope hybrid_search by
 # {doc_key, version} directly without a per-field DocumentRepository
 # lookup), and answers every rag_extractable document_content field of the
 # given module (or the whole schema when module is omitted) via
-# fdi.pipeline.extractor.extract_document. 503s ONLY when extractor_client
+# fdi.modules.extraction.services.extractor.extract_document. 503s ONLY when extractor_client
 # is unconfigured -- an unconfigured embedder/vector_store degrades each
 # field's pool (fewer candidates), not the route (spec decision 10, same
 # posture as /ask's tool-level degradation).
@@ -323,7 +327,7 @@ async def factsheet_document_route(
 # docs/architecture/field-extraction-schema.json: backend/Dockerfile COPYs
 # that file into the image at build time, so an in-container write vanishes
 # on the next `up` -- or succeeds and leaves each replica with a private
-# schema. See fdi.pipeline.schema_store's module docstring. The on-disk file
+# schema. See fdi.modules.extraction.services.schema_store's module docstring. The on-disk file
 # stays the immutable v3.1.0 seed. POST /extract/document reads through the
 # same load_schema, so a PUT takes effect on the very next extraction.
 # --------------------------------------------------------------------------

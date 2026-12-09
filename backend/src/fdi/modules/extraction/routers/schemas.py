@@ -8,7 +8,7 @@ based on (409 when someone wrote first); publishing freezes the draft as the
 next immutable version, with a required change note (ADR-0004, ADR-0022).
 Restoring a version and discarding the draft are draft writes like any other.
 
-Everything goes through `fdi.pipeline.extraction_schemas.SchemaService`.
+Everything goes through `fdi.modules.extraction.services.schemas.SchemaService`.
 """
 
 from __future__ import annotations
@@ -20,7 +20,10 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from fdi.core.extraction_schema import (
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit import audited, record_audit, schema_name
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.extraction.domain.schema import (
     FieldDefinition,
     FieldDiff,
     GroupDefinition,
@@ -28,11 +31,7 @@ from fdi.core.extraction_schema import (
     field_to_mapping,
     group_to_mapping,
 )
-from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.audit import audited, record_audit, schema_name
-from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.identity import CurrentUserDep
-from fdi.pipeline.extraction_schemas import (
+from fdi.modules.extraction.services.schemas import (
     DraftStatus,
     DraftView,
     FieldNotFound,
@@ -47,6 +46,7 @@ from fdi.pipeline.extraction_schemas import (
     VersionSummary,
     VersionView,
 )
+from fdi.modules.identity import CurrentUserDep
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 

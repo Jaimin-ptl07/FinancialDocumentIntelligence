@@ -544,7 +544,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 13 (extraction) deletes this entry (indexed_document reads a Report).
-    fdi.pipeline.extractor
+    fdi.modules.extraction.services.extractor
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
     fdi.pipeline.supervisor
 

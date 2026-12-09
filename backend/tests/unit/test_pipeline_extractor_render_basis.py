@@ -4,8 +4,12 @@ session/store/embedder needed, since each takes plain Mappings/dataclasses,
 mirroring how tests/unit/test_table_render.py exercises fdi.modules.documents.domain.table_render
 directly."""
 
-from fdi.core.extractor import Candidate
-from fdi.pipeline.extractor import _basis_keep, _card_identity, _render_table_candidate
+from fdi.modules.extraction.domain.extractor import Candidate
+from fdi.modules.extraction.services.extractor import (
+    _basis_keep,
+    _card_identity,
+    _render_table_candidate,
+)
 
 
 def _grid(
@@ -154,7 +158,7 @@ def test_render_table_candidate_evidence_id_without_colon_is_unchanged() -> None
 # _filter_by_basis -- graceful fallback when preferred basis is absent
 # ---------------------------------------------------------------------------
 
-from fdi.pipeline.extractor import _filter_by_basis  # noqa: E402
+from fdi.modules.extraction.services.extractor import _filter_by_basis  # noqa: E402
 
 
 def _pc(eid: str, page: int) -> Candidate:

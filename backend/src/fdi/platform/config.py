@@ -227,7 +227,8 @@ class Settings(BaseSettings):
     # in the repo -- so, like azure_di_model/embed_model, this is inert
     # config: present in the trio for discoverability/override, not because
     # the stack needs it set to boot. No new LLM config: the extractor
-    # reuses FDI_GPT_* (fdi.platform.extractor.AzureOpenAIExtractorClient).
+    # reuses FDI_GPT_*
+    # (fdi.modules.extraction.infrastructure.azure_extractor.AzureOpenAIExtractorClient).
     # The default is computed from THIS module's own location (_REPO_ROOT
     # above), not a bare repo-root-relative string -- see backend/
     # Dockerfile's COPY of this exact file into the image's WORKDIR for the

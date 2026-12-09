@@ -1,8 +1,8 @@
 """How an Extracted value is judged and shown (S3): validation, the status
 an Invitee sees, and derived Fields from effective inputs."""
 
-from fdi.core.extracted_values import compute_derived, validate_value, value_status
-from fdi.core.extraction_schema import field_from_mapping
+from fdi.modules.extraction.domain.schema import field_from_mapping
+from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
 
 
 def _f(**raw: object):

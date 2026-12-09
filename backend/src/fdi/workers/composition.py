@@ -32,7 +32,6 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core import extractor as core_extractor
 from fdi.core import judge
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
@@ -41,6 +40,11 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+from fdi.modules.extraction.domain import extractor as core_extractor
+from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
+from fdi.modules.extraction.services import extractor
+from fdi.modules.extraction.services import runs as extraction_runs
+from fdi.modules.extraction.services.extractor import ExtractorClient
 from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
 from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (
@@ -61,18 +65,14 @@ from fdi.pipeline import (
     agent_runs,
     ask,
     eval_service,
-    extraction_runs,
-    extractor,
     llm_eval,
     research_reports,
 )
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
-from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.shared.llm.call import Prompt
 
 # Every Prompt in the codebase -- the nine agent prompts, then extraction's,

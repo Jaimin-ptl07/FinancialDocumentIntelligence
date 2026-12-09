@@ -13919,7 +13919,7 @@
     },
     "/api/v1/extractions/compare": {
       "get": {
-        "description": "Run A against run B, Field by Field, over the Reports both covered:\nper Field and Report `changed`, `new` (only B found a value), `lost`\n(only A did) or `unchanged`, with counts. Fields match by their stable\nField id, else by tag when the tag is unique on both sides\n(`fdi.core.extraction_compare`). Values compare as read. A read: not\naudited.",
+        "description": "Run A against run B, Field by Field, over the Reports both covered:\nper Field and Report `changed`, `new` (only B found a value), `lost`\n(only A did) or `unchanged`, with counts. Fields match by their stable\nField id, else by tag when the tag is unique on both sides\n(`fdi.modules.extraction.domain.compare`). Values compare as read. A read: not\naudited.",
         "operationId": "compare_extractions_api_v1_extractions_compare_get",
         "parameters": [
           {

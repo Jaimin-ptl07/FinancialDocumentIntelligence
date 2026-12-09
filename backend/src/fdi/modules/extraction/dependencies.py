@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.pipeline.extractor import ExtractorClient
+from fdi.modules.extraction.services.extractor import ExtractorClient
 
 
 def get_extractor_client(request: Request) -> ExtractorClient | None:

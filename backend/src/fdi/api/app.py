@@ -33,6 +33,8 @@ from fdi.modules.documents.router import (
     staleness_router,
 )
 from fdi.modules.documents.router import router as documents_router
+from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
+from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
 from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
@@ -47,11 +49,9 @@ from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
-from fdi.pipeline.extraction_schemas import import_standard_schema_file
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.notify import RunEventNotifier
-from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.obs.logging import configure_logging
 
 log = structlog.get_logger(__name__)

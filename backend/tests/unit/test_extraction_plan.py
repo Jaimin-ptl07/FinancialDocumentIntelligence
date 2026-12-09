@@ -3,7 +3,7 @@
 Driven through its one entry point, `plan_extraction`, asserting only what
 it decides (action + reason per pair) -- never how."""
 
-from fdi.core.extraction_plan import (
+from fdi.modules.extraction.domain.plan import (
     EngineVersions,
     PlannedField,
     StoredRead,
@@ -144,9 +144,9 @@ def test_the_seeded_pin_keeps_the_engine_key_and_a_new_one_moves_it() -> None:
     """Registry R2 (spec sec 5.3): the read-cache key carries the pinned
     `extract_unit` prompt hash and `extract.field` deployment -- identical to
     today's for the seed, different once either moves."""
-    from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.extraction.domain.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.extraction.services.extractor import FakeExtractorClient, engine_versions
     from fdi.modules.llmops.services.registry.resolver import PinnedVersions
-    from fdi.pipeline.extractor import FakeExtractorClient, engine_versions
     from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
     class Client(FakeExtractorClient):
