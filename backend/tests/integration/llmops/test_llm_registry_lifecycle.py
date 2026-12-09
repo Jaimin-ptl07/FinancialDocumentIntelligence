@@ -21,7 +21,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from fdi.modules.llmops.services.registry import gate, resolver
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -34,6 +33,7 @@ from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS, prompts_of
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import InvalidTransition, LlmRegistryRepository
+from fdi.modules.llmops.services import gate, resolver
 from fdi.modules.llmops.services.gate import (
     PROD_REFUSAL,
     GateRefused,
