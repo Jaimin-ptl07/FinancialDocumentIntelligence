@@ -245,7 +245,7 @@ from the spec's map, with its reason).
 | `fdi.api.v1.llm_registry_eval` | `fdi.modules.evaluation.routers.registry_eval` | `src/fdi/api/v1/llm_registry_eval.py` |
 | `fdi.api.evaluation_deps` | `fdi.modules.evaluation.dependencies` | `src/fdi/api/evaluation_deps.py` |
 
-## Split or moved by hand, and package markers (48 files)
+## Split or moved by hand, and package markers (55 files)
 
 | Old module | Where it goes |
 |---|---|
@@ -275,6 +275,13 @@ from the spec's map, with its reason).
 | `fdi.modules.extraction.services.extractor.orchestrator` | new in Task 13, cut out of fdi.pipeline.extractor: engine_versions, EngineField, FieldResult, extract_fields, extract_document, the extract/factsheet jobs and indexed_document |
 | `fdi.modules.extraction.services.values` | new in Task 13, cut out of fdi.pipeline.extraction_runs: TERMINAL, NOT_EXTRACTED, the service's errors, the run/value/result/compare/plan views, EngineDeps and the helpers that build views (run_definition, _value_view, ...) |
 | `fdi.modules.extraction.services.execution` | new in Task 13, cut out of fdi.pipeline.extraction_runs: execute_run (_execute_run, _execute_report) and the `extraction` API job |
+| `fdi.modules.extraction.services.schema_values` | new in Task 13 (fix round 1), cut out of fdi.pipeline.extraction_schemas: STANDARD_KEY/NAME/DESCRIPTION, MAX_NOTES, the service's errors (SchemaNotFound .. NothingToPublish), the views (DraftStatus .. DraftView), is_editable_by and the view helpers, _default_for, and the draft-run snapshot (DRAFT_SNAPSHOT_FORMAT, draft_snapshot, snapshot_view) |
+| `fdi.modules.extraction.domain.schema.definitions` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: the constants and limits, STANDARD_FIELD_NAMESPACE, DEFAULT_REVIEW_THRESHOLD, Derivation, GroupDefinition, FieldDefinition, SchemaInputError |
+| `fdi.modules.extraction.domain.schema.parsing` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Parsing section (field/group from and to a mapping, default_instructions) |
+| `fdi.modules.extraction.domain.schema.rules` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Whole-schema rules section (SchemaIssue, validate_fields, review_fields) |
+| `fdi.modules.extraction.domain.schema.hashing` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Groups, hashing, engine specs section (resolve_group, definition_hash, schema_hash, to_field_spec) |
+| `fdi.modules.extraction.domain.schema.diff` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Version diff section (FieldChange, FieldDiff, diff_fields) |
+| `fdi.modules.extraction.domain.schema.standard` | new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its FDI standard schema section (standard_field_id, CompiledSchema, compile_standard_schema) |
 | `fdi.api.app` | fdi.main (create_app, app) + fdi.lifespan (Task 19) |
 | `fdi.api.v1` | package __init__ holding v1_router -> fdi.api.router (Task 19) |
 | `fdi.workers.tasks` | task bodies -> fdi.modules.<m>.tasks (Tasks 12, 16); the four pinned @app.task shims stay in fdi.workers.tasks. R15.2 (Task 15): fdi.run_job has no module task body -- its service wiring is composition and stays in fdi.workers; jobs owns execute_job (fdi.modules.jobs.service). Task 12 (R15.2 precedent): fdi.project_facts likewise -- _project_facts/_project_facts_async only load the schema, read settings and open task_runtime, then call facts' project_document; no facts/tasks.py |

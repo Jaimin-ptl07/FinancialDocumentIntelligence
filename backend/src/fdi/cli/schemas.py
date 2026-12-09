@@ -23,7 +23,7 @@ import asyncio
 import sys
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
-from fdi.modules.extraction.domain.schema import SchemaInputError
+from fdi.modules.extraction.domain.schema.definitions import SchemaInputError
 from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.platform.config import get_settings
 

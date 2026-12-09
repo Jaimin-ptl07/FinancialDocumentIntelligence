@@ -211,9 +211,9 @@
 "fdi.api.v1.financial" = "fdi.modules.facts.router"
 
 # ------------------------------------------------------------------- extraction
-# 855 lines: its module task splits it into domain/schema/ if it stays over ~800. Task 13
-# kept it one file (855 is ~800; a package would only re-point every importer); a ruling
-# may still ask for the split along its banners.
+# 855 lines. Task 13 (fix round 1) split it by hand into the package domain/schema/ along
+# its banners (bodies verbatim; the package __init__ keeps the docstring and re-exports
+# nothing): definitions, parsing, rules, hashing, diff and standard are [manual] hand edits.
 "fdi.core.extraction_schema" = "fdi.modules.extraction.domain.schema"
 "fdi.core.extractor" = "fdi.modules.extraction.domain.extractor"
 "fdi.core.extracted_values" = "fdi.modules.extraction.domain.values"
@@ -229,8 +229,9 @@
 # services.values and services.execution are [manual] hand edits (no `review` seam: the
 # review methods belong to ExtractionService).
 "fdi.pipeline.extraction_runs" = "fdi.modules.extraction.services.runs"
-# 851 lines: its module task splits it into a package if it stays over ~800. Task 13 kept
-# it one file: the SchemaService class alone is 535 lines (R14.1 precedent).
+# 851 lines. Task 13 (fix round 1) moved everything but the SchemaService class (535
+# lines, R14.1) and import_standard_schema_file into services.schema_values by hand
+# (bodies verbatim; a [manual] hand edit, as services.values for runs).
 "fdi.pipeline.extraction_schemas" = "fdi.modules.extraction.services.schemas"
 "fdi.pipeline.schema_store" = "fdi.modules.extraction.services.schema_store"
 "fdi.platform.db.extraction_repository" = "fdi.modules.extraction.repository"
@@ -419,6 +420,13 @@
 "fdi.modules.extraction.services.extractor.orchestrator" = "new in Task 13, cut out of fdi.pipeline.extractor: engine_versions, EngineField, FieldResult, extract_fields, extract_document, the extract/factsheet jobs and indexed_document"
 "fdi.modules.extraction.services.values" = "new in Task 13, cut out of fdi.pipeline.extraction_runs: TERMINAL, NOT_EXTRACTED, the service's errors, the run/value/result/compare/plan views, EngineDeps and the helpers that build views (run_definition, _value_view, ...)"
 "fdi.modules.extraction.services.execution" = "new in Task 13, cut out of fdi.pipeline.extraction_runs: execute_run (_execute_run, _execute_report) and the `extraction` API job"
+"fdi.modules.extraction.services.schema_values" = "new in Task 13 (fix round 1), cut out of fdi.pipeline.extraction_schemas: STANDARD_KEY/NAME/DESCRIPTION, MAX_NOTES, the service's errors (SchemaNotFound .. NothingToPublish), the views (DraftStatus .. DraftView), is_editable_by and the view helpers, _default_for, and the draft-run snapshot (DRAFT_SNAPSHOT_FORMAT, draft_snapshot, snapshot_view)"
+"fdi.modules.extraction.domain.schema.definitions" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: the constants and limits, STANDARD_FIELD_NAMESPACE, DEFAULT_REVIEW_THRESHOLD, Derivation, GroupDefinition, FieldDefinition, SchemaInputError"
+"fdi.modules.extraction.domain.schema.parsing" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Parsing section (field/group from and to a mapping, default_instructions)"
+"fdi.modules.extraction.domain.schema.rules" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Whole-schema rules section (SchemaIssue, validate_fields, review_fields)"
+"fdi.modules.extraction.domain.schema.hashing" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Groups, hashing, engine specs section (resolve_group, definition_hash, schema_hash, to_field_spec)"
+"fdi.modules.extraction.domain.schema.diff" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its Version diff section (FieldChange, FieldDiff, diff_fields)"
+"fdi.modules.extraction.domain.schema.standard" = "new in Task 13 (fix round 1), cut out of fdi.core.extraction_schema: its FDI standard schema section (standard_field_id, CompiledSchema, compile_standard_schema)"
 # entrypoints
 "fdi.api.app" = "fdi.main (create_app, app) + fdi.lifespan (Task 19)"
 "fdi.api.v1" = "package __init__ holding v1_router -> fdi.api.router (Task 19)"

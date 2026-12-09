@@ -16,12 +16,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.modules.extraction.domain.compare import Change
-from fdi.modules.extraction.domain.schema import FieldDefinition, resolve_group, to_field_spec
+from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
+from fdi.modules.extraction.domain.schema.hashing import resolve_group, to_field_spec
 from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
 from fdi.modules.extraction.models import ExtractionRun, FieldRead, ValueReview
 from fdi.modules.extraction.services.extractor.orchestrator import EngineField
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
-from fdi.modules.extraction.services.schemas import SchemaService, VersionView, snapshot_view
+from fdi.modules.extraction.services.schema_values import VersionView, snapshot_view
+from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.retrieval import EmbeddingClient, VectorStore
 
 if TYPE_CHECKING:

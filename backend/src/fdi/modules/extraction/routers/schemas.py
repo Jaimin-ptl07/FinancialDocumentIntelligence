@@ -23,22 +23,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.extraction.domain.schema import (
+from fdi.modules.extraction.domain.schema.definitions import (
     FieldDefinition,
-    FieldDiff,
     GroupDefinition,
     SchemaInputError,
-    field_to_mapping,
-    group_to_mapping,
 )
-from fdi.modules.extraction.services.schemas import (
+from fdi.modules.extraction.domain.schema.diff import FieldDiff
+from fdi.modules.extraction.domain.schema.parsing import field_to_mapping, group_to_mapping
+from fdi.modules.extraction.services.schema_values import (
     DraftStatus,
     DraftView,
     FieldNotFound,
     NothingToPublish,
     SchemaNotFound,
     SchemaReadOnly,
-    SchemaService,
     SchemaSummary,
     StaleRevision,
     ValidationReport,
@@ -46,6 +44,7 @@ from fdi.modules.extraction.services.schemas import (
     VersionSummary,
     VersionView,
 )
+from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.identity import CurrentUserDep
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])

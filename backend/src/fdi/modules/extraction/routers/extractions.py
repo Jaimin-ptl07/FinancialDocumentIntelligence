@@ -38,9 +38,9 @@ from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.extraction.dependencies import ExtractorClientDep
-from fdi.modules.extraction.domain.schema import SchemaInputError
+from fdi.modules.extraction.domain.schema.definitions import SchemaInputError
 from fdi.modules.extraction.services.runs import ExtractionService
-from fdi.modules.extraction.services.schemas import SchemaNotFound, VersionNotFound
+from fdi.modules.extraction.services.schema_values import SchemaNotFound, VersionNotFound
 from fdi.modules.extraction.services.values import (
     CompareValue,
     CompareView,

@@ -58,7 +58,8 @@ from fdi.modules.extraction.domain.compare import (
 )
 from fdi.modules.extraction.domain.extractor import build_extraction_record
 from fdi.modules.extraction.domain.plan import PlannedField, StoredRead, plan_extraction
-from fdi.modules.extraction.domain.schema import FieldDefinition, field_from_mapping
+from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
+from fdi.modules.extraction.domain.schema.parsing import field_from_mapping
 from fdi.modules.extraction.domain.values import validate_value
 from fdi.modules.extraction.models import (
     ExtractionField,
@@ -70,12 +71,8 @@ from fdi.modules.extraction.models import (
 from fdi.modules.extraction.repository import ExtractionRepository
 from fdi.modules.extraction.services.extractor.orchestrator import engine_versions
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
-from fdi.modules.extraction.services.schemas import (
-    SchemaService,
-    VersionView,
-    draft_snapshot,
-    snapshot_view,
-)
+from fdi.modules.extraction.services.schema_values import VersionView, draft_snapshot, snapshot_view
+from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.extraction.services.values import (
     TERMINAL,
     CompareCellView,
