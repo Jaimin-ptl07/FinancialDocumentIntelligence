@@ -5,61 +5,38 @@ from collections.abc import Awaitable, Callable
 
 import sqlalchemy
 import structlog
-from fastapi import (
-    APIRouter,
-    HTTPException,
-    Query,
-    Response,
-    status,
-)
+from fastapi import APIRouter, Response, status
 
-from fdi.api.schemas import (
-    EvalRequest,
-    LeaderboardEntry,
-    LeaderboardView,
-    ReadyView,
-)
+from fdi.api.schemas import ReadyView
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import StoreDep
-from fdi.modules.evaluation.dependencies import CandidatesDep
-from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import (
-    JobAccepted,
-    JobDispatcherDep,
-    RateLimitsDep,
-)
-from fdi.modules.jobs import submit_job as _submit_job
-from fdi.observability.correlation import CorrelationIdDep
 from fdi.platform.config import get_settings
-from fdi.platform.db.repository import EvalRepository
 
 log = structlog.get_logger(__name__)
 
-# TWO kinds of router, one gate. Everything on a protected router (here
-# `eval_router`; the rest now live in the modules) is protected: app.py includes
-# it with the access-token dependency, so "every route except /health, /ready
-# and /auth/* needs a token" (ADR-0002) is enforced at the include site, not
-# by each route remembering. /health and /ready live on `public_router`
-# because infrastructure probes must never depend on credentials -- an
-# unauthenticated kubelet restarting the API is worse than any hole the probe
+# The public probes. Every protected route now lives in a module (or an app-level
+# router): app.py includes each with the access-token dependency, so "every route
+# except /health, /ready and /auth/* needs a token" (ADR-0002) is enforced at the
+# include site, not by each route remembering. /health and /ready live on
+# `public_router` because infrastructure probes must never depend on credentials --
+# an unauthenticated kubelet restarting the API is worse than any hole the probe
 # could leak.
 public_router = APIRouter()
-# The protected routes were one router, interleaved with documents', companies',
-# retrieval's, extraction's and research's routes (Tasks 10, 11, 13, 14, 17). app.py
-# includes, in
-# order: documents' `ping_router` (/ping-job), jobs' `GET /jobs`, the app-level job
-# status/result routes (`fdi.api.routers.job_results`), documents'
-# `staleness_router`, then `eval_router` (/eval, the leaderboard), documents'
-# `intake_router`, companies' erase router (DELETE /documents/{id}), documents'
-# `router`, retrieval's `search_router` (/search, /retrieve/vector), companies'
-# entities router (POST /entities/resolve), retrieval's `rt_router`
+# The protected routes were one router, interleaved across modules (Tasks 10, 11,
+# 13, 14, 17, 18). app.py includes, in order: documents' `ping_router` (/ping-job),
+# jobs' `GET /jobs`, the app-level job status/result routes
+# (`fdi.api.routers.job_results`), documents' `staleness_router`, evaluation's evals
+# router (/eval, the leaderboard; this module's `eval_router` until Task 18),
+# documents' `intake_router`, companies' erase router (DELETE /documents/{id}),
+# documents' `router`, retrieval's `search_router` (/search, /retrieve/vector),
+# companies' entities router (POST /entities/resolve), retrieval's `rt_router`
 # (/entities/{doc_key}/timeline .. /documents/{doc_id}/graph/reading-order), then
-# research's ask router (/ask, Task 17), extraction's schema-document router (/extract/document ..
-# /schema/validate), the app-level `/analytics` (`fdi.api.routers.analytics`), then
-# documents' `costing_router` -- the order the single router registered them in. All are
-# gated by the same include-site dependency.
-eval_router = APIRouter()
+# research's ask router (/ask, Task 17), extraction's schema-document router
+# (/extract/document .. /schema/validate), the app-level `/analytics`
+# (`fdi.api.routers.analytics`), then documents' `costing_router` -- the order the
+# single router registered them in. All are gated by the same include-site
+# dependency.
 
 
 @public_router.get("/health")
@@ -119,37 +96,3 @@ async def ready(session: SessionDep, store: StoreDep, response: Response) -> Rea
     if not (postgres_ok and s3_ok and broker_ok):
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return view
-
-
-@eval_router.post("/eval", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
-async def run_eval_endpoint(
-    body: EvalRequest,
-    session: SessionDep,
-    candidates: CandidatesDep,
-    dispatcher: JobDispatcherDep,
-    limits: RateLimitsDep,
-    response: Response,
-    user_id: CurrentUserDep,
-    correlation_id: CorrelationIdDep,
-) -> JobAccepted:
-    """Queue one candidate against one dataset version (T5); the job's
-    result is `{run_id, aggregate}`. An unknown candidate is refused here;
-    a missing dataset surfaces as the failed job's error."""
-    if body.candidate not in candidates.all():
-        raise HTTPException(status_code=404, detail=f"candidate {body.candidate!r} not found")
-    return await _submit_job(
-        session, dispatcher, limits, response, user_id=user_id, kind="eval",
-        params=body.model_dump(), correlation_id=correlation_id,
-    )
-
-
-@eval_router.get("/datasets/{name}/leaderboard", response_model=LeaderboardView)
-async def leaderboard_endpoint(
-    name: str, session: SessionDep, metric: str = Query(default="exact_match")
-) -> LeaderboardView:
-    rows = await EvalRepository(session).leaderboard(name, metric)
-    return LeaderboardView(
-        leaderboard=[
-            LeaderboardEntry(candidate=c, version=v, aggregate=a) for (c, v, a) in rows
-        ]
-    )

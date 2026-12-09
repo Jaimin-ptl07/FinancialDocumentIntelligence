@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from fdi.modules.evaluation.services.llm_eval import LIVE_MOVED, EvalFailed, _check_same_pins
+from fdi.modules.evaluation.services.llm_eval.common import LIVE_MOVED, EvalFailed
+from fdi.modules.evaluation.services.llm_eval.s1 import _check_same_pins
 
 EV = SimpleNamespace(kind="prompt", draft=SimpleNamespace(prompt_name="synthesize",
                                                           operation="synthesize"))

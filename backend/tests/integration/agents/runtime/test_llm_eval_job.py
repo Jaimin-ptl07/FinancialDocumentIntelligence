@@ -29,16 +29,16 @@ from fdi.modules.agents.tools.registry import eval_refusal
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document, StageRun
-from fdi.modules.evaluation.services import llm_eval
-from fdi.modules.evaluation.services.llm_eval import (
+from fdi.modules.evaluation.services.llm_eval import start as llm_eval_start
+from fdi.modules.evaluation.services.llm_eval.common import (
     NEVER_EXERCISED,
     SPEND_CAP_REACHED,
     EvalRejected,
     EvalServices,
     RecentCosts,
-    run_eval,
-    start_eval,
 )
+from fdi.modules.evaluation.services.llm_eval.run import run_eval
+from fdi.modules.evaluation.services.llm_eval.start import start_eval
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.jobs import JobRepository, execute_job
 from fdi.modules.jobs.models import OutboxEventRow
@@ -842,7 +842,7 @@ async def test_an_eval_over_the_admins_remaining_cap_is_refused(
     async def dear(*_a: object, **_k: object) -> RecentCosts:
         return RecentCosts([1_000.0])  # INR per Report mapped: 3 x 2 x 1000 = 6000
 
-    monkeypatch.setattr(llm_eval, "recent_costs", dear)
+    monkeypatch.setattr(llm_eval_start, "recent_costs", dear)
     draft = await _fog_prompt_draft(session_factory)
     async with session_factory() as s:
         with pytest.raises(EvalRejected) as err:

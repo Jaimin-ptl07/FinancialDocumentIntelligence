@@ -18,7 +18,7 @@ from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
 from fdi.api.routers.analytics import router as analytics_router
 from fdi.api.routers.job_results import router as job_results_router
-from fdi.api.routes import eval_router, public_router
+from fdi.api.routes import public_router
 from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
@@ -35,6 +35,7 @@ from fdi.modules.documents.router import (
     staleness_router,
 )
 from fdi.modules.documents.router import router as documents_router
+from fdi.modules.evaluation.routers.evals import router as evals_router
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.routers.schema_document import router as schema_document_router
 from fdi.modules.extraction.services.schemas import import_standard_schema_file
@@ -235,7 +236,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # call 404s with "candidate not found", even for `"uppercase"`. It is
     # done here, not at module level, so that importing `fdi.api.app` for its
     # FastAPI type alone does not have the side effect of registering them.
-    from fdi.modules.evaluation.services.runner import CANDIDATES
+    from fdi.modules.evaluation import CANDIDATES
 
     app.state.candidates = CANDIDATES
 
@@ -381,7 +382,7 @@ def create_app() -> FastAPI:
     app.include_router(jobs_router, dependencies=[Depends(require_access_token)])
     app.include_router(job_results_router, dependencies=[Depends(require_access_token)])
     app.include_router(staleness_router, dependencies=[Depends(require_access_token)])
-    app.include_router(eval_router, dependencies=[Depends(require_access_token)])
+    app.include_router(evals_router, dependencies=[Depends(require_access_token)])
     app.include_router(intake_router, dependencies=[Depends(require_access_token)])
     app.include_router(erase_router, dependencies=[Depends(require_access_token)])
     app.include_router(documents_router, dependencies=[Depends(require_access_token)])

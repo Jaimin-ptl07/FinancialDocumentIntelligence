@@ -16,6 +16,7 @@ from fdi.modules.llmops.dependencies import (
     registry_refused,
 )
 from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.eval_runs import LlmEvalRunRepository
 from fdi.modules.llmops.services.registry.gate import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
@@ -58,6 +59,7 @@ __all__ = [
     "KindPath",
     "LlmRegistry",
     "LlmRegistryDep",
+    "LlmEvalRunRepository",
     "LlmRegistryRepository",
     "NotAdmin",
     "Overrides",

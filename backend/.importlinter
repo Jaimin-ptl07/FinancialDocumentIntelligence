@@ -196,6 +196,7 @@ containers =
     fdi.modules.extraction
     fdi.modules.agents
     fdi.modules.research
+    fdi.modules.evaluation
 layers =
     (routers) | (router) | (tasks)
 # R11.5 (Task 17): presenters (response mappers, refusal helpers) sit beside the
@@ -205,7 +206,9 @@ layers =
     (supervisor)
     (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
     (repository) : (repositories) : (infrastructure)
-    (ports) : (models) : (schemas) : (erase)
+# Task 18: evaluation's built-in eval candidates are pure (they import only its
+# domain types), below the runner that registers them.
+    (ports) : (models) : (schemas) : (erase) : (candidates)
     (domain)
 
 # --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
@@ -227,6 +230,7 @@ source_modules =
     fdi.modules.extraction.domain
     fdi.modules.agents.domain
     fdi.modules.research.domain
+    fdi.modules.evaluation.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -350,10 +354,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry.
-    fdi.modules.evaluation.services.llm_eval
     fdi.cli
 
 [importlinter:contract:fdi-public-api-audit]
@@ -409,10 +409,14 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
-    fdi.modules.evaluation.services.llm_eval
+# Row-type use (R11.1, Task 18): the eval job (evaluation's `llm_eval`) reads and
+# writes `llm_eval_run` only through llmops' public LlmEvalRunRepository (R10.1); these
+# files annotate with the rows it returns and read their attributes -- they never
+# query, construct or mutate one. Named per file, never a wildcard.
+# row-type use (R11.1): LlmEvalRun; no queries
+    fdi.modules.evaluation.services.llm_eval.common
+# row-type use (R11.1): LlmEvalRun; no queries
+    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-usage]
 name = usage is reached only through its __init__
@@ -442,10 +446,18 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
-    fdi.modules.evaluation.services.llm_eval
+# Read joins (Option 1 / R11.1, Task 18): the eval job reads the LLM usage ledger -- the
+# recent costs its estimate averages (start), whether the draft was exercised (s1, fog)
+# and what the eval billed (finish). SELECTs only: its ledger rows are written through
+# documents' RegistryRepository.record_llm_call. Named per file, never a wildcard.
+# read join (Option 1): LlmUsageEvent; SELECT only
+    fdi.modules.evaluation.services.llm_eval.start
+# read join (Option 1): LlmUsageEvent; SELECT only
+    fdi.modules.evaluation.services.llm_eval.s1
+# read join (Option 1): LlmUsageEvent; SELECT only
+    fdi.modules.evaluation.services.llm_eval.fog
+# read join (Option 1): LlmUsageEvent; SELECT only
+    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -479,10 +491,14 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
-    fdi.modules.evaluation.services.llm_eval
+# Read joins (Option 1 / R11.1, Task 18): the eval job finds its own child jobs by
+# their params (s1: a redelivery reuses a side's child; finish: the jobs its cost
+# sums). SELECTs only: the child jobs are created through JobRepository. Named per
+# file, never a wildcard.
+# read join (Option 1): ApiJob; SELECT only
+    fdi.modules.evaluation.services.llm_eval.s1
+# read join (Option 1): ApiJob; SELECT only
+    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-documents]
 name = documents is reached only through its __init__ and domain
@@ -736,10 +752,15 @@ allowed_importers =
     fdi.modules.research.routers.conversations
 # row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
     fdi.modules.research.presenters
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry (the eval job reads its child runs).
-    fdi.modules.evaluation.services.llm_eval
+# Read joins (Option 1 / R11.1, Task 18): the eval job reads its child Agent runs --
+# the recent supervisor runs its estimate averages (start), a redelivered side's run
+# id, and the pins and answers of the runs AgentRunRepository returns (s1). SELECTs
+# and attribute reads only: the runs are submitted and cancelled through
+# AgentRunService. Named per file, never a wildcard.
+# read join (Option 1): AgentRunRow; SELECT only
+    fdi.modules.evaluation.services.llm_eval.start
+# read join (Option 1) and row-type use (R11.1): AgentRunRow; SELECT only
+    fdi.modules.evaluation.services.llm_eval.s1
 
 [importlinter:contract:fdi-public-api-research]
 name = research is reached only through its __init__ and domain
@@ -766,6 +787,36 @@ protected_modules =
     fdi.modules.research.models
 allowed_importers =
     fdi.modules.research
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+
+[importlinter:contract:fdi-public-api-evaluation]
+name = evaluation is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.evaluation.routers
+    fdi.modules.evaluation.dependencies
+    fdi.modules.evaluation.presenters
+    fdi.modules.evaluation.services
+    fdi.modules.evaluation.repositories
+    fdi.modules.evaluation.candidates
+    fdi.modules.evaluation.schemas
+allowed_importers =
+    fdi.modules.evaluation
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-evaluation-models]
+name = evaluation's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.evaluation.models
+allowed_importers =
+    fdi.modules.evaluation
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry

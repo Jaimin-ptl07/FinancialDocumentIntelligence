@@ -58,8 +58,7 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
-from fdi.modules.evaluation.services.llm_eval import EvalServices
-from fdi.modules.evaluation.services.runner import CANDIDATES
+from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FogReasonStage, project_document
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending

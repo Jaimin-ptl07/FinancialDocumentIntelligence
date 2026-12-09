@@ -3,7 +3,8 @@ sides, plus the judge x judged items x 2 when it is selected."""
 
 import pytest
 
-from fdi.modules.evaluation.services.llm_eval import RecentCosts, estimate_eval_inr
+from fdi.modules.evaluation.services.llm_eval.common import RecentCosts
+from fdi.modules.evaluation.services.llm_eval.start import estimate_eval_inr
 
 
 def _plan(items: int, judged: int, include_judge: bool) -> dict[str, object]:

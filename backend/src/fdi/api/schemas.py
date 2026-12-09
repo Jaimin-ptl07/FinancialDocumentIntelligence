@@ -9,30 +9,6 @@ class ReadyView(BaseModel):
     broker: bool
 
 
-class EvalRequest(BaseModel):
-    candidate: str
-    dataset: str
-    dataset_version: int
-    metric: str | None = None
-
-
-class EvalResultView(BaseModel):
-    """The body of a succeeded eval job (formerly /eval's inline response)."""
-
-    run_id: str
-    aggregate: float
-
-
-class LeaderboardEntry(BaseModel):
-    candidate: str
-    version: int
-    aggregate: float
-
-
-class LeaderboardView(BaseModel):
-    leaderboard: list[LeaderboardEntry]
-
-
 class CorpusTotalsView(BaseModel):
     """Whole-corpus intake figures. `document_count` counts rows,
     `doc_key_count` counts filings (rows grouped on `coalesce(doc_key, id)`),

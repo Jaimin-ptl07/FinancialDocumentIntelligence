@@ -14,9 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.evaluation.domain.metrics import ExactMatch, Metric
 from fdi.modules.evaluation.repositories.datasets import get_dataset
+from fdi.modules.evaluation.repositories.eval_runs import EvalRepository
 from fdi.modules.evaluation.services.runner import CANDIDATES, CandidateRegistry, run_eval
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.platform.db.repository import EvalRepository
 
 
 async def run_evaluation(

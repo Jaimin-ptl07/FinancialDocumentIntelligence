@@ -44,15 +44,15 @@ from fdi.modules.agents.runtime import runs as agent_runs
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
-from fdi.modules.evaluation.domain import judge
-from fdi.modules.evaluation.services import eval_run as eval_service
-from fdi.modules.evaluation.services import llm_eval
-from fdi.modules.evaluation.services.llm_eval import EvalServices
-from fdi.modules.evaluation.services.runner import (
+from fdi.modules.evaluation import (
     CANDIDATES,
     CandidateRegistry,
+    EvalServices,
     register_candidates,
 )
+from fdi.modules.evaluation.domain import judge
+from fdi.modules.evaluation.services import eval_run as eval_service
+from fdi.modules.evaluation.services.llm_eval import job as llm_eval
 from fdi.modules.extraction.domain import extractor as core_extractor
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.services import execution as extraction_runs

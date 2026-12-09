@@ -17,14 +17,14 @@ routes, plus `EvalRejected` 409 with the reason as the detail.
 
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel
+from fastapi import APIRouter, Query, status
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
-from fdi.modules.evaluation.services.llm_eval import (
-    EVAL_STARTED,
-    EvalRejected,
+from fdi.modules.evaluation.presenters import refused
+from fdi.modules.evaluation.schemas import EvalAcceptedOut, EvalEstimateOut, EvalIn
+from fdi.modules.evaluation.services.llm_eval.common import EVAL_STARTED, EvalRejected
+from fdi.modules.evaluation.services.llm_eval.start import (
     operation_of,
     plan_and_estimate,
     remaining_cap_inr,
@@ -37,7 +37,6 @@ from fdi.modules.llmops import (
     KindPath,
     draft_of,
     refuse_drafting_in_prod,
-    registry_refused,
 )
 from fdi.modules.llmops.domain.gate import EVAL_FOR
 from fdi.platform.config import get_settings
@@ -45,33 +44,6 @@ from fdi.platform.config import get_settings
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 
 _Refusal = (*REGISTRY_REFUSALS, EvalRejected)
-
-
-class EvalIn(BaseModel):
-    include_judge: bool = False
-
-
-class EvalAcceptedOut(BaseModel):
-    eval_id: str
-    estimate_inr: float
-
-
-class EvalEstimateOut(BaseModel):
-    """What an eval of the draft would cost, before it is started:
-    `estimate_inr` (0 with no recent history to average -- unknown, not
-    free), what is left of the caller's daily spend cap (None: no cap), and
-    the plan's item count. `eval_needed` False: a review-only operation."""
-
-    estimate_inr: float
-    remaining_cap_inr: float | None
-    eval_needed: bool
-    items: int
-
-
-def _refused(exc: Exception) -> HTTPException:
-    if isinstance(exc, EvalRejected):
-        return HTTPException(status.HTTP_409_CONFLICT, str(exc))
-    return registry_refused(exc)
 
 
 def _round(value: float | None) -> float | None:
@@ -95,7 +67,7 @@ async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: Ses
                                    include_judge=body.include_judge, user_id=user_id,
                                    settings=settings)
     except _Refusal as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     accepted = EvalAcceptedOut(eval_id=started.run.id,
                                estimate_inr=float(started.run.estimate_inr or 0))
     await session.commit()
@@ -122,7 +94,7 @@ async def estimate_draft_eval(
                                                  include_judge=include_judge,
                                                  settings=settings)
     except _Refusal as exc:
-        raise _refused(exc) from exc
+        raise refused(exc) from exc
     items = plan.get("items")
     return EvalEstimateOut(estimate_inr=round(estimate, 2),
                            remaining_cap_inr=_round(remaining), eval_needed=True,
