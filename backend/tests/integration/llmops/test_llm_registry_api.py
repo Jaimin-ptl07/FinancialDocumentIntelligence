@@ -129,7 +129,7 @@ def _concrete(path: str) -> str:
 
 
 def test_every_registry_route_is_in_the_403_matrix() -> None:
-    from fdi.api.v1.llm_registry_eval import router as eval_router
+    from fdi.modules.evaluation.routers.registry_eval import router as eval_router
     from fdi.modules.llmops.router import gate_router, router
 
     declared = {(m, r.path.removeprefix(rt.prefix))

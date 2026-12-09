@@ -1,4 +1,9 @@
-from fdi.core.eval_types import Dataset, EvalCase, dataset_from_dict, dataset_to_dict
+from fdi.modules.evaluation.domain.types import (
+    Dataset,
+    EvalCase,
+    dataset_from_dict,
+    dataset_to_dict,
+)
 
 
 def test_dataset_roundtrips_through_dict() -> None:

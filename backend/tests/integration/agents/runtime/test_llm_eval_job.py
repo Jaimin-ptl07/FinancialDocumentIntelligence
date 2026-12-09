@@ -29,6 +29,16 @@ from fdi.modules.agents.tools.registry import eval_refusal
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.evaluation.services import llm_eval
+from fdi.modules.evaluation.services.llm_eval import (
+    NEVER_EXERCISED,
+    SPEND_CAP_REACHED,
+    EvalRejected,
+    EvalServices,
+    RecentCosts,
+    run_eval,
+    start_eval,
+)
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.jobs import JobRepository, execute_job
 from fdi.modules.jobs.models import OutboxEventRow
@@ -41,16 +51,6 @@ from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent
-from fdi.pipeline import llm_eval
-from fdi.pipeline.llm_eval import (
-    NEVER_EXERCISED,
-    SPEND_CAP_REACHED,
-    EvalRejected,
-    EvalServices,
-    RecentCosts,
-    run_eval,
-    start_eval,
-)
 from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage

@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from fdi.core.answer_scoring import EndpointAnswer, score_run
-from fdi.core.benchmark import Benchmark, BenchmarkError, parse_benchmark
+from fdi.modules.evaluation.domain.answer_scoring import EndpointAnswer, score_run
+from fdi.modules.evaluation.domain.benchmark import Benchmark, BenchmarkError, parse_benchmark
 
 ROOT = Path(__file__).resolve().parents[3]
 

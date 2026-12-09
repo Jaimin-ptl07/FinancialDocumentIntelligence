@@ -11,9 +11,9 @@ from __future__ import annotations
 import pytest
 from minio import Minio
 
-from fdi.core.eval_types import Dataset, EvalCase
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.dataset_store import dataset_key, get_dataset, put_dataset
+from fdi.modules.evaluation.domain.types import Dataset, EvalCase
+from fdi.modules.evaluation.repositories.datasets import dataset_key, get_dataset, put_dataset
 
 pytestmark = pytest.mark.integration
 

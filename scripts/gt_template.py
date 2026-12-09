@@ -4,7 +4,7 @@ Every extractable tag in the module starts life under `not_reported`. The human
 reads the statement and MOVES each disclosed line into `values` with the number
 exactly as printed. Two properties fall out for free: nobody hand-types 402
 tags, and `values`/`not_reported` are disjoint by construction -- which is what
-`fdi.core.scoring.parse_groundtruth` hard-rejects a violation of.
+`fdi.modules.evaluation.domain.scoring.parse_groundtruth` hard-rejects a violation of.
 
 Usage:
     uv run --directory backend python ../scripts/gt_template.py \

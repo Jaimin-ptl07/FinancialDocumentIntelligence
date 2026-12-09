@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from fdi.core.eval_cost import ItemCost, ItemUsage, estimate_spend, summarise_cost
+from fdi.modules.evaluation.domain.cost import ItemCost, ItemUsage, estimate_spend, summarise_cost
 
 
 def _item(item_id: str, kind: str, latency_s: float, cost_inr: float | None = None,

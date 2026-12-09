@@ -4,8 +4,13 @@ computed. Expected values are worked by hand from the printed figures."""
 
 import pytest
 
-from fdi.core.answer_scoring import Citation, EndpointAnswer, ItemScore, score_run
-from fdi.core.benchmark import Benchmark, parse_benchmark
+from fdi.modules.evaluation.domain.answer_scoring import (
+    Citation,
+    EndpointAnswer,
+    ItemScore,
+    score_run,
+)
+from fdi.modules.evaluation.domain.benchmark import Benchmark, parse_benchmark
 
 
 def _bench(*values: tuple[float, str, float], kind: str = "fact_lookup", item_id: str = "q1"):

@@ -1,6 +1,6 @@
 """UppercaseCandidate: a trivial candidate that uppercases input."""
 
-from fdi.core.eval_types import Dataset, EvalCase
+from fdi.modules.evaluation.domain.types import Dataset, EvalCase
 
 
 class UppercaseCandidate:

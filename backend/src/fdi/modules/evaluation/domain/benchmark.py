@@ -35,7 +35,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.scoring import parse_groundtruth
+from fdi.modules.evaluation.domain.scoring import parse_groundtruth
 
 KINDS = frozenset({
     "fact_lookup", "cross_company", "calculation", "research", "unanswerable", "multi_year",
@@ -85,7 +85,7 @@ class Gold:
     hand from ground-truth values, so the arithmetic can be re-checked.
 
     `required_claims` are the free-text statements a complete `research`
-    answer must make. Only the optional LLM judge (`fdi.core.judge`) scores
+    answer must make. Only the optional LLM judge (`fdi.modules.evaluation.domain.judge`) scores
     them; the deterministic scorer never reads them."""
 
     answerable: bool
@@ -405,7 +405,7 @@ def fact_lookup_benchmark(
         if gt is None:
             raise BenchmarkError(
                 f"ground truth #{index} does not parse "
-                "(see fdi.core.scoring.parse_groundtruth)"
+                "(see fdi.modules.evaluation.domain.scoring.parse_groundtruth)"
             )
         stem = f"{gt.issuer}-{gt.fiscal_year}-{gt.basis}-{gt.statement}"
         where = f"ground truth {stem}"

@@ -2,9 +2,9 @@
 
 from typing import Protocol, runtime_checkable
 
-from fdi.core.eval_types import CaseResult, Dataset, EvalOutcome
-from fdi.core.metrics import Metric
-from fdi.pipeline.candidates.uppercase import UppercaseCandidate
+from fdi.modules.evaluation.candidates.uppercase import UppercaseCandidate
+from fdi.modules.evaluation.domain.metrics import Metric
+from fdi.modules.evaluation.domain.types import CaseResult, Dataset, EvalOutcome
 
 
 @runtime_checkable

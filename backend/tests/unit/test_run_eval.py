@@ -1,8 +1,8 @@
 import pytest
 
-from fdi.core.eval_types import Dataset, EvalCase
-from fdi.core.metrics import ExactMatch
-from fdi.pipeline.evaluation import CandidateRegistry, run_eval
+from fdi.modules.evaluation.domain.metrics import ExactMatch
+from fdi.modules.evaluation.domain.types import Dataset, EvalCase
+from fdi.modules.evaluation.services.runner import CandidateRegistry, run_eval
 
 
 class _Upper:

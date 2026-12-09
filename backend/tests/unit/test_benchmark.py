@@ -5,7 +5,7 @@ import copy
 
 import pytest
 
-from fdi.core.benchmark import (
+from fdi.modules.evaluation.domain.benchmark import (
     BenchmarkError,
     Evidence,
     GoldValue,
@@ -199,7 +199,7 @@ def test_an_as_reported_qualifier_is_not_repeated_in_the_question() -> None:
     ("patch", "reason"),
     [
         ({"values": {"PATR": 1.0}, "not_reported": ["PATR"]},
-         "ground truth #0 does not parse (see fdi.core.scoring.parse_groundtruth)"),
+         "ground truth #0 does not parse (see fdi.modules.evaluation.domain.scoring.parse_groundtruth)"),
         ({"issuer": "INFY"}, "ground truth INFY-FY2025-26-consolidated-profit_and_loss: "
                              "no doc_key for issuer 'INFY'"),
         ({"_source": "Consolidated P&L."}, "ground truth TCS-FY2025-26-consolidated-"

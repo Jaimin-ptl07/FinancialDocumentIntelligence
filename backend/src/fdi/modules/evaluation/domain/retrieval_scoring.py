@@ -47,7 +47,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from fdi.core.benchmark import Benchmark, BenchmarkItem
+from fdi.modules.evaluation.domain.benchmark import Benchmark, BenchmarkItem
 
 
 @dataclass(frozen=True)

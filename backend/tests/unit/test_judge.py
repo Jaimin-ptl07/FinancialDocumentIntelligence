@@ -6,8 +6,8 @@ import json
 
 import pytest
 
-from fdi.core.benchmark import Benchmark, parse_benchmark
-from fdi.core.judge import (
+from fdi.modules.evaluation.domain.benchmark import Benchmark, parse_benchmark
+from fdi.modules.evaluation.domain.judge import (
     ItemJudgement,
     judge_error,
     judge_messages,

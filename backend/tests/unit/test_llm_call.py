@@ -7,7 +7,6 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.core.judge import JUDGE_PROMPT
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.agents import prompts as agent_prompts
 from fdi.modules.agents.runtime.ask import ASK_PROMPT
@@ -15,6 +14,7 @@ from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
 from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.evaluation.domain.judge import JUDGE_PROMPT
 from fdi.modules.extraction.domain.extractor import (
     EXTRACT_FIELD_PROMPT,
     EXTRACT_UNIT_PROMPT,

@@ -54,7 +54,7 @@ research item with no gold values is correct whenever it answers. Its
 deterministic score is the required figures and the evidence hit (the gold
 evidence is the note page, so citing only the statement face is not
 research done); whether its free-text `required_claims` are supported is
-the optional LLM judge's call (`fdi.core.judge`), reported apart.
+the optional LLM judge's call (`fdi.modules.evaluation.domain.judge`), reported apart.
 
 CORRECT IS NOT COMPLETED
 ------------------------
@@ -114,7 +114,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
 
-from fdi.core.benchmark import (
+from fdi.modules.evaluation.domain.benchmark import (
     PERCENT,
     RATIO,
     UNIT_SCALES,

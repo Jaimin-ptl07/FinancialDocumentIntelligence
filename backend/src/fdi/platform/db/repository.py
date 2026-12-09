@@ -8,7 +8,7 @@ import uuid
 import sqlalchemy
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.eval_types import EvalOutcome
+from fdi.modules.evaluation.domain.types import EvalOutcome
 from fdi.platform.db.models import EvalCaseResult, EvalRun
 
 

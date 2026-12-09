@@ -235,7 +235,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # call 404s with "candidate not found", even for `"uppercase"`. It is
     # done here, not at module level, so that importing `fdi.api.app` for its
     # FastAPI type alone does not have the side effect of registering them.
-    from fdi.pipeline.evaluation import CANDIDATES
+    from fdi.modules.evaluation.services.runner import CANDIDATES
 
     app.state.candidates = CANDIDATES
 

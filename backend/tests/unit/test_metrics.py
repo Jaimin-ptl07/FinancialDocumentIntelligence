@@ -1,4 +1,4 @@
-from fdi.core.metrics import ExactMatch, exact_match
+from fdi.modules.evaluation.domain.metrics import ExactMatch, exact_match
 
 
 def test_exact_match_scores() -> None:

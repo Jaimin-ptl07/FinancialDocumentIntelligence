@@ -2,8 +2,18 @@
 
 import pytest
 
-from fdi.core.benchmark import Benchmark, BenchmarkItem, Evidence, Gold, GoldValue
-from fdi.core.retrieval_scoring import RetrievalHit, RetrievedHits, score_retrieval
+from fdi.modules.evaluation.domain.benchmark import (
+    Benchmark,
+    BenchmarkItem,
+    Evidence,
+    Gold,
+    GoldValue,
+)
+from fdi.modules.evaluation.domain.retrieval_scoring import (
+    RetrievalHit,
+    RetrievedHits,
+    score_retrieval,
+)
 
 _GOLD = Evidence("tcs-2025-26", 362)
 

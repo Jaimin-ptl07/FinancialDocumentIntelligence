@@ -13,10 +13,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.pipeline.candidates.uppercase import UppercaseCandidate, toy_dataset
-from fdi.pipeline.dataset_store import put_dataset
-from fdi.pipeline.eval_service import run_evaluation
-from fdi.pipeline.evaluation import CandidateRegistry
+from fdi.modules.evaluation.candidates.uppercase import UppercaseCandidate, toy_dataset
+from fdi.modules.evaluation.repositories.datasets import put_dataset
+from fdi.modules.evaluation.services.eval_run import run_evaluation
+from fdi.modules.evaluation.services.runner import CandidateRegistry
 from fdi.platform.db.repository import EvalRepository
 
 pytestmark = pytest.mark.integration

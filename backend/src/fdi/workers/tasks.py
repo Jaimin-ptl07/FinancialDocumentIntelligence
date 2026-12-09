@@ -58,6 +58,8 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
+from fdi.modules.evaluation.services.llm_eval import EvalServices
+from fdi.modules.evaluation.services.runner import CANDIDATES
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FogReasonStage, project_document
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
@@ -71,8 +73,6 @@ from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
-from fdi.pipeline.evaluation import CANDIDATES
-from fdi.pipeline.llm_eval import EvalServices
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.obs.logging import (
     bind_correlation_id,

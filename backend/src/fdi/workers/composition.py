@@ -32,7 +32,6 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core import judge
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
@@ -45,6 +44,15 @@ from fdi.modules.agents.runtime import runs as agent_runs
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+from fdi.modules.evaluation.domain import judge
+from fdi.modules.evaluation.services import eval_run as eval_service
+from fdi.modules.evaluation.services import llm_eval
+from fdi.modules.evaluation.services.llm_eval import EvalServices
+from fdi.modules.evaluation.services.runner import (
+    CANDIDATES,
+    CandidateRegistry,
+    register_candidates,
+)
 from fdi.modules.extraction.domain import extractor as core_extractor
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.services import execution as extraction_runs
@@ -66,12 +74,6 @@ from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_hooks
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.pipeline import (
-    eval_service,
-    llm_eval,
-)
-from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
-from fdi.pipeline.llm_eval import EvalServices
 from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Prompt
 

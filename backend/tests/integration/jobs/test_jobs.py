@@ -220,9 +220,9 @@ async def test_eval_job_is_running_while_it_works_then_succeeds(
     """`running` observed through the HTTP seam: the store the job reads its
     dataset from polls the job before answering."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
+    from fdi.modules.evaluation.candidates.uppercase import toy_dataset
+    from fdi.modules.evaluation.repositories.datasets import put_dataset
     from fdi.modules.jobs import execute_job
-    from fdi.pipeline.candidates.uppercase import toy_dataset
-    from fdi.pipeline.dataset_store import put_dataset
 
     await put_dataset(store, toy_dataset())
     seen: list[str] = []

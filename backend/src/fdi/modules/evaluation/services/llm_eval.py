@@ -17,7 +17,7 @@ Two evals (`fdi.modules.llmops.domain.gate.EVAL_FOR`):
   `llm_overrides` naming the draft. Each run has its own child `api_job` of
   kind `llm_eval` -- the only kind whose overrides `AgentRunService` honours
   (spec sec 2) -- whose result is the `/ask` body, read exactly as the S1
-  harness reads it (`fdi.core.ask_result`), then `score_run` per side. The
+  harness reads it (`fdi.modules.evaluation.domain.ask_result`), then `score_run` per side. The
   runs are owned by the admin who started the eval, so their spend counts
   against that admin's daily cap and shows in `fdi-agent costs`; their ledger
   rows carry `eval_`-prefixed sources (`usage.EVAL_SOURCE_PREFIX`). The runs
@@ -71,20 +71,6 @@ import structlog
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.answer_scoring import EndpointAnswer, EvalReport, score_run
-from fdi.core.ask_result import answer_from_ask_result
-from fdi.core.benchmark import Benchmark, BenchmarkError, BenchmarkItem, combine_benchmarks
-from fdi.core.judge import (
-    JUDGE_PROMPT,
-    ItemJudgement,
-    JudgeReport,
-    judge_error,
-    judge_messages,
-    not_judged,
-    parse_judgement,
-    summarise_judgements,
-)
-from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents import (
     AgentClient,
@@ -99,6 +85,30 @@ from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StageContext
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
+from fdi.modules.evaluation.domain.answer_scoring import EndpointAnswer, EvalReport, score_run
+from fdi.modules.evaluation.domain.ask_result import answer_from_ask_result
+from fdi.modules.evaluation.domain.benchmark import (
+    Benchmark,
+    BenchmarkError,
+    BenchmarkItem,
+    combine_benchmarks,
+)
+from fdi.modules.evaluation.domain.judge import (
+    JUDGE_PROMPT,
+    ItemJudgement,
+    JudgeReport,
+    judge_error,
+    judge_messages,
+    not_judged,
+    parse_judgement,
+    summarise_judgements,
+)
+from fdi.modules.evaluation.domain.scoring import (
+    GroundTruth,
+    facts_from_fog,
+    parse_groundtruth,
+    score_document,
+)
 from fdi.modules.extraction import load_schema
 from fdi.modules.identity.models import AppUser
 from fdi.modules.jobs import (
@@ -1284,7 +1294,7 @@ class LlmEvalJobServices(Protocol):
 
 async def _llm_eval(params: dict[str, object], services: LlmEvalJobServices,
                     ref: JobRef) -> object:
-    """An eval of a registry draft (registry R4, `fdi.pipeline.llm_eval`).
+    """An eval of a registry draft (registry R4, `fdi.modules.evaluation.services.llm_eval`).
     The eval's outcome -- passed, a regression, or no verdict -- is on its
     `llm_eval_run` row; the job succeeds once that is recorded. A child job
     (one side of one S1 item) is finished by its Agent run, never here."""

@@ -5,7 +5,7 @@ to 5.7).
 
 `POST /{kind}/{name}/draft/eval` queues the eval of a draft and
 `GET /{kind}/{name}/draft/eval/estimate` prices it. They left
-`fdi.modules.llmops.router` (R3.3) because the eval (`fdi.pipeline.llm_eval`)
+`fdi.modules.llmops.router` (R3.3) because the eval (`fdi.modules.evaluation.services.llm_eval`)
 runs the stages, the supervisor and the scoring, so it sits above the
 registry. Same prefix and tags as the registry's routers; `fdi.api.v1`
 includes this router between the registry's `router` and its `gate_router`,
@@ -22,6 +22,14 @@ from pydantic import BaseModel
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited
+from fdi.modules.evaluation.services.llm_eval import (
+    EVAL_STARTED,
+    EvalRejected,
+    operation_of,
+    plan_and_estimate,
+    remaining_cap_inr,
+    start_eval,
+)
 from fdi.modules.identity import AdminUserDep
 from fdi.modules.jobs import JobDispatcherDep
 from fdi.modules.llmops import (
@@ -32,14 +40,6 @@ from fdi.modules.llmops import (
     registry_refused,
 )
 from fdi.modules.llmops.domain.gate import EVAL_FOR
-from fdi.pipeline.llm_eval import (
-    EVAL_STARTED,
-    EvalRejected,
-    operation_of,
-    plan_and_estimate,
-    remaining_cap_inr,
-    start_eval,
-)
 from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])

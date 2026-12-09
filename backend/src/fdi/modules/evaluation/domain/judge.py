@@ -17,7 +17,7 @@ Three entry points, none of which calls a model:
 JUDGE COLUMNS ARE NOT SCORES
 ----------------------------
 A judge's opinion drifts with the judge model and its prompt; the
-deterministic scores (`fdi.core.answer_scoring`) do not. The two are
+deterministic scores (`fdi.modules.evaluation.domain.answer_scoring`) do not. The two are
 reported side by side and never blended: nothing here reads an `ItemScore`,
 and nothing there reads a judgement.
 
@@ -40,7 +40,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from fdi.core.benchmark import Benchmark, BenchmarkItem
+from fdi.modules.evaluation.domain.benchmark import Benchmark, BenchmarkItem
 from fdi.shared.llm.call import Prompt
 
 # Enough for several notes' worth of tool results, well inside the judge

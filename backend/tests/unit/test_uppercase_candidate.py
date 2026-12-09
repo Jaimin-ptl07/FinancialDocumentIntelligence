@@ -1,4 +1,4 @@
-from fdi.pipeline.candidates.uppercase import UppercaseCandidate, toy_dataset
+from fdi.modules.evaluation.candidates.uppercase import UppercaseCandidate, toy_dataset
 
 
 def test_uppercase_predicts() -> None:

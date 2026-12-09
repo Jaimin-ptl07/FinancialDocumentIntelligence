@@ -7,11 +7,11 @@ every other protected route."""
 
 from fastapi import APIRouter
 
-from fdi.api.v1.llm_registry_eval import router as llm_registry_eval_router
 from fdi.modules.agents.routers.runs import router as agent_runs_router
 from fdi.modules.audit.router import router as audit_events_router
 from fdi.modules.companies.routers.companies import router as companies_router
 from fdi.modules.companies.routers.workspaces import router as workspaces_router
+from fdi.modules.evaluation.routers.registry_eval import router as llm_registry_eval_router
 from fdi.modules.extraction.routers.extractions import router as extractions_router
 from fdi.modules.extraction.routers.schemas import router as extraction_schemas_router
 from fdi.modules.facts.router import router as financial_router

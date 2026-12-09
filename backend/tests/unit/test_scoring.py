@@ -1,7 +1,7 @@
 """Scoring must separate ABSENT from MISSED, or recall is meaningless on a
 402-tag taxonomy where ~180 tags cannot apply to a services company."""
 
-from fdi.core.scoring import GroundTruth, parse_groundtruth, score_document
+from fdi.modules.evaluation.domain.scoring import GroundTruth, parse_groundtruth, score_document
 
 _GT = GroundTruth(
     issuer="TCS",

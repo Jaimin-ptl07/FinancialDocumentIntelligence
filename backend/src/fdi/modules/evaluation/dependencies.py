@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.pipeline.evaluation import CandidateRegistry
+from fdi.modules.evaluation.services.runner import CandidateRegistry
 
 
 def get_candidates(request: Request) -> CandidateRegistry:

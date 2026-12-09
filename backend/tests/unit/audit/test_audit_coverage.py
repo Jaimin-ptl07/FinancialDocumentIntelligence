@@ -82,7 +82,7 @@ def test_every_audited_route_calls_record_audit() -> None:
     record nothing. The write may sit in a module-level helper the route
     calls (`_audit`, `_run_audit`, `_draft_edited`), or in the registry
     gate the route calls (`fdi.modules.llmops.services.registry.gate.approve` / `discard` /
-    `rollback`, `fdi.pipeline.llm_eval.start_eval` each record their own)."""
+    `rollback`, `fdi.modules.evaluation.services.llm_eval.start_eval` each record their own)."""
     silent = []
     for route in _mutating_routes():
         if route.endpoint not in AUDITED:

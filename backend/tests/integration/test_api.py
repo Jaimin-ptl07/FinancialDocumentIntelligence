@@ -533,8 +533,8 @@ async def test_eval_endpoint_runs_and_ranks(
     into a 500 from `get_dataset`, not the 200 this test wants.
     """
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
-    from fdi.pipeline.candidates.uppercase import toy_dataset
-    from fdi.pipeline.dataset_store import put_dataset
+    from fdi.modules.evaluation.candidates.uppercase import toy_dataset
+    from fdi.modules.evaluation.repositories.datasets import put_dataset
 
     seed_store = ArtifactStore(minio_client, bucket="artifacts")
     await seed_store.ensure_bucket()
@@ -560,8 +560,8 @@ async def test_eval_endpoint_unknown_candidate_is_404(
     client: AsyncClient, minio_client, _alembic_applied
 ) -> None:
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
-    from fdi.pipeline.candidates.uppercase import toy_dataset
-    from fdi.pipeline.dataset_store import put_dataset
+    from fdi.modules.evaluation.candidates.uppercase import toy_dataset
+    from fdi.modules.evaluation.repositories.datasets import put_dataset
 
     seed_store = ArtifactStore(minio_client, bucket="artifacts")
     await seed_store.ensure_bucket()

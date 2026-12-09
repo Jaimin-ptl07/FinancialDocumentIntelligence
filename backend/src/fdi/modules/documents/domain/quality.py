@@ -1,5 +1,5 @@
 """Quality validation: pure validators over a document's own artifacts, checking
-for internal defects (not correctness against ground truth -- see fdi.core.metrics
+for internal defects (not correctness against ground truth -- see fdi.modules.evaluation.domain.metrics
 / SP-3 for that comparison). No I/O; deterministic; validators compose via
 `validate`."""
 

@@ -56,8 +56,8 @@ def test_jobs_imports_no_kind_module() -> None:
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     for kind_module in ("fdi.modules.agents.runtime.ask",
                         "fdi.modules.extraction.services.extractor.orchestrator",
-                        "fdi.modules.extraction.services.execution", "fdi.pipeline.eval_service",
-                        "fdi.pipeline.evaluation", "fdi.pipeline.llm_eval",
+                        "fdi.modules.extraction.services.execution", "fdi.modules.evaluation.services.eval_run",
+                        "fdi.modules.evaluation.services.runner", "fdi.modules.evaluation.services.llm_eval",
                         "fdi.modules.research.services.reports", "fdi.modules.agents.ports",
                         "fdi.modules.agents.tools.retrieval", "fdi.modules.facts.domain.factsheet",
                         "fdi.modules.facts.domain.xbrl"):

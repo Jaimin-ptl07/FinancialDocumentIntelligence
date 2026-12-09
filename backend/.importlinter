@@ -353,7 +353,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry.
-    fdi.pipeline.llm_eval
+    fdi.modules.evaluation.services.llm_eval
     fdi.cli
 
 [importlinter:contract:fdi-public-api-audit]
@@ -412,7 +412,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
-    fdi.pipeline.llm_eval
+    fdi.modules.evaluation.services.llm_eval
 
 [importlinter:contract:fdi-public-api-usage]
 name = usage is reached only through its __init__
@@ -445,7 +445,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
-    fdi.pipeline.llm_eval
+    fdi.modules.evaluation.services.llm_eval
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -482,7 +482,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
-    fdi.pipeline.llm_eval
+    fdi.modules.evaluation.services.llm_eval
 
 [importlinter:contract:fdi-public-api-documents]
 name = documents is reached only through its __init__ and domain
@@ -739,7 +739,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry (the eval job reads its child runs).
-    fdi.pipeline.llm_eval
+    fdi.modules.evaluation.services.llm_eval
 
 [importlinter:contract:fdi-public-api-research]
 name = research is reached only through its __init__ and domain
