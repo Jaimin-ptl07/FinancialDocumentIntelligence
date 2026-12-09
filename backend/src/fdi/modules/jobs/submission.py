@@ -19,7 +19,7 @@ import structlog
 from fastapi import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.jobs import limits as ratelimit
+import fdi.modules.jobs.limits as ratelimit
 from fdi.modules.jobs.outbox import OutboxDispatcher
 from fdi.modules.jobs.repository import JobRepository
 from fdi.modules.jobs.schemas import JobAccepted

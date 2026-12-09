@@ -26,10 +26,8 @@ if TYPE_CHECKING:
     from fdi.modules.usage.service import (
         DailySpendExceeded,
         SpendCap,
-        SpendToday,
         admit_spend,
         cost_usd_expr,
-        dearest_live_usd_per_mtok,
         spend_today,
     )
 
@@ -43,10 +41,8 @@ _EXPORTS: dict[str, str] = {
     "usage_cost_usd": "fdi.modules.usage.repository",
     "DailySpendExceeded": "fdi.modules.usage.service",
     "SpendCap": "fdi.modules.usage.service",
-    "SpendToday": "fdi.modules.usage.service",
     "admit_spend": "fdi.modules.usage.service",
     "cost_usd_expr": "fdi.modules.usage.service",
-    "dearest_live_usd_per_mtok": "fdi.modules.usage.service",
     "spend_today": "fdi.modules.usage.service",
 }
 
@@ -72,12 +68,10 @@ __all__ = [
     "DailySpendExceeded",
     "QuotaState",
     "SpendCap",
-    "SpendToday",
     "UsagePrices",
     "UsageRepository",
     "admit_spend",
     "cost_usd_expr",
-    "dearest_live_usd_per_mtok",
     "spend_today",
     "usage_cost_usd",
 ]

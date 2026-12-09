@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 import pytest
 
 from fdi.modules.agents.domain.runtime import Budget, StopReason, Usage, budget_stop
-from fdi.modules.usage import SpendCap, SpendToday
+from fdi.modules.usage import SpendCap
+from fdi.modules.usage.service import SpendToday
 
 CAP = SpendCap(cap_inr=100.0, input_usd_per_mtok=2.5, output_usd_per_mtok=10.0,
                usd_to_inr=95.0)
@@ -68,7 +69,7 @@ def test_the_dearest_rate_counts_settings_live_configs_and_skips_missing_prices(
     from decimal import Decimal
     from types import SimpleNamespace
 
-    from fdi.modules.usage import dearest_live_usd_per_mtok
+    from fdi.modules.usage.service import dearest_live_usd_per_mtok
 
     def row(i: str | None, o: str | None) -> SimpleNamespace:
         return SimpleNamespace(input_usd_per_mtok=None if i is None else Decimal(i),

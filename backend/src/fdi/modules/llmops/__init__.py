@@ -26,12 +26,10 @@ if TYPE_CHECKING:
     from fdi.modules.llmops.domain.gate import (
         ABANDONED,
         EVAL_DEADLINE_SECONDS,
-        UNFINISHED,
     )
     from fdi.modules.llmops.repository import (
         LlmEvalRunRepository,
         LlmRegistryRepository,
-        eval_past_deadline,
     )
     from fdi.modules.llmops.services.gate import (
         GateRefused,
@@ -71,10 +69,8 @@ _EXPORTS: dict[str, str] = {
     "registry_refused": "fdi.modules.llmops.dependencies",
     "ABANDONED": "fdi.modules.llmops.domain.gate",
     "EVAL_DEADLINE_SECONDS": "fdi.modules.llmops.domain.gate",
-    "UNFINISHED": "fdi.modules.llmops.domain.gate",
     "LlmEvalRunRepository": "fdi.modules.llmops.repository",
     "LlmRegistryRepository": "fdi.modules.llmops.repository",
-    "eval_past_deadline": "fdi.modules.llmops.repository",
     "GateRefused": "fdi.modules.llmops.services.gate",
     "NotAdmin": "fdi.modules.llmops.services.gate",
     "PromotionRefused": "fdi.modules.llmops.services.promotion",
@@ -117,12 +113,11 @@ __all__ = [
     "PROMPT_SUBJECT",
     "REGISTRY_REFUSALS",
     "RETIRED_PRICE_WINDOW_SECONDS",
-    "UNFINISHED",
     "GateRefused",
     "KindPath",
+    "LlmEvalRunRepository",
     "LlmRegistry",
     "LlmRegistryDep",
-    "LlmEvalRunRepository",
     "LlmRegistryRepository",
     "NotAdmin",
     "Overrides",
@@ -130,7 +125,6 @@ __all__ = [
     "PromotionRefused",
     "draft_fingerprint",
     "draft_of",
-    "eval_past_deadline",
     "export_approved",
     "fallback_versions",
     "import_approved",

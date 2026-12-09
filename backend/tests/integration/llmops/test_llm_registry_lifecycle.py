@@ -46,7 +46,8 @@ from fdi.modules.llmops.services.gate import (
 from fdi.modules.llmops.services.resolver import RETIRED_PRICE_WINDOW_SECONDS
 from fdi.modules.llmops.services.rules import draft_fingerprint
 from fdi.modules.llmops.services.seed import seed_registry
-from fdi.modules.usage import SpendCap, admit_spend, dearest_live_usd_per_mtok
+from fdi.modules.usage import SpendCap, admit_spend
+from fdi.modules.usage.service import dearest_live_usd_per_mtok
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 

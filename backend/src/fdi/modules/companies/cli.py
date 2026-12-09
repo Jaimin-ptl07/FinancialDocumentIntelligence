@@ -30,7 +30,7 @@ from minio import Minio
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies import backfill_companies
+from fdi.modules.companies.services.resolution import backfill_companies
 
 
 async def amain(argv: list[str]) -> None:

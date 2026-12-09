@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     # Request dependencies (artifact store, stage resolver).
-    from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+    from fdi.modules.documents.dependencies import StoreDep
 
     # The stage lifecycle states (a StrEnum, not an ORM class; R11.1): the company
     # registry reads a Report's readiness from its latest stage-run statuses.
@@ -47,7 +47,6 @@ if TYPE_CHECKING:
     from fdi.modules.documents.stages.basis import BasisStage
 
 _EXPORTS: dict[str, str] = {
-    "ResolverDep": "fdi.modules.documents.dependencies",
     "StoreDep": "fdi.modules.documents.dependencies",
     "StageStatus": "fdi.modules.documents.models",
     "REGISTRY": "fdi.modules.documents.pipeline.registry",
@@ -79,7 +78,6 @@ def __dir__() -> list[str]:
 
 __all__ = [
     # dependencies
-    "ResolverDep",
     "StoreDep",
     # stage lifecycle states (a StrEnum)
     "StageStatus",
