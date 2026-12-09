@@ -12,7 +12,7 @@ rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 The draft's eval routes (`POST /{kind}/{name}/draft/eval` and its
 `/estimate`) live in `fdi.modules.evaluation.routers.registry_eval` (R3.3: the eval runs
 the stages, the supervisor and the scoring, so it sits above the registry).
-`fdi.api.v1` includes this module's `router`, then that eval router, then
+`fdi.api.router`'s `v1_router` includes this module's `router`, then that eval router, then
 `gate_router`: the order the routes were always registered in.
 
 * A prompt draft's text must hold something other than whitespace and be at
@@ -105,7 +105,7 @@ from fdi.shared.llm.pricing import LlmCallUsage
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 # The gate's routes (approve, discard, rollback). A separate router only so
-# that `fdi.api.v1` can include the eval routes (`llm_registry_eval`, which
+# that `fdi.api.router` can include the eval routes (`llm_registry_eval`, which
 # sat between them and the draft routes) at their original position: routes
 # match in registration order (R3.3).
 gate_router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])

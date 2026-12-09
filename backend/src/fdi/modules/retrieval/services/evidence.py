@@ -53,7 +53,7 @@ Channel = Literal["dense", "bm25"]
 
 # The most Evidence one hybrid request returns. The pre-S4 routes took any k;
 # `legacy_search` clamps to this rather than refuse.
-_MAX_K = 200
+MAX_K = 200
 
 
 class Scope(BaseModel):
@@ -140,7 +140,7 @@ class RetrievalRequest(BaseModel):
     scope: Scope = Field(default_factory=Scope)
     paths: tuple[RetrievalPath, ...] = ()
     targets: tuple[StructuralTarget, ...] = Field(default=(), max_length=20)
-    k: int = Field(default=10, ge=1, le=_MAX_K)
+    k: int = Field(default=10, ge=1, le=MAX_K)
     expand: bool = True
     channels: tuple[Channel, ...] = ("dense", "bm25")
 

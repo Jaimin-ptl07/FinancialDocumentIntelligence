@@ -7,7 +7,7 @@ to 5.7).
 `GET /{kind}/{name}/draft/eval/estimate` prices it. They left
 `fdi.modules.llmops.router` (R3.3) because the eval (`fdi.modules.evaluation.services.llm_eval`)
 runs the stages, the supervisor and the scoring, so it sits above the
-registry. Same prefix and tags as the registry's routers; `fdi.api.v1`
+registry. Same prefix and tags as the registry's routers; `fdi.api.router`
 includes this router between the registry's `router` and its `gate_router`,
 the position these routes were always registered at.
 

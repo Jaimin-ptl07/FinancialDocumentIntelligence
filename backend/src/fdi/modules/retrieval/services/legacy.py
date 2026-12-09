@@ -19,7 +19,7 @@ from fdi.modules.facts.domain.evidence import (
     RetrievalPath,
     legacy_hit,
 )
-from fdi.modules.retrieval.services.evidence import _MAX_K, Channel, RetrievalRequest, Scope
+from fdi.modules.retrieval.services.evidence import MAX_K, Channel, RetrievalRequest, Scope
 from fdi.modules.retrieval.services.unified import RetrievalService
 
 # ---------------------------------------------------------------------------
@@ -56,7 +56,7 @@ async def legacy_search(
     plus `evidence_id`/`basis`/`kind`."""
     if not query.strip() or k < 1:
         return []
-    k = min(k, _MAX_K)
+    k = min(k, MAX_K)
     if section_type is not None and section_type not in _SECTION_TYPE_VALUES:
         return []
     section_types = (SectionType(section_type),) if section_type is not None else ()
