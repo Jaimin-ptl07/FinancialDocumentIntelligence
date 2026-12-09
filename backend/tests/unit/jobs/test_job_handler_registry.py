@@ -58,7 +58,7 @@ def test_jobs_imports_no_kind_module() -> None:
                         "fdi.modules.extraction.services.extractor.orchestrator",
                         "fdi.modules.extraction.services.execution", "fdi.pipeline.eval_service",
                         "fdi.pipeline.evaluation", "fdi.pipeline.llm_eval",
-                        "fdi.pipeline.research_reports", "fdi.modules.agents.ports",
+                        "fdi.modules.research.services.reports", "fdi.modules.agents.ports",
                         "fdi.modules.agents.tools.retrieval", "fdi.modules.facts.domain.factsheet",
                         "fdi.modules.facts.domain.xbrl"):
         assert kind_module not in imported

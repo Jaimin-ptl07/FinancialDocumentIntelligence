@@ -14,8 +14,8 @@ role (story 25), and writes are admitted only as their write class allows.
 """
 
 from fdi.modules.agents import ToolRegistry, analytics_tools, research_registry
-from fdi.pipeline.agent_tools_extraction import extraction_tools
-from fdi.pipeline.research_reports import reporting_tools
+from fdi.modules.research.services.reports import reporting_tools
+from fdi.modules.research.tools.extraction import extraction_tools
 
 
 def agent_registry() -> ToolRegistry:

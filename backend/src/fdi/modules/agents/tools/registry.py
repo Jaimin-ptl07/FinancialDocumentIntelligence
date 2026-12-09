@@ -650,7 +650,7 @@ _METRICS: Final = frozenset({ANALYTICS, VERIFICATION})
 
 def research_registry() -> ToolRegistry:
     """The read-only research tools (design §13.2), with the specialists
-    allowed each. `fdi.pipeline.agent_registry.agent_registry` adds S8's
+    allowed each. `fdi.modules.research.tools.specialists.agent_registry` adds S8's
     specialist tools, writes included."""
     reg = ToolRegistry()
     specs: Iterable[tuple[str, str, type[BaseModel], Executor, frozenset[str]]] = (

@@ -17,8 +17,8 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.agents.runtime.ask import answer_question, exhausted_answer
 from fdi.modules.agents.tools.retrieval import AgentContext
 from fdi.modules.jobs import JobRepository
+from fdi.modules.research.graphs import AskGraph
 from fdi.modules.usage.models import LlmUsageEvent
-from fdi.pipeline.agent_graphs import AskGraph
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.integration.agents.runtime.conftest import (
     BIG_BUDGET,

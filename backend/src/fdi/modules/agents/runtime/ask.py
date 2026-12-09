@@ -49,7 +49,7 @@ PROMPTS: tuple[Prompt, ...] = (ASK_PROMPT,)
 
 def exhausted_answer(max_rounds: int) -> str:
     """The answer when the rounds run out -- shared with the `ask` Agent run
-    graph (fdi.pipeline.agent_graphs), which must answer exactly as this loop."""
+    graph (fdi.modules.research.graphs), which must answer exactly as this loop."""
     return f"Could not fully answer within {max_rounds} tool-call round(s)."
 
 

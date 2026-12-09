@@ -79,7 +79,7 @@ LLM_RETRY_RATE: Final = "llm_retry_rate"
 ZERO_TOOL_RESEARCH: Final = "zero_tool_research"
 POLICY_REPLACED_RATE: Final = "policy_replaced_rate"
 LLM_REGISTRY_CODE_DRAFTS: Final = "llm_registry_code_drafts"
-# Graph and specialist names, as the runtime stores them (fdi.pipeline.supervisor);
+# Graph and specialist names, as the runtime stores them (fdi.modules.research.supervisor.graph);
 # literals here so operating the system does not import the agents.
 _SUPERVISOR_GRAPH: Final = "supervisor"
 _RESEARCH: Final = "research"

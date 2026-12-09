@@ -34,7 +34,7 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
 * `record` saves the run's Findings, Evidence snapshots and Metric /
   comparison results into its Research session -- idempotent by key.
 * `report` writes the Research report a reporting task asked for, from the
-  session's verified Findings only (`fdi.pipeline.research_reports`).
+  session's verified Findings only (`fdi.modules.research.services.reports`).
 
 Tool calls run in the superstep AFTER the model turn that asked for them, from
 the state checkpointed in between: a step that pauses for an Approval re-runs
@@ -58,8 +58,6 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from fdi.core.research import TaskOutput, assemble_findings
-from fdi.core.research_report import ReportKind
 from fdi.modules.agents import (
     ANALYTICS,
     COMPARISON,
@@ -120,13 +118,20 @@ from fdi.modules.companies import CompanyRegistry
 from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.documents.models import Document
 from fdi.modules.facts import FinancialFactService
+from fdi.modules.research.domain.findings import TaskOutput, assemble_findings
+from fdi.modules.research.domain.report import ReportKind
+from fdi.modules.research.repository import ResearchRepository
+from fdi.modules.research.services.reports import ReportWriter
+from fdi.modules.research.services.sessions import ResearchService
+from fdi.modules.research.supervisor.verification import (
+    ask_citation,
+    citations_for,
+    evidence_views,
+    verify_figures,
+)
+from fdi.modules.research.tools.specialists import agent_registry
 from fdi.modules.retrieval import RetrievalService
 from fdi.observability import tracing
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.research import ResearchService
-from fdi.pipeline.research_reports import ReportWriter
-from fdi.pipeline.verification import ask_citation, citations_for, evidence_views, verify_figures
-from fdi.platform.db.research_repository import ResearchRepository
 from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, Prompt, json_object
 
 log = structlog.get_logger(__name__)

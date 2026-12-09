@@ -136,7 +136,7 @@ from fdi.core.judge import (
 )
 from fdi.shared.llm.call import CallMeta, Operation
 from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
-from fdi.core.report_diff import ReportDiff, diff_reports
+from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
 from fdi.core.retrieval_scoring import (
     RetrievalHit,
     RetrievalReport,

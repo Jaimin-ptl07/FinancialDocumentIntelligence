@@ -15,9 +15,9 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 from fdi.modules.agents.infrastructure.langfuse_api import score_sink
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.llmops.domain.run_quality import Score
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.observability import tracing
 from fdi.observability.langfuse import LangfuseConfig
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, run_row
 from tests.integration.agents.runtime.supervisor_support import (
     Acme,

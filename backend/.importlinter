@@ -545,7 +545,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
-    fdi.pipeline.supervisor
+    fdi.modules.research.supervisor.graph
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain
@@ -584,7 +584,7 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 17 (research) deletes this entry (a research session checks its Company exists).
-    fdi.pipeline.research
+    fdi.modules.research.services.sessions
 
 [importlinter:contract:fdi-public-api-facts]
 name = facts is reached only through its __init__ and domain
@@ -720,15 +720,15 @@ allowed_importers =
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
 # Task 17 (research) deletes this entry (the ask/report graphs read their run and tool calls).
-    fdi.pipeline.agent_graphs
+    fdi.modules.research.graphs
 # Task 17 (research) deletes this entry (conversations create and page their threads).
-    fdi.pipeline.conversations
+    fdi.modules.research.services.conversations
 # Task 17 (research) deletes this entry (a research session reads its runs' tool calls).
-    fdi.pipeline.research
+    fdi.modules.research.services.sessions
 # Task 17 (research) deletes this entry (the report writer reads its run and tool calls).
-    fdi.pipeline.research_reports
+    fdi.modules.research.services.reports
 # Task 17 (research) deletes this entry (the supervisor reads its run and tool calls).
-    fdi.pipeline.supervisor
+    fdi.modules.research.supervisor.graph
 # Task 18 (evaluation) deletes this entry (the eval job reads its child runs).
     fdi.pipeline.llm_eval
 

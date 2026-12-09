@@ -21,7 +21,7 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunConflict
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.modules.jobs import JobRepository
-from fdi.pipeline.agent_graphs import AskGraph
+from fdi.modules.research.graphs import AskGraph
 from tests.integration.agents.runtime.conftest import (
     RecordingAgent,
     event_types,

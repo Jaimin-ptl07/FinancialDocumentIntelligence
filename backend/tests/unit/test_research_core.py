@@ -1,8 +1,9 @@
-"""Research sessions' pure rules (fdi.core.research, S8): what a Finding is,
+"""Research sessions' pure rules (fdi.modules.research.domain.findings, S8): what a Finding is,
 its status from its Claims, the idempotency keys of agents' writes, and the
 memory a follow-up run in a session starts from."""
 
-from fdi.core.research import (
+from fdi.modules.agents.domain.claims import Claim, ClaimKind, ClaimStatus, claim_body
+from fdi.modules.research.domain.findings import (
     FindingStatus,
     FindingType,
     TaskOutput,
@@ -12,7 +13,6 @@ from fdi.core.research import (
     result_key,
     session_memory,
 )
-from fdi.modules.agents.domain.claims import Claim, ClaimKind, ClaimStatus, claim_body
 
 
 def _claim(n: str, task: str, *, status: ClaimStatus = ClaimStatus.VERIFIED,

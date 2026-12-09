@@ -60,7 +60,7 @@ class RunConflict(RunRejected):
 
 # --------------------------------------------------------------------------
 # Graph specs: what one kind of run looks like. The runtime is generic over
-# them; S6 registers one (`ask`, fdi.pipeline.agent_graphs), S7/S8 add the
+# them; S6 registers one (`ask`, fdi.modules.research.graphs), S7/S8 add the
 # supervisor and the specialists.
 # --------------------------------------------------------------------------
 

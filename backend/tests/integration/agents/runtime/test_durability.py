@@ -30,7 +30,7 @@ from fdi.modules.agents.runtime.execution import RunContext
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunOutcome
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox
-from fdi.pipeline.agent_graphs import AskGraph
+from fdi.modules.research.graphs import AskGraph
 from tests.integration.agents.runtime.conftest import (
     RecordingAgent,
     dispatch_version,

@@ -30,8 +30,8 @@ from sqlalchemy import text
 
 from fdi.modules.identity.dependencies import require_admin
 from fdi.modules.jobs import JobRepository
+from fdi.modules.research.repository import ResearchRepository
 from fdi.platform.config import get_settings
-from fdi.platform.db.research_repository import ResearchRepository
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import RecordingAgent, new_user, submit_run
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate

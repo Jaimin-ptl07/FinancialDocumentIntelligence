@@ -44,6 +44,7 @@ from fdi.modules.jobs import EXPOSED_HEADERS, RateLimits
 from fdi.modules.jobs.router import router as jobs_router
 from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
 from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
+from fdi.modules.research.graphs import budget_from_settings, default_graphs
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
 from fdi.modules.retrieval.router import rt_router
@@ -51,7 +52,6 @@ from fdi.modules.retrieval.router import search_router as retrieval_search_route
 from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
-from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.platform.config import get_settings
 from fdi.platform.obs.logging import configure_logging
 

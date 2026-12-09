@@ -29,7 +29,7 @@ from fdi.modules.agents.tools.registry import (
     _Args,
     research_registry,
 )
-from fdi.pipeline.agent_registry import agent_registry
+from fdi.modules.research.tools.specialists import agent_registry
 
 REGISTRY = agent_registry()
 TOOLS = sorted(REGISTRY.tools.values(), key=lambda t: t.name)

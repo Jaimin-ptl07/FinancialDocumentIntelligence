@@ -28,19 +28,20 @@ from dataclasses import dataclass
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.research import (
-    Finding,
-    finding_of,
-    message_finding_key,
-    result_key,
-    session_memory,
-)
 from fdi.modules.agents import AgentRunService, ConversationRepository, RunNotFound, RunRejected
 from fdi.modules.agents.domain.claims import claim_from_body
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
 from fdi.modules.agents.models import AgentToolInvocationRow
 from fdi.modules.companies.models import Company
 from fdi.modules.facts.domain.evidence import parse_evidence_id
+from fdi.modules.research.domain.findings import (
+    Finding,
+    finding_of,
+    message_finding_key,
+    result_key,
+    session_memory,
+)
+from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.retrieval import RetrievalService
 from fdi.platform.db.models import (
     AnalyticsResultRow,
@@ -49,7 +50,6 @@ from fdi.platform.db.models import (
     ResearchFindingRow,
     ResearchSessionRow,
 )
-from fdi.platform.db.research_repository import ResearchRepository
 
 log = structlog.get_logger(__name__)
 

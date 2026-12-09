@@ -37,7 +37,7 @@ from fdi.modules.extraction import (
     VersionView,
     execute_run,
 )
-from fdi.platform.db.research_repository import ResearchRepository
+from fdi.modules.research.repository import ResearchRepository
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]

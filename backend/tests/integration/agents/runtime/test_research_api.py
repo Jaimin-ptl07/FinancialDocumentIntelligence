@@ -9,8 +9,8 @@ from contextlib import asynccontextmanager
 import pytest
 from sqlalchemy import text as sa_text
 
-from fdi.pipeline.research_reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.services.reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import new_user, run_row
@@ -230,7 +230,7 @@ async def test_saved_results_are_served_only_to_their_owner(
             "title": "ACME margins", "company_id": acme.company_id})).json()[
             "research_session_id"]
         from fdi.modules.agents.runtime.runs import AgentRunService
-        from fdi.pipeline.agent_graphs import budget_from_settings
+        from fdi.modules.research.graphs import budget_from_settings
         from fdi.platform.config import get_settings as settings
 
         async with session_factory() as s:

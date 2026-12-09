@@ -379,9 +379,9 @@ def default_graphs(*, ask_max_tool_calls: int = 25) -> dict[str, GraphSpec]:
     Research report from a session; `ask` (S6's single agent) stays registered
     so a run queued before S7 deployed still finishes on the graph it was
     submitted for."""
-    from fdi.pipeline.agent_registry import agent_registry
-    from fdi.pipeline.research_reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
-    from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
+    from fdi.modules.research.services.reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
+    from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+    from fdi.modules.research.tools.specialists import agent_registry
 
     registry = agent_registry()
     return {ASK_GRAPH: AskGraph(max_tool_calls=ask_max_tool_calls),

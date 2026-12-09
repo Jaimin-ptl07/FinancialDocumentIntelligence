@@ -14,7 +14,7 @@ from sqlalchemy import text
 from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.agents.tools.registry import ToolEnv
 from fdi.modules.extraction.services.schemas import SchemaService
-from fdi.pipeline.agent_registry import agent_registry
+from fdi.modules.research.tools.specialists import agent_registry
 from tests.integration.agents.runtime.conftest import new_user
 from tests.integration.agents.runtime.supervisor_support import Acme, seed_acme
 

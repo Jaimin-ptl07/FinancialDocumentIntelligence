@@ -35,7 +35,7 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import GraphSpec, RuntimeDeps
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.agent_graphs import AskGraph
+from fdi.modules.research.graphs import AskGraph
 from fdi.platform.security import hash_password
 from fdi.workers.composition import ALL_PROMPTS
 

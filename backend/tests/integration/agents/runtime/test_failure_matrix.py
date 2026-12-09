@@ -31,9 +31,9 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RuntimeDeps
 from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
+from fdi.modules.research.graphs import AskGraph
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
-from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.workers.composition import ALL_PROMPTS
 from tests.harness.faults import (
     DownVectorStore,

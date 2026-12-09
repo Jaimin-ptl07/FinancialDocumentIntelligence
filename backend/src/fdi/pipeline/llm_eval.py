@@ -138,6 +138,7 @@ from fdi.modules.llmops.domain.gate import (
     regression,
 )
 from fdi.modules.llmops.models import LlmEvalRun
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
 from fdi.modules.usage import (
     DailySpendExceeded,
     SpendCap,
@@ -148,7 +149,6 @@ from fdi.modules.usage import (
 )
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator

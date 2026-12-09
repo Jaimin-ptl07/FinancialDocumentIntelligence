@@ -11,7 +11,7 @@ from fdi.modules.agents.infrastructure.checkpointer import CHECKPOINT_SCHEMA, ch
 from fdi.modules.agents.infrastructure.notify import asyncpg_dsn
 from fdi.modules.agents.runtime.ask import ASK_SYSTEM_PROMPT
 from fdi.modules.jobs import OutboxPublisher
-from fdi.pipeline.agent_graphs import ASK_GRAPH, AskGraph, build_messages, default_graphs
+from fdi.modules.research.graphs import ASK_GRAPH, AskGraph, build_messages, default_graphs
 
 
 def test_the_checkpointer_connects_to_its_own_schema() -> None:

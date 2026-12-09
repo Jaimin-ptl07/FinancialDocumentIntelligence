@@ -1,9 +1,9 @@
-"""Research reports' body, rule and renderings (fdi.core.research_report, S8):
+"""Research reports' body, rule and renderings (fdi.modules.research.domain.report, S8):
 every figure a report prints is a verified Claim's value the paragraph cites,
 nothing unverified is presented as a conclusion, and the exports cite every
 figure to its Report, page and line."""
 
-from fdi.core.research_report import (
+from fdi.modules.research.domain.report import (
     Citation,
     ReportKind,
     body_from_dict,

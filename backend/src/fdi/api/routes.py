@@ -33,8 +33,8 @@ from fdi.modules.jobs import (
     RateLimitsDep,
 )
 from fdi.modules.jobs import submit_job as _submit_job
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import EvalRepository
 

@@ -33,8 +33,6 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
-from fdi.api.v1.conversations import MessageIn, PostedOut
-from fdi.core.research_report import ReportKind
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.modules.agents.domain.runtime import RunStatus
@@ -45,17 +43,20 @@ from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
-from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.conversations import ConversationService, Posted
-from fdi.pipeline.research import ResearchService
-from fdi.pipeline.research_reports import (
+from fdi.modules.research.domain.report import ReportKind
+from fdi.modules.research.repository import ResearchRepository
+from fdi.modules.research.routers.conversations import MessageIn, PostedOut
+from fdi.modules.research.services.conversations import ConversationService, Posted
+from fdi.modules.research.services.reports import (
     FORMATS,
     RESEARCH_REPORT_GRAPH,
     ReportSubmitted,
     submit_report,
 )
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
+from fdi.modules.research.services.sessions import ResearchService
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
+from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
+from fdi.observability.correlation import CorrelationIdDep
 from fdi.platform.config import get_settings
 from fdi.platform.db.models import (
     AnalyticsResultRow,
@@ -65,7 +66,6 @@ from fdi.platform.db.models import (
     ResearchReportRow,
     ResearchSessionRow,
 )
-from fdi.platform.db.research_repository import ResearchRepository
 
 router = APIRouter(tags=["research"])
 

@@ -3,7 +3,7 @@ bodies, as `eval_answers.py run` writes them, and what the diff must say."""
 
 import pytest
 
-from fdi.core.report_diff import ItemChange, diff_reports
+from fdi.modules.research.domain.report_diff import ItemChange, diff_reports
 
 
 def _item(item_id: str, completed: bool, kind: str = "fact_lookup",

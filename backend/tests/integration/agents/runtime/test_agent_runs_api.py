@@ -19,7 +19,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import RecordingAgent, new_user, submit_run

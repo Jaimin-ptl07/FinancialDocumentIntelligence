@@ -38,8 +38,8 @@ from fdi.modules.agents.domain.conversations import (
 from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget
 from fdi.modules.agents.models import ConversationMessageRow, ConversationRow
 from fdi.modules.companies import CompanyRepository
+from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.usage import SpendCap
-from fdi.platform.db.research_repository import ResearchRepository
 
 MAX_TITLE = 200
 MAX_MESSAGE = 4_000

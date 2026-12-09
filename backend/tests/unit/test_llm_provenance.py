@@ -11,9 +11,9 @@ from fdi.modules.agents.domain.claims import Check, CheckResult, Claim, ClaimKin
 from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS
 from fdi.modules.agents.tools.registry import tool_provenance
 from fdi.modules.facts.domain.evidence import Evidence, EvidenceKind, ReportMeta
+from fdi.modules.research.supervisor.verification import verification_attributes
 from fdi.modules.retrieval.services.evidence import top_pages
 from fdi.observability import tracing
-from fdi.pipeline.verification import verification_attributes
 
 
 @pytest.fixture

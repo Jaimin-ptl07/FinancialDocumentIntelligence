@@ -53,9 +53,9 @@ from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
+from fdi.modules.research.services.conversations import ConversationService, Posted
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.conversations import ConversationService, Posted
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 

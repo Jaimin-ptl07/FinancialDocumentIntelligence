@@ -30,21 +30,6 @@ from langgraph.types import RetryPolicy
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.research_report import (
-    KIND_GUIDANCE,
-    KIND_LABELS,
-    Citation,
-    CitedClaim,
-    ReportBody,
-    ReportKind,
-    body_from_model,
-    body_to_dict,
-    deterministic_body,
-    number_claims,
-    render_html,
-    render_markdown,
-    validate_body,
-)
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents import (
     REPORTING,
@@ -77,9 +62,24 @@ from fdi.modules.agents.domain.runtime import (
 )
 from fdi.modules.agents.models import AgentRunRow, AgentToolInvocationRow
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.research.domain.report import (
+    KIND_GUIDANCE,
+    KIND_LABELS,
+    Citation,
+    CitedClaim,
+    ReportBody,
+    ReportKind,
+    body_from_model,
+    body_to_dict,
+    deterministic_body,
+    number_claims,
+    render_html,
+    render_markdown,
+    validate_body,
+)
+from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.usage import SpendCap
 from fdi.platform.db.models import ResearchReportRow
-from fdi.platform.db.research_repository import ResearchRepository
 from fdi.shared.llm.call import REPAIR, Operation, json_object
 
 log = structlog.get_logger(__name__)
@@ -371,7 +371,7 @@ class ResearchReportGraph:
 
     def __init__(self, registry: ToolRegistry | None = None) -> None:
         if registry is None:
-            from fdi.pipeline.agent_registry import agent_registry
+            from fdi.modules.research.tools.specialists import agent_registry
 
             registry = agent_registry()
         self._writer = ReportWriter(registry)
@@ -438,7 +438,7 @@ async def submit_report(
 ) -> ReportSubmitted:
     """Create the report (`generating`) and the Agent run that writes it, in
     the caller's transaction. The session must be the caller's."""
-    from fdi.pipeline.research import ResearchService
+    from fdi.modules.research.services.sessions import ResearchService
 
     research = await ResearchService(session).get(session_id, user_id)
     if kind is ReportKind.CUSTOM and not instructions.strip():

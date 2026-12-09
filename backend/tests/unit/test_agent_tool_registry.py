@@ -21,7 +21,7 @@ from fdi.modules.agents.tools.registry import (
     ToolResult,
     research_registry,
 )
-from fdi.pipeline.agent_registry import agent_registry
+from fdi.modules.research.tools.specialists import agent_registry
 
 
 class _Session:

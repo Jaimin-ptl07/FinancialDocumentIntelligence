@@ -5,7 +5,7 @@ a description, the Claims it rests on (each with its Evidence ids and its
 verification status), the Concepts and Fiscal years it is about, and a
 status derived from its Claims -- never asserted by a model. Findings are
 assembled here from a finished run's tasks and Claims; persisting them (and
-the Evidence snapshots that keep them checkable) is `fdi.pipeline.research`.
+the Evidence snapshots that keep them checkable) is `fdi.modules.research.services.sessions`.
 
 Every write an agent causes is keyed, so a resumed run never duplicates it
 (design §13.3): a Finding by (run, task), an Analytics result by (run, Metric,

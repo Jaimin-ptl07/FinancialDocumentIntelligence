@@ -61,6 +61,7 @@ from fdi.modules.jobs import (
     sweep_stale_jobs,
 )
 from fdi.modules.llmops import LlmRegistry
+from fdi.modules.research.services import reports as research_reports
 from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_hooks
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
@@ -68,7 +69,6 @@ from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphSto
 from fdi.pipeline import (
     eval_service,
     llm_eval,
-    research_reports,
 )
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.llm_eval import EvalServices

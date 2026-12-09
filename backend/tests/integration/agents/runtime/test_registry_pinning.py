@@ -33,12 +33,12 @@ from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.research.graphs import AskGraph
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH, SupervisorGraph
+from fdi.modules.research.tools.specialists import agent_registry
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.observability import tracing
-from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS

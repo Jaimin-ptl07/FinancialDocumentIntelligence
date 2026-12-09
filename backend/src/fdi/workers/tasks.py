@@ -66,13 +66,13 @@ from fdi.modules.llmops import (
     fallback_versions,
     resolve_code_revision,
 )
+from fdi.modules.research.graphs import budget_from_settings, default_graphs
+from fdi.modules.research.supervisor.graph import SUPERVISOR_GRAPH
 from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
-from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.obs.logging import (
     bind_correlation_id,
