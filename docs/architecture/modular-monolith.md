@@ -106,7 +106,7 @@ uv run lint-imports --config .importlinter
 | Rule | Contract(s) | What it enforces |
 |---|---|---|
 | 1. Entrypoint layers | `fdi-entrypoints`, `fdi-composition-root-workers` | `cli` > `main : lifespan` > `api \| workers` > `modules` > `infrastructure` > `observability` > `core \| shared`. `api` and `workers` may not import each other. `exhaustive = true`: a new top-level package under `fdi` fails until it is given a layer. In the API process only `fdi.lifespan` may name a worker module, and only `fdi.workers.tasks`. |
-| 2. Layers inside a module | `fdi-module-layers` | `router(s) \| tasks \| cli` > `dependencies : presenters` > `graphs` > `supervisor` > `services` (and the other application-tier files) > `repository \| repositories \| infrastructure` > `ports : models : schemas : ...` > `domain`. A repository cannot call a service; a domain cannot touch a model. |
+| 2. Layers inside a module | `fdi-module-layers` | `(routers) \| (router) \| (tasks) \| (cli)` > `(dependencies) : (presenters)` > `(graphs)` > `(supervisor)` > `(services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : ...` > `(repository) : (repositories) : (infrastructure)` > `(ports) : (models) : (schemas) : (erase) : (candidates)` > `(domain)`. In import-linter's notation `\|` marks independent siblings (they may not import each other), `:` siblings that may import each other, and `(x)` an optional layer a module may omit. A repository cannot call a service; a domain cannot touch a model. |
 | 3. Domain purity | `fdi-domain-purity` | Every `fdi.modules.*.domain` and `fdi.shared` imports no sqlalchemy, fastapi, celery, httpx, redis, openai, langgraph, langchain_core, pymilvus, opentelemetry, sentry_sdk, `fdi.infrastructure`, `fdi.observability` or `fdi.core.config`. |
 | 4. Module order | `fdi-module-order` | Modules import only downward: identity → audit → llmops → usage → jobs → documents → companies → facts → retrieval → extraction → agents → research → evaluation (lowest first). The single exception is Option 1: a module's `repository`/`repositories` may import another module's `models` for read-only joins. |
 | 5. Public API only | `fdi-public-api-<m>` and `fdi-public-api-<m>-models` (a pair per module) | From outside, a module is reached only through `fdi.modules.<m>` (its `__init__`) and `fdi.modules.<m>.domain`. Every other child is protected. Its `models` may be imported only by repositories (Option 1), the models registry, the entrypoints, and the named row-type-use files (R11.1). |
@@ -134,6 +134,7 @@ Besides import-linter, these tests guard the structure (all under
 
 ## 4. The modules, and where to find things
 
+Paths in this table are relative to the module's folder, `backend/src/fdi/modules/`.
 Lowest first. A module may use any module above it in this table, never one
 below.
 
@@ -242,9 +243,11 @@ add models, check the pairs again.
 ## 6. Tracing the agentic research flow
 
 This is the path of one question asked in the Research chat
-(`POST /api/v1/conversations/{id}/messages`). `/ask` and a Research session's
-follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
-3 on. Paths are relative to `backend/src/fdi/`.
+(`POST /api/v1/conversations/{id}/messages`). A Research session's follow-up
+(`POST /api/v1/research/{id}/messages`) takes the same path from step 3 on.
+`/ask` (`modules/research/routers/ask.py`) joins at the end of step 3: its
+`enqueue` calls `AgentRunService.submit` directly and writes no Conversation
+or user message. Paths are relative to `backend/src/fdi/`.
 
 **In the API process**
 
@@ -260,11 +263,13 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
    an `enqueue` callback that creates the actual work.
 3. **The question and its run.** `enqueue` calls
    `modules/research/services/conversations.py::ConversationService.post`. It
-   writes the user's message (`modules/agents/repositories/conversations.py`)
-   and submits an Agent run of the `supervisor` graph through
-   `modules/agents/runtime/runs.py::AgentRunService.submit`: the `agent_run`
-   row, its first Agent task and an outbox row, in the same transaction.
-4. **Publish.** After commit, `jobs/outbox.py`'s `OutboxDispatcher.flush`
+   submits an Agent run of the `supervisor` graph through
+   `modules/agents/runtime/runs.py::AgentRunService.submit` (the `agent_run`
+   row, its first Agent task and an outbox row), then writes the user's
+   message, linked to that run
+   (`modules/agents/repositories/conversations.py`), all in the same
+   transaction.
+4. **Publish.** After commit, `modules/jobs/outbox.py`'s `OutboxDispatcher.flush`
    publishes the outbox row as the Celery task `fdi.run_agent` on the
    `fdi.agent` queue. If the broker is down, the outbox relay
    (`fdi-agent relay`, `cli/agent.py`) publishes it later. The route answers
@@ -291,12 +296,12 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
      (and a Research session's Findings).
    - `understand` makes one model call that classifies the request and names
      Company, Fiscal years and basis (prompts: `modules/agents/prompts.py`,
-     output models: `research/supervisor/output.py`).
+     output models: `modules/research/supervisor/output.py`).
    - `scope` resolves Companies through `CompanyRegistry` (`modules/companies`;
-     the node's readers are in `research/supervisor/scope.py`); an ambiguous
+     the node's readers are in `modules/research/supervisor/scope.py`); an ambiguous
      one becomes a clarifying question.
    - `plan` builds Agent tasks for the specialists; the plan is validated by
-     `modules/agents/domain/plan.py` (helpers in `research/supervisor/tasks.py`).
+     `modules/agents/domain/plan.py` (helpers in `modules/research/supervisor/tasks.py`).
 8. **Specialists think and act.** In `research` each running task alternates:
    - `_think`: one model turn with the specialist's prompt and only the tools
      that specialist may call (`ToolRegistry.schemas_for`). The call goes
@@ -304,27 +309,27 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
      → `modules/agents/infrastructure/azure_agent.py` → `infrastructure/llm/model_policy.py`
      (retry, backoff, budget) → Azure OpenAI.
    - `_act` / `_call_tool`: the requested tool calls, through the registry
-     `research/tools/specialists.py::agent_registry`, which is
+     `modules/research/tools/specialists.py::agent_registry`, which is
      `modules/agents/tools/registry.py::research_registry` plus the extraction
-     (`research/tools/extraction.py`), analytics (`modules/agents/tools/analytics.py`)
-     and reporting (`research/services/reports.py`) tools. `ToolRegistry.gate`
+     (`modules/research/tools/extraction.py`), analytics (`modules/agents/tools/analytics.py`)
+     and reporting (`modules/research/services/reports.py`) tools. `ToolRegistry.gate`
      decides whether the call needs the Invitee's Approval (the run then pauses);
      `ToolRegistry.call` validates arguments and runs the tool. Each call is
      recorded on `agent_tool_invocation` via `RunContext.record_tool_call`.
 9. **Tools reach the lower modules.** A tool's `ToolEnv`
    (`modules/agents/tools/registry.py`) hands it FDI's services:
    - search and inspect tools → `modules/retrieval/services/unified.py::RetrievalService`
-     (`retrieve`, `inspect`) → vector store (`retrieval/ports/vector.py`,
-     Milvus adapter in `retrieval/infrastructure/milvus.py`), embedder
+     (`retrieve`, `inspect`) → vector store (`modules/retrieval/ports/vector.py`,
+     Milvus adapter in `modules/retrieval/infrastructure/milvus.py`), embedder
      (`infrastructure/embeddings/bge.py`), artifacts (`modules/documents`),
-     graph store (`retrieval/infrastructure/postgres_graph.py`);
+     graph store (`modules/retrieval/infrastructure/postgres_graph.py`);
    - fact and metric tools → `modules/facts/service.py::FinancialFactService`
-     (`fact`, `calculate`, `history`) → `facts/repository.py`;
+     (`fact`, `calculate`, `history`) → `modules/facts/repository.py`;
    - `resolve_company` → `modules/companies/services/registry.py::CompanyRegistry`;
    - extraction tools → `modules/extraction` (schemas, Extraction runs).
    Results come back as Evidence (ids parsed by `modules/facts/domain/evidence.py`).
 10. **Verify.** `verify` checks every new Claim. Figures are checked by lookup,
-    with no model: `research/supervisor/verification.py` reads the cited
+    with no model: `modules/research/supervisor/verification.py` reads the cited
     Evidence (`RetrievalService.inspect`), the Financial fact and recomputed
     Metrics (`FinancialFactService`), and hands them to the pure checks in
     `modules/agents/domain/claims.py`. Qualitative Claims are judged by a model
@@ -333,7 +338,7 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
     `modules/agents/domain/answer_policy.py` rejects any unverified figure and
     renders the "not verified" section. Tokens stream to the Conversation as Run
     events. `record` saves Findings, Evidence snapshots and results into the
-    Research session (`research/repository.py`); `report` writes a Research
+    Research session (`modules/research/repository.py`); `report` writes a Research
     report when a reporting task asked for one.
 12. **Finish.** `SupervisorGraph.outcome` turns the final state into a
     `RunOutcome`. `AgentRunService._finish_done` stores the run's result and
@@ -346,7 +351,7 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
 13. **Events.** Every event is a row on `agent_event`, written with a Postgres
     `NOTIFY` on the same transaction. The API holds one `LISTEN`
     (`modules/agents/infrastructure/notify.py`); the SSE endpoint
-    `GET /api/v1/conversations/{id}/events` (`research/routers/conversations.py`)
+    `GET /api/v1/conversations/{id}/events` (`modules/research/routers/conversations.py`)
     wakes on it and streams the activity and answer. Event payload contracts:
     `modules/agents/routers/events.py`. A run's own events and Approvals:
     `/api/v1/agent-runs/{id}/...` (`modules/agents/routers/runs.py`).
@@ -354,25 +359,25 @@ follow-up (`POST /api/v1/research/{id}/messages`) take the same path from step
     (`api/routers/job_results.py`), which re-validates the job's body with
     `modules/agents/schemas.py`.
 
-The `ask` graph (`research/graphs.py::AskGraph`, S6's single-agent tool loop
+The `ask` graph (`modules/research/graphs.py::AskGraph`, S6's single-agent tool loop
 over `modules/agents/tools/retrieval.py`) and the `research_report` graph
-(`research/services/reports.py`) run on the same runtime and take the same
+(`modules/research/services/reports.py`) run on the same runtime and take the same
 path from step 5.
 
 ### Other flows, briefly
 
 - **Report ingestion.** `POST /documents` (`modules/documents/router.py`,
-  `intake_router`) → `documents/services/intake.py` stores the PDF and its
-  key → each stage is published as `fdi.run_stage` (`jobs/dispatch.py`
+  `intake_router`) → `modules/documents/services/intake.py` stores the PDF and its
+  key → each stage is published as `fdi.run_stage` (`modules/jobs/dispatch.py`
   `StageDispatcher`) → `workers/tasks.py::run_stage_task` →
-  `documents/pipeline/run.py` resolves the DAG (`documents/pipeline/resolver.py`)
+  `modules/documents/pipeline/run.py` resolves the DAG (`modules/documents/pipeline/resolver.py`)
   and runs the stage from `REGISTRY` (OCR, structure, AST, ... in
-  `documents/stages/`; issuer in `companies/stages/`; FOG in `facts/stages/`;
-  chunks, embedding, index, graph load in `retrieval/stages/`). Artifacts are
-  content-addressed in object storage (`documents/domain/keys.py`).
+  `modules/documents/stages/`; issuer in `modules/companies/stages/`; FOG in `modules/facts/stages/`;
+  chunks, embedding, index, graph load in `modules/retrieval/stages/`). Artifacts are
+  content-addressed in object storage (`modules/documents/domain/keys.py`).
 - **Financial facts.** Facts are projected from FOG artifacts by
   `fdi.project_facts` (`workers/tasks.py`) into `modules/facts`'s tables, and
-  served by `facts/router.py`.
+  served by `modules/facts/router.py`.
 
 ## 7. How to add things
 
@@ -396,7 +401,7 @@ path from step 5.
 
 1. Write the stage class in `modules/<m>/stages/<name>.py`, in the module whose
    domain it computes, with `name`, `version`, `deps` and `run(ctx)`; call
-   `REGISTRY.register(...)` at the bottom (see `documents/stages/ping.py`).
+   `REGISTRY.register(...)` at the bottom (see `modules/documents/stages/ping.py`).
 2. Import it from `modules/<m>/stages/__init__.py`. If the module had no
    stages, import its `stages` package in `fdi/workers/composition.py`.
 3. Put the pure logic in `modules/<m>/domain/`. Update `stages.json` with the
@@ -424,7 +429,7 @@ Add a `RegisteredTool` (name, description, Pydantic arguments, write class,
 allowed specialists, executor, optional gate) to the module that owns the
 service it calls: generic read tools in `modules/agents/tools/`, tools that
 need research's services in `modules/research/tools/`, and register it in
-`research/tools/specialists.py::agent_registry`. Its prompt text, if any,
+`modules/research/tools/specialists.py::agent_registry`. Its prompt text, if any,
 belongs in the module's `PROMPTS` so `ALL_PROMPTS` (and the llmops registry)
 sees it (`tests/unit/test_all_prompts_complete.py` checks this).
 
@@ -432,7 +437,7 @@ sees it (`tests/unit/test_all_prompts_complete.py` checks this).
 
 1. Pick its place in the module order: it may use only modules below it.
    Create `fdi/modules/<m>/` with the skeleton above and a lazy `__init__.py`
-   (copy `research/__init__.py`).
+   (copy `modules/research/__init__.py`).
 2. In `backend/.importlinter`: add `fdi.modules.<m>` to `fdi-module-layers`'
    containers; add `fdi.modules.<m>.domain` to `fdi-domain-purity` if it has a
    domain; add `(<m>)` at its place in `fdi-module-order`; add its
