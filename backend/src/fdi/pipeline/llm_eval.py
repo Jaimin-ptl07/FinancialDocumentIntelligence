@@ -91,7 +91,7 @@ from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StageContext
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
-from fdi.modules.extraction.services.schema_store import load_schema
+from fdi.modules.extraction import load_schema
 from fdi.modules.identity.models import AppUser
 from fdi.modules.jobs import (
     TOPIC_API_JOB,

@@ -27,6 +27,12 @@ but their reads are never authoritative: `report_values` (the Report view
 and the agent tools) and the Financial facts projection skip a read only a
 draft run has used, and reviewing one is refused (`DraftValue`). A
 published run that later reuses such a read adopts it.
+
+Split along its sections (Task 13), bodies verbatim: the views of runs and
+Extracted values and the helpers that build them are in
+`fdi.modules.extraction.services.values`; running a run (`execute_run`) and the
+`extraction` API job are in `fdi.modules.extraction.services.execution`; this
+module keeps `ExtractionService`.
 """
 
 from __future__ import annotations
@@ -35,449 +41,75 @@ import csv
 import io
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING
 
-import structlog
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.extraction.domain.compare import (
     CHANGES,
-    Change,
     CompareCell,
     CompareField,
     classify,
     match_fields,
 )
 from fdi.modules.extraction.domain.extractor import build_extraction_record
-from fdi.modules.extraction.domain.plan import (
-    PlannedField,
-    StoredRead,
-    plan_extraction,
+from fdi.modules.extraction.domain.plan import PlannedField, StoredRead, plan_extraction
+from fdi.modules.extraction.domain.schema import FieldDefinition, field_from_mapping
+from fdi.modules.extraction.domain.values import validate_value
+from fdi.modules.extraction.models import (
+    ExtractionField,
+    ExtractionRun,
+    ExtractionRunReport,
+    ExtractionSchemaVersion,
+    FieldRead,
 )
-from fdi.modules.extraction.domain.schema import (
-    FieldDefinition,
-    field_from_mapping,
-    resolve_group,
-    to_field_spec,
-)
-from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
 from fdi.modules.extraction.repository import ExtractionRepository
-from fdi.modules.extraction.services.extractor import (
-    EngineField,
-    ExtractContext,
-    ExtractorClient,
-    engine_versions,
-    extract_fields,
-)
+from fdi.modules.extraction.services.extractor.orchestrator import engine_versions
+from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.extraction.services.schemas import (
     SchemaService,
     VersionView,
     draft_snapshot,
     snapshot_view,
 )
-from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.modules.retrieval import EmbeddingClient, VectorStore
-from fdi.observability import tracing
-from fdi.platform.db.models import (
-    ExtractionField,
-    ExtractionRun,
-    ExtractionRunReport,
-    ExtractionSchemaVersion,
-    FieldRead,
-    ValueReview,
+from fdi.modules.extraction.services.values import (
+    TERMINAL,
+    CompareCellView,
+    CompareFieldView,
+    CompareReport,
+    CompareView,
+    DraftValue,
+    NothingToRetry,
+    PlanCell,
+    PlanView,
+    ReadNotFound,
+    ReportNotFound,
+    ReportRow,
+    ResultTable,
+    RetrySpec,
+    ReviewView,
+    RunNotFound,
+    RunRejected,
+    RunReportView,
+    RunSummary,
+    RunView,
+    ValueView,
+    _column,
+    _compare_value,
+    _export_cell,
+    _review_view,
+    _summarise,
+    _value_view,
+    _with_derived,
+    run_definition,
 )
 
 if TYPE_CHECKING:
-    from fdi.modules.llmops import LlmRegistry, PinnedVersions
-
-log = structlog.get_logger(__name__)
-
-TERMINAL: Final = frozenset({"succeeded", "partial", "failed"})
-NOT_EXTRACTED: Final = "not_extracted"
-
-
-class RunNotFound(LookupError):
-    pass
-
-
-class ReportNotFound(LookupError):
-    pass
-
-
-class ReadNotFound(LookupError):
-    pass
-
-
-class RunRejected(ValueError):
-    """The run cannot be accepted as asked; the message says why."""
-
-
-class NothingToRetry(RuntimeError):
-    pass
-
-
-class DraftValue(RuntimeError):
-    """The value was read only by a draft run: it is not authoritative and
-    cannot be reviewed (ADR-0023)."""
-
-
-# -- views -----------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ReviewView:
-    action: str
-    value: object
-    note: str
-    user_id: str
-    created_at: datetime
-
-
-@dataclass(frozen=True)
-class ValueView:
-    """One Field's value in one Report, as an Invitee sees it."""
-
-    field_id: str
-    status: str
-    value: object
-    value_as_read: object
-    confidence: float | None
-    basis: str | None
-    read_id: str | None
-    provenance: Mapping[str, object]
-    problems: tuple[str, ...]
-    review: ReviewView | None
-    derived_from: tuple[str, ...] = ()
-    missing_inputs: tuple[str, ...] = ()
-    error: str | None = None
-    read_at: datetime | None = None
-    stale: bool = False
-
-
-@dataclass(frozen=True)
-class FieldColumn:
-    field_id: str
-    name: str
-    tag: str | None
-    origin: str
-    data_type: str
-    unit: str | None
-
-
-@dataclass(frozen=True)
-class ReportRow:
-    doc_id: str
-    doc_key: str | None
-    fiscal_year: str | None
-    company_id: str | None
-    values: tuple[ValueView, ...]
-
-
-@dataclass(frozen=True)
-class ResultTable:
-    schema_id: str
-    version: int | None  # None: a draft run's results
-    columns: tuple[FieldColumn, ...]
-    rows: tuple[ReportRow, ...]
-    is_draft: bool = False
-
-
-@dataclass(frozen=True)
-class RunReportView:
-    doc_id: str
-    status: str
-    counts: Mapping[str, int]
-    error: str | None
-
-
-@dataclass(frozen=True)
-class RunSummary:
-    """What a runs list shows per run (#87), over the Fields it reads (not
-    derived ones): `filled` -- a value was read; `missing` -- none was
-    (not in the Report, failed, or not read yet); `low_confidence` -- read
-    with a confidence under the version's review threshold (or none).
-    `reports_done` of `reports` have finished: the run's progress."""
-
-    filled: int = 0
-    missing: int = 0
-    low_confidence: int = 0
-    reports: int = 0
-    reports_done: int = 0
-
-
-@dataclass(frozen=True)
-class RunView:
-    id: str
-    schema_id: str
-    version: int | None  # None: a draft run
-    status: str
-    field_ids: tuple[str, ...] | None
-    forced_field_ids: tuple[str, ...]
-    counts: Mapping[str, int]
-    reports: tuple[RunReportView, ...]
-    retry_of: str | None
-    api_job_id: str | None
-    error: str | None
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
-    is_draft: bool = False
-    draft_revision: int | None = None
-    draft_base_version: int | None = None
-    user_id: str = ""
-    started_by_email: str | None = None
-    summary: RunSummary = field(default_factory=RunSummary)
-
-
-@dataclass(frozen=True)
-class CompareValue:
-    value: object
-    status: str
-    confidence: float | None
-    read_id: str | None
-
-
-@dataclass(frozen=True)
-class CompareCellView:
-    doc_id: str
-    change: Change
-    a: CompareValue | None
-    b: CompareValue | None
-
-
-@dataclass(frozen=True)
-class CompareFieldView:
-    key: str
-    name: str
-    tag: str | None
-    field_id_a: str | None
-    field_id_b: str | None
-    matched_by: str | None
-    counts: Mapping[str, int]
-    cells: tuple[CompareCellView, ...]
-
-
-@dataclass(frozen=True)
-class CompareReport:
-    doc_id: str
-    doc_key: str | None
-    fiscal_year: str | None
-    company_id: str | None
-
-
-@dataclass(frozen=True)
-class CompareView:
-    """Two runs, Field by Field over the Reports both covered
-    (`fdi.modules.extraction.domain.compare` says how Fields match and cells are
-    classified)."""
-
-    run_a: RunView
-    run_b: RunView
-    reports: tuple[CompareReport, ...]
-    reports_only_in_a: tuple[str, ...]
-    reports_only_in_b: tuple[str, ...]
-    totals: Mapping[str, int]
-    fields: tuple[CompareFieldView, ...]
-
-
-@dataclass(frozen=True)
-class RetrySpec:
-    schema_id: str
-    version: int | None
-    doc_ids: list[str]
-    field_ids: list[str]
-    draft_snapshot: Mapping[str, object] | None = None
-
-
-@dataclass(frozen=True)
-class PlanCell:
-    doc_id: str
-    field_id: str
-    action: str
-    reason: str
-
-
-@dataclass(frozen=True)
-class PlanView:
-    schema_id: str
-    version: int | None  # None: a plan for the draft
-    cells: tuple[PlanCell, ...]
-    summary: Mapping[str, int] = field(default_factory=dict)
-    is_draft: bool = False
-
-
-@dataclass(frozen=True)
-class EngineDeps:
-    """What executing a run needs beyond the database."""
-
-    store: ArtifactStore
-    embedder: EmbeddingClient | None
-    vector_store: VectorStore | None
-    client: ExtractorClient
-    # Registry R2 (spec sec 5.2): `execute_run` pins its prompt and model
-    # versions from `registry` once, at start -- unless the caller already
-    # holds a pin (`pinned`: an Agent run's own, so its extraction reads with
-    # the versions `agent_run.versions` records). Neither: the in-code
-    # prompts and the client's own model, as before the registry.
-    registry: LlmRegistry | None = None
-    pinned: PinnedVersions | None = None
-    # Registry R4: prepended to every ledger source the run bills under
-    # (`eval_` for an `llm_eval` job's work); "" bills as product spend.
-    usage_source_prefix: str = ""
-
-
-# -- helpers ---------------------------------------------------------------
-
-
-def _engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[EngineField]:
-    groups = {g.key: g for g in view.groups}
-    by_id = {f.field_id: f for f in view.fields}
-    out: list[EngineField] = []
-    for fid in field_ids:
-        f = by_id[fid]
-        if f.origin == "derived":
-            continue
-        out.append(EngineField(
-            field_id=f.field_id, definition_hash=view.definition_hashes[f.field_id],
-            spec=to_field_spec(f, resolve_group(f, groups)),
-        ))
-    return out
-
-
-def _review_view(r: ValueReview | None) -> ReviewView | None:
-    if r is None:
-        return None
-    return ReviewView(action=r.action, value=r.value, note=r.note, user_id=r.user_id,
-                      created_at=r.created_at)
-
-
-def _value_view(
-    f: FieldDefinition,
-    read: FieldRead | None,
-    review: ValueReview | None,
-    threshold: float,
-    *,
-    stale: bool = False,
-) -> ValueView:
-    if read is None:
-        return ValueView(field_id=f.field_id, status=NOT_EXTRACTED, value=None,
-                         value_as_read=None, confidence=None, basis=None, read_id=None,
-                         provenance={}, problems=(), review=None)
-    effective: object = read.value
-    if review is not None and review.action == "corrected":
-        effective = review.value
-    elif review is not None and review.action == "rejected":
-        effective = None  # the read is wrong and nothing replaces it
-    problems = tuple(validate_value(read.value, f))
-    status = value_status(
-        read_status=read.status, review_action=review.action if review else None,
-        problems=problems, confidence=read.confidence, threshold=threshold,
-        required=f.required,
-    )
-    return ValueView(
-        field_id=f.field_id, status=status, value=effective, value_as_read=read.value,
-        confidence=read.confidence, basis=read.basis, read_id=read.id,
-        provenance=dict(read.provenance or {}), problems=problems,
-        review=_review_view(review), error=read.error, read_at=read.created_at, stale=stale,
-    )
-
-
-def _with_derived(
-    fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
-) -> dict[str, ValueView]:
-    """`values` plus every derived Field, computed from the EFFECTIVE values
-    of its inputs (`failed`/`not_extracted` inputs count as absent)."""
-    by_tag: dict[str, object] = {}
-    for f in fields:
-        v = values.get(f.field_id)
-        if f.tag and f.origin != "derived" and v is not None and v.status not in (
-            "failed", NOT_EXTRACTED, "rejected",
-        ):
-            by_tag[f.tag] = v.value
-    out = dict(values)
-    for fid, derived in compute_derived(fields, by_tag).items():
-        out[fid] = ValueView(
-            field_id=fid, status="derived" if derived.value is not None else "not_found",
-            value=derived.value, value_as_read=None, confidence=None, basis=None,
-            read_id=None, provenance={}, problems=(), review=None,
-            derived_from=derived.inputs, missing_inputs=derived.missing,
-        )
-    return out
-
-
-def _column(f: FieldDefinition) -> FieldColumn:
-    return FieldColumn(field_id=f.field_id, name=f.name, tag=f.tag, origin=f.origin,
-                       data_type=f.data_type, unit=f.unit)
-
-
-def _scalar(value: object) -> object:
-    """A cell for CSV: the current period of a {current, prior} pair."""
-    if isinstance(value, Mapping):
-        return value.get("current")
-    return value
-
-
-def _export_cell(value: object) -> object:
-    """A value as an export cell: numbers stay numbers, anything else is
-    text guarded against spreadsheet formula injection."""
-    v = _scalar(value)
-    if v is None:
-        return ""
-    if isinstance(v, bool):
-        return spreadsheet_safe(str(v).lower())
-    if isinstance(v, int | float):
-        return v
-    if isinstance(v, Mapping | list):
-        import json
-
-        return spreadsheet_safe(json.dumps(v, ensure_ascii=False, sort_keys=True, default=str))
-    return spreadsheet_safe(str(v))
-
-
-def _run_definition_at(run: ExtractionRun) -> datetime:
-    return run.created_at
-
-
-async def run_definition(session: AsyncSession, run: ExtractionRun) -> VersionView:
-    """The Fields a run reads: its published version, or the draft snapshot
-    a draft run froze when it started."""
-    if run.is_draft:
-        assert run.draft_snapshot is not None  # the CHECK guarantees it
-        return snapshot_view(run.schema_id, run.draft_snapshot, _run_definition_at(run))
-    assert run.schema_version_id is not None
-    return await SchemaService(session, None).version_by_id(run.schema_version_id)
-
-
-def _summarise(
-    items: Sequence[tuple[str, str, str, str, str | None, float | None]],
-    threshold: float,
-) -> tuple[int, int, int]:
-    filled = missing = low = 0
-    for _run, _doc, action, _outcome, read_status, confidence in items:
-        if action == "derive":
-            continue
-        if read_status == "extracted":
-            filled += 1
-            if confidence is None or confidence < threshold:
-                low += 1
-        else:
-            missing += 1
-    return filled, missing, low
-
-
-def _compare_value(v: ValueView) -> CompareValue:
-    """A read compares by the value AS READ (a review is the Invitee's, not
-    the schema's); a derived Field by its computed value."""
-    return CompareValue(
-        value=v.value_as_read if v.read_id else v.value,
-        status=v.status, confidence=v.confidence, read_id=v.read_id,
-    )
+    from fdi.modules.llmops import PinnedVersions
 
 
 # -- the service -------------------------------------------------------------
@@ -1032,247 +664,3 @@ class ExtractionService:
             return None, 0.0
         field_row, threshold = row
         return field_from_mapping(field_row.definition, field_id=field_row.field_id), threshold
-
-
-# -- execution (the worker) ------------------------------------------------------
-
-
-async def execute_run(
-    run_id: str,
-    *,
-    session_factory: async_sessionmaker[AsyncSession],
-    deps: EngineDeps,
-    api_job_id: str | None = None,
-    correlation_id: str | None = None,
-) -> dict[str, object]:
-    """Run `run_id` to a terminal status and return its summary (the job's
-    result). See the module docstring for the redelivery contract.
-
-    One `extraction.run` span (LLM observability O4, spec §5.6): a trace root
-    when the worker runs it -- `extraction.run` in Langfuse, its session the
-    run -- and a child of the tool call when an agent's `run_extraction`
-    does. Its `extract.field` model calls hang under it."""
-    user_id: str | None = None
-    draft: bool | None = None
-    async with session_factory() as s:
-        found = await ExtractionRepository(s).get_run(run_id)
-        if found is not None:
-            user_id, draft = found.user_id, bool(found.is_draft)
-        await s.rollback()
-    if deps.pinned is None and deps.registry is not None:
-        deps = replace(deps, pinned=await deps.registry.pin())  # once per run
-    with (tracing.bind(extraction_run_id=run_id, correlation_id=correlation_id,
-                       user_id=user_id),
-          tracing.span("extraction.run", {"fdi.draft": draft}) as span):
-        summary = await _execute_run(run_id, session_factory=session_factory, deps=deps,
-                                     api_job_id=api_job_id, correlation_id=correlation_id)
-        tracing.set_attributes(span, {"fdi.status": str(summary.get("status") or "")})
-        return summary
-
-
-async def _execute_run(
-    run_id: str,
-    *,
-    session_factory: async_sessionmaker[AsyncSession],
-    deps: EngineDeps,
-    api_job_id: str | None,
-    correlation_id: str | None,
-) -> dict[str, object]:
-    async with session_factory() as s:
-        repo = ExtractionRepository(s)
-        run = await repo.get_run(run_id)
-        if run is None:
-            raise RunNotFound(f"extraction run {run_id} not found")
-        if run.status in TERMINAL:
-            return {"run_id": run_id, "status": run.status, "counts": dict(run.counts)}
-        view = await run_definition(s, run)
-        selected = list(run.field_ids or [f.field_id for f in view.fields])
-        forced = set(run.forced_field_ids)
-        reports = [(r.doc_id, r.status) for r in await repo.run_reports(run_id)]
-        run_user = run.user_id
-        await repo.set_run_status(run_id, status="running", started=run.started_at is None)
-        await s.commit()
-
-    engine_fields = _engine_fields(view, selected)
-    derived_ids = [f.field_id for f in view.fields
-                   if f.field_id in set(selected) and f.origin == "derived"]
-    totals: dict[str, int] = {}
-    report_statuses: list[str] = []
-    for doc_id, status in reports:
-        if status in TERMINAL:
-            report_statuses.append(status)
-            continue
-        try:
-            status, counts, error = await _execute_report(
-                run_id, doc_id, session_factory=session_factory, deps=deps,
-                fields=engine_fields, derived_ids=derived_ids, forced=forced,
-                api_job_id=api_job_id, correlation_id=correlation_id, user_id=run_user,
-            )
-        except Exception as exc:  # noqa: BLE001 - one Report must not sink the run
-            log.exception("extraction_run.report_crashed", run_id=run_id, doc_id=doc_id)
-            status, counts, error = "failed", {}, f"{type(exc).__name__}: {exc}"
-        async with session_factory() as s:
-            await ExtractionRepository(s).set_report_status(
-                run_id, doc_id, status=status, counts=counts, error=error
-            )
-            await s.commit()
-        report_statuses.append(status)
-        for k, v in counts.items():
-            totals[k] = totals.get(k, 0) + v
-
-    async with session_factory() as s:
-        repo = ExtractionRepository(s)
-        if not report_statuses or all(st == "failed" for st in report_statuses):
-            final = "failed"
-        elif all(st == "succeeded" for st in report_statuses):
-            final = "succeeded"
-        else:
-            final = "partial"
-        # Totals over EVERY Report, including ones a previous delivery finished.
-        all_totals: dict[str, int] = {}
-        for r in await repo.run_reports(run_id):
-            for k, v in r.counts.items():
-                all_totals[k] = all_totals.get(k, 0) + v
-        await repo.set_run_status(run_id, status=final, counts=all_totals, finished=True)
-        await s.commit()
-    log.info("extraction_run.finished", run_id=run_id, status=final, counts=all_totals)
-    return {"run_id": run_id, "status": final, "counts": all_totals}
-
-
-async def _execute_report(
-    run_id: str,
-    doc_id: str,
-    *,
-    session_factory: async_sessionmaker[AsyncSession],
-    deps: EngineDeps,
-    fields: Sequence[EngineField],
-    derived_ids: Sequence[str],
-    forced: set[str],
-    api_job_id: str | None,
-    correlation_id: str | None,
-    user_id: str | None = None,
-) -> tuple[str, dict[str, int], str | None]:
-    async with session_factory() as s:
-        repo = ExtractionRepository(s)
-        await repo.set_report_status(run_id, doc_id, status="running", counts={})
-        await s.commit()
-        doc = await DocumentRepository(s).get(doc_id)
-        if doc is None or doc.doc_key is None or doc.version is None:
-            return "failed", {}, "the report no longer exists"
-        # Forced Fields this run already re-read (a lost delivery) are not
-        # forced again: the redelivery must not pay twice.
-        already = {
-            r.field_id for r in await repo.live_reads([doc_id], sorted(forced))
-            if r.run_id == run_id
-        }
-        ctx = ExtractContext(
-            session=s, store=deps.store, embedder=deps.embedder,
-            vector_store=deps.vector_store, doc_id=doc_id, doc_key=doc.doc_key,
-            version=doc.version, correlation_id=correlation_id, api_job_id=api_job_id,
-            user_id=user_id, pinned=deps.pinned,
-            usage_source_prefix=deps.usage_source_prefix,
-        )
-        results = await extract_fields(
-            ctx=ctx, fields=fields, client=deps.client, forced=forced - already,
-            run_id=run_id,
-        ) if fields else []
-        outcomes: dict[str, tuple[str, str | None]] = {}
-        items: list[dict[str, object]] = []
-        counts: dict[str, int] = {}
-        for r in results:
-            # A read this very run stored (a lost delivery) is its own work.
-            reused = r.action == "reuse" and r.read.run_id != run_id
-            outcome = "reused" if reused else r.read.status
-            outcomes[r.field_id] = (outcome, r.read.id)
-            items.append({"run_id": run_id, "doc_id": doc_id, "field_id": r.field_id,
-                          "action": r.action if outcome == "reused" else "extract",
-                          "reason": r.reason, "outcome": "pending", "read_id": None})
-            counts[outcome] = counts.get(outcome, 0) + 1
-        for fid in derived_ids:
-            items.append({"run_id": run_id, "doc_id": doc_id, "field_id": fid,
-                          "action": "derive", "reason": "derived", "outcome": "derived",
-                          "read_id": None})
-            counts["derived"] = counts.get("derived", 0) + 1
-        await repo.add_items(items)
-        await repo.set_item_outcomes(run_id, doc_id, outcomes)
-        await s.commit()
-    attempted = [o for o, _ in outcomes.values() if o != "reused"]
-    failed = counts.get("failed", 0)
-    if failed and failed == len(attempted) and not counts.get("reused"):
-        return "failed", counts, f"{failed} Field(s) could not be read"
-    if failed:
-        return "partial", counts, f"{failed} Field(s) could not be read"
-    return "succeeded", counts, None
-
-
-# --------------------------------------------------------------------------
-# The `extraction` API job (S3; R3.2: registered with the generic job runner).
-# --------------------------------------------------------------------------
-
-# The job runner's logger: this handler's lines read as they did when it
-# lived in the runner.
-_job_log = structlog.get_logger("fdi.modules.jobs.service")
-
-
-class ExtractionJobServices(Protocol):
-    """The slice of a job's services an `extraction` job reads."""
-
-    @property
-    def session_factory(self) -> async_sessionmaker[AsyncSession]: ...
-    @property
-    def store(self) -> ArtifactStore: ...
-    @property
-    def embedder(self) -> EmbeddingClient | None: ...
-    @property
-    def vector_store(self) -> VectorStore | None: ...
-    @property
-    def extractor_client(self) -> ExtractorClient | None: ...
-    # Registry R2: an Extraction run pins its prompt and model versions from
-    # it at start; None reads with the in-code prompts and the client's model.
-    @property
-    def llm_registry(self) -> LlmRegistry | None: ...
-
-
-async def _extraction(params: dict[str, object], services: ExtractionJobServices,
-                      ref: JobRef) -> object:
-    """An Extraction run (S3): `params` carries only its id -- what to read
-    is on the run row, recorded when it was accepted."""
-    run_id = str(params["run_id"])
-    if services.extractor_client is None:
-        error = "extraction is not configured: missing extractor_client"
-        async with services.session_factory() as s:
-            await ExtractionRepository(s).set_run_status(
-                run_id, status="failed", error=error, finished=True
-            )
-            await s.commit()
-        raise JobRejected(error)
-    try:
-        return await execute_run(
-            run_id, session_factory=services.session_factory,
-            deps=EngineDeps(
-                store=services.store, embedder=services.embedder,
-                vector_store=services.vector_store, client=services.extractor_client,
-                registry=services.llm_registry,
-            ),
-            api_job_id=ref.job_id, correlation_id=ref.correlation_id,
-        )
-    except RunNotFound as exc:
-        raise JobRejected(str(exc)) from exc
-    except Exception as exc:
-        # The job is about to be marked failed (terminal), so no redelivery
-        # will ever finish this run: fail it too, so it can be retried.
-        try:
-            async with services.session_factory() as s:
-                await ExtractionRepository(s).set_run_status(
-                    run_id, status="failed", error=f"{type(exc).__name__}: {exc}",
-                    finished=True,
-                )
-                await s.commit()
-        except Exception as record_exc:  # noqa: BLE001 -- must not mask the cause
-            _job_log.error("extraction_run.mark_failed_failed", run_id=run_id,
-                           error=repr(record_exc))
-        raise
-
-
-def register_job_handlers(registry: JobHandlerRegistry) -> None:
-    registry.register("extraction", _extraction)

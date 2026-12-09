@@ -238,7 +238,7 @@ def test_parse_field_specs_against_the_committed_schema_file() -> None:
     import json
     from pathlib import Path
 
-    repo_root = Path(__file__).resolve().parents[3]
+    repo_root = Path(__file__).resolve().parents[4]
     path = repo_root / "docs" / "architecture" / "field-extraction-schema.json"
     with open(path, encoding="utf-8") as f:
         schema = json.load(f)

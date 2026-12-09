@@ -3,7 +3,8 @@
 import pytest
 
 from fdi.modules.extraction.domain.extractor import ExtractResult
-from fdi.modules.extraction.services import extractor as ex
+from fdi.modules.extraction.services.extractor import batching as ex
+from fdi.modules.extraction.services.extractor import prompting
 from fdi.shared.llm.pricing import LlmCallUsage
 
 
@@ -54,7 +55,7 @@ async def test_extraction_survives_a_broken_usage_write(monkeypatch):
         return [ex.Candidate(evidence_id="d:1", text="Cash | 1,833", page=252,
                              score=1.0, source_tool="hybrid")], None
 
-    monkeypatch.setattr(ex, "_record_llm_usage", boom)
+    monkeypatch.setattr(prompting, "_record_llm_usage", boom)
     monkeypatch.setattr(ex, "_pool_checked", pool)
 
     records = await ex.extract_unit(
@@ -77,7 +78,7 @@ async def test_a_working_usage_write_is_still_recorded(monkeypatch):
         return [ex.Candidate(evidence_id="d:1", text="Cash | 1,833", page=252,
                              score=1.0, source_tool="hybrid")], None
 
-    monkeypatch.setattr(ex, "_record_llm_usage", ok)
+    monkeypatch.setattr(prompting, "_record_llm_usage", ok)
     monkeypatch.setattr(ex, "_pool_checked", pool)
 
     class _Ctx:

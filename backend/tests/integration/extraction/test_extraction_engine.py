@@ -10,16 +10,16 @@ from sqlalchemy import select
 
 from fdi.modules.documents.models import Document
 from fdi.modules.extraction.domain.extractor import FieldSpec
-from fdi.modules.extraction.services.extractor import (
+from fdi.modules.extraction.models import FieldRead
+from fdi.modules.extraction.services.extractor.orchestrator import (
     EngineField,
-    ExtractContext,
     document_engine_field,
     extract_document,
     extract_fields,
 )
+from fdi.modules.extraction.services.extractor.prompting import ExtractContext
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.platform.db.models import FieldRead
 from tests.integration.extraction_support import AnsweringClient, indexed_report
 
 pytestmark = pytest.mark.integration

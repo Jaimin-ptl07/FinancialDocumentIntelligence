@@ -57,13 +57,13 @@ from fdi.modules.extraction.domain.schema import (
     schema_hash,
     validate_fields,
 )
-from fdi.modules.extraction.repository import ExtractionRepository
-from fdi.platform.db.models import (
+from fdi.modules.extraction.models import (
     ExtractionField,
     ExtractionSchema,
     ExtractionSchemaDraft,
     ExtractionSchemaVersion,
 )
+from fdi.modules.extraction.repository import ExtractionRepository
 
 STANDARD_KEY: Final = "fdi-standard"
 STANDARD_NAME: Final = "FDI standard"

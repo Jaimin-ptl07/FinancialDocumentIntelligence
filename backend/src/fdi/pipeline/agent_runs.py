@@ -69,7 +69,7 @@ from fdi.infrastructure.llm.model_policy import (
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import RegistryRepository
-from fdi.modules.extraction.services.extractor import ExtractorClient
+from fdi.modules.extraction import ExtractorClient
 from fdi.modules.jobs import (
     TOPIC_AGENT_RUN,
     JobRepository,

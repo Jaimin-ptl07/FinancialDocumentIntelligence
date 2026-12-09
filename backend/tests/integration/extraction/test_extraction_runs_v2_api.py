@@ -12,9 +12,8 @@ import zipfile
 import pytest
 from sqlalchemy import select, text
 
-from tests.integration import test_extractions_api as base
-from tests.integration.extraction_support import AnsweringClient
-from tests.integration.test_extractions_api import (
+from tests.integration.extraction import test_extractions_api as base
+from tests.integration.extraction.test_extractions_api import (
     GROUPS,
     RUNS,
     SCHEMAS,
@@ -23,6 +22,7 @@ from tests.integration.test_extractions_api import (
     _run,
     _work,
 )
+from tests.integration.extraction_support import AnsweringClient
 
 pytestmark = pytest.mark.integration
 
@@ -119,9 +119,9 @@ async def test_a_draft_run_is_a_dry_run_that_is_never_authoritative(
 async def test_publishing_and_rerunning_adopts_the_draft_reads_for_free(
     api, invitee, reports, session_factory, store, fakes
 ) -> None:
+    from fdi.modules.extraction.models import ValueReview
     from fdi.modules.facts import FinancialFactService
     from fdi.modules.identity.models import AppUser
-    from fdi.platform.db.models import ValueReview
 
     first_model = AnsweringClient({"REV": 100.0})
     draft_model = AnsweringClient({"REV": 120.0})

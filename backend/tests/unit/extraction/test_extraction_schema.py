@@ -20,7 +20,7 @@ from fdi.modules.extraction.domain.schema import (
     validate_fields,
 )
 
-STANDARD = Path(__file__).resolve().parents[3] / "docs" / "architecture" / \
+STANDARD = Path(__file__).resolve().parents[4] / "docs" / "architecture" / \
     "field-extraction-schema.v4_3.json"
 
 

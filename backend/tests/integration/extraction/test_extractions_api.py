@@ -20,7 +20,7 @@ from tests.integration.extraction_support import AnsweringClient, indexed_report
 
 pytestmark = pytest.mark.integration
 
-SCORE_PIPELINE = Path(__file__).resolve().parents[3] / "scripts" / "score_pipeline.py"
+SCORE_PIPELINE = Path(__file__).resolve().parents[4] / "scripts" / "score_pipeline.py"
 SCHEMAS = "/api/v1/extraction-schemas"
 RUNS = "/api/v1/extractions"
 
@@ -255,8 +255,9 @@ async def test_a_redelivered_run_pays_nothing_twice(
 ) -> None:
     from sqlalchemy import update
 
-    from fdi.modules.extraction.services.runs import EngineDeps, execute_run
-    from fdi.platform.db.models import ExtractionRun, ExtractionRunReport
+    from fdi.modules.extraction.models import ExtractionRun, ExtractionRunReport
+    from fdi.modules.extraction.services.execution import execute_run
+    from fdi.modules.extraction.services.values import EngineDeps
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -373,7 +374,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
     """An unexpected crash marks the job failed (terminal, never redelivered
     to completion), so the run must be failed too -- else it reads `running`
     forever and refuses a retry."""
-    import fdi.modules.extraction.services.runs as extraction_runs
+    import fdi.modules.extraction.services.execution as extraction_runs
 
     model = AnsweringClient()
     async with api(invitee, model) as client:

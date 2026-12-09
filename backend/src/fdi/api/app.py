@@ -34,6 +34,7 @@ from fdi.modules.documents.router import (
 )
 from fdi.modules.documents.router import router as documents_router
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
+from fdi.modules.extraction.routers.schema_document import router as schema_document_router
 from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.modules.identity import require_access_token
 from fdi.modules.identity.routers.auth import auth_router
@@ -366,15 +367,15 @@ def create_app() -> FastAPI:
     # default and has to opt OUT (public_router) to be reachable anonymously.
     app.include_router(auth_router)
     app.include_router(public_router)
-    # The single protected router is split by module (R15.1, Tasks 10, 11, 14),
+    # The single protected router is split by module (R15.1, Tasks 10, 11, 13, 14),
     # each part included where its routes sat -- the order the single router
     # registered them in: documents' /ping-job, jobs' GET /jobs, the app-level
     # job status/result routes, documents' staleness routes, the eval routes,
     # documents' intake, companies' DELETE /documents/{id}, documents' stage and
     # cost routes, retrieval's /search and /retrieve/vector, companies' POST
     # /entities/resolve, retrieval's entity/table/retrieve/graph routes, the rest
-    # of `router` (/ask .. /schema/validate), the app-level /analytics, then
-    # documents' /costing. All carry the same gate.
+    # of `router` (/ask), extraction's /extract/document .. /schema/validate, the
+    # app-level /analytics, then documents' /costing. All carry the same gate.
     app.include_router(ping_router, dependencies=[Depends(require_access_token)])
     app.include_router(jobs_router, dependencies=[Depends(require_access_token)])
     app.include_router(job_results_router, dependencies=[Depends(require_access_token)])
@@ -387,6 +388,7 @@ def create_app() -> FastAPI:
     app.include_router(entities_router, dependencies=[Depends(require_access_token)])
     app.include_router(rt_router, dependencies=[Depends(require_access_token)])
     app.include_router(router, dependencies=[Depends(require_access_token)])
+    app.include_router(schema_document_router, dependencies=[Depends(require_access_token)])
     app.include_router(analytics_router, dependencies=[Depends(require_access_token)])
     app.include_router(costing_router, dependencies=[Depends(require_access_token)])
     app.include_router(v1_router, dependencies=[Depends(require_access_token)])

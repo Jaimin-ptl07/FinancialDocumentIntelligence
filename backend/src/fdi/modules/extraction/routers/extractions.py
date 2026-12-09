@@ -39,11 +39,12 @@ from fdi.modules.audit import audited, company_of_read, record_audit, schema_nam
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.extraction.dependencies import ExtractorClientDep
 from fdi.modules.extraction.domain.schema import SchemaInputError
-from fdi.modules.extraction.services.runs import (
+from fdi.modules.extraction.services.runs import ExtractionService
+from fdi.modules.extraction.services.schemas import SchemaNotFound, VersionNotFound
+from fdi.modules.extraction.services.values import (
     CompareValue,
     CompareView,
     DraftValue,
-    ExtractionService,
     NothingToRetry,
     PlanView,
     ReadNotFound,
@@ -55,7 +56,6 @@ from fdi.modules.extraction.services.runs import (
     RunView,
     ValueView,
 )
-from fdi.modules.extraction.services.schemas import SchemaNotFound, VersionNotFound
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.modules.llmops import LlmRegistryDep

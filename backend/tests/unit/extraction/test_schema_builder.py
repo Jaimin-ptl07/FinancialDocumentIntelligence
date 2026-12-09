@@ -9,7 +9,7 @@ from fdi.modules.extraction.domain.schema_builder import build_schema
 from fdi.modules.facts.domain.taxonomy import parse_taxonomy
 
 _REAL = (
-    pathlib.Path(__file__).resolve().parents[3]
+    pathlib.Path(__file__).resolve().parents[4]
     / "docs" / "architecture" / "taxonomy" / "taxonomy.raw.json"
 )
 

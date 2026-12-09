@@ -26,14 +26,15 @@ from typing import Annotated, Final, Literal
 from pydantic import BaseModel, Field, StringConstraints
 
 from fdi.core.agent_runtime import WriteClass
-from fdi.modules.extraction.services.runs import (
+from fdi.modules.extraction import (
     EngineDeps,
     ExtractionService,
     PlanView,
     ResultTable,
+    SchemaService,
+    VersionView,
     execute_run,
 )
-from fdi.modules.extraction.services.schemas import SchemaService, VersionView
 from fdi.pipeline.agent_tool_registry import (
     EXTRACTION,
     Gate,

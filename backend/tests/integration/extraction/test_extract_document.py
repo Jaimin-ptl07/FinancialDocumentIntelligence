@@ -43,12 +43,9 @@ from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
 from fdi.modules.extraction.domain.extractor import ExtractResult, FieldSpec, parse_field_specs
-from fdi.modules.extraction.services.extractor import (
-    ExtractContext,
-    FakeExtractorClient,
-    extract_document,
-    extract_unit,
-)
+from fdi.modules.extraction.services.extractor.batching import extract_unit
+from fdi.modules.extraction.services.extractor.orchestrator import extract_document
+from fdi.modules.extraction.services.extractor.prompting import ExtractContext, FakeExtractorClient
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
@@ -326,7 +323,7 @@ async def test_extract_field_blank_query_pool_is_empty_and_well_formed(
     exercises extract_field's OWN defensive guard directly, for a
     hand-built FieldSpec bypassing the parser."""
     from fdi.modules.extraction.domain.extractor import FieldSpec
-    from fdi.modules.extraction.services.extractor import extract_field
+    from fdi.modules.extraction.services.extractor.batching import extract_field
 
     doc, _, _, _ = processed_doc
     blank = FieldSpec(

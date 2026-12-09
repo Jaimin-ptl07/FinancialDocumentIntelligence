@@ -24,6 +24,7 @@ from sqlalchemy import func, select
 
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import Budget
+from fdi.modules.extraction.models import ExtractionRun
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
@@ -35,7 +36,6 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,
-    ExtractionRun,
     ResearchFindingRow,
     ResearchReportRow,
 )

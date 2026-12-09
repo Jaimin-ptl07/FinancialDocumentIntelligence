@@ -42,9 +42,9 @@ from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.extraction.domain import extractor as core_extractor
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
-from fdi.modules.extraction.services import extractor
-from fdi.modules.extraction.services import runs as extraction_runs
-from fdi.modules.extraction.services.extractor import ExtractorClient
+from fdi.modules.extraction.services import execution as extraction_runs
+from fdi.modules.extraction.services.extractor import orchestrator as extractor
+from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
 from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (

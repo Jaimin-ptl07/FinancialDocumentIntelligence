@@ -3,7 +3,7 @@ tiers could not settle."""
 
 from collections.abc import Mapping
 
-from fdi.modules.extraction.services.extractor import FakeExtractorClient
+from fdi.modules.extraction.services.extractor.prompting import FakeExtractorClient
 
 _SCHEMA = {
     "modules": [{

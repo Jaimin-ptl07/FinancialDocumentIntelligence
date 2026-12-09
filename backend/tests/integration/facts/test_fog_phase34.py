@@ -5,7 +5,7 @@ from collections.abc import Mapping
 import pytest
 
 from fdi.modules.documents import StageContext
-from fdi.modules.extraction.services.extractor import FakeExtractorClient
+from fdi.modules.extraction.services.extractor.prompting import FakeExtractorClient
 from fdi.modules.facts import FogMappingStage, FogReasonStage
 
 pytestmark = pytest.mark.integration

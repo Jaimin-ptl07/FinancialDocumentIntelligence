@@ -81,7 +81,11 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # with import statements dropped every file is identical except docstrings and
     # comments the codemod repointed at the new module paths (one wrapped). Every
     # digest below was re-recorded; no body changed, no version bumped.
-    "fog_mapping": (11, "07a837a4b7ea1da9"),
+    # restructure Task 13 moved extraction into fdi.modules.extraction; the codemod
+    # repointed three docstrings in these closures at the new paths (documents'
+    # basis.py, facts' factsheet.py and the fog_mapping stage). Docstrings only: every
+    # digest below was re-recorded, no body changed, no version bumped.
+    "fog_mapping": (11, "17545223d1b67d19"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -92,10 +96,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "87f82b903944a958"),
-    "fog_reason": (4, "0b12090045c8a8d9"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "04cb118e2fa5740f"),
-    "statement_index": (4, "b428b416412aabcf"),
+    "fog_objects": (6, "5341d98f736a16a2"),
+    "fog_reason": (4, "f1b489b7ade7934a"),  # S4: fact_claims added; reason() body unchanged
+    "note_index": (3, "8c177c5059f46022"),
+    "statement_index": (4, "dac0a8e48313f576"),
 }
 
 

@@ -193,6 +193,7 @@ containers =
     fdi.modules.companies
     fdi.modules.facts
     fdi.modules.retrieval
+    fdi.modules.extraction
 layers =
     (routers) | (router) | (tasks)
     (dependencies)
@@ -219,6 +220,7 @@ source_modules =
     fdi.modules.companies.domain
     fdi.modules.facts.domain
     fdi.modules.retrieval.domain
+    fdi.modules.extraction.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -346,7 +348,8 @@ allowed_importers =
 # by the task that moves its importer; none remain after Task 19.
 # Task 18 (evaluation) deletes this entry.
     fdi.pipeline.llm_eval
-# Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13).
+# Task 16 (agents) deletes this entry when it moves fdi.platform.db.agent_repository (extraction's
+# repository left fdi.platform.db in Task 13; it reads AppUser as fdi.modules.*.repository).
     fdi.platform.db
     fdi.cli
 
@@ -538,13 +541,16 @@ allowed_importers =
     fdi.modules.retrieval.services.graphquery
 # row-type use (R11.1): Document; no queries
     fdi.modules.retrieval.services.unified
+# Row-type use (R11.1, Task 13): the extract/factsheet jobs' submit-time check
+# (`indexed_document`) returns the latest Document row DocumentRepository.list_by_doc_key
+# gave it, annotated as such; it never queries, constructs or mutates one.
+# row-type use (R11.1): Document; no queries
+    fdi.modules.extraction.services.extractor.orchestrator
 # Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
 # read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
     fdi.cli.facts
 # Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
 # by the task that moves its importer; none remain after Task 19.
-# Task 13 (extraction) deletes this entry (indexed_document reads a Report).
-    fdi.modules.extraction.services.extractor
 # Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
     fdi.pipeline.supervisor
 
@@ -654,6 +660,35 @@ protected_modules =
     fdi.modules.retrieval.models
 allowed_importers =
     fdi.modules.retrieval
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+
+[importlinter:contract:fdi-public-api-extraction]
+name = extraction is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.extraction.routers
+    fdi.modules.extraction.dependencies
+    fdi.modules.extraction.services
+    fdi.modules.extraction.repository
+    fdi.modules.extraction.infrastructure
+    fdi.modules.extraction.schemas
+allowed_importers =
+    fdi.modules.extraction
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-extraction-models]
+name = extraction's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.extraction.models
+allowed_importers =
+    fdi.modules.extraction
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
