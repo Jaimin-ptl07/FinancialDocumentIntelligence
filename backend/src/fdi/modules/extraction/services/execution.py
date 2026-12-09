@@ -22,8 +22,8 @@ from fdi.modules.extraction.services.values import (
     TERMINAL,
     EngineDeps,
     RunNotFound,
-    _engine_fields,
     run_definition,
+    to_engine_fields,
 )
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.modules.retrieval import EmbeddingClient, VectorStore
@@ -94,7 +94,7 @@ async def _execute_run(
         await repo.set_run_status(run_id, status="running", started=run.started_at is None)
         await s.commit()
 
-    engine_fields = _engine_fields(view, selected)
+    engine_fields = to_engine_fields(view, selected)
     derived_ids = [f.field_id for f in view.fields
                    if f.field_id in set(selected) and f.origin == "derived"]
     totals: dict[str, int] = {}

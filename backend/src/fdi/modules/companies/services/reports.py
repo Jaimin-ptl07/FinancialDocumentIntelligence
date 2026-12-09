@@ -169,7 +169,7 @@ class ReportView:
     failed_stage: str | None = None
 
 
-def _str_or_none(value: object) -> str | None:
+def str_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
@@ -184,7 +184,7 @@ def processing_status(latest_run_status: Mapping[str, str]) -> str:
     return "processing"
 
 
-def _iso_date(value: object) -> date | None:
+def iso_date(value: object) -> date | None:
     if not isinstance(value, str):
         return None
     try:
@@ -193,7 +193,7 @@ def _iso_date(value: object) -> date | None:
         return None
 
 
-def _link_status(issuer: Mapping[str, object]) -> str:
+def link_status_for(issuer: Mapping[str, object]) -> str:
     """Linked only on a confident CIN. Anything the Report does print about
     its issuer -- CINs with no clear winner, or company names with no CIN --
     awaits an Invitee; a Report printing neither is unidentified."""
@@ -208,7 +208,7 @@ def _mappings(value: object) -> list[Mapping[str, object]]:
     return [v for v in value if isinstance(v, Mapping)] if isinstance(value, list) else []
 
 
-def _cin_candidates(issuer: Mapping[str, object]) -> tuple[CinCandidate, ...]:
+def cin_candidates(issuer: Mapping[str, object]) -> tuple[CinCandidate, ...]:
     out: list[CinCandidate] = []
     for c in _mappings(issuer.get("cin_candidates")):
         cin = c.get("cin")
@@ -218,13 +218,13 @@ def _cin_candidates(issuer: Mapping[str, object]) -> tuple[CinCandidate, ...]:
         page = evidence.get("page") if isinstance(evidence, Mapping) else None
         out.append(
             CinCandidate(
-                cin=cin, name=_str_or_none(c.get("name")),
+                cin=cin, name=str_or_none(c.get("name")),
                 page=page if isinstance(page, int) and not isinstance(page, bool) else None,
             )
         )
     return tuple(out)
 
 
-def _name_candidates(issuer: Mapping[str, object]) -> tuple[str, ...]:
-    names = (_str_or_none(n.get("name")) for n in _mappings(issuer.get("name_candidates")))
+def name_candidates(issuer: Mapping[str, object]) -> tuple[str, ...]:
+    names = (str_or_none(n.get("name")) for n in _mappings(issuer.get("name_candidates")))
     return tuple(n for n in names if n is not None)

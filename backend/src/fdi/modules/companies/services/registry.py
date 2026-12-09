@@ -78,12 +78,12 @@ from fdi.modules.companies.services.reports import (
     LinkCandidates,
     ReportLink,
     ReportView,
-    _cin_candidates,
-    _iso_date,
-    _link_status,
-    _name_candidates,
-    _str_or_none,
+    cin_candidates,
+    iso_date,
+    link_status_for,
+    name_candidates,
     processing_status,
+    str_or_none,
 )
 from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
@@ -182,7 +182,7 @@ class CompanyRegistry:
                 doc_id=doc_id, company_id=None, cin=None, created_company=False,
                 reason="the issuer stage has not run",
             )
-        link_status = _link_status(issuer)
+        link_status = link_status_for(issuer)
         before = await self._companies.report(doc_id)
         if before is None:
             return ReportLink(
@@ -194,9 +194,9 @@ class CompanyRegistry:
         # resolution racing an Invitee's confirm cannot undo it either.
         await self._companies.set_report_coverage(
             doc_id,
-            fiscal_year=_str_or_none(issuer.get("fiscal_year")),
-            period_start=_iso_date(issuer.get("period_start")),
-            period_end=_iso_date(issuer.get("period_end")),
+            fiscal_year=str_or_none(issuer.get("fiscal_year")),
+            period_start=iso_date(issuer.get("period_start")),
+            period_end=iso_date(issuer.get("period_end")),
             report_type=before.report_type or REPORT_TYPE_ANNUAL,
             fiscal_year_method=None,
             keep_method=LINK_METHOD_INVITEE,
@@ -339,12 +339,12 @@ class CompanyRegistry:
         aside. Suggestions only: nothing here files the Report. For a Report
         uploaded into a Company whose CIN it contradicts, the confident CIN
         it prints is a candidate too, and that Company comes first."""
-        cins = _cin_candidates(issuer)
+        cins = cin_candidates(issuer)
         printed = issuer.get("cin")
         if isinstance(printed, str) and all(c.cin != printed for c in cins):
-            cins = (CinCandidate(cin=printed, name=_str_or_none(issuer.get("issuer_name")),
+            cins = (CinCandidate(cin=printed, name=str_or_none(issuer.get("issuer_name")),
                                  page=None), *cins)
-        names = _name_candidates(issuer)
+        names = name_candidates(issuer)
         printed_cins = {c.cin for c in cins}
         printed_names = [*names, *(c.name for c in cins if c.name is not None)]
         companies = tuple(
@@ -731,7 +731,7 @@ class CompanyRegistry:
         changes = await self._companies.report_changes(doc.id)
         manual_link = doc.link_method == LINK_METHOD_INVITEE
         awaiting = doc.link_status == AWAITING_CONFIRMATION and not manual_link
-        link_reason = None if manual_link else _str_or_none(issuer.get("reason"))
+        link_reason = None if manual_link else str_or_none(issuer.get("reason"))
         asserted: Company | None = None
         if doc.link_method == LINK_METHOD_ASSERTED and doc.company_id is not None:
             asserted = await self._companies.get(doc.company_id)
@@ -757,8 +757,8 @@ class CompanyRegistry:
             last_change=_report_change_view(*changes[-1]) if changes else None,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version, filename=doc.filename,
             fiscal_year=doc.fiscal_year,
-            fiscal_year_confidence=_str_or_none(issuer.get("fiscal_year_confidence")),
-            fiscal_year_reason=_str_or_none(issuer.get("fiscal_year_reason")),
+            fiscal_year_confidence=str_or_none(issuer.get("fiscal_year_confidence")),
+            fiscal_year_reason=str_or_none(issuer.get("fiscal_year_reason")),
             period_start=doc.period_start,
             period_end=doc.period_end, report_type=doc.report_type,
             link_status=doc.link_status, link_method=doc.link_method,

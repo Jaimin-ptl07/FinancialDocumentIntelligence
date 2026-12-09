@@ -69,12 +69,12 @@ MAX_PLANNED_TASKS: Final = 5
 
 
 # A task's iteration cap above its tool budget: room to report findings.
-_FINISH_ITERATIONS: Final = 2
+FINISH_ITERATIONS: Final = 2
 
 
 # Tool-call steps of a deferred reporting task (never collide with planned
 # tasks' ordinal * 1000 + iteration).
-_REPORT_STEP: Final = 900_000
+REPORT_STEP: Final = 900_000
 
 
 _TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.RateLimitError,
@@ -82,37 +82,37 @@ _TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.R
 
 
 # Stops after which no model may be called again in this run.
-_HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
+HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
                                 StopReason.DAILY_SPEND_CAP.value})
 
 
 # Stops that end the research (UX4, #85): the hard ones, and the Invitee
 # rejecting an Approval. Unlike a hard stop, a rejection still lets the writer
 # answer from what was verified.
-_ENDING_STOPS: Final = _HARD_STOPS | {StopReason.APPROVAL_REJECTED.value}
+ENDING_STOPS: Final = HARD_STOPS | {StopReason.APPROVAL_REJECTED.value}
 
 
 @dataclass(frozen=True)
-class _Called:
+class Called:
     """How one tool call went: waiting on an Approval, or rejected."""
 
     awaiting: str | None = None
     rejected: bool = False
 
 
-def _list(value: object) -> list[Any]:
+def as_list(value: object) -> list[Any]:
     return list(value) if isinstance(value, list | tuple) else []
 
 
-def _int(value: object) -> int:
+def as_int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-def _map(value: object) -> dict[str, Any]:
+def as_map(value: object) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _retry_on(exc: Exception) -> bool:
+def retry_on(exc: Exception) -> bool:
     return isinstance(exc, _TRANSIENT) and not isinstance(exc, RunCancelled)
 
 

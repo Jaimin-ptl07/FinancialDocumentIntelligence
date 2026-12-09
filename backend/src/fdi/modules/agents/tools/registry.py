@@ -138,7 +138,7 @@ class ToolResult:
     evidence_ids: tuple[str, ...] = ()
 
 
-class _Args(BaseModel):
+class Args(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
@@ -388,7 +388,7 @@ def _evidence_result(evidence: Sequence[Evidence], **extra: object) -> ToolResul
                       tuple(e.evidence_id for e in evidence))
 
 
-def _dec(value: Decimal | None) -> str | None:
+def dec(value: Decimal | None) -> str | None:
     return None if value is None else format(value, "f")
 
 
@@ -407,7 +407,7 @@ def fact_body(f: FinancialFact) -> dict[str, object]:
     o = f.selected
     return {
         "company_id": f.company_id, "concept": f.concept, "fiscal_year": f.fiscal_year,
-        "basis": f.basis, "status": f.status.value, "value": _dec(o.value),
+        "basis": f.basis, "status": f.status.value, "value": dec(o.value),
         "printed": o.printed, "unit": o.unit.label, "label": o.label,
         "doc_id": o.doc_id, "doc_key": o.doc_key, "page": o.page,
         "evidence_id": fact_evidence_id(f), "restated": f.restated,
@@ -420,7 +420,7 @@ def fact_body(f: FinancialFact) -> dict[str, object]:
 # --------------------------------------------------------------------------
 
 
-class ResolveCompanyArgs(_Args):
+class ResolveCompanyArgs(Args):
     name: Annotated[str, StringConstraints(min_length=1, max_length=200)]
 
 
@@ -438,7 +438,7 @@ async def _resolve_company(args: BaseModel, env: ToolEnv) -> ToolResult:
     })
 
 
-class SearchCompanyDocumentsArgs(_Args):
+class SearchCompanyDocumentsArgs(Args):
     query: _Query
     company_id: _Id | None = None
     fiscal_years: list[_FY] = Field(default_factory=list, max_length=10)
@@ -467,7 +467,7 @@ async def _search_company_documents(args: BaseModel, env: ToolEnv) -> ToolResult
         {"path": p.path, "status": p.status, "reason": p.reason} for p in pkg.paths])
 
 
-class SearchDocumentSectionsArgs(_Args):
+class SearchDocumentSectionsArgs(Args):
     query: _Query
     doc_id: _Id
     k: int = Field(default=6, ge=1, le=MAX_K)
@@ -481,7 +481,7 @@ async def _search_document_sections(args: BaseModel, env: ToolEnv) -> ToolResult
     return _evidence_result(pkg.evidence[: a.k])
 
 
-class SearchFinancialTablesArgs(_Args):
+class SearchFinancialTablesArgs(Args):
     query: _Query
     company_id: _Id | None = None
     doc_id: _Id | None = None
@@ -503,7 +503,7 @@ async def _search_financial_tables(args: BaseModel, env: ToolEnv) -> ToolResult:
     return _evidence_result(pkg.evidence[: a.k])
 
 
-class GetDocumentPageArgs(_Args):
+class GetDocumentPageArgs(Args):
     doc_id: _Id
     page: int = Field(ge=1, le=10_000)
 
@@ -521,7 +521,7 @@ async def _get_document_page(args: BaseModel, env: ToolEnv) -> ToolResult:
     return await _inspect(env, f"{a.doc_id}:p{a.page}")
 
 
-class GetTableDetailsArgs(_Args):
+class GetTableDetailsArgs(Args):
     evidence_id: _EvidenceId = Field(description="a table or table_cell Evidence id")
 
 
@@ -530,7 +530,7 @@ async def _get_table_details(args: BaseModel, env: ToolEnv) -> ToolResult:
     return await _inspect(env, a.evidence_id)
 
 
-class InspectEvidenceArgs(_Args):
+class InspectEvidenceArgs(Args):
     evidence_id: _EvidenceId
 
 
@@ -539,7 +539,7 @@ async def _inspect_evidence(args: BaseModel, env: ToolEnv) -> ToolResult:
     return await _inspect(env, a.evidence_id)
 
 
-class GetNoteReferencesArgs(_Args):
+class GetNoteReferencesArgs(Args):
     evidence_id: _EvidenceId | None = Field(
         default=None, description="a statement or note line_item Evidence id")
     doc_id: _Id | None = None
@@ -564,7 +564,7 @@ async def _get_note_references(args: BaseModel, env: ToolEnv) -> ToolResult:
     return _evidence_result(pkg.evidence)
 
 
-class GetFinancialFactArgs(_Args):
+class GetFinancialFactArgs(Args):
     concept: _Tag
     fiscal_year: _FY
     basis: _Basis = "consolidated"
@@ -585,7 +585,7 @@ async def _get_financial_fact(args: BaseModel, env: ToolEnv) -> ToolResult:
     return ToolResult({"fact": body}, (str(body["evidence_id"]),))
 
 
-class CalculateMetricArgs(_Args):
+class CalculateMetricArgs(Args):
     metric: _Tag
     fiscal_years: list[_FY] = Field(min_length=1, max_length=10)
     basis: _Basis = "consolidated"
@@ -606,15 +606,15 @@ async def _calculate_metric(args: BaseModel, env: ToolEnv) -> ToolResult:
     return ToolResult({"results": [{
         "metric": r.metric, "company_id": r.company_id, "fiscal_year": r.fiscal_year,
         "basis": r.basis,
-        "status": r.status.value, "value": _dec(r.value), "unit": r.unit,
+        "status": r.status.value, "value": dec(r.value), "unit": r.unit,
         "formula": r.formula, "reasons": list(r.reasons), "warnings": list(r.warnings),
         "inputs": [{"name": i.name, "concept": i.concept, "fiscal_year": i.fiscal_year,
-                    "value": _dec(i.fact.selected.value), "unit": i.fact.selected.unit.label,
+                    "value": dec(i.fact.selected.value), "unit": i.fact.selected.unit.label,
                     "evidence_id": fact_evidence_id(i.fact)} for i in r.inputs],
     } for r in results], "evidence_ids": evidence}, tuple(evidence))
 
 
-class CompareConceptArgs(_Args):
+class CompareConceptArgs(Args):
     concept: _Tag
     basis: _Basis = "consolidated"
     fiscal_years: list[_FY] = Field(default_factory=list, max_length=10)

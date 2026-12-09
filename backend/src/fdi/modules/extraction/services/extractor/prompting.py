@@ -91,7 +91,7 @@ class ExtractContext:
     usage_source_prefix: str = ""
 
 
-def _pinned_call(ctx: ExtractContext, code: Prompt) -> tuple[Prompt, CallMeta]:
+def pinned_call(ctx: ExtractContext, code: Prompt) -> tuple[Prompt, CallMeta]:
     """The prompt an `extract.field` call sends and its CallMeta: the run's
     pinned version of `code` and its pinned model config, else `code` as is."""
     pinned = ctx.pinned
@@ -119,7 +119,7 @@ async def _record_llm_usage(
     )
 
 
-async def _bill_call(*, ctx: ExtractContext, meta: CallMeta, usage: LlmCallUsage | None,
+async def bill_call(*, ctx: ExtractContext, meta: CallMeta, usage: LlmCallUsage | None,
                      failure: ModelCallFailed | None) -> None:
     """Record one extract() call -- spent, or failed -- in the usage ledger.
 

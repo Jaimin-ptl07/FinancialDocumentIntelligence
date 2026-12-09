@@ -33,6 +33,7 @@ from fdi.modules.extraction.schemas import (
     DraftReplace,
     DraftStatusOut,
     DraftValidateIn,
+    FieldBody,
     FieldChangeOut,
     FieldCreate,
     FieldOut,
@@ -52,7 +53,6 @@ from fdi.modules.extraction.schemas import (
     VersionListOut,
     VersionOut,
     VersionSummaryOut,
-    _FieldBody,
 )
 from fdi.modules.extraction.services.schema_values import (
     DraftStatus,
@@ -153,7 +153,7 @@ def _draft_out(d: DraftView) -> DraftOut:
     )
 
 
-def _field_body(f: _FieldBody) -> dict[str, object]:
+def _field_body(f: FieldBody) -> dict[str, object]:
     body = f.model_dump(exclude_unset=True)
     if "derivation" in body and body["derivation"] is None:
         body.pop("derivation")

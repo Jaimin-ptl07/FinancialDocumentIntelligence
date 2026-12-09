@@ -12,7 +12,7 @@ from fdi.modules.agents.domain.conversations import (
 )
 from fdi.modules.research.domain.report import ReportKind
 
-_Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 
 
 # --------------------------------------------------------------------------
@@ -23,8 +23,8 @@ _Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 class SessionIn(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=2_000)
-    company_id: _Id | None = None
-    conversation_id: _Id | None = None
+    company_id: Id | None = None
+    conversation_id: Id | None = None
 
 
 class SessionPatch(BaseModel):
@@ -130,7 +130,7 @@ class ResultsOut(BaseModel):
 
 
 class ReportIn(BaseModel):
-    research_session_id: _Id
+    research_session_id: Id
     kind: ReportKind = ReportKind.FINANCIAL_ANALYSIS
     title: str | None = Field(default=None, min_length=1, max_length=200)
     instructions: str = Field(default="", max_length=4_000)

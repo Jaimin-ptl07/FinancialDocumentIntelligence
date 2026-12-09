@@ -35,8 +35,8 @@ from fdi.modules.extraction.domain.extractor import (
 from fdi.modules.extraction.services.extractor.prompting import (
     ExtractContext,
     ExtractorClient,
-    _bill_call,
-    _pinned_call,
+    bill_call,
+    pinned_call,
 )
 from fdi.modules.facts.domain.evidence import Basis, Evidence, RetrievalPath
 from fdi.modules.facts.domain.fog.notes import (
@@ -337,7 +337,7 @@ async def extract_unit(
     field, in unit order. Never raises (decision 10): a failed search or
     client call degrades THIS unit's fields to well-formed null records and
     never affects another unit."""
-    read = await _read_unit(
+    read = await read_unit(
         ctx=ctx, unit=unit, client=client, basis_artifact=basis_artifact,
         structure=structure, note_map=note_map, chunks=chunks,
         effective_basis=effective_basis,
@@ -355,7 +355,7 @@ class _UnitRead:
     error: str | None
 
 
-async def _read_unit(
+async def read_unit(
     *,
     ctx: ExtractContext,
     unit: UnitSpec,
@@ -408,7 +408,7 @@ async def _read_unit(
         _render_table_candidate(c, structure=structure or {}) for c in ranked
     ]
     _code_system, user = build_unit_messages(unit, prompt_candidates)
-    prompt, meta = _pinned_call(ctx, EXTRACT_UNIT_PROMPT)
+    prompt, meta = pinned_call(ctx, EXTRACT_UNIT_PROMPT)
     system = prompt.text
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
@@ -423,7 +423,7 @@ async def _read_unit(
         call_error = f"extraction call failed: {type(exc).__name__}: {exc}"
         log.warning("extractor.call_failed", doc_id=ctx.doc_id, unit=unit.unit_id,
                     error=repr(exc))
-    await _bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
+    await bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
     return _UnitRead(assemble_unit_results(unit, raw, ranked), asked=True, error=call_error)
 
 
@@ -440,7 +440,7 @@ async def extract_field(
         return assemble_result(field, {}, ranked)
 
     _code_system, user = build_extraction_messages(field, ranked)
-    prompt, meta = _pinned_call(ctx, EXTRACT_FIELD_PROMPT)
+    prompt, meta = pinned_call(ctx, EXTRACT_FIELD_PROMPT)
     system = prompt.text
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
@@ -451,11 +451,11 @@ async def extract_field(
         usage = result.usage
     except Exception as exc:  # noqa: BLE001 - decision 10
         failure = exc if isinstance(exc, ModelCallFailed) else None
-    await _bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
+    await bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
     return assemble_result(field, raw, ranked)
 
 
-async def _read_latest_artifact(
+async def read_latest_artifact(
     ctx: ExtractContext, stage: str
 ) -> Mapping[str, object]:
     """The document's latest `stage` artifact body, or `{}` if there is no
@@ -474,7 +474,7 @@ async def _read_latest_artifact(
     return body
 
 
-def _attach_regions(
+def attach_regions(
     record: dict[str, object],
     field: FieldSpec,
     *,
@@ -501,7 +501,7 @@ def _attach_regions(
     return record
 
 
-async def _read_chunks_for(ctx: ExtractContext) -> list[Mapping[str, object]]:
+async def read_chunks_for(ctx: ExtractContext) -> list[Mapping[str, object]]:
     """The document's chunk records, once. Never raises: no chunks -> no
     note-follow, and retrieval degrades to search alone."""
     try:
@@ -523,7 +523,7 @@ def _face_pages(tables: object, page_lo: int, page_hi: int) -> list[int]:
     return sorted(pages)
 
 
-async def _note_map_for(
+async def note_map_for(
     ctx: ExtractContext,
     *,
     basis_artifact: Mapping[str, object],
@@ -536,7 +536,7 @@ async def _note_map_for(
     reference to whichever came first. The AGM notice that follows the
     statements restarts numbering too, so `find_statement_pages` trims the tail.
     Never raises -- a missing OCR artifact degrades to no note-follow."""
-    ocr = await _read_latest_artifact(ctx, "ocr")
+    ocr = await read_latest_artifact(ctx, "ocr")
     paragraphs = ocr.get("paragraphs")
     tables = ocr.get("tables")
     if not isinstance(paragraphs, list) or not paragraphs:
@@ -573,16 +573,16 @@ async def _note_map_for(
     return note_map
 
 
-async def _basis_artifact_for(ctx: ExtractContext) -> Mapping[str, object]:
+async def basis_artifact_for(ctx: ExtractContext) -> Mapping[str, object]:
     """Read this document's `basis` artifact ONCE (TR-1 P4b). Never raises:
-    `_read_latest_artifact` already degrades a missing run/artifact_key/
+    `read_latest_artifact` already degrades a missing run/artifact_key/
     unreadable body to `{}`, and `page_basis` treats an empty/malformed
     artifact as 'every page is unknown' -- which `_basis_keep` always keeps,
     so extraction proceeds unscoped by basis rather than failing. Logged
     here (service layer; the pure `domain` stays log-free) so an absent artifact is
     distinguishable from one with `regions: []` (a document with no
     standalone/consolidated anchors, legitimately unscoped)."""
-    basis = await _read_latest_artifact(ctx, "basis")
+    basis = await read_latest_artifact(ctx, "basis")
     if not basis:
         log.info("extractor.basis_artifact_missing", doc_id=ctx.doc_id)
         return basis

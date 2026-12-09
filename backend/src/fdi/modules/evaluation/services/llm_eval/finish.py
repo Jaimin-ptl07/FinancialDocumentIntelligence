@@ -16,9 +16,9 @@ from fdi.modules.evaluation.repositories.llm_eval_reads import LlmEvalReadReposi
 from fdi.modules.evaluation.services.llm_eval.common import (
     EVAL_FINISHED,
     EVAL_KEY_PREFIX,
+    Eval,
     EvalServices,
-    _Eval,
-    _SideResult,
+    SideResult,
     log,
 )
 from fdi.modules.jobs import LeaseKeeper
@@ -47,8 +47,8 @@ async def _cost_inr(services: EvalServices, eval_id: str, api_job_id: str | None
     return (Decimal(usd) * Decimal(str(services.usd_to_inr))).quantize(Decimal("0.0001"))
 
 
-async def _finish(services: EvalServices, ev: _Eval, *, verdict: Verdict,
-                  live: _SideResult, draft: _SideResult, extra: Mapping[str, object]) -> None:
+async def finish(services: EvalServices, ev: Eval, *, verdict: Verdict,
+                  live: SideResult, draft: SideResult, extra: Mapping[str, object]) -> None:
     status = "passed" if verdict.passed else "failed"
     verdict_json = {"passed": verdict.passed, "drops": verdict.drops,
                     "regressed_items": verdict.regressed_items}
@@ -76,7 +76,7 @@ async def _finish(services: EvalServices, ev: _Eval, *, verdict: Verdict,
             return
         repo.mark_finished(row, status=status, verdict=verdict_json, scores=scores,
                            report_key=key, cost_inr=cost, finished_at=datetime.now(UTC))
-        _audit_finished(s, row, f"{status}: {len(verdict.drops)} drop(s), "
+        audit_finished(s, row, f"{status}: {len(verdict.drops)} drop(s), "
                                 f"{len(verdict.regressed_items)} regressed item(s)")
         await s.commit()
     log.info("llm_eval.finished", eval_id=ev.id, status=status, drops=len(verdict.drops),
@@ -90,7 +90,7 @@ def _finish_skipped(eval_id: str, row: LlmEvalRun | None) -> None:
                 status=row.status if row else None)
 
 
-async def _fail(services: EvalServices, eval_id: str, error: str, *,
+async def fail(services: EvalServices, eval_id: str, error: str, *,
                 lease: LeaseKeeper | None = None) -> None:
     """Record a failure without a verdict, with what the eval billed so far.
     Only while the row is `running` and the job's lease is still ours (a
@@ -118,13 +118,13 @@ async def _fail(services: EvalServices, eval_id: str, error: str, *,
                 return
             repo.mark_failed(row, error=error[:2_000], cost_inr=cost,
                              finished_at=datetime.now(UTC))
-            _audit_finished(s, row, f"failed without a verdict: {error}")
+            audit_finished(s, row, f"failed without a verdict: {error}")
             await s.commit()
     except Exception as exc:  # noqa: BLE001 -- must not mask the cause
         log.error("llm_eval.mark_failed_failed", eval_id=eval_id, error=repr(exc))
 
 
-def _audit_finished(session: AsyncSession, row: LlmEvalRun, outcome: str) -> None:
+def audit_finished(session: AsyncSession, row: LlmEvalRun, outcome: str) -> None:
     record_audit(
         session, action=EVAL_FINISHED, path=AuditPath.REGISTRY,
         subject_type=PROMPT_SUBJECT if row.kind == "prompt" else MODEL_SUBJECT,

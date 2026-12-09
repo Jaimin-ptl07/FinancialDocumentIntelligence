@@ -11,16 +11,16 @@ import re
 from collections.abc import Mapping
 
 from fdi.modules.extraction.domain.schema.definitions import (
-    _GROUP_KEY_RE,
-    _MAX_LIST,
-    _MAX_NAME,
-    _MAX_TEXT,
-    _TAG_RE,
     BASIS_PREFERENCES,
     DATA_TYPES,
     DERIVATION_METHODS,
+    GROUP_KEY_RE,
+    MAX_LIST,
+    MAX_NAME,
+    MAX_TEXT,
     ORIGINS,
     STATEMENT_LABELS,
+    TAG_RE,
     VALIDATION_RULES,
     Derivation,
     FieldDefinition,
@@ -34,7 +34,7 @@ from fdi.modules.extraction.domain.schema.definitions import (
 
 
 def _text(raw: Mapping[str, object], key: str, where: str, errors: list[str], *,
-          required: bool = False, limit: int = _MAX_TEXT) -> str:
+          required: bool = False, limit: int = MAX_TEXT) -> str:
     value = raw.get(key)
     if value is None:
         if required:
@@ -53,7 +53,7 @@ def _text(raw: Mapping[str, object], key: str, where: str, errors: list[str], *,
 
 def _optional_text(raw: Mapping[str, object], key: str, where: str,
                    errors: list[str]) -> str | None:
-    value = _text(raw, key, where, errors, limit=_MAX_NAME)
+    value = _text(raw, key, where, errors, limit=MAX_NAME)
     return value or None
 
 
@@ -65,13 +65,13 @@ def _str_list(raw: Mapping[str, object], key: str, where: str,
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         errors.append(f'{where}."{key}" must be a list of strings')
         return ()
-    if len(value) > _MAX_LIST:
-        errors.append(f'{where}."{key}" holds more than {_MAX_LIST} entries')
+    if len(value) > MAX_LIST:
+        errors.append(f'{where}."{key}" holds more than {MAX_LIST} entries')
     out: list[str] = []
     for v in value:
         v = v.strip()
         if v and v not in out:
-            out.append(v[:_MAX_NAME])
+            out.append(v[:MAX_NAME])
     return tuple(out)
 
 
@@ -123,7 +123,7 @@ def _validation(raw: Mapping[str, object], where: str, errors: list[str]) -> dic
     return out
 
 
-def _derivation(raw: Mapping[str, object], where: str, errors: list[str]) -> Derivation | None:
+def parse_derivation(raw: Mapping[str, object], where: str, errors: list[str]) -> Derivation | None:
     value = raw.get("derivation")
     if value is None:
         return None
@@ -173,7 +173,7 @@ def field_from_mapping(raw: object, *, field_id: str, where: str = "field") -> F
     if not isinstance(raw, Mapping):
         raise SchemaInputError([f"{where} must be an object"])
     errors: list[str] = []
-    name = _text(raw, "name", where, errors, required=True, limit=_MAX_NAME)
+    name = _text(raw, "name", where, errors, required=True, limit=MAX_NAME)
     description = _text(raw, "description", where, errors)
     data_type = raw.get("data_type", "decimal")
     if data_type not in DATA_TYPES:
@@ -185,12 +185,12 @@ def field_from_mapping(raw: object, *, field_id: str, where: str = "field") -> F
         origin = "extracted"
     statement = _optional_text(raw, "statement", where, errors)
     group = _optional_text(raw, "group", where, errors)
-    if group is not None and not _GROUP_KEY_RE.match(group):
+    if group is not None and not GROUP_KEY_RE.match(group):
         errors.append(f'{where}."group" must be 1-64 letters, digits or _.:-')
     tag = _optional_text(raw, "tag", where, errors)
-    if tag is not None and not _TAG_RE.match(tag):
+    if tag is not None and not TAG_RE.match(tag):
         errors.append(f'{where}."tag" must be 1-64 letters, digits or _./-')
-    derivation = _derivation(raw, where, errors)
+    derivation = parse_derivation(raw, where, errors)
     if origin == "derived" and derivation is None:
         derivation = Derivation(method="sum", inputs=())
     if origin == "extracted" and derivation is not None:
@@ -251,11 +251,11 @@ def group_from_mapping(raw: object, *, where: str = "group") -> GroupDefinition:
         raise SchemaInputError([f"{where} must be an object"])
     errors: list[str] = []
     key = _text(raw, "key", where, errors, required=True, limit=64)
-    if key and not _GROUP_KEY_RE.match(key):
+    if key and not GROUP_KEY_RE.match(key):
         errors.append(f'{where}."key" must be 1-64 letters, digits or _.:-')
     if key.startswith("auto:"):
         errors.append(f'{where}."key" may not start with "auto:" (reserved)')
-    title = _text(raw, "title", where, errors, limit=_MAX_NAME) or key
+    title = _text(raw, "title", where, errors, limit=MAX_NAME) or key
     query = _text(raw, "retrieval_query", where, errors, required=True)
     keywords = _str_list(raw, "locator_keywords", where, errors)
     basis = raw.get("basis_preference", "standalone")

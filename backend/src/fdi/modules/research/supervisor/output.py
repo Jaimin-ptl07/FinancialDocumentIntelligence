@@ -33,7 +33,7 @@ class Understanding(_Lenient):
     reason: str = ""
 
 
-def _fiscal_years(values: Sequence[object]) -> list[str]:
+def fiscal_years(values: Sequence[object]) -> list[str]:
     out: list[str] = []
     for v in values:
         if isinstance(v, str):
@@ -44,12 +44,12 @@ def _fiscal_years(values: Sequence[object]) -> list[str]:
     return out[:10]
 
 
-def _data_tool_message(result: object) -> str:
+def data_tool_message(result: object) -> str:
     """A tool result as the model sees it: bounded, inside a data block."""
     return fence_report_data(tool_message_content(result))
 
 
-def _report_kind(value: object) -> ReportKind:
+def report_kind(value: object) -> ReportKind:
     try:
         return ReportKind(str(value))
     except ValueError:

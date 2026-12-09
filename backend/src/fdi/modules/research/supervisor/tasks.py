@@ -15,30 +15,31 @@ from fdi.modules.agents.domain.plan import (
     PlannedTask,
 )
 from fdi.modules.research.supervisor.output import (
-    _report_kind,
+    report_kind,
 )
 from fdi.modules.research.supervisor.state import (
     AGENT_PROMPTS,
     TaskState,
-    _list,
-    _map,
+    as_list,
+    as_map,
 )
 from fdi.observability import tracing
 from fdi.shared.llm.call import Prompt
 
 
-def _specialist_prompt(ctx: RunContext, specialist: str) -> Prompt:
+def specialist_prompt(ctx: RunContext, specialist: str) -> Prompt:
     """The run's pinned prompt for a tool-using specialist; an unknown one
     runs as research."""
     return ctx.prompt(AGENT_PROMPTS.get(specialist, AGENT_PROMPTS[RESEARCH]))
 
 
-def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] | None
+def defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] | None
                      ) -> tuple[list[PlannedTask], dict[str, object]]:
     """The plan without its reporting task (at most one; it runs after
     `record`, from the saved Findings), and that task's request. Dependencies
     on it are dropped: nothing may wait on the report."""
-    raw = {str(t.get("key")): t for t in _list(_map(body).get("tasks")) if isinstance(t, Mapping)}
+    raw = {str(t.get("key")): t for t in as_list(as_map(body).get("tasks"))
+           if isinstance(t, Mapping)}
     report: dict[str, object] = {}
     kept: list[PlannedTask] = []
     reporting = {t.key for t in planned if t.specialist == REPORTING}
@@ -46,13 +47,13 @@ def _defer_reporting(planned: Sequence[PlannedTask], body: Mapping[str, object] 
         if t.specialist == REPORTING:
             if not report:
                 report = {"key": t.key, "instructions": t.description,
-                          "kind": _report_kind(_map(raw.get(t.key)).get("report_kind")).value}
+                          "kind": report_kind(as_map(raw.get(t.key)).get("report_kind")).value}
             continue
         kept.append(replace(t, depends_on=tuple(d for d in t.depends_on if d not in reporting)))
     return kept, report
 
 
-def _unmade_tool_span(name: str, specialist: str, *, outside_scope: bool = False,
+def unmade_tool_span(name: str, specialist: str, *, outside_scope: bool = False,
                       approval: str = "none", error_kind: str | None = None) -> None:
     """An `agent.tool` span for a call the supervisor did not make -- outside
     the pinned scope, or held for (or refused by) the Invitee's Approval --
@@ -64,7 +65,7 @@ def _unmade_tool_span(name: str, specialist: str, *, outside_scope: bool = False
         pass
 
 
-async def _in_task(operation: str, t: Mapping[str, object],
+async def in_task(operation: str, t: Mapping[str, object],
                    work: Awaitable[dict[str, object]]) -> dict[str, object]:
     """One specialist's turn in its own `agent.specialist` span, with its
     Agent task bound for every span and log line under it (S10)."""
@@ -75,7 +76,7 @@ async def _in_task(operation: str, t: Mapping[str, object],
         return await work
 
 
-def _task_state(t: PlannedTask, ordinal: int) -> TaskState:
+def task_state(t: PlannedTask, ordinal: int) -> TaskState:
     return {"key": t.key, "specialist": t.specialist, "description": t.description,
             "depends_on": list(t.depends_on), "ordinal": ordinal + 1, "task_id": None,
             "status": "pending", "iteration": 0, "tool_calls": 0, "rounds": [],

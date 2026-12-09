@@ -10,11 +10,11 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field
 
-_FY = r"^FY\d{4}(-\d{2})?$"
-_TAG = r"^[A-Za-z0-9_]{1,64}$"
-_ID = r"^[A-Za-z0-9-]{1,64}$"
-_MAX_CONCEPTS = 50
-_MAX_YEARS = 20
+FY = r"^FY\d{4}(-\d{2})?$"
+TAG = r"^[A-Za-z0-9_]{1,64}$"
+ID = r"^[A-Za-z0-9-]{1,64}$"
+MAX_CONCEPTS = 50
+MAX_YEARS = 20
 _MAX_COMPANIES = 20
 
 
@@ -24,8 +24,8 @@ class BasisIn(StrEnum):
     UNKNOWN = "unknown"
 
 
-FiscalYear = Annotated[str, Field(pattern=_FY)]
-ConceptTag = Annotated[str, Field(pattern=_TAG)]
+FiscalYear = Annotated[str, Field(pattern=FY)]
+ConceptTag = Annotated[str, Field(pattern=TAG)]
 
 
 class UnitOut(BaseModel):
@@ -179,16 +179,16 @@ class VerdictOut(BaseModel):
 
 class CalculateIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    metric: str = Field(pattern=_TAG)
-    company_id: str = Field(pattern=_ID)
-    fiscal_years: list[FiscalYear] = Field(min_length=1, max_length=_MAX_YEARS)
+    metric: str = Field(pattern=TAG)
+    company_id: str = Field(pattern=ID)
+    fiscal_years: list[FiscalYear] = Field(min_length=1, max_length=MAX_YEARS)
     basis: BasisIn = BasisIn.CONSOLIDATED
 
 
 class CompareCompaniesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    metric: str = Field(pattern=_TAG)
-    company_ids: list[Annotated[str, Field(pattern=_ID)]] = Field(
+    metric: str = Field(pattern=TAG)
+    company_ids: list[Annotated[str, Field(pattern=ID)]] = Field(
         min_length=2, max_length=_MAX_COMPANIES)
     fiscal_year: FiscalYear
     basis: BasisIn = BasisIn.CONSOLIDATED

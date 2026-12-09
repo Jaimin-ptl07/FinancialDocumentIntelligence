@@ -95,14 +95,14 @@ from fdi.modules.extraction.services.values import (
     RunSummary,
     RunView,
     ValueView,
-    _column,
-    _compare_value,
-    _export_cell,
-    _review_view,
-    _summarise,
-    _value_view,
-    _with_derived,
+    column,
+    compare_value,
+    export_cell,
+    review_view,
     run_definition,
+    summarise,
+    value_view,
+    with_derived,
 )
 
 if TYPE_CHECKING:
@@ -358,7 +358,7 @@ class ExtractionService:
                 assert v is not None
                 version_no, threshold = v.version, v.review_threshold
             run_reports = reports.get(run.id, [])
-            filled, missing, low = _summarise(items.get(run.id, []), threshold)
+            filled, missing, low = summarise(items.get(run.id, []), threshold)
             revision = snapshot.get("revision")
             base = snapshot.get("base_version")
             out.append(RunView(
@@ -401,13 +401,13 @@ class ExtractionService:
                     continue
                 item = by_cell.get((report.doc_id, f.field_id))
                 read = reads.get(item.read_id) if item and item.read_id else None
-                values[f.field_id] = _value_view(
+                values[f.field_id] = value_view(
                     f, read, reviews.get(read.id) if read else None, view.review_threshold
                 )
             rows.append(await self._row(report.doc_id, fields, values))
         return ResultTable(schema_id=view.schema_id,
                            version=None if run.is_draft else view.summary.version,
-                           columns=tuple(_column(f) for f in fields), rows=tuple(rows),
+                           columns=tuple(column(f) for f in fields), rows=tuple(rows),
                            is_draft=run.is_draft)
 
     async def compare(self, run_a: str, run_b: str) -> CompareView:
@@ -437,8 +437,8 @@ class ExtractionService:
             for row in common:
                 va = cells_a.get((row.doc_id, pair.a.field_id)) if pair.a else None
                 vb = cells_b.get((row.doc_id, pair.b.field_id)) if pair.b else None
-                ca, cb = (_compare_value(va) if va else None), (
-                    _compare_value(vb) if vb else None)
+                ca, cb = (compare_value(va) if va else None), (
+                    compare_value(vb) if vb else None)
                 change = classify(
                     CompareCell(ca.value, ca.status) if ca else None,
                     CompareCell(cb.value, cb.status) if cb else None,
@@ -496,19 +496,19 @@ class ExtractionService:
                 or read.retrieval_version != engine.retrieval_version
                 or read.model != engine.model
             ))
-            values[f.field_id] = _value_view(
+            values[f.field_id] = value_view(
                 f, read, reviews.get(read.id) if read else None, view.review_threshold,
                 stale=stale,
             )
         row = await self._row(doc_id, list(view.fields), values)
         return ResultTable(schema_id=view.schema_id, version=view.summary.version,
-                           columns=tuple(_column(f) for f in view.fields), rows=(row,))
+                           columns=tuple(column(f) for f in view.fields), rows=(row,))
 
     async def _row(
         self, doc_id: str, fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
     ) -> ReportRow:
         doc = await DocumentRepository(self._s).get(doc_id)
-        full = _with_derived(fields, values)
+        full = with_derived(fields, values)
         return ReportRow(
             doc_id=doc_id, doc_key=doc.doc_key if doc else None,
             fiscal_year=doc.fiscal_year if doc else None,
@@ -533,7 +533,7 @@ class ExtractionService:
             rows.append([
                 spreadsheet_safe(row.doc_id), spreadsheet_safe(row.doc_key or ""),
                 spreadsheet_safe(row.fiscal_year or ""),
-                *(_export_cell(by_id[c.field_id].value) if c.field_id in by_id else ""
+                *(export_cell(by_id[c.field_id].value) if c.field_id in by_id else ""
                   for c in table.columns),
             ])
         return rows
@@ -635,13 +635,13 @@ class ExtractionService:
         if f is None:
             f = FieldDefinition(field_id=read.field_id, name=read.field_id,
                                 data_type="text", instructions="")
-        return _value_view(f, read, review, threshold)
+        return value_view(f, read, review, threshold)
 
     async def read_history(self, read_id: str) -> list[ReviewView]:
         if await self._repo.get_read(read_id) is None:
             raise ReadNotFound(f"extracted value {read_id} not found")
         return [v for r in await self._repo.reviews_of(read_id)
-                if (v := _review_view(r)) is not None]
+                if (v := review_view(r)) is not None]
 
     async def _definition_of(self, read: FieldRead) -> tuple[FieldDefinition | None, float]:
         """The Field definition a read was made with (any version carrying

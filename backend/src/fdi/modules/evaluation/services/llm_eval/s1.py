@@ -46,14 +46,14 @@ from fdi.modules.evaluation.services.llm_eval.common import (
     NEVER_EXERCISED,
     SIDES,
     SPEND_CAP_REACHED,
+    Eval,
     EvalFailed,
     EvalServices,
     Side,
-    _Eval,
-    _SideResult,
+    SideResult,
     log,
 )
-from fdi.modules.evaluation.services.llm_eval.prepare import _side_versions
+from fdi.modules.evaluation.services.llm_eval.prepare import side_versions
 from fdi.modules.evaluation.services.llm_eval.start import load_benchmark
 from fdi.modules.jobs import JobRepository
 from fdi.modules.llmops import Overrides
@@ -73,8 +73,8 @@ def _overrides_param(overrides: Overrides) -> dict[str, object]:
     return {"prompt_ids": dict(overrides.prompt_ids), "model_ids": dict(overrides.model_ids)}
 
 
-async def _run_s1(services: EvalServices, ev: _Eval
-                  ) -> tuple[_SideResult, _SideResult, dict[str, object]]:
+async def run_s1(services: EvalServices, ev: Eval
+                  ) -> tuple[SideResult, SideResult, dict[str, object]]:
     try:
         benchmark = load_benchmark(services.benchmark_dir)
     except (BenchmarkError, OSError, ValueError) as exc:
@@ -99,7 +99,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
             answers[side].append(answer)
             if ev.include_judge and item.gold.required_claims:
                 judged[side].append(await _judge(services, ev, item, answer, evidence))
-    await _require_exercised(services, ev, usage_of_agent_runs(
+    await require_exercised(services, ev, usage_of_agent_runs(
         [r["draft"] for r in run_ids.values()]))
     results = {side: _s1_side(score_run(Benchmark(benchmark.version, tuple(
         by_id[i] for i in ids)), answers[side])) for side in SIDES}
@@ -111,7 +111,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
     return results["live"], results["draft"], extra
 
 
-async def _require_exercised(services: EvalServices, ev: _Eval,
+async def require_exercised(services: EvalServices, ev: Eval,
                              scope: ColumnElement[bool]) -> None:
     """R4 final review C1(b): an eval passes only if its draft side actually
     CALLED the draft -- at least one ledger row in `scope` for the
@@ -128,7 +128,7 @@ async def _require_exercised(services: EvalServices, ev: _Eval,
         raise EvalFailed(NEVER_EXERCISED)
 
 
-def _s1_side(report: EvalReport) -> _SideResult:
+def _s1_side(report: EvalReport) -> SideResult:
     per_kind = {k: KindScores(s.accuracy, s.citation_validity, s.completion_rate)
                 for k, s in report.by_kind.items()}
     items = {i.item_id: i.status == "correct" for i in report.items}
@@ -141,10 +141,10 @@ def _s1_side(report: EvalReport) -> _SideResult:
         "items": items,
         "reasons": {i.item_id: i.reason for i in report.items if i.reason},
     }
-    return _SideResult(EvalSide(per_kind=per_kind, items=items), detail)
+    return SideResult(EvalSide(per_kind=per_kind, items=items), detail)
 
 
-async def _existing_child(s: AsyncSession, ev: _Eval, side: Side, item_id: str
+async def _existing_child(s: AsyncSession, ev: Eval, side: Side, item_id: str
                          ) -> tuple[str, str, str | None] | None:
     """(run id, job id, trace id) of the child run an earlier delivery of
     this eval already submitted for (side, item), or None."""
@@ -159,7 +159,7 @@ async def _existing_child(s: AsyncSession, ev: _Eval, side: Side, item_id: str
     return run_id, job.id, trace_id if isinstance(trace_id, str) else None
 
 
-def _child_params(ev: _Eval, side: Side, item: BenchmarkItem) -> dict[str, object]:
+def _child_params(ev: Eval, side: Side, item: BenchmarkItem) -> dict[str, object]:
     """What the child run is submitted with: what `/ask` submits (its
     validated body, `question` included), plus the draft's overrides on the
     draft side -- so both sides run exactly the path live traffic runs."""
@@ -169,7 +169,7 @@ def _child_params(ev: _Eval, side: Side, item: BenchmarkItem) -> dict[str, objec
     return params
 
 
-async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
+async def _answer_pair(services: EvalServices, ev: Eval, item: BenchmarkItem
                        ) -> dict[Side, tuple[EndpointAnswer, tuple[str, ...], str | None, str]]:
     """Both sides' answers to one item: (answer, cited evidence, trace id,
     run id) per side. Each side is its own trace root, its run's own child
@@ -233,7 +233,7 @@ async def _answer_pair(services: EvalServices, ev: _Eval, item: BenchmarkItem
     return out
 
 
-def _check_same_pins(ev: _Eval, live: object, draft: object) -> None:
+def _check_same_pins(ev: Eval, live: object, draft: object) -> None:
     """R4 final review M2: one item's two runs pinned the same prompt and
     model versions everywhere except the draft's own key -- else live moved
     between their claims, and the two sides did not run the same system."""
@@ -251,7 +251,7 @@ def _check_same_pins(ev: _Eval, live: object, draft: object) -> None:
             raise EvalFailed(LIVE_MOVED)
 
 
-def _check_pin(ev: _Eval, side: Side, run: AgentRunRow) -> None:
+def _check_pin(ev: Eval, side: Side, run: AgentRunRow) -> None:
     """The child pinned what its side is, or the eval fails (closed: a pin
     the run did not record counts as wrong):
 
@@ -265,7 +265,7 @@ def _check_pin(ev: _Eval, side: Side, run: AgentRunRow) -> None:
     if side == "live":
         if versions.get("source") != "registry":
             raise EvalFailed("live side degraded")
-        recorded = _side_versions(ev.live, ev.operation)
+        recorded = side_versions(ev.live, ev.operation)
         for key in ("prompts", "models"):
             pinned = versions.get(key)
             for name, version in recorded[key].items():
@@ -293,7 +293,7 @@ def _answer(item: BenchmarkItem, run: AgentRunRow, job_status: str, result: obje
                           error=f"run {run.id} {run.status}: {run.error or error}"), ()
 
 
-async def _wait(services: EvalServices, ev: _Eval, item: BenchmarkItem,
+async def _wait(services: EvalServices, ev: Eval, item: BenchmarkItem,
                 run_ids: Sequence[str]) -> None:
     """Poll until every run is finished. A run parked on an Approval counts
     as finished (nobody approves an eval's tool call; it is cancelled and
@@ -330,7 +330,7 @@ async def _wait(services: EvalServices, ev: _Eval, item: BenchmarkItem,
         await asyncio.sleep(services.poll_interval)
 
 
-async def _cancel(services: EvalServices, ev: _Eval, run_ids: Sequence[str]) -> None:
+async def _cancel(services: EvalServices, ev: Eval, run_ids: Sequence[str]) -> None:
     for run_id in run_ids:
         try:
             async with services.session_factory() as s:
@@ -341,7 +341,7 @@ async def _cancel(services: EvalServices, ev: _Eval, run_ids: Sequence[str]) -> 
                         error=repr(exc))
 
 
-async def _judge(services: EvalServices, ev: _Eval, item: BenchmarkItem,
+async def _judge(services: EvalServices, ev: Eval, item: BenchmarkItem,
                  answer: EndpointAnswer, evidence: Sequence[str]) -> ItemJudgement:
     """One judge call on the PINNED `eval_judge` prompt and `eval.judge`
     model (live's; no eval ever overrides them -- the judge is review-only).

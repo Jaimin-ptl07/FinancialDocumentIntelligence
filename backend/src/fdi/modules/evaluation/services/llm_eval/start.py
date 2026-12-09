@@ -36,7 +36,7 @@ from fdi.modules.evaluation.services.llm_eval.common import (
     RecentCosts,
     log,
 )
-from fdi.modules.evaluation.services.llm_eval.finish import _audit_finished
+from fdi.modules.evaluation.services.llm_eval.finish import audit_finished
 from fdi.modules.identity import is_admin
 from fdi.modules.jobs import (
     TOPIC_API_JOB,
@@ -143,7 +143,7 @@ async def recent_costs(session: AsyncSession, kind: str, *, prices: UsagePrices,
     return RecentCosts(item_inr=items, judge_inr=[usd * usd_to_inr for usd in judge])
 
 
-async def _draft_row(session: AsyncSession, kind: str, row_id: str) -> Any:
+async def draft_row(session: AsyncSession, kind: str, row_id: str) -> Any:
     repo = LlmRegistryRepository(session)
     if kind == "prompt":
         return await repo.prompt_by_id(row_id)
@@ -186,7 +186,7 @@ async def start_eval(
         raise EvalRejected("evals do not run in prod: evaluate in local, then promote")
     if not await is_admin(session, user_id):
         raise NotAdmin("only an admin may evaluate a registry draft")
-    row = await _draft_row(session, kind, draft_row_id)
+    row = await draft_row(session, kind, draft_row_id)
     if row is None or row.status != "draft":
         raise EvalRejected(f"{draft_row_id} is not a {kind} draft")
     eval_kind = cast(EvalKind, kind)
@@ -268,7 +268,7 @@ async def reap_abandoned(session: AsyncSession) -> list[str]:
     rows = await repo.lock_past_deadline()
     for row in rows:
         repo.mark_abandoned(row, finished_at=datetime.now(UTC))
-        _audit_finished(session, row, f"failed without a verdict: {ABANDONED}")
+        audit_finished(session, row, f"failed without a verdict: {ABANDONED}")
         log.warning("llm_eval.abandoned", eval_id=row.id, created_at=str(row.created_at))
     if rows:
         await session.flush()

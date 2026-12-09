@@ -267,7 +267,7 @@ class EngineDeps:
 # -- helpers ---------------------------------------------------------------
 
 
-def _engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[EngineField]:
+def to_engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[EngineField]:
     groups = {g.key: g for g in view.groups}
     by_id = {f.field_id: f for f in view.fields}
     out: list[EngineField] = []
@@ -282,14 +282,14 @@ def _engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[EngineFi
     return out
 
 
-def _review_view(r: ValueReview | None) -> ReviewView | None:
+def review_view(r: ValueReview | None) -> ReviewView | None:
     if r is None:
         return None
     return ReviewView(action=r.action, value=r.value, note=r.note, user_id=r.user_id,
                       created_at=r.created_at)
 
 
-def _value_view(
+def value_view(
     f: FieldDefinition,
     read: FieldRead | None,
     review: ValueReview | None,
@@ -316,11 +316,11 @@ def _value_view(
         field_id=f.field_id, status=status, value=effective, value_as_read=read.value,
         confidence=read.confidence, basis=read.basis, read_id=read.id,
         provenance=dict(read.provenance or {}), problems=problems,
-        review=_review_view(review), error=read.error, read_at=read.created_at, stale=stale,
+        review=review_view(review), error=read.error, read_at=read.created_at, stale=stale,
     )
 
 
-def _with_derived(
+def with_derived(
     fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
 ) -> dict[str, ValueView]:
     """`values` plus every derived Field, computed from the EFFECTIVE values
@@ -343,7 +343,7 @@ def _with_derived(
     return out
 
 
-def _column(f: FieldDefinition) -> FieldColumn:
+def column(f: FieldDefinition) -> FieldColumn:
     return FieldColumn(field_id=f.field_id, name=f.name, tag=f.tag, origin=f.origin,
                        data_type=f.data_type, unit=f.unit)
 
@@ -355,7 +355,7 @@ def _scalar(value: object) -> object:
     return value
 
 
-def _export_cell(value: object) -> object:
+def export_cell(value: object) -> object:
     """A value as an export cell: numbers stay numbers, anything else is
     text guarded against spreadsheet formula injection."""
     v = _scalar(value)
@@ -386,7 +386,7 @@ async def run_definition(session: AsyncSession, run: ExtractionRun) -> VersionVi
     return await SchemaService(session, None).version_by_id(run.schema_version_id)
 
 
-def _summarise(
+def summarise(
     items: Sequence[tuple[str, str, str, str, str | None, float | None]],
     threshold: float,
 ) -> tuple[int, int, int]:
@@ -403,7 +403,7 @@ def _summarise(
     return filled, missing, low
 
 
-def _compare_value(v: ValueView) -> CompareValue:
+def compare_value(v: ValueView) -> CompareValue:
     """A read compares by the value AS READ (a review is the Invitee's, not
     the schema's); a derived Field by its computed value."""
     return CompareValue(

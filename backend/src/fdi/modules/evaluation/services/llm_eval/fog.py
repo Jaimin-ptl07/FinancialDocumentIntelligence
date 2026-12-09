@@ -23,13 +23,13 @@ from fdi.modules.evaluation.services.llm_eval.common import (
     FOG_STAGE,
     NEVER_EXERCISED,
     SIDES,
+    Eval,
     EvalFailed,
     EvalServices,
     Side,
-    _Eval,
-    _SideResult,
+    SideResult,
 )
-from fdi.modules.evaluation.services.llm_eval.s1 import _require_exercised
+from fdi.modules.evaluation.services.llm_eval.s1 import require_exercised
 from fdi.modules.evaluation.services.llm_eval.start import groundtruth_dir
 from fdi.modules.extraction import load_schema
 from fdi.modules.llmops import PinnedVersions
@@ -56,8 +56,8 @@ def _groundtruth(directory: Path) -> list[GroundTruth]:
     return out
 
 
-async def _run_fog(services: EvalServices, ev: _Eval
-                   ) -> tuple[_SideResult, _SideResult, dict[str, object]]:
+async def run_fog(services: EvalServices, ev: Eval
+                   ) -> tuple[SideResult, SideResult, dict[str, object]]:
     if services.extractor is None:
         raise EvalFailed("the FOG-mapping eval needs the extractor client (FDI_GPT_*)")
     schema = services.schema
@@ -103,7 +103,7 @@ async def _run_fog(services: EvalServices, ev: _Eval
             "per_kind": {k: {"accuracy": v.accuracy, "citation_validity": 1.0,
                              "completion_rate": 1.0} for k, v in per_kind[side].items()},
             "items": items[side], "artifact_keys": keys[side]}
-        results[side] = _SideResult(EvalSide(per_kind[side], items[side]), detail)
+        results[side] = SideResult(EvalSide(per_kind[side], items[side]), detail)
     # C1(b) for FOG: a pin carrying the draft proves nothing -- the stage
     # body calls the model only for rows the free tiers (memory, lexical)
     # leave, and not at all when none are left or no candidate is. So, as
@@ -112,7 +112,7 @@ async def _run_fog(services: EvalServices, ev: _Eval
     # version.
     if ev.api_job_id is None:
         raise EvalFailed(NEVER_EXERCISED)
-    await _require_exercised(services, ev, usage_of_api_job(ev.api_job_id))
+    await require_exercised(services, ev, usage_of_api_job(ev.api_job_id))
     return results["live"], results["draft"], {"trace_ids": trace_ids}
 
 
@@ -139,7 +139,7 @@ async def _fog_objects(services: EvalServices, issuer: str
     return doc_id, fog, output_hash or ""
 
 
-async def _map(services: EvalServices, ev: _Eval, side: Side, pin: PinnedVersions,
+async def _map(services: EvalServices, ev: Eval, side: Side, pin: PinnedVersions,
                doc_id: str, fog: Mapping[str, object], fog_hash: str,
                schema: Mapping[str, object]) -> tuple[Mapping[str, object], str, str | None]:
     """The `fog_mapping` stage body on `pin`, stored under an eval-only key
@@ -180,7 +180,7 @@ async def _map(services: EvalServices, ev: _Eval, side: Side, pin: PinnedVersion
     return body, key, trace_id
 
 
-async def _flush_usage(services: EvalServices, ev: _Eval, usage: UsageAccumulator,
+async def _flush_usage(services: EvalServices, ev: Eval, usage: UsageAccumulator,
                        doc_id: str) -> None:
     if not usage.llm_calls:
         return

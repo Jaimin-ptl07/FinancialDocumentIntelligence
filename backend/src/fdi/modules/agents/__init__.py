@@ -27,10 +27,6 @@ in sqlalchemy, langgraph and every lower module's services. Two lower modules re
 agents' models (Option 1): usage's repository (the spend views join each ledger row to
 its Agent run) and audit's repositories (the audit backfill reads runs, Approvals and
 Conversations); loading this package eagerly from there would cycle.
-
-`Args` is the tool registry's argument base model, `_Args` in
-`fdi.modules.agents.tools.registry` (research's tools subclass it); it is exported
-under a public name, so `_EXPORTS` maps it as "module:attribute".
 """
 
 from importlib import import_module
@@ -78,6 +74,7 @@ if TYPE_CHECKING:
         REPORTING,
         RESEARCH,
         VERIFICATION,
+        Args,
         Gate,
         RegisteredTool,
         ToolEnv,
@@ -87,7 +84,6 @@ if TYPE_CHECKING:
         consequential_reason,
         research_registry,
     )
-    from fdi.modules.agents.tools.registry import _Args as Args
 
 _EXPORTS: dict[str, str] = {
     "AgentBudgetDep": "fdi.modules.agents.dependencies",
@@ -129,16 +125,15 @@ _EXPORTS: dict[str, str] = {
     "ToolResult": "fdi.modules.agents.tools.registry",
     "consequential_reason": "fdi.modules.agents.tools.registry",
     "research_registry": "fdi.modules.agents.tools.registry",
-    "Args": "fdi.modules.agents.tools.registry:_Args",
+    "Args": "fdi.modules.agents.tools.registry",
 }
 
 
 def __getattr__(name: str) -> object:
-    target = _EXPORTS.get(name)
-    if target is None:
+    module = _EXPORTS.get(name)
+    if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    module, _, attribute = target.partition(":")
-    value = getattr(import_module(module), attribute or name)
+    value = getattr(import_module(module), name)
     globals()[name] = value
     return value
 

@@ -72,7 +72,7 @@ class EvalFailed(Exception):
     """The eval could not produce a verdict; the message is its `error`."""
 
 
-class _LeaseGone(Exception):
+class LeaseGone(Exception):
     """The job's lease was lost: another worker runs this eval now, so this
     one stops and writes nothing more."""
 
@@ -128,7 +128,7 @@ class RecentCosts:
 
 
 @dataclass
-class _Eval:
+class Eval:
     """One run of `run_eval`: the row's facts, both pins and what it spent."""
 
     id: str
@@ -148,7 +148,7 @@ class _Eval:
 
     def check_lease(self) -> None:
         if self.lease is not None and self.lease.lost:
-            raise _LeaseGone(self.id)
+            raise LeaseGone(self.id)
 
     def check_deadline(self) -> None:
         if self.deadline is not None and datetime.now(UTC) >= self.deadline:
@@ -156,6 +156,6 @@ class _Eval:
 
 
 @dataclass
-class _SideResult:
+class SideResult:
     side: EvalSide
     detail: dict[str, object]

@@ -102,7 +102,7 @@ class DerivationIn(BaseModel):
     inputs: list[str | dict[str, object]] = []
 
 
-class _FieldBody(BaseModel):
+class FieldBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     description: str | None = None
     data_type: str | None = None
@@ -122,7 +122,7 @@ class _FieldBody(BaseModel):
     extra: dict[str, object] | None = None
 
 
-class FieldIn(_FieldBody):
+class FieldIn(FieldBody):
     """A Field as submitted. Omit `field_id` for a new Field; keep it to
     edit an existing one (its identity, and its cached reads, survive)."""
 
@@ -133,7 +133,7 @@ class FieldIn(_FieldBody):
     definition_hash: str | None = Field(default=None, exclude=True)
 
 
-class FieldPatch(_FieldBody):
+class FieldPatch(FieldBody):
     name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
