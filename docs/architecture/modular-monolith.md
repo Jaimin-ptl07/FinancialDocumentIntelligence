@@ -130,6 +130,10 @@ Besides import-linter, these tests guard the structure (all under
   every repository alone in a fresh interpreter (catches the "partially
   initialized module" cycles that Option 1 reads can cause), and checks that a
   lazy `__init__`'s `TYPE_CHECKING` imports, `_EXPORTS` and `__all__` agree.
+- `architecture/test_public_routes.py`: exactly five routes (`POST /auth/login`,
+  `/auth/refresh`, `/auth/logout`, `GET /health`, `/ready`) lack identity's
+  `require_access_token`; every other route has it. The gate rides each
+  `include_router` call, which the OpenAPI document cannot show.
 - `test_v1_openapi_snapshot.py`: the frontend's committed `/api/v1` OpenAPI
   document is current.
 - `test_stage_core_digest.py`: the FOG stages' code closure is pinned, so a
