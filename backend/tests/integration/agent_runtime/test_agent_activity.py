@@ -2,7 +2,7 @@
 real runtime:
 
 * every plan, task, tool and Approval event a run persists fits the payload
-  contract the frontend's types are generated from (`fdi.api.v1.run_events`);
+  contract the frontend's types are generated from (`fdi.modules.agents.routers.events`);
 * the plan names its checklist, each task carries its agent, title and plan
   item, and each tool call pairs its start and end by `call_id` under its task;
 * a decision's note is kept on the Approval, in its `approval.decided` event,
@@ -20,15 +20,15 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text as sa_text
 
-from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.agent_runtime import EventType, WriteClass, event
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.domain.runtime import EventType, WriteClass, event
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
+from fdi.modules.agents.runtime.toolbox import Tool, retrieval_toolbox
 from fdi.modules.audit.repositories.log import agent_run_summary
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_toolbox import Tool, retrieval_toolbox
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,
@@ -87,8 +87,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
+        from fdi.modules.agents.dependencies import get_agent_client
 
         uid = user_id or await new_user(session_factory)
         async with session_factory() as s:

@@ -20,7 +20,11 @@ import pytest
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent import AgentResponse
+from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.agents.prompts import SYNTHESIZE
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import AgentRunService
+from fdi.modules.agents.tools.registry import eval_refusal
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.models import Document, StageRun
@@ -35,9 +39,6 @@ from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline import llm_eval
-from fdi.pipeline.agent_prompts import SYNTHESIZE
-from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.agent_tool_registry import eval_refusal
 from fdi.pipeline.llm_eval import (
     NEVER_EXERCISED,
     SPEND_CAP_REACHED,
@@ -49,7 +50,6 @@ from fdi.pipeline.llm_eval import (
 )
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -783,7 +783,7 @@ async def test_a_lost_lease_stops_the_eval_without_writing(
 
 
 async def _plan_draft(session_factory) -> str:  # type: ignore[no-untyped-def]
-    from fdi.pipeline.agent_prompts import PLAN
+    from fdi.modules.agents.prompts import PLAN
 
     async with session_factory() as s:
         draft = await LlmRegistryRepository(s).create_prompt_draft(

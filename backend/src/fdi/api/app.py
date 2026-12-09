@@ -23,6 +23,8 @@ from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
+from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
+from fdi.modules.agents.infrastructure.notify import RunEventNotifier
 from fdi.modules.companies.routers.entities import router as entities_router
 from fdi.modules.companies.routers.erase import router as erase_router
 from fdi.modules.documents import REGISTRY, DagResolver
@@ -50,9 +52,7 @@ from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
-from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
-from fdi.platform.db.notify import RunEventNotifier
 from fdi.platform.obs.logging import configure_logging
 
 log = structlog.get_logger(__name__)

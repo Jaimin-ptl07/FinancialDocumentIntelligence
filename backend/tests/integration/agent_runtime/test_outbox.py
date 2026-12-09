@@ -11,7 +11,7 @@ import uuid
 import pytest
 from sqlalchemy import text
 
-from fdi.core.agent import AgentResponse
+from fdi.modules.agents.domain.responses import AgentResponse
 from fdi.modules.jobs import (
     JobRepository,
     OutboxDispatcher,

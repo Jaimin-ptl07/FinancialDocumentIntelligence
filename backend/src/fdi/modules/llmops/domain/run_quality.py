@@ -6,7 +6,7 @@ were dropped, a task the budget cut short while the run still says
 `completed`: each becomes a score on the run (`agent_run.result["quality"]`)
 and on its Langfuse trace.
 
-The names and data types match `fdi.platform.obs.langfuse_api.SCORE_CONFIGS`
+The names and data types match `fdi.modules.agents.infrastructure.langfuse_api.SCORE_CONFIGS`
 (the score configs `fdi-agent setup-langfuse` creates).
 
 Pure (`fdi.core` law): no I/O, no clock, no tracing.

@@ -53,8 +53,8 @@ async def _new_invitee(session_factory) -> tuple[str, str]:
 
 
 def _agent():
-    from fdi.core.agent import AgentResponse
-    from fdi.pipeline.agent import FakeAgentClient
+    from fdi.modules.agents.domain.responses import AgentResponse
+    from fdi.modules.agents.ports import FakeAgentClient
 
     return FakeAgentClient([AgentResponse(content="42.")])
 
@@ -68,7 +68,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
     @asynccontextmanager
     async def _make(*, creds=None, **limits: int):
-        from fdi.api.agents_deps import get_agent_client
+        from fdi.modules.agents.dependencies import get_agent_client
 
         env = {
             "FDI_DATABASE_URL": postgres_url,

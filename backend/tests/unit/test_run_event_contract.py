@@ -1,6 +1,6 @@
 """The Run event payloads the Research chat draws inline (UX4, #85, ADR-0021):
 the bounded helpers that fill them, and the contract the frontend's generated
-types are built from (`fdi.api.v1.run_events`)."""
+types are built from (`fdi.modules.agents.routers.events`)."""
 
 import json
 
@@ -8,8 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from fdi.api.v1.openapi import v1_openapi
-from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
-from fdi.core.agent_runtime import (
+from fdi.modules.agents.domain.runtime import (
     APPROVAL_TEXT_MAX_CHARS,
     TASK_TITLE_MAX_CHARS,
     TOOL_ARGS_MAX_CHARS,
@@ -22,7 +21,8 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.pipeline.agent_runs import task_completed_event, task_started_event
+from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
+from fdi.modules.agents.runtime.runs import task_completed_event, task_started_event
 
 # --- the bounded helpers -----------------------------------------------------
 
@@ -93,7 +93,7 @@ def test_a_blank_note_is_no_note() -> None:
 
 
 def _valid(ev: object) -> None:
-    from fdi.core.agent_runtime import RunEvent
+    from fdi.modules.agents.domain.runtime import RunEvent
 
     assert isinstance(ev, RunEvent)
     RUN_EVENT_PAYLOADS[ev.type.value].model_validate(ev.payload)

@@ -81,6 +81,21 @@ from typing import Any
 import structlog
 
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.modules.agents.infrastructure.checkpointer import (
+    delete_threads,
+    run_coroutine,
+    setup_checkpoints,
+)
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.ops import (
+    INFO,
+    Alert,
+    AlertSink,
+    AlertThresholds,
+    check_alerts,
+    spend_report,
+    summarise_activity,
+)
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.jobs import OutboxPublisher, OutboxRepository, publish_pending, sweep_stale
 from fdi.modules.llmops import (
@@ -95,18 +110,7 @@ from fdi.modules.llmops import (
     seed_registry,
 )
 from fdi.modules.usage import SpendCap
-from fdi.pipeline.agent_ops import (
-    INFO,
-    Alert,
-    AlertSink,
-    AlertThresholds,
-    check_alerts,
-    spend_report,
-    summarise_activity,
-)
-from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.obs.logging import configure_logging
 from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task
@@ -394,7 +398,7 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
                   f"{'n/a' if per_task is None else f'{per_task:.2f}'} per completed task")
             return 0
         if args.command == "fail-run":
-            from fdi.pipeline.agent_runs import fail_stuck_run
+            from fdi.modules.agents.runtime.runs import fail_stuck_run
 
             async with factory() as s:
                 ok = await fail_stuck_run(s, args.run_id, reason=args.reason)
@@ -435,8 +439,8 @@ def _langfuse(settings: Settings, args: argparse.Namespace,
 
     import httpx
 
+    from fdi.modules.agents.infrastructure.langfuse_api import LangfuseApi
     from fdi.observability.langfuse import LangfuseConfig
-    from fdi.platform.obs.langfuse_api import LangfuseApi
 
     config = LangfuseConfig.from_settings(settings)
     if config is None:

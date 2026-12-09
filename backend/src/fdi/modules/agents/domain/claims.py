@@ -5,7 +5,7 @@ FY2025-26 consolidated revenue was ₹2,67,021 crore") or a qualitative
 statement ("other income rose because treasury yields rose") -- tied to the
 Evidence ids it rests on. The Research agent proposes Claims; the
 Verification agent decides their status; only `verified` Claims reach the
-answer (`fdi.core.answer_policy`).
+answer (`fdi.modules.agents.domain.answer_policy`).
 
 Verification of a FIGURE is a lookup, not an opinion. Each check below is a
 pure function over what the pipeline read for the Claim's Evidence

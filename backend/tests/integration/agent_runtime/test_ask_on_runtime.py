@@ -11,14 +11,14 @@ import uuid
 
 import pytest
 
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.agent_runtime import Budget
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.ask import answer_question, exhausted_answer
+from fdi.modules.agents.tools.retrieval import AgentContext
 from fdi.modules.jobs import JobRepository
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_tools import AgentContext
-from fdi.pipeline.ask import answer_question, exhausted_answer
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.integration.agent_runtime.conftest import (
     BIG_BUDGET,

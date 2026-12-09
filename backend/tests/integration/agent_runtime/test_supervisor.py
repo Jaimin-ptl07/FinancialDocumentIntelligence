@@ -9,11 +9,11 @@ import uuid
 import pytest
 from sqlalchemy import text as sa_text
 
-from fdi.core.agent_runtime import Budget
+from fdi.modules.agents import prompts as prompts
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
-from fdi.pipeline import agent_prompts as prompts
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.shared.llm.call import Operation
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agent_runtime.supervisor_support import (
@@ -34,7 +34,7 @@ async def acme(session_factory, store) -> Acme:
 
 
 async def _submit(session_factory, user_id, question: str, budget: Budget = BIG_BUDGET) -> str:
-    from fdi.pipeline.agent_runs import AgentRunService
+    from fdi.modules.agents.runtime.runs import AgentRunService
 
     async with session_factory() as s:
         submitted = await AgentRunService.submit(

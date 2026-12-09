@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fdi.core.agent_runtime import Budget, StopReason, Usage, budget_stop
+from fdi.modules.agents.domain.runtime import Budget, StopReason, Usage, budget_stop
 from fdi.modules.usage import SpendCap, SpendToday
 
 CAP = SpendCap(cap_inr=100.0, input_usd_per_mtok=2.5, output_usd_per_mtok=10.0,

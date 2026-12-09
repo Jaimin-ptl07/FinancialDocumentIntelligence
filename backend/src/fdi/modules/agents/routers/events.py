@@ -14,7 +14,7 @@ as models, so
   runtime does and validates it against its model, and the integration
   contract test validates the events a real run persisted.
 
-Every field is a scalar or a flat list of scalars (`fdi.core.agent_runtime`).
+Every field is a scalar or a flat list of scalars (`fdi.modules.agents.domain.runtime`).
 Text fields are bounded there: a task title, a tool's argument summary and
 result preview, an Approval's reason and impact. None carries model prose
 beyond a task's bounded title (ADR-0021).

@@ -1,11 +1,11 @@
-"""Verification checks (fdi.core.claims, S7): each check, then the status a
+"""Verification checks (fdi.modules.agents.domain.claims, S7): each check, then the status a
 Claim ends with. Pure: no model, no database."""
 
 from decimal import Decimal
 
 import pytest
 
-from fdi.core.claims import (
+from fdi.modules.agents.domain.claims import (
     Check,
     Claim,
     ClaimKind,

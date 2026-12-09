@@ -14,8 +14,8 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
-from fdi.core.agent import extract_citations
 from fdi.core.answer_scoring import Citation, EndpointAnswer
+from fdi.modules.agents.domain.responses import extract_citations
 
 
 def answer_from_ask_result(

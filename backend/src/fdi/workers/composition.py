@@ -37,6 +37,11 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents import prompts as agent_prompts
+from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.runtime import ask
+from fdi.modules.agents.runtime import runs as agent_runs
 from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
@@ -61,17 +66,12 @@ from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
 from fdi.pipeline import (
-    agent_prompts,
-    agent_runs,
-    ask,
     eval_service,
     llm_eval,
     research_reports,
 )
-from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Prompt
 

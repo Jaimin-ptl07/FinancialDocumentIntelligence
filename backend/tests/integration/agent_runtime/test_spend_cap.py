@@ -8,9 +8,9 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fdi.core.agent_runtime import Budget
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.usage import DailySpendExceeded, SpendCap, spend_today
-from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, new_user, run_row
 from tests.integration.agent_runtime.hardening_support import seed_spend
@@ -135,8 +135,8 @@ async def client_for(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypa
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
+        from fdi.modules.agents.dependencies import get_agent_client
 
         async with session_factory() as s:
             email = (await s.execute(text("SELECT email FROM app_user WHERE id = :id"),

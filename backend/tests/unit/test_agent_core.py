@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from fdi.core.agent import (
+from fdi.modules.agents.domain.responses import (
     AgentResponse,
     ToolCall,
     dedup_citations,

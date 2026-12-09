@@ -1,9 +1,10 @@
 """AzureOpenAIAgentClient -- AgentClient backed by Azure OpenAI (GPT).
 Lives in platform (does I/O), not pipeline: the AgentClient protocol and
-FakeAgentClient live in fdi.pipeline.agent. This module structurally
+FakeAgentClient live in fdi.modules.agents.ports. This module structurally
 satisfies that protocol without importing it -- platform may not import
 pipeline per the layered architecture contract. AzureOpenAI is imported at
-module level so tests can monkeypatch fdi.platform.agent.AzureOpenAI -- no
+module level so tests can monkeypatch
+fdi.modules.agents.infrastructure.azure_agent.AzureOpenAI -- no
 live Azure OpenAI call in the default suite. Reuses the SAME FDI_GPT_*
 settings the semantic stage
 (fdi.modules.documents.infrastructure.azure_semantic) already uses -- no new
@@ -14,7 +15,6 @@ import time
 
 from openai import AzureOpenAI
 
-from fdi.core.agent import AgentResponse, ToolCall
 from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
@@ -22,6 +22,7 @@ from fdi.infrastructure.llm.model_policy import (
     chat_reply,
     effective_model,
 )
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.platform.config import Settings
 from fdi.shared.llm.call import CallMeta
 
@@ -48,7 +49,7 @@ class AzureOpenAIAgentClient:
         start = time.perf_counter()
         # The generated overloads declare `messages`/`tools` against the SDK's
         # own closed TypedDict param shapes, not the generic
-        # list[dict[str, object]] this seam's Protocol (fdi.pipeline.agent.
+        # list[dict[str, object]] this seam's Protocol (fdi.modules.agents.ports.
         # AgentClient) uses so pipeline code never imports an openai type --
         # the same "SDK stub is narrower than what the wire protocol actually
         # accepts" mismatch fdi.infrastructure.ocr.azure.py's begin_analyze_document call

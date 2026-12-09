@@ -8,7 +8,7 @@ can monkeypatch fdi.modules.extraction.infrastructure.azure_extractor.AzureOpenA
 no live Azure OpenAI
 call in the default suite. Reuses the SAME FDI_GPT_* settings the semantic
 stage (fdi.modules.documents.infrastructure.azure_semantic) and the agent
-(fdi.platform.agent) already use -- no new config."""
+(fdi.modules.agents.infrastructure.azure_agent) already use -- no new config."""
 
 import json
 import time

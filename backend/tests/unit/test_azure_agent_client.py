@@ -12,7 +12,7 @@ META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 
 
 def _client_returning(monkeypatch: pytest.MonkeyPatch, msg: object) -> dict[str, object]:
-    from fdi.platform import agent as ag
+    from fdi.modules.agents.infrastructure import azure_agent as ag
 
     calls: dict[str, object] = {}
 
@@ -46,7 +46,7 @@ def _client_returning(monkeypatch: pytest.MonkeyPatch, msg: object) -> dict[str,
 
 
 def test_agent_client_parses_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 
     class _Fn:
         name = "search"
@@ -66,7 +66,7 @@ def test_agent_client_parses_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None
     )
     resp = c.complete([{"role": "user", "content": "hi"}], [{"type": "function"}], meta=META)
     assert resp.tool_calls == [
-        __import__("fdi.core.agent", fromlist=["ToolCall"]).ToolCall(
+        __import__("fdi.modules.agents.domain.responses", fromlist=["ToolCall"]).ToolCall(
             id="call_1", name="search", arguments={"query": "revenue"}
         )
     ]
@@ -77,7 +77,7 @@ def test_agent_client_parses_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_agent_client_parses_final_content(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 
     class _Msg:
         content = "the answer"
@@ -95,7 +95,7 @@ def test_agent_client_parses_final_content(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_agent_client_malformed_tool_json_does_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 
     class _Fn:
         name = "search"
@@ -119,7 +119,7 @@ def test_agent_client_malformed_tool_json_does_not_raise(monkeypatch: pytest.Mon
 
 
 def test_from_settings_none_when_unconfigured() -> None:
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
     from fdi.platform.config import Settings
 
     s = Settings(
@@ -136,7 +136,7 @@ def test_a_call_with_no_tools_sends_neither_tools_nor_tool_choice(
 ) -> None:
     """The eval's LLM judge (S1.5) reuses this client for a plain completion.
     Azure rejects an empty `tools` list, and `tool_choice` without tools."""
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 
     class _Msg:
         content = '{"claims": []}'

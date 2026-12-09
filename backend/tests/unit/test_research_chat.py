@@ -6,8 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from fdi.core.agent_runtime import EventType, event
-from fdi.core.research_chat import (
+from fdi.modules.agents.domain.conversations import (
     AUTO_TITLE_MAX,
     DEFAULT_TITLE,
     MAX_DELTAS,
@@ -23,6 +22,7 @@ from fdi.core.research_chat import (
     normalise_company_ids,
     scope_company_ids,
 )
+from fdi.modules.agents.domain.runtime import EventType, event
 
 ANSWER = ("ACME's FY2025-26 consolidated revenue from operations was ₹2,67,021 crore [1], "
           "up from ₹2,40,000 crore [2]. Profit after tax was ₹49,454 crore [3]. ") * 12

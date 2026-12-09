@@ -11,8 +11,8 @@ import pytest
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.observability import tracing
-from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agent_runtime.conftest import BIG_BUDGET
 from tests.integration.agent_runtime.hardening_support import FlakyModel, rate_limited

@@ -21,7 +21,7 @@ from typing import Any, Final
 import httpx
 import structlog
 
-from fdi.core.agent_runtime import StopReason
+from fdi.modules.agents.domain.runtime import StopReason
 from fdi.modules.llmops.domain.run_quality import Score
 from fdi.observability.langfuse import LangfuseConfig
 

@@ -11,10 +11,10 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import text
 
-from fdi.core.agent_runtime import WriteClass
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.tools.registry import ToolEnv
 from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.agent_tool_registry import ToolEnv
 from tests.integration.agent_runtime.conftest import new_user
 from tests.integration.agent_runtime.supervisor_support import Acme, seed_acme
 

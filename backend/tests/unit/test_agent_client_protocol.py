@@ -1,7 +1,7 @@
 import pytest
 
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.pipeline.agent import AgentClient, FakeAgentClient
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.ports import AgentClient, FakeAgentClient
 from fdi.shared.llm.call import Operation, Prompt
 
 META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)

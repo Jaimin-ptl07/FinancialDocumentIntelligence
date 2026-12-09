@@ -441,7 +441,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     fake SDK (no Azure): it raises `fail`, or serves a build."""
     from types import SimpleNamespace
 
-    import fdi.platform.agent as agent_mod
+    import fdi.modules.agents.infrastructure.azure_agent as agent_mod
     from fdi.infrastructure.llm.model_policy import ModelCallPolicy
     from fdi.modules.llmops.dependencies import get_model_probe
 

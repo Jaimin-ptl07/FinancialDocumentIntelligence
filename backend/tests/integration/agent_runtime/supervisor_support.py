@@ -14,10 +14,8 @@ from dataclasses import dataclass
 
 from sqlalchemy import text as sa_text
 
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.modules.facts import FinancialFactService
-from fdi.modules.facts.domain.evidence import ref_for_fog_node
-from fdi.pipeline.agent_prompts import (
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.prompts import (
     ANALYTICS,
     COMPARISON,
     EXTRACTION,
@@ -28,6 +26,8 @@ from fdi.pipeline.agent_prompts import (
     UNDERSTAND,
     VERIFY,
 )
+from fdi.modules.facts import FinancialFactService
+from fdi.modules.facts.domain.evidence import ref_for_fog_node
 from fdi.shared.llm.call import CallMeta, require_meta
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.integration.financial_fixtures import (

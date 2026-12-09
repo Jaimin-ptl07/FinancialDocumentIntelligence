@@ -17,10 +17,11 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.benchmark import parse_benchmark
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.ports import FakeAgentClient
 from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -37,7 +38,6 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
-from fdi.pipeline.agent import FakeAgentClient
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import job_services
@@ -140,7 +140,7 @@ def _benchmark(doc_key: str):
 async def test_run_eval_scores_ask_answers_end_to_end(
     session_factory, store, indexed_doc, invitee, app_factory, tmp_path,
 ) -> None:
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.jobs import execute_job
     from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 
@@ -235,7 +235,7 @@ async def test_a_job_that_never_finishes_times_out_and_the_run_continues(
     """Nobody plays the worker here: the first job stays queued past its
     timeout, and -- one job in flight per Invitee -- the second submission
     is refused. Both are recorded as failed items with their reasons."""
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
 
     app = app_factory()
     app.dependency_overrides[get_agent_client] = lambda: FakeAgentClient([])

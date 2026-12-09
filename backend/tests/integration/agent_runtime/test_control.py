@@ -14,13 +14,13 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.agent_runtime import WriteClass
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, RunConflict
+from fdi.modules.agents.runtime.toolbox import Tool, ToolBox, retrieval_toolbox
 from fdi.modules.jobs import JobRepository
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_runs import AgentRunService, RunConflict
-from fdi.pipeline.agent_toolbox import Tool, ToolBox, retrieval_toolbox
-from fdi.platform.db.agent_repository import AgentRunRepository
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,
     event_types,
@@ -213,7 +213,7 @@ async def test_an_approval_is_decided_once_and_only_by_the_runs_invitee(
     await service.execute(run_id, 1)
     approval = await _pending_approval(session_factory, run_id)
     stranger = await new_user(session_factory)
-    from fdi.pipeline.agent_runs import RunNotFound
+    from fdi.modules.agents.runtime.runs import RunNotFound
 
     async with session_factory() as s:
         with pytest.raises(RunNotFound):

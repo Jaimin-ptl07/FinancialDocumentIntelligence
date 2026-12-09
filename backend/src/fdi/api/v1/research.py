@@ -33,11 +33,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
-from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.v1.conversations import MessageIn, PostedOut
-from fdi.core.agent_runtime import RunStatus
 from fdi.core.research_report import ReportKind
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
+from fdi.modules.agents.domain.runtime import RunStatus
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import RunNotFound, RunRejected
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
@@ -45,7 +47,6 @@ from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.research_reports import (
@@ -56,7 +57,6 @@ from fdi.pipeline.research_reports import (
 )
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,

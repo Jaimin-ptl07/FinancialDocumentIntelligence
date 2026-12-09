@@ -12,9 +12,12 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.agent import TOOL_RESULT_MAX_CHARS, AgentResponse, ToolCall
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS, AgentResponse, ToolCall
+from fdi.modules.agents.ports import FakeAgentClient
+from fdi.modules.agents.runtime.ask import answer_question
+from fdi.modules.agents.tools.retrieval import AgentContext
 from fdi.modules.documents import (
     BasisStage,
     DagResolver,
@@ -38,9 +41,6 @@ from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.modules.usage import UsagePrices
-from fdi.pipeline.agent import FakeAgentClient
-from fdi.pipeline.agent_tools import AgentContext
-from fdi.pipeline.ask import answer_question
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration
@@ -171,7 +171,7 @@ async def test_the_model_sees_a_bounded_tool_result_and_the_trace_keeps_all_of_i
     async def huge_result(name: str, arguments: object, *, ctx: object) -> dict[str, object]:
         return huge
 
-    monkeypatch.setattr("fdi.pipeline.ask.execute_tool", huge_result)
+    monkeypatch.setattr("fdi.modules.agents.runtime.ask.execute_tool", huge_result)
     fake = FakeAgentClient([
         AgentResponse(tool_calls=[ToolCall(id="c1", name="get_tables",
                                             arguments={"keyword": "liabilities"})]),

@@ -15,7 +15,7 @@ recorded with every call made with it, so an unbumped edit still shows.
 import json
 from typing import Final
 
-from fdi.core.agent import fence_report_data
+from fdi.modules.agents.domain.responses import fence_report_data
 
 # Re-exported: defined in core so core's own prompts can carry a hash too.
 from fdi.shared.llm.call import Prompt as Prompt

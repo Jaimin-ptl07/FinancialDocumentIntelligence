@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.types import String
 
-from fdi.core.research_chat import PageCursor, like_contains
+from fdi.modules.agents.domain.conversations import PageCursor, like_contains
 from fdi.platform.db.models import AgentRunRow, ConversationMessageRow, ConversationRow
 
 

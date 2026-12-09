@@ -21,16 +21,20 @@ from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.agent import AgentResponse
-from fdi.core.agent_runtime import Budget
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.infrastructure.checkpointer import (
+    open_checkpointer,
+    run_coroutine,
+    setup_checkpoints,
+)
+from fdi.modules.agents.ports import FakeAgentClient
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, GraphSpec, RuntimeDeps
 from fdi.modules.identity.repository import UserRepository
-from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RuntimeDeps
-from fdi.platform.checkpoint import open_checkpointer, run_coroutine, setup_checkpoints
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.security import hash_password
 from fdi.workers.composition import ALL_PROMPTS
 

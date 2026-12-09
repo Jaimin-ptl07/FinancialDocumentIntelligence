@@ -22,8 +22,14 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Final
 
-from fdi.core.answer_policy import unverified_figures
-from fdi.core.claims import Claim, ClaimKind, ClaimStatus, claim_from_body, figures_in
+from fdi.modules.agents.domain.answer_policy import unverified_figures
+from fdi.modules.agents.domain.claims import (
+    Claim,
+    ClaimKind,
+    ClaimStatus,
+    claim_from_body,
+    figures_in,
+)
 
 MAX_SECTIONS: Final = 12
 MAX_PARAGRAPHS: Final = 12

@@ -1,6 +1,6 @@
 """The agent graphs the runtime can run (S6). One today: `ask`.
 
-`ask` is `/ask`'s seven-tool loop (fdi.pipeline.ask.answer_question) re-hosted
+`ask` is `/ask`'s seven-tool loop (fdi.modules.agents.runtime.ask.answer_question) re-hosted
 as a single agent on the runtime, so that `/ask` proves the runtime on a real
 workload before the specialists land (S7/S8). It must answer exactly as the
 loop did -- the same system prompt, the same tool schemas in the same order,
@@ -34,8 +34,12 @@ import structlog
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 
-from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
-from fdi.core.agent_runtime import (
+from fdi.modules.agents.domain.responses import (
+    dedup_citations,
+    extract_citations,
+    tool_message_content,
+)
+from fdi.modules.agents.domain.runtime import (
     ApprovalStatus,
     Budget,
     EventType,
@@ -46,16 +50,16 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.pipeline.agent_runs import (
+from fdi.modules.agents.runtime.ask import exhausted_answer
+from fdi.modules.agents.runtime.runs import (
     GraphSpec,
     RunCancelled,
     RunContext,
     RunOutcome,
     traced_node,
 )
-from fdi.pipeline.agent_tool_registry import consequential_reason
-from fdi.pipeline.agent_toolbox import ToolBox, retrieval_toolbox
-from fdi.pipeline.ask import exhausted_answer
+from fdi.modules.agents.runtime.toolbox import ToolBox, retrieval_toolbox
+from fdi.modules.agents.tools.registry import consequential_reason
 from fdi.platform.config import Settings
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 from fdi.shared.llm.call import Operation

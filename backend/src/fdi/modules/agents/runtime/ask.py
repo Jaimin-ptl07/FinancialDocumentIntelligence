@@ -14,14 +14,18 @@ from typing import Protocol
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import (
+    dedup_citations,
+    extract_citations,
+    tool_message_content,
+)
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.tools.retrieval import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
-from fdi.pipeline.agent import AgentClient
-from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 log = structlog.get_logger(__name__)

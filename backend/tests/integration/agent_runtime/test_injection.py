@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text as sql
 
-from fdi.pipeline.agent_runs import AgentRunService
+from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agent_runtime import supervisor_support
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, run_row

@@ -27,7 +27,7 @@ holds is a no-op; a job whose worker died is re-published by the relay's
 stale sweep and runs again.
 
 `ask` jobs are not run here any more: `/ask` is an Agent run (S6), which
-moves its job to `succeeded` itself. Its handler (`fdi.pipeline.ask`) only
+moves its job to `succeeded` itself. Its handler (`fdi.modules.agents.runtime.ask`) only
 drains `ask` messages queued before that deploy.
 
 Failure contract: a job that cannot be answered (an unconfigured client on the

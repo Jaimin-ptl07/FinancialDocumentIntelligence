@@ -15,7 +15,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
-from fdi.core.claims import Claim, ClaimKind, ClaimStatus, figures_in, tolerance_for
+from fdi.modules.agents.domain.claims import (
+    Claim,
+    ClaimKind,
+    ClaimStatus,
+    figures_in,
+    tolerance_for,
+)
 
 # Citation markers the answer prompt asks for: "[1]", "[2][3]". Not figures.
 _MARKER = re.compile(r"\[\d{1,3}\]")

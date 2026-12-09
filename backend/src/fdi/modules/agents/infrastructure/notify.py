@@ -16,7 +16,7 @@ from typing import Any
 import asyncpg
 import structlog
 
-from fdi.platform.db.agent_repository import EVENT_CHANNEL
+from fdi.modules.agents.repositories.runs import EVENT_CHANNEL
 
 log = structlog.get_logger(__name__)
 

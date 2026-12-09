@@ -62,7 +62,7 @@ class EvalCaseResult(Base):
 
 class AgentRunRow(Base):
     """One execution of one Invitee request. Status vocabulary:
-    `fdi.core.agent_runtime.RunStatus`."""
+    `fdi.modules.agents.domain.runtime.RunStatus`."""
 
     __tablename__ = "agent_run"
     __table_args__ = (

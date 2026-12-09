@@ -44,9 +44,9 @@ import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent import TOOL_RESULT_MAX_CHARS, tool_message_content
-from fdi.core.agent_runtime import WriteClass
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS, tool_message_content
+from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.extraction import ExtractorClient
 from fdi.modules.facts import FinancialFactsError, FinancialFactService

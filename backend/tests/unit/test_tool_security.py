@@ -15,9 +15,8 @@ from typing import Any
 
 import pytest
 
-from fdi.core.agent_runtime import WriteClass
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.agent_tool_registry import (
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.tools.registry import (
     ANALYTICS,
     COMPARISON,
     EXTRACTION,
@@ -30,6 +29,7 @@ from fdi.pipeline.agent_tool_registry import (
     _Args,
     research_registry,
 )
+from fdi.pipeline.agent_registry import agent_registry
 
 REGISTRY = agent_registry()
 TOOLS = sorted(REGISTRY.tools.values(), key=lambda t: t.name)

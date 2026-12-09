@@ -47,6 +47,14 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.infrastructure.checkpointer import (
+    checkpoints_ready,
+    open_checkpointer,
+    run_coroutine,
+)
+from fdi.modules.agents.infrastructure.langfuse_api import score_sink
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.runtime.runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import REGISTRY, DagResolver, run_stage
 from fdi.modules.extraction.services.schema_store import load_schema
@@ -60,15 +68,11 @@ from fdi.modules.llmops import (
 from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
-from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
-from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
     bind_correlation_id,
     clear_correlation_id,

@@ -17,7 +17,7 @@ state is ONLY in LangGraph's checkpoints, thread id = run id. Large content
 and state carries the calls, not their results.
 
 The runtime, not the model, enforces everything that bounds a run: the
-budget (`fdi.core.agent_runtime.budget_stop`) and cancellation are checked by
+budget (`fdi.modules.agents.domain.runtime.budget_stop`) and cancellation are checked by
 `RunContext.guard` before every model step and every tool call; a
 consequential tool call pauses for an Approval; every write is conditional on
 the lease this worker holds, so a worker that lost its run stops cold.
@@ -38,8 +38,16 @@ from langgraph.graph import StateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent import AgentResponse
-from fdi.core.agent_runtime import (
+from fdi.infrastructure.llm.model_policy import (
+    ModelCallFailed,
+    RetryBudget,
+    bind_retry_budget,
+    current_retry_budget,
+    reset_retry_budget,
+)
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.agents.domain.runtime import (
     APPROVAL_NOTE_MAX_CHARS,
     APPROVAL_TEXT_MAX_CHARS,
     ERROR_SUMMARY_MAX_CHARS,
@@ -60,14 +68,10 @@ from fdi.core.agent_runtime import (
     run_finished_event,
     task_title,
 )
-from fdi.infrastructure.llm.model_policy import (
-    ModelCallFailed,
-    RetryBudget,
-    bind_retry_budget,
-    current_retry_budget,
-    reset_retry_budget,
-)
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.repositories.conversations import ConversationRepository
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.tools.retrieval import AgentContext
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.extraction import ExtractorClient
 from fdi.modules.jobs import (
@@ -87,10 +91,6 @@ from fdi.modules.llmops.domain.run_quality import Score
 from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.usage import SpendCap, admit_spend
 from fdi.observability import tracing
-from fdi.pipeline.agent import AgentClient
-from fdi.pipeline.agent_tools import AgentContext
-from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow
 from fdi.shared.llm.call import CallMeta, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -208,7 +208,7 @@ class RuntimeDeps:
     extractor: ExtractorClient | None = None
     extraction_approval_cells: int = 20
     # O5 (#106): pushes a finished run's quality scores to its Langfuse trace
-    # (`fdi.platform.obs.langfuse_api.score_sink`); None when Langfuse is off.
+    # (`fdi.modules.agents.infrastructure.langfuse_api.score_sink`); None when Langfuse is off.
     # Called after the run's commit, off the event loop; it never raises.
     score_sink: Callable[[str, Sequence[Score]], None] | None = None
     # Registry R2 (#118): what a run pins its prompt and model versions from
@@ -326,7 +326,7 @@ class RunContext:
                        tools: list[dict[str, object]], *, meta: CallMeta,
                        source: str, require_tool: bool = False) -> AgentResponse:
         """One model call for this run. The client is synchronous
-        (fdi.pipeline.agent); a thread keeps the lease keeper's heartbeat
+        (fdi.modules.agents.ports); a thread keeps the lease keeper's heartbeat
         running while the model thinks. A call the model-call policy gives up
         on is written to the usage ledger as a `failed` row, then re-raised:
         the run fails exactly as it did before the row existed. The call

@@ -8,10 +8,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import text
 
-from fdi.core.agent_runtime import RunStatus
-from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.usage import SpendCap
-from fdi.pipeline.agent_ops import (
+from fdi.modules.agents.domain.runtime import RunStatus
+from fdi.modules.agents.runtime.ops import (
     DAILY_SPEND,
     ERROR_RATE,
     LLM_FAILURE_RATE,
@@ -27,7 +25,9 @@ from fdi.pipeline.agent_ops import (
     spend_report,
     summarise_activity,
 )
-from fdi.pipeline.agent_runs import fail_stuck_run
+from fdi.modules.agents.runtime.runs import fail_stuck_run
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.usage import SpendCap
 from fdi.platform.db.models import AgentTaskRow
 from tests.integration.agent_runtime.conftest import event_types, new_user, run_row, submit_run
 from tests.integration.agent_runtime.hardening_support import seed_spend
@@ -91,7 +91,7 @@ async def test_an_outbox_backlog_and_a_failing_fleet_and_high_spend_alert(
 def test_the_sink_groups_by_kind_and_waits_out_its_cooldown(monkeypatch) -> None:
     import sentry_sdk
 
-    from fdi.pipeline.agent_ops import Alert
+    from fdi.modules.agents.runtime.ops import Alert
 
     sent: list[str] = []
     monkeypatch.setattr(sentry_sdk, "capture_message", lambda msg, level: sent.append(msg))
@@ -273,8 +273,8 @@ async def test_code_drafts_are_informational(session_factory, monkeypatch) -> No
     nor reaches Sentry."""
     import sentry_sdk
 
-    from fdi.pipeline.agent_ops import INFO
-    from fdi.workers.agent_cli import health_report
+    from fdi.cli.agent import health_report
+    from fdi.modules.agents.runtime.ops import INFO
 
     name = f"zz{uuid.uuid4().hex[:6]}"
     async with session_factory() as s:

@@ -22,17 +22,17 @@ from collections.abc import Mapping, Sequence
 import pytest
 from sqlalchemy import func, select
 
-from fdi.core.agent import AgentResponse
-from fdi.core.agent_runtime import Budget
+from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, RunContext
 from fdi.modules.extraction.models import ExtractionRun
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.pipeline.agent_runs import AgentRunService, RunContext
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,
@@ -252,7 +252,7 @@ async def test_rejecting_the_re_read_ends_the_run_s_work_with_why(
     """UX4 (#85, ADR-0021): the Approval says why and what it would change;
     a rejection (with the Invitee's note) stops the task, dispatches nothing
     more, and the run ends `completed_partial` on `approval_rejected`."""
-    from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
+    from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
 
     embedder, vector_store = fakes
     schema_id = await _own_schema(session_factory, user_id)

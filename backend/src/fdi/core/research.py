@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final
 
-from fdi.core.claims import Claim, ClaimKind, ClaimStatus, claim_body
+from fdi.modules.agents.domain.claims import Claim, ClaimKind, ClaimStatus, claim_body
 
 MAX_TITLE: Final = 200
 MAX_DESCRIPTION: Final = 2_000
@@ -154,7 +154,7 @@ def session_memory(findings: Sequence[Mapping[str, object]], *,
                    max_claims: int = MAX_SESSION_CLAIMS) -> list[dict[str, object]]:
     """The verified Claims a follow-up run in a Research session starts from
     (findings oldest first): newest first wins the budget, each Claim once,
-    in the shape Conversation memory uses (`fdi.core.agent_plan`)."""
+    in the shape Conversation memory uses (`fdi.modules.agents.domain.plan`)."""
     seen: set[tuple[object, ...]] = set()
     out: list[dict[str, object]] = []
     for f in reversed(findings):

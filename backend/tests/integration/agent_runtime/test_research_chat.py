@@ -12,9 +12,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text as sa_text
 
+from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agent_runtime.conftest import new_user
 from tests.integration.agent_runtime.supervisor_support import (
@@ -53,8 +53,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
+        from fdi.modules.agents.dependencies import get_agent_client
 
         uid = user_id or await new_user(session_factory)
         async with session_factory() as s:

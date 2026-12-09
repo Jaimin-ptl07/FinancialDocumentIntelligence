@@ -1,5 +1,6 @@
 """The AgentClient seam: complete(messages, tools, *, meta) -> AgentResponse.
-AzureOpenAIAgentClient (fdi.platform.agent, does I/O) structurally satisfies
+AzureOpenAIAgentClient (fdi.modules.agents.infrastructure.azure_agent, does I/O) structurally
+satisfies
 this without importing it -- platform may not import pipeline. FakeAgentClient
 lives here for tests: no live Azure OpenAI call anywhere in the default suite.
 complete() is SYNCHRONOUS, matching SemanticClient.classify /
@@ -13,7 +14,7 @@ call site that forgets fails in the default suite, not in production."""
 
 from typing import Protocol, runtime_checkable
 
-from fdi.core.agent import AgentResponse
+from fdi.modules.agents.domain.responses import AgentResponse
 from fdi.shared.llm.call import CallMeta, require_meta
 
 

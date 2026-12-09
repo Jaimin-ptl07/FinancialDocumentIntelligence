@@ -28,8 +28,6 @@ from dataclasses import dataclass
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
-from fdi.core.claims import claim_from_body
 from fdi.core.research import (
     Finding,
     finding_of,
@@ -37,11 +35,13 @@ from fdi.core.research import (
     result_key,
     session_memory,
 )
+from fdi.modules.agents.domain.claims import claim_from_body
+from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
+from fdi.modules.agents.repositories.conversations import ConversationRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, RunNotFound, RunRejected
 from fdi.modules.companies.models import Company
 from fdi.modules.facts.domain.evidence import parse_evidence_id
 from fdi.modules.retrieval import RetrievalService
-from fdi.pipeline.agent_runs import AgentRunService, RunNotFound, RunRejected
-from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import (
     AgentToolInvocationRow,
     AnalyticsResultRow,
@@ -157,7 +157,7 @@ class ResearchService:
         """Delete the session and everything saved in it. Runs still writing
         into it are cancelled first; finished runs stay, unlinked, as audit."""
         await self.get(session_id, user_id)
-        from fdi.platform.db.agent_repository import AgentRunRepository  # no cycle at import
+        from fdi.modules.agents.repositories.runs import AgentRunRepository  # no cycle at import
 
         for run in await AgentRunRepository(self._s).runs_for_research_session(session_id):
             if run.status not in TERMINAL_RUN_STATUSES:

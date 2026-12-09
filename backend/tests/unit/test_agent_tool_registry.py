@@ -7,9 +7,8 @@ from collections.abc import Mapping
 import pytest
 from pydantic import BaseModel
 
-from fdi.core.agent_runtime import WriteClass
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.agent_tool_registry import (
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.tools.registry import (
     ANALYTICS,
     COMPARISON,
     EXTRACTION,
@@ -22,6 +21,7 @@ from fdi.pipeline.agent_tool_registry import (
     ToolResult,
     research_registry,
 )
+from fdi.pipeline.agent_registry import agent_registry
 
 
 class _Session:

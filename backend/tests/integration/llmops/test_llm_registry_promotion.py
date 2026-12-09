@@ -28,6 +28,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
+from fdi.modules.agents.prompts import SYNTHESIZE
 from fdi.modules.audit.domain.events import MAX_DETAILS_BYTES, bound_details
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
@@ -46,7 +47,6 @@ from fdi.modules.llmops.services.registry.promotion import (
 )
 from fdi.modules.llmops.services.registry.rules import draft_fingerprint
 from fdi.modules.llmops.services.registry.seed import seed_registry
-from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS
@@ -721,7 +721,7 @@ async def test_prod_refuses_drafting_and_evals_but_allows_rollback(
 def cli(monkeypatch: pytest.MonkeyPatch, postgres_url: str, stub_fdi_env: None) -> Any:
     monkeypatch.setenv("FDI_DATABASE_URL", postgres_url)
     get_settings.cache_clear()
-    from fdi.workers.agent_cli import amain  # reads Settings at import
+    from fdi.cli.agent import amain  # reads Settings at import
 
     yield amain
     get_settings.cache_clear()
@@ -764,7 +764,7 @@ async def test_cli_import_reports_a_concurrent_change_of_live(
 ) -> None:
     """A prod rollback racing the import's change of live (`swap_live` raises
     `GateRefused`) is a clean exit 1 with the reason, not a traceback."""
-    from fdi.workers import agent_cli
+    from fdi.cli import agent as agent_cli
 
     async def racing(*_: object, **__: object) -> None:
         raise GateRefused(gate.CONCURRENT)

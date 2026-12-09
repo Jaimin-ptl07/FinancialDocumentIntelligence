@@ -1,8 +1,9 @@
 """The agent's pure data shapes + citation reshaping/dedup. No I/O.
 
-ToolCall/AgentResponse live here (not fdi.pipeline.agent) because
-fdi.platform.agent.AzureOpenAIAgentClient must construct an AgentResponse to
-satisfy fdi.pipeline.agent.AgentClient structurally without importing
+ToolCall/AgentResponse live here (not fdi.modules.agents.ports) because
+fdi.modules.agents.infrastructure.azure_agent.AzureOpenAIAgentClient must construct an
+AgentResponse to
+satisfy fdi.modules.agents.ports.AgentClient structurally without importing
 pipeline (platform may not import pipeline) -- see design spec decision 2.
 extract_citations/dedup_citations are the one place every RT tool's
 differently-shaped result becomes ONE Citation shape
@@ -29,7 +30,8 @@ class ToolCall:
 class AgentResponse:
     tool_calls: list[ToolCall] | None = None
     content: str | None = None
-    # Populated by fdi.platform.agent.AzureOpenAIAgentClient.complete from the
+    # Populated by
+    # fdi.modules.agents.infrastructure.azure_agent.AzureOpenAIAgentClient.complete from the
     # SDK response's own `usage` object -- costing feature (docs/superpowers/
     # specs/2026-07-28-costing-feature-design.md). None from every fake/test
     # double, which is the correct "no real Azure call happened" signal:
@@ -190,7 +192,7 @@ def extract_citations(
                             ))
         return out
 
-    # S7's research tools (fdi.pipeline.agent_tool_registry) share one result
+    # S7's research tools (fdi.modules.agents.tools.registry) share one result
     # shape: an `evidence` list of Evidence views, a `fact`, or `results` of a
     # Metric whose inputs carry their own Evidence.
     evidence = result.get("evidence")

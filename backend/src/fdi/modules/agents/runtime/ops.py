@@ -57,7 +57,7 @@ import structlog
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent_runtime import RunStatus
+from fdi.modules.agents.domain.runtime import RunStatus
 from fdi.modules.jobs.models import OutboxEventRow
 from fdi.modules.llmops.models import PromptVersionRow
 from fdi.modules.usage import SpendCap, cost_usd_expr

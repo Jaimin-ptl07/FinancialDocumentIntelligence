@@ -13,7 +13,6 @@ from fastapi import (
     status,
 )
 
-from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.evaluation_deps import CandidatesDep
 from fdi.api.schemas import (
     AskRequest,
@@ -24,6 +23,8 @@ from fdi.api.schemas import (
 )
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.agents.dependencies import AgentBudgetDep, AgentClientDep, AgentGraphsDep
+from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
@@ -33,7 +34,6 @@ from fdi.modules.jobs import (
 )
 from fdi.modules.jobs import submit_job as _submit_job
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import EvalRepository
@@ -160,7 +160,7 @@ async def leaderboard_endpoint(
 
 # --------------------------------------------------------------------------
 # RT-8: POST /ask -- the retrieval agent. Plans over TOOL_SCHEMAS (every
-# RT-2..RT-7/SP-16 tool registered via fdi.pipeline.agent_tools), executes
+# RT-2..RT-7/SP-16 tool registered via fdi.modules.agents.tools.retrieval), executes
 # against the SAME injected services /retrieve, /graph/*, /entities/* use,
 # and returns a cited answer. 503s ONLY when agent_client is unconfigured --
 # an unconfigured embedder/vector_store/graph_store degrades tool-by-tool

@@ -86,8 +86,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
 
 def _answering_agent(answer: str):
-    from fdi.core.agent import AgentResponse
-    from fdi.pipeline.agent import FakeAgentClient
+    from fdi.modules.agents.domain.responses import AgentResponse
+    from fdi.modules.agents.ports import FakeAgentClient
 
     return FakeAgentClient([AgentResponse(content=answer)])
 
@@ -98,7 +98,7 @@ def _answering_agent(answer: str):
 
 
 async def test_ask_is_accepted_as_a_queued_job(make_client, _alembic_applied) -> None:
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
 
     agent = _answering_agent("unused")
     async with make_client(dependency_overrides={get_agent_client: lambda: agent}) as client:
@@ -120,7 +120,7 @@ async def test_ask_is_accepted_as_a_queued_job(make_client, _alembic_applied) ->
 async def test_ask_job_walks_to_succeeded_and_serves_the_inline_body(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.jobs import execute_job
 
     agent = _answering_agent("Revenue was 42.")
@@ -148,9 +148,9 @@ async def test_ask_job_walks_to_succeeded_and_serves_the_inline_body(
 async def test_a_crashing_job_fails_with_its_error_and_correlation_id(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
+    from fdi.modules.agents.ports import FakeAgentClient
     from fdi.modules.jobs import execute_job
-    from fdi.pipeline.agent import FakeAgentClient
 
     exhausted = FakeAgentClient([])  # raises AssertionError on its first call
     async with make_client(
@@ -175,7 +175,7 @@ async def test_a_job_the_worker_cannot_answer_fails_without_crashing(
 ) -> None:
     """The API had an agent client; the worker does not. That is a readable
     failure on the job, not an exception escaping the runner."""
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.jobs import execute_job
 
     async with make_client(
@@ -191,7 +191,7 @@ async def test_a_job_the_worker_cannot_answer_fails_without_crashing(
 async def test_jobs_are_invisible_to_other_invitees(
     make_client, session_factory, _alembic_applied
 ) -> None:
-    from fdi.api.agents_deps import get_agent_client
+    from fdi.modules.agents.dependencies import get_agent_client
 
     overrides = {get_agent_client: lambda: _answering_agent("unused")}
     async with make_client(dependency_overrides=overrides) as owner:

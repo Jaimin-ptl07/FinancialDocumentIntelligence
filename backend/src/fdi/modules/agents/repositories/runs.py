@@ -24,7 +24,7 @@ from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.agent_runtime import (
+from fdi.modules.agents.domain.runtime import (
     TERMINAL_RUN_STATUSES,
     ApprovalStatus,
     RunEvent,

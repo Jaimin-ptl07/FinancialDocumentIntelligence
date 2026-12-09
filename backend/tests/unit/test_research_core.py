@@ -2,7 +2,6 @@
 its status from its Claims, the idempotency keys of agents' writes, and the
 memory a follow-up run in a session starts from."""
 
-from fdi.core.claims import Claim, ClaimKind, ClaimStatus, claim_body
 from fdi.core.research import (
     FindingStatus,
     FindingType,
@@ -13,6 +12,7 @@ from fdi.core.research import (
     result_key,
     session_memory,
 )
+from fdi.modules.agents.domain.claims import Claim, ClaimKind, ClaimStatus, claim_body
 
 
 def _claim(n: str, task: str, *, status: ClaimStatus = ClaimStatus.VERIFIED,

@@ -29,28 +29,33 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, Response, 
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep, RunEventNotifierDep
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
-from fdi.core.research_chat import (
+from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.agents.dependencies import (
+    AgentBudgetDep,
+    AgentClientDep,
+    AgentGraphsDep,
+    RunEventNotifierDep,
+)
+from fdi.modules.agents.domain.conversations import (
     MAX_SCOPE_COMPANIES,
     ChatInputError,
     decode_page_cursor,
     encode_page_cursor,
     scope_company_ids,
 )
-from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES
+from fdi.modules.agents.infrastructure.notify import RunEventNotifier
+from fdi.modules.agents.repositories.conversations import ConversationRepository
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import RunNotFound, RunRejected
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
-from fdi.platform.db.notify import RunEventNotifier
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 

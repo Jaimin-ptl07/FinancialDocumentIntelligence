@@ -21,7 +21,7 @@ from fastapi import FastAPI
 from fastapi.openapi.utils import get_openapi
 
 from fdi.api.v1 import v1_router
-from fdi.api.v1.run_events import RUN_EVENT_PAYLOADS
+from fdi.modules.agents.routers.events import RUN_EVENT_PAYLOADS
 
 TITLE = "Financial Document Intelligence /api/v1"
 VERSION = "1"
@@ -29,7 +29,7 @@ VERSION = "1"
 
 def v1_openapi() -> dict[str, Any]:
     """The OpenAPI document of every `/api/v1` route, plus the Run event
-    payload components (`fdi.api.v1.run_events`)."""
+    payload components (`fdi.modules.agents.routers.events`)."""
     app = FastAPI()
     app.include_router(v1_router)
     document = get_openapi(title=TITLE, version=VERSION, routes=app.routes)

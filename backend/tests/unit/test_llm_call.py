@@ -9,6 +9,8 @@ import pytest
 
 from fdi.core.judge import JUDGE_PROMPT
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.modules.agents import prompts as agent_prompts
+from fdi.modules.agents.runtime.ask import ASK_PROMPT
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
@@ -22,8 +24,6 @@ from fdi.modules.extraction.services.extractor import batching as ex
 from fdi.modules.extraction.services.extractor import prompting
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
 from fdi.modules.usage import UsageRepository
-from fdi.pipeline import agent_prompts
-from fdi.pipeline.ask import ASK_PROMPT
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation, Prompt, prompt_hash
 from fdi.shared.llm.usage import UsageAccumulator
 

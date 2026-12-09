@@ -18,7 +18,7 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
 * `plan` is one Research task for a lookup; for an investigation the model
   proposes Agent tasks for the registered specialists -- research,
   extraction, analytics, comparison, reporting -- with dependencies, which
-  `fdi.core.agent_plan` validates. A reporting task is deferred to `report`.
+  `fdi.modules.agents.domain.plan` validates. A reporting task is deferred to `report`.
 * `work` advances every running task one step per superstep, at most
   `max_parallel_tasks` at once: first the tool calls its last model turn asked
   for (through the tool registry, which enforces each specialist's
@@ -30,7 +30,7 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
   model judging the cited Evidence text only. Key figures that fail get ONE
   more research round when the budget allows.
 * `synthesize` writes the answer from verified Claims only, and the answer
-  policy (`fdi.core.answer_policy`) rejects any unverified figure in it.
+  policy (`fdi.modules.agents.domain.answer_policy`) rejects any unverified figure in it.
 * `record` saves the run's Findings, Evidence snapshots and Metric /
   comparison results into its Research session -- idempotent by key.
 * `report` writes the Research report a reporting task asked for, from the
@@ -58,8 +58,22 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import RetryPolicy, interrupt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from fdi.core.agent import fence_report_data, tool_message_content
-from fdi.core.agent_plan import (
+from fdi.core.research import TaskOutput, assemble_findings
+from fdi.core.research_report import ReportKind
+from fdi.modules.agents.domain.answer_policy import enforce, not_verified_section, render_answer
+from fdi.modules.agents.domain.claims import (
+    Claim,
+    ClaimKind,
+    ClaimStatus,
+    QualitativeVerdict,
+    VerificationSummary,
+    claim_body,
+    claim_from_body,
+    figures_in,
+    verify_qualitative,
+)
+from fdi.modules.agents.domain.conversations import answer_chunks
+from fdi.modules.agents.domain.plan import (
     Intent,
     PlanError,
     PlannedTask,
@@ -69,7 +83,8 @@ from fdi.core.agent_plan import (
     single_task_plan,
     validate_plan,
 )
-from fdi.core.agent_runtime import (
+from fdi.modules.agents.domain.responses import fence_report_data, tool_message_content
+from fdi.modules.agents.domain.runtime import (
     ApprovalStatus,
     Budget,
     EventType,
@@ -82,37 +97,17 @@ from fdi.core.agent_runtime import (
     tool_argument_summary,
     tool_result_preview,
 )
-from fdi.core.answer_policy import enforce, not_verified_section, render_answer
-from fdi.core.claims import (
-    Claim,
-    ClaimKind,
-    ClaimStatus,
-    QualitativeVerdict,
-    VerificationSummary,
-    claim_body,
-    claim_from_body,
-    figures_in,
-    verify_qualitative,
-)
-from fdi.core.research import TaskOutput, assemble_findings
-from fdi.core.research_chat import answer_chunks
-from fdi.core.research_report import ReportKind
-from fdi.modules.companies import CompanyRegistry
-from fdi.modules.companies.domain.issuer import fiscal_year_period
-from fdi.modules.documents.models import Document
-from fdi.modules.facts import FinancialFactService
-from fdi.modules.retrieval import RetrievalService
-from fdi.observability import tracing
-from fdi.pipeline.agent_prompts import Prompt, as_data
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.agent_runs import (
+from fdi.modules.agents.prompts import Prompt, as_data
+from fdi.modules.agents.repositories.conversations import ConversationRepository
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import (
     ConversationReply,
     RunCancelled,
     RunContext,
     RunOutcome,
     traced_node,
 )
-from fdi.pipeline.agent_tool_registry import (
+from fdi.modules.agents.tools.registry import (
     ANALYTICS,
     COMPARISON,
     EXTRACTION,
@@ -122,11 +117,16 @@ from fdi.pipeline.agent_tool_registry import (
     ToolEnv,
     ToolRegistry,
 )
+from fdi.modules.companies import CompanyRegistry
+from fdi.modules.companies.domain.issuer import fiscal_year_period
+from fdi.modules.documents.models import Document
+from fdi.modules.facts import FinancialFactService
+from fdi.modules.retrieval import RetrievalService
+from fdi.observability import tracing
+from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.research_reports import ReportWriter
 from fdi.pipeline.verification import ask_citation, citations_for, evidence_views, verify_figures
-from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.research_repository import ResearchRepository
 from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, json_object

@@ -1,4 +1,4 @@
-"""The Langfuse operator client (O3, fdi.platform.obs.langfuse_api): the
+"""The Langfuse operator client (O3, fdi.modules.agents.infrastructure.langfuse_api): the
 model price is kept in step with the ledger's, score configs are created
 once, and the retention purge finds old traces through the v2 observations
 API (Langfuse v4 has no trace listing) -- against a fake server, no network.
@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 
 import httpx
 
-from fdi.observability.langfuse import LangfuseConfig
-from fdi.platform.obs.langfuse_api import (
+from fdi.modules.agents.infrastructure.langfuse_api import (
     MODEL_NAME,
     SCORE_CONFIGS,
     LangfuseApi,
     model_match_pattern,
 )
+from fdi.observability.langfuse import LangfuseConfig
 
 CONFIG = LangfuseConfig(host="http://lf:3000", public_key="pk", secret_key="sk")
 
@@ -172,8 +172,8 @@ def test_scores_are_pushed_to_the_trace_idempotently() -> None:
 def test_the_score_sink_never_raises_and_is_off_without_langfuse() -> None:
     import socket
 
+    from fdi.modules.agents.infrastructure.langfuse_api import score_sink
     from fdi.modules.llmops.domain.run_quality import Score
-    from fdi.platform.obs.langfuse_api import score_sink
 
     assert score_sink(None) is None
     with socket.socket() as sock:

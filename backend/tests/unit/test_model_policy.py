@@ -159,7 +159,7 @@ def test_the_azure_clients_use_the_policy_and_report_attempts(monkeypatch) -> No
     policy's timeout, and returns the attempts the policy made."""
     from types import SimpleNamespace
 
-    import fdi.platform.agent as agent_mod
+    import fdi.modules.agents.infrastructure.azure_agent as agent_mod
 
     made: dict[str, object] = {}
     failures = [_status(503)]
@@ -374,9 +374,9 @@ class _RecordingSDK:
 
 def _clients() -> list[tuple[str, object, object]]:
     """(name, client, sdk) for the three Azure clients, SDK swapped for a fake."""
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
     from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
     from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
-    from fdi.platform.agent import AzureOpenAIAgentClient
 
     out = []
     for name, cls, content in (("agent", AzureOpenAIAgentClient, "hi"),
@@ -437,7 +437,7 @@ def test_a_failed_pinned_call_reports_the_pinned_deployment() -> None:
     pinned = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN, model=_choice())  # type: ignore[arg-type]
     from types import SimpleNamespace
 
-    from fdi.platform.agent import AzureOpenAIAgentClient
+    from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 
     policy, _ = _policy(max_attempts=1)
     client = AzureOpenAIAgentClient(endpoint="https://x", key="k", deployment="d", model="m",

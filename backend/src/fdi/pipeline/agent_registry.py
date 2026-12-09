@@ -13,8 +13,8 @@ role (story 25), and writes are admitted only as their write class allows.
                   (controlled write)
 """
 
-from fdi.pipeline.agent_tool_registry import ToolRegistry, research_registry
-from fdi.pipeline.agent_tools_analytics import analytics_tools
+from fdi.modules.agents.tools.analytics import analytics_tools
+from fdi.modules.agents.tools.registry import ToolRegistry, research_registry
 from fdi.pipeline.agent_tools_extraction import extraction_tools
 from fdi.pipeline.research_reports import reporting_tools
 

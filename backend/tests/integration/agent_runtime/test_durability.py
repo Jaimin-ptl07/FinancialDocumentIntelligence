@@ -21,13 +21,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 from sqlalchemy import text
 
-from fdi.core.agent import AgentResponse, ToolCall
-from fdi.core.agent_runtime import Budget, RunStatus, WriteClass
+from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+from fdi.modules.agents.domain.runtime import Budget, RunStatus, WriteClass
+from fdi.modules.agents.infrastructure.checkpointer import delete_threads, open_checkpointer
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, RunContext, RunOutcome
+from fdi.modules.agents.runtime.toolbox import Tool, ToolBox
 from fdi.pipeline.agent_graphs import AskGraph
-from fdi.pipeline.agent_runs import AgentRunService, RunContext, RunOutcome
-from fdi.pipeline.agent_toolbox import Tool, ToolBox
-from fdi.platform.checkpoint import delete_threads, open_checkpointer
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import AgentRunRow
 from tests.integration.agent_runtime.conftest import (
     RecordingAgent,

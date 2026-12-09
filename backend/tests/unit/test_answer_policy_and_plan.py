@@ -4,7 +4,13 @@ from decimal import Decimal
 
 import pytest
 
-from fdi.core.agent_plan import (
+from fdi.modules.agents.domain.answer_policy import (
+    enforce,
+    not_verified_section,
+    unverified_figures,
+)
+from fdi.modules.agents.domain.claims import Claim, ClaimKind, ClaimStatus
+from fdi.modules.agents.domain.plan import (
     PlanError,
     PlannedTask,
     assemble_memory,
@@ -13,8 +19,6 @@ from fdi.core.agent_plan import (
     single_task_plan,
     validate_plan,
 )
-from fdi.core.answer_policy import enforce, not_verified_section, unverified_figures
-from fdi.core.claims import Claim, ClaimKind, ClaimStatus
 
 
 def _c(value: str, status: ClaimStatus = ClaimStatus.VERIFIED, text: str = "") -> Claim:

@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.core.agent_runtime import Budget
-from fdi.pipeline.agent import AgentClient
-from fdi.pipeline.agent_runs import GraphSpec
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.runtime.runs import GraphSpec
 
 
 def get_agent_budget(request: Request) -> Budget:

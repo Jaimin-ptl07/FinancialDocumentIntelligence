@@ -71,7 +71,6 @@ import structlog
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
 from fdi.core.answer_scoring import EndpointAnswer, EvalReport, score_run
 from fdi.core.ask_result import answer_from_ask_result
 from fdi.core.benchmark import Benchmark, BenchmarkError, BenchmarkItem, combine_benchmarks
@@ -87,6 +86,14 @@ from fdi.core.judge import (
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.repositories.runs import AgentRunRepository
+from fdi.modules.agents.runtime.runs import (
+    AgentRunService,
+    GraphSpec,
+    RunRejected,
+)
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import DocumentRepository, RegistryRepository, StageContext
@@ -140,15 +147,8 @@ from fdi.modules.usage import (
 )
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
-from fdi.pipeline.agent import AgentClient
-from fdi.pipeline.agent_runs import (
-    AgentRunService,
-    GraphSpec,
-    RunRejected,
-)
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator

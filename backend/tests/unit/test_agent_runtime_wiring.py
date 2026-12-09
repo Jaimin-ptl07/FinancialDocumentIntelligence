@@ -6,12 +6,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 
-from fdi.core.agent_runtime import Budget
+from fdi.modules.agents.domain.runtime import Budget
+from fdi.modules.agents.infrastructure.checkpointer import CHECKPOINT_SCHEMA, checkpoint_conninfo
+from fdi.modules.agents.infrastructure.notify import asyncpg_dsn
+from fdi.modules.agents.runtime.ask import ASK_SYSTEM_PROMPT
 from fdi.modules.jobs import OutboxPublisher
 from fdi.pipeline.agent_graphs import ASK_GRAPH, AskGraph, build_messages, default_graphs
-from fdi.pipeline.ask import ASK_SYSTEM_PROMPT
-from fdi.platform.checkpoint import CHECKPOINT_SCHEMA, checkpoint_conninfo
-from fdi.platform.db.notify import asyncpg_dsn
 
 
 def test_the_checkpointer_connects_to_its_own_schema() -> None:
@@ -94,8 +94,8 @@ async def test_invalid_llm_overrides_reject_an_eval_run() -> None:
 
     import pytest
 
+    from fdi.modules.agents.runtime.runs import AgentRunService, RunRejected
     from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
-    from fdi.pipeline.agent_runs import AgentRunService, RunRejected
 
     class _Registry:
         async def pin_with_overrides(self, _o: object) -> object:

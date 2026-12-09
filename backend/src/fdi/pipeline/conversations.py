@@ -5,7 +5,8 @@ Posting a message writes the question, creates its Agent run (S6) with the
 Conversation's Company scope (UX3: one or more Companies, `company_ids` in the
 run's params) and any explicit context, and owes the run's outbox row -- all
 in the caller's transaction. A Conversation still titled by default takes its
-first question as its title (UX3, `fdi.core.research_chat.auto_title`). When the run finishes, the
+first question as its title (UX3, `fdi.modules.agents.domain.conversations.auto_title`).
+When the run finishes, the
 runtime writes the answer back as an assistant message (with its verified and
 not-verified Claims and citations); a follow-up run in the same Conversation
 starts from the last messages and every Claim earlier runs VERIFIED.
@@ -19,18 +20,18 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget
-from fdi.core.research_chat import (
+from fdi.modules.agents.domain.conversations import (
     DEFAULT_TITLE,
     ChatInputError,
     PageCursor,
     auto_title,
     normalise_company_ids,
 )
+from fdi.modules.agents.domain.runtime import TERMINAL_RUN_STATUSES, Budget
+from fdi.modules.agents.repositories.conversations import ConversationPage, ConversationRepository
+from fdi.modules.agents.runtime.runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
 from fdi.modules.companies.models import Company
 from fdi.modules.usage import SpendCap
-from fdi.pipeline.agent_runs import AgentRunService, GraphSpec, RunNotFound, RunRejected
-from fdi.platform.db.conversation_repository import ConversationPage, ConversationRepository
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.research_repository import ResearchRepository
 

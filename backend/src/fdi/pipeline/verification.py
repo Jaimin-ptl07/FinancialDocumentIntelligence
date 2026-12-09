@@ -3,7 +3,7 @@
 For each figure Claim it reads what the checks need -- every cited Evidence
 through S4's `inspect`, the Financial fact for the Claim's Company x Concept x
 Fiscal year x basis through S5, and, for a calculated figure, the Metric S5
-recomputes -- and hands them to the pure checks in `fdi.core.claims`. The
+recomputes -- and hands them to the pure checks in `fdi.modules.agents.domain.claims`. The
 model is not involved: a figure is verified by lookup.
 
 Also here: citations for an answer, built from its verified Claims' Evidence
@@ -14,7 +14,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
-from fdi.core.claims import (
+from fdi.modules.agents.domain.claims import (
     Claim,
     ClaimKind,
     ClaimStatus,

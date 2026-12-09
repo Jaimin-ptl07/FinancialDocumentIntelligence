@@ -15,8 +15,13 @@ the Approval mechanism is proven now with a test-only tool.
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 
-from fdi.core.agent_runtime import WriteClass
-from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool, validated_arguments
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.tools.retrieval import (
+    TOOL_SCHEMAS,
+    AgentContext,
+    execute_tool,
+    validated_arguments,
+)
 
 ToolCallable = Callable[[Mapping[str, object], AgentContext], Awaitable[dict[str, object]]]
 ArgumentValidator = Callable[[Mapping[str, object]], dict[str, object] | None]

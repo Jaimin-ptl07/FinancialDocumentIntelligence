@@ -1,11 +1,11 @@
-"""The agent runtime's pure rules (fdi.core.agent_runtime, S6): budgets, Run
+"""The agent runtime's pure rules (fdi.modules.agents.domain.runtime, S6): budgets, Run
 event payloads, Approval summaries."""
 
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from fdi.core.agent_runtime import (
+from fdi.modules.agents.domain.runtime import (
     Budget,
     EventType,
     RunStatus,

@@ -1590,8 +1590,9 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
 ) -> None:
     import uuid
 
-    from fdi.api.agents_deps import get_agent_client
-    from fdi.core.agent import AgentResponse, ToolCall
+    from fdi.modules.agents.dependencies import get_agent_client
+    from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+    from fdi.modules.agents.ports import FakeAgentClient
     from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -1607,7 +1608,6 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
     from fdi.modules.retrieval.ports.vector import FakeVectorStore
     from fdi.modules.retrieval.stages.chunks import ChunksStage
-    from fdi.pipeline.agent import FakeAgentClient
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()
@@ -2114,10 +2114,10 @@ async def test_analytics_reports_total_cost_inr(
 async def test_job_usage_prices_the_callers_own_job_and_404s_for_anyone_else(
     make_client, session_factory, store, _alembic_applied
 ) -> None:
-    from fdi.api.agents_deps import get_agent_client
-    from fdi.core.agent import AgentResponse, ToolCall
+    from fdi.modules.agents.dependencies import get_agent_client
+    from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
+    from fdi.modules.agents.ports import FakeAgentClient
     from fdi.modules.identity.repository import UserRepository
-    from fdi.pipeline.agent import FakeAgentClient
     from fdi.platform.security import hash_password
     from fdi.shared.llm.pricing import LlmCallUsage
     from tests.integration.conftest import INVITEE_PASSWORD

@@ -47,8 +47,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
+        from fdi.modules.agents.dependencies import get_agent_client
 
         uid = user_id or await new_user(session_factory)
         async with session_factory() as s:
@@ -229,8 +229,8 @@ async def test_saved_results_are_served_only_to_their_owner(
         session_id = (await owner.post("/api/v1/research", json={
             "title": "ACME margins", "company_id": acme.company_id})).json()[
             "research_session_id"]
+        from fdi.modules.agents.runtime.runs import AgentRunService
         from fdi.pipeline.agent_graphs import budget_from_settings
-        from fdi.pipeline.agent_runs import AgentRunService
         from fdi.platform.config import get_settings as settings
 
         async with session_factory() as s:
