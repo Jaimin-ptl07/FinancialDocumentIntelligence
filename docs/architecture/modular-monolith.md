@@ -60,7 +60,7 @@ backend/src/fdi/
 ├── observability/       tracing, sentry, langfuse, correlation
 ├── core/                app plumbing: config.py (Settings), logging.py, security.py
 └── shared/              tiny pure kernel: hashing, serialization, numbers, quantity,
-                         reporting_unit, facts, llm/ (call, pricing, usage)
+                         reporting_unit, llm/ (call, pricing, usage)
 ```
 
 Note that `fdi/core` is app plumbing (config, logging, security), not domain
@@ -90,10 +90,12 @@ modules/<m>/
 └── infrastructure/   adapters only this module uses (Milvus, Azure clients, ...)
 ```
 
-A few modules have extra sub-packages named for what they hold:
+A few modules have extra sub-packages or files named for what they hold:
 `documents/pipeline/` (the stage framework), `agents/runtime/` and
 `agents/tools/`, `research/supervisor/` and `research/tools/`,
-`evaluation/candidates/`.
+`evaluation/candidates/`, and jobs' top-level application files
+(`submission.py`, `limits.py`, `outbox.py`, `leases.py`, `dispatch.py`), which
+sit in the application tier beside its `service.py` (rule 2 lists them).
 
 ## 3. The rules, and what enforces each
 
@@ -138,25 +140,26 @@ Besides import-linter, these tests guard the structure (all under
 
 ## 4. The modules, and where to find things
 
-Paths in this table are relative to the module's folder, `backend/src/fdi/modules/`.
-Lowest first. A module may use any module above it in this table, never one
+Paths in the first table are relative to `backend/src/fdi/modules/` (so
+`identity/...` is `backend/src/fdi/modules/identity/...`); paths in the second
+table ("Outside the modules") are relative to `backend/src/`. Lowest first. A module may use any module above it in this table, never one
 below.
 
 | Module | What it owns | Where to find |
 |---|---|---|
-| **identity** | Invitees, login and tokens, the access-token gate, admin flag | gate and `CurrentUserDep`: `identity/dependencies.py`; `/auth/*`: `identity/routers/auth.py`; Invitee rows: `identity/models.py`; `fdi-admin` body: `identity/cli.py` |
+| **identity** | Invitees, login and tokens, the access-token gate, admin flag | gate and `CurrentUserDep`: `identity/dependencies.py`; `/auth/*`: `identity/router.py`; Invitee rows: `identity/models.py`; `fdi-admin` body: `identity/cli.py` |
 | **audit** | The append-only audit log | event types: `audit/domain/events.py`; the `audited` route dependency and route→event table: `audit/dependencies.py`; writes: `audit/repositories/events.py`; subject summaries and backfill (Option-1 reads of every module): `audit/repositories/log.py`; `/api/v1/audit-events`: `audit/router.py` |
-| **llmops** | Prompt and model registry, eval gate, run quality | registry services (seed, resolver, rules, gate, promotion, eval runs): `llmops/services/registry/`; gate constants and model config: `llmops/domain/`; `UsageLedger` port: `llmops/ports.py`; `/api/v1/admin/llm-registry`: `llmops/router.py` |
+| **llmops** | Prompt and model registry, eval gate, run quality | registry services (seed, resolver, rules, gate, promotion): `llmops/services/`; eval runs (`LlmEvalRunRepository`): `llmops/repository.py`; gate constants and model config: `llmops/domain/`; `UsageLedger` port: `llmops/ports.py`; `/api/v1/admin/llm-registry`: `llmops/router.py` |
 | **usage** | Spend caps, rate-limit counters, cost attribution | spend and cost: `usage/service.py`; ledger reads/writes: `usage/repository.py`; Redis counters: `usage/infrastructure/redis_counters.py`; `/api/v1/usage`: `usage/router.py` |
 | **jobs** | API jobs, transactional outbox, dispatch, leases, per-Invitee limits | admission (`submit_job`): `jobs/submission.py`; job runner and handler registry: `jobs/service.py`; outbox and relay publishing: `jobs/outbox.py`; `StageDispatcher`: `jobs/dispatch.py`; limits: `jobs/limits.py`; `GET /jobs`: `jobs/router.py` |
 | **documents** | Report intake, artifact keys, the stage framework, document-level stages | stage framework (`Stage`, `REGISTRY`, `DagResolver`, `run`): `documents/pipeline/`; intake: `documents/services/intake.py`; artifact keys: `documents/domain/keys.py`; OCR/structure/AST/semantic/... rules: `documents/domain/`; stages: `documents/stages/`; OCR and semantic seams: `documents/ports/`; routes (intake, stage triggers, artifacts, costing, /ping-job): `documents/router.py` |
 | **companies** | Company registry (CIN), name resolution, filings, Report erase, workspaces | registry: `companies/services/registry.py`; resolution: `companies/services/resolution.py`; filings and erase: `companies/services/filings.py`, erase hook types `companies/erase.py`; issuer stage: `companies/stages/issuer.py`; routes: `companies/routers/` |
 | **facts** | Financial Object Graph (FOG), taxonomy and mapping, financial facts, calculation | FOG building/mapping/reasoning: `facts/domain/fog/`; facts, derivation, validation, ratios, XBRL: `facts/domain/`; `FinancialFactService`: `facts/service.py`; FOG stages: `facts/stages/`; `/api/v1/companies/{id}/financial-facts`, `/financial-history`, `/analytics/metrics`: `facts/router.py` |
 | **retrieval** | Unified retrieval and Evidence, vector and graph stores, chunks | `RetrievalService` (retrieve, inspect): `retrieval/services/unified.py`; search, tables, graph queries, entities: `retrieval/services/`; seams: `retrieval/ports/{vector,graph,embeddings}.py`; Milvus and Postgres graph adapters: `retrieval/infrastructure/`; chunk/embedding/index/graph-load stages: `retrieval/stages/`; routes: `retrieval/router.py` |
-| **extraction** | Extraction schemas, the extractor, Extraction runs, value review | schema rules: `extraction/domain/schema/`; extractor: `extraction/services/extractor/`; runs: `extraction/services/runs.py`, `execution.py`; Azure extractor client: `extraction/infrastructure/azure_extractor.py`; routes: `extraction/routers/` |
+| **extraction** | Extraction schemas, the extractor, Extraction runs, value review | schema rules: `extraction/domain/schema/`; extractor: `extraction/services/extractor/`; runs: `extraction/services/runs.py`, `extraction/services/execution.py`; Azure extractor client: `extraction/infrastructure/azure_extractor.py`; routes: `extraction/routers/` |
 | **agents** | The generic agent runtime: runs, checkpoints, tool registry, tools, claims, prompts, conversations' rules and storage | run lifecycle (`AgentRunService`): `agents/runtime/runs.py`; `RunContext`: `agents/runtime/execution.py`; graph-spec contract: `agents/runtime/specs.py`; tool registry and research tools: `agents/tools/registry.py`; analytics tools: `agents/tools/analytics.py`; claims and answer policy: `agents/domain/`; prompts: `agents/prompts.py`; model client port and adapter: `agents/ports.py`, `agents/infrastructure/azure_agent.py`; checkpointer: `agents/infrastructure/checkpointer.py`; run-event wake-ups: `agents/infrastructure/notify.py`; `/api/v1/agent-runs`: `agents/routers/runs.py` |
 | **research** | The agentic-research application: the supervisor graph, specialists, sessions, reports, conversations' services and routes, `/ask` | supervisor graph: `research/supervisor/graph.py` (state, output, tasks, scope, verification beside it); graph catalogue: `research/graphs.py`; specialists' registry: `research/tools/specialists.py`; sessions and reports: `research/services/`; routes (`/ask`, `/api/v1/conversations`, `/research`, `/research-reports`, `/reports`): `research/routers/` |
-| **evaluation** | Benchmarks, scoring, judge, eval runner, datasets, LLM-registry evals | scoring and judge: `evaluation/domain/`; eval runner: `evaluation/services/runner.py`, `eval_run.py`; registry draft evals: `evaluation/services/llm_eval/`; datasets: `evaluation/repositories/datasets.py`; `/eval`, leaderboard: `evaluation/routers/evals.py` |
+| **evaluation** | Benchmarks, scoring, judge, eval runner, datasets, LLM-registry evals | scoring and judge: `evaluation/domain/`; eval runner: `evaluation/services/runner.py`, `evaluation/services/eval_run.py`; registry draft evals: `evaluation/services/llm_eval/`; datasets: `evaluation/repositories/datasets.py`; `/eval`, leaderboard: `evaluation/routers/evals.py` |
 
 Outside the modules:
 
@@ -281,7 +284,8 @@ or user message. Paths are relative to `backend/src/fdi/`.
 
 **In the agent worker**
 
-5. **Task.** `workers/tasks.py::run_agent_task` builds `RuntimeDeps` (session
+5. **Task.** `workers/tasks.py::run_agent_task` (the Celery task, a sync wrapper)
+   runs `_run_agent_async`, which builds `RuntimeDeps` (session
    factory, artifact store, model client, embedder, vector and graph stores,
    checkpointer from `modules/agents/infrastructure/checkpointer.py`, the graph
    catalogue, the prompt catalogue `ALL_PROMPTS`) and calls

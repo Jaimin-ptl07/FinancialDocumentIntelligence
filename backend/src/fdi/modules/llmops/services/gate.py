@@ -26,8 +26,8 @@ from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_FOR, UNFINISHED, is_s
 from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind, eval_past_deadline
-from fdi.modules.llmops.services.registry.resolver import notify
-from fdi.modules.llmops.services.registry.rules import (
+from fdi.modules.llmops.services.resolver import notify
+from fdi.modules.llmops.services.rules import (
     draft_fingerprint,
     name_of,
     operation_for,

@@ -11,7 +11,7 @@ from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.facts import FogMappingStage, FogReasonStage
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
-from fdi.modules.llmops.services.registry.resolver import PinnedVersions
+from fdi.modules.llmops.services.resolver import PinnedVersions
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 SCHEMA_READERS = (FogMappingStage, FogReasonStage)
@@ -179,7 +179,7 @@ def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
     off-seed. A runtime with no registry at all keeps today's key."""
     from fdi.core.config import Settings
     from fdi.modules.agents.runtime.specs import code_versions
-    from fdi.modules.llmops.services.registry.resolver import degraded_versions, fallback_versions
+    from fdi.modules.llmops.services.resolver import degraded_versions, fallback_versions
     from fdi.workers.composition import ALL_PROMPTS
 
     settings = Settings(

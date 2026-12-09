@@ -18,7 +18,7 @@ from fdi.modules.documents import DocumentRepository
 from fdi.modules.extraction.repository import ExtractionRepository
 from fdi.modules.extraction.services.extractor.orchestrator import EngineField, extract_fields
 from fdi.modules.extraction.services.extractor.prompting import ExtractContext, ExtractorClient
-from fdi.modules.extraction.services.values import (
+from fdi.modules.extraction.services.views import (
     TERMINAL,
     EngineDeps,
     RunNotFound,

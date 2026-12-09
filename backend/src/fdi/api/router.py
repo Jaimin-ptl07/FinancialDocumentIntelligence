@@ -39,7 +39,7 @@ from fdi.modules.extraction.routers.schema_document import router as schema_docu
 from fdi.modules.extraction.routers.schemas import router as extraction_schemas_router
 from fdi.modules.facts.router import router as financial_router
 from fdi.modules.identity import require_access_token
-from fdi.modules.identity.routers.auth import auth_router
+from fdi.modules.identity.router import auth_router
 from fdi.modules.jobs.router import router as jobs_router
 from fdi.modules.llmops.router import gate_router as llm_registry_gate_router
 from fdi.modules.llmops.router import router as llm_registry_router

@@ -1,7 +1,7 @@
 """identity: Invitee accounts, the JWT session routes and the auth gate (ADR-0002).
 
 The public API of this module: what other modules use, and nothing more. Never ORM
-models, never routers (the composition root imports `routers.auth` directly).
+models, never routers (the composition root imports `router` directly).
 
 The names load on first use (PEP 562, the default template since R12.1; retrofitted
 in Task 19), not when the package is imported, so importing a submodule (its

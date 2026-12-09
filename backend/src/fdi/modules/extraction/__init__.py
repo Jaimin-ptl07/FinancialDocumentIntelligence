@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from fdi.modules.extraction.services.schema_store import load_schema
     from fdi.modules.extraction.services.schema_values import VersionView
     from fdi.modules.extraction.services.schemas import SchemaService
-    from fdi.modules.extraction.services.values import EngineDeps, PlanView, ResultTable
+    from fdi.modules.extraction.services.views import EngineDeps, PlanView, ResultTable
 
 _EXPORTS: dict[str, str] = {
     "ExtractorClient": "fdi.modules.extraction.services.extractor.prompting",
@@ -45,9 +45,9 @@ _EXPORTS: dict[str, str] = {
     "load_schema": "fdi.modules.extraction.services.schema_store",
     "SchemaService": "fdi.modules.extraction.services.schemas",
     "VersionView": "fdi.modules.extraction.services.schema_values",
-    "EngineDeps": "fdi.modules.extraction.services.values",
-    "PlanView": "fdi.modules.extraction.services.values",
-    "ResultTable": "fdi.modules.extraction.services.values",
+    "EngineDeps": "fdi.modules.extraction.services.views",
+    "PlanView": "fdi.modules.extraction.services.views",
+    "ResultTable": "fdi.modules.extraction.services.views",
 }
 
 

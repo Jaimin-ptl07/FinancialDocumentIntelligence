@@ -257,7 +257,7 @@ async def test_a_redelivered_run_pays_nothing_twice(
 
     from fdi.modules.extraction.models import ExtractionRun, ExtractionRunReport
     from fdi.modules.extraction.services.execution import execute_run
-    from fdi.modules.extraction.services.values import EngineDeps
+    from fdi.modules.extraction.services.views import EngineDeps
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -484,8 +484,8 @@ async def test_extraction_uses_pinned_extract_model(
     from fdi.modules.jobs import execute_job
     from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
     from fdi.modules.llmops.repository import LlmRegistryRepository
-    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-    from fdi.modules.llmops.services.registry.seed import seed_registry
+    from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.seed import seed_registry
     from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 

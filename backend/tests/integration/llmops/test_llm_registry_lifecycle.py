@@ -21,6 +21,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
+from fdi.modules.llmops.services.registry import gate, resolver
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
@@ -33,8 +34,7 @@ from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS, prompts_of
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import InvalidTransition, LlmRegistryRepository
-from fdi.modules.llmops.services.registry import gate, resolver
-from fdi.modules.llmops.services.registry.gate import (
+from fdi.modules.llmops.services.gate import (
     PROD_REFUSAL,
     GateRefused,
     NotAdmin,
@@ -43,9 +43,9 @@ from fdi.modules.llmops.services.registry.gate import (
     gate_status,
     rollback,
 )
-from fdi.modules.llmops.services.registry.resolver import RETIRED_PRICE_WINDOW_SECONDS
-from fdi.modules.llmops.services.registry.rules import draft_fingerprint
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.resolver import RETIRED_PRICE_WINDOW_SECONDS
+from fdi.modules.llmops.services.rules import draft_fingerprint
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.usage import SpendCap, admit_spend, dearest_live_usd_per_mtok
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS

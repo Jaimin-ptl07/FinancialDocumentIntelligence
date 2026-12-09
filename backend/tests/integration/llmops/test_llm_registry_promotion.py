@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from fdi.modules.llmops.services.registry import gate, promotion, resolver
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -36,9 +37,8 @@ from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.domain.gate import prompts_of
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry import gate, promotion, resolver
-from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, approve, rollback
-from fdi.modules.llmops.services.registry.promotion import (
+from fdi.modules.llmops.services.gate import PROD_REFUSAL, GateRefused, approve, rollback
+from fdi.modules.llmops.services.promotion import (
     MAX_SUMMARY_ITEMS,
     PROMOTED,
     PromotionRefused,
@@ -46,8 +46,8 @@ from fdi.modules.llmops.services.registry.promotion import (
     export_approved,
     import_approved,
 )
-from fdi.modules.llmops.services.registry.rules import draft_fingerprint
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.rules import draft_fingerprint
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.shared.llm.call import Operation, prompt_hash
 from fdi.workers.composition import ALL_PROMPTS
 

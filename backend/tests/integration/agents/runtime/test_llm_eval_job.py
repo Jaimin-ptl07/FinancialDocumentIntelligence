@@ -46,9 +46,9 @@ from fdi.modules.jobs.models import OutboxEventRow
 from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.gate import NotAdmin
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.gate import NotAdmin
+from fdi.modules.llmops.services.resolver import LlmRegistry, Overrides, fallback_versions
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.usage import UsagePrices

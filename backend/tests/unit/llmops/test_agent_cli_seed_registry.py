@@ -2,7 +2,7 @@
 the option, else the build's git sha (FDI_RELEASE)."""
 
 from fdi.core.config import Settings
-from fdi.modules.llmops.services.registry.seed import resolve_code_revision
+from fdi.modules.llmops.services.seed import resolve_code_revision
 
 
 def _settings(release: str | None) -> Settings:

@@ -2,9 +2,10 @@
 
 Three routes own sessions -- login, refresh, logout -- and one dependency
 (`require_access_token`, in `fdi.modules.identity.dependencies` since ruling R3.7: identity's
-public API) guards everything else; app.py attaches it to the
-protected router wholesale, which is what makes "every route except /health,
-/ready and /auth/*" a structural fact rather than a per-route memory test.
+public API) guards everything else; `fdi.api.router.include_routers` attaches it to
+every other router's include, which is what makes "every route except /health,
+/ready and /auth/*" a structural fact rather than a per-route memory test (pinned by
+`tests/unit/architecture/test_public_routes.py`).
 
 Token model (ADR-0002):
 

@@ -12,13 +12,13 @@ from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.modules.llmops.services.resolver import (
     LlmRegistry,
     fallback_versions,
     notify,
     raw_dsn,
 )
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

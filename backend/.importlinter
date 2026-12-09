@@ -208,7 +208,7 @@ unmatched_ignore_imports_alerting = none
 name = identity is reached only through its __init__ and domain
 type = protected
 protected_modules =
-    fdi.modules.identity.routers
+    fdi.modules.identity.router
     fdi.modules.identity.dependencies
     fdi.modules.identity.repository
     fdi.modules.identity.schemas

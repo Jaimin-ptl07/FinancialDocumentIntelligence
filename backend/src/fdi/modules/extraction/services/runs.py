@@ -30,7 +30,7 @@ published run that later reuses such a read adopts it.
 
 Split along its sections (Task 13), bodies verbatim: the views of runs and
 Extracted values and the helpers that build them are in
-`fdi.modules.extraction.services.values`; running a run (`execute_run`) and the
+`fdi.modules.extraction.services.views`; running a run (`execute_run`) and the
 `extraction` API job are in `fdi.modules.extraction.services.execution`; this
 module keeps `ExtractionService`.
 """
@@ -73,7 +73,7 @@ from fdi.modules.extraction.services.extractor.orchestrator import engine_versio
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.extraction.services.schema_values import VersionView, draft_snapshot, snapshot_view
 from fdi.modules.extraction.services.schemas import SchemaService
-from fdi.modules.extraction.services.values import (
+from fdi.modules.extraction.services.views import (
     TERMINAL,
     CompareCellView,
     CompareFieldView,

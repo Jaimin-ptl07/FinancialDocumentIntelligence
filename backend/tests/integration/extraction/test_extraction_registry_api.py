@@ -25,8 +25,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from fdi.core.config import get_settings
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.shared.llm.call import Operation

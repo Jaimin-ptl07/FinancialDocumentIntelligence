@@ -5,8 +5,8 @@ from graphlib import CycleError as _GraphlibCycleError
 from graphlib import TopologicalSorter
 
 from fdi.modules.documents.domain.keys import derived_input_hash
+from fdi.modules.documents.domain.run_facts import RunFacts as RunFacts
 from fdi.modules.documents.pipeline.stage import Stage
-from fdi.shared.facts import RunFacts as RunFacts
 
 
 class CycleError(ValueError):

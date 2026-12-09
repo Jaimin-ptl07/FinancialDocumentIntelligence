@@ -21,8 +21,8 @@ from fdi.modules.llmops.repository import (
     LlmRegistryRepository,
 )
 from fdi.modules.llmops.schemas import Kind
-from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, NotAdmin
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry
+from fdi.modules.llmops.services.gate import PROD_REFUSAL, GateRefused, NotAdmin
+from fdi.modules.llmops.services.resolver import LlmRegistry
 
 KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 # What a registry route catches and maps to HTTP (`registry_refused`).

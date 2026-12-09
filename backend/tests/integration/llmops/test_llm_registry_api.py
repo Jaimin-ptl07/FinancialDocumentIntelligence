@@ -29,8 +29,8 @@ from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS
 from fdi.modules.llmops.domain.model_prices import PRICES_AS_OF
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.gate import PROD_REFUSAL
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.usage.models import LlmUsageEvent
 from fdi.workers.composition import ALL_PROMPTS
 

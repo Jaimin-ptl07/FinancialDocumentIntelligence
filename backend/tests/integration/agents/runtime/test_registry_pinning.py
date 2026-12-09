@@ -32,8 +32,8 @@ from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.jobs import JobRepository
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.research.graphs import AskGraph
 from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH

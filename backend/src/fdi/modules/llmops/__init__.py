@@ -33,16 +33,16 @@ if TYPE_CHECKING:
         LlmRegistryRepository,
         eval_past_deadline,
     )
-    from fdi.modules.llmops.services.registry.gate import (
+    from fdi.modules.llmops.services.gate import (
         GateRefused,
         NotAdmin,
     )
-    from fdi.modules.llmops.services.registry.promotion import (
+    from fdi.modules.llmops.services.promotion import (
         PromotionRefused,
         export_approved,
         import_approved,
     )
-    from fdi.modules.llmops.services.registry.resolver import (
+    from fdi.modules.llmops.services.resolver import (
         RETIRED_PRICE_WINDOW_SECONDS,
         LlmRegistry,
         Overrides,
@@ -50,14 +50,14 @@ if TYPE_CHECKING:
         fallback_versions,
         raw_dsn,
     )
-    from fdi.modules.llmops.services.registry.rules import (
+    from fdi.modules.llmops.services.rules import (
         MODEL_SUBJECT,
         PROMPT_SUBJECT,
         draft_fingerprint,
         live_model_prices,
         operation_for,
     )
-    from fdi.modules.llmops.services.registry.seed import (
+    from fdi.modules.llmops.services.seed import (
         resolve_code_revision,
         seed_registry,
     )
@@ -75,24 +75,24 @@ _EXPORTS: dict[str, str] = {
     "LlmEvalRunRepository": "fdi.modules.llmops.repository",
     "LlmRegistryRepository": "fdi.modules.llmops.repository",
     "eval_past_deadline": "fdi.modules.llmops.repository",
-    "GateRefused": "fdi.modules.llmops.services.registry.gate",
-    "NotAdmin": "fdi.modules.llmops.services.registry.gate",
-    "PromotionRefused": "fdi.modules.llmops.services.registry.promotion",
-    "export_approved": "fdi.modules.llmops.services.registry.promotion",
-    "import_approved": "fdi.modules.llmops.services.registry.promotion",
-    "RETIRED_PRICE_WINDOW_SECONDS": "fdi.modules.llmops.services.registry.resolver",
-    "LlmRegistry": "fdi.modules.llmops.services.registry.resolver",
-    "Overrides": "fdi.modules.llmops.services.registry.resolver",
-    "PinnedVersions": "fdi.modules.llmops.services.registry.resolver",
-    "fallback_versions": "fdi.modules.llmops.services.registry.resolver",
-    "raw_dsn": "fdi.modules.llmops.services.registry.resolver",
-    "MODEL_SUBJECT": "fdi.modules.llmops.services.registry.rules",
-    "PROMPT_SUBJECT": "fdi.modules.llmops.services.registry.rules",
-    "draft_fingerprint": "fdi.modules.llmops.services.registry.rules",
-    "live_model_prices": "fdi.modules.llmops.services.registry.rules",
-    "operation_for": "fdi.modules.llmops.services.registry.rules",
-    "resolve_code_revision": "fdi.modules.llmops.services.registry.seed",
-    "seed_registry": "fdi.modules.llmops.services.registry.seed",
+    "GateRefused": "fdi.modules.llmops.services.gate",
+    "NotAdmin": "fdi.modules.llmops.services.gate",
+    "PromotionRefused": "fdi.modules.llmops.services.promotion",
+    "export_approved": "fdi.modules.llmops.services.promotion",
+    "import_approved": "fdi.modules.llmops.services.promotion",
+    "RETIRED_PRICE_WINDOW_SECONDS": "fdi.modules.llmops.services.resolver",
+    "LlmRegistry": "fdi.modules.llmops.services.resolver",
+    "Overrides": "fdi.modules.llmops.services.resolver",
+    "PinnedVersions": "fdi.modules.llmops.services.resolver",
+    "fallback_versions": "fdi.modules.llmops.services.resolver",
+    "raw_dsn": "fdi.modules.llmops.services.resolver",
+    "MODEL_SUBJECT": "fdi.modules.llmops.services.rules",
+    "PROMPT_SUBJECT": "fdi.modules.llmops.services.rules",
+    "draft_fingerprint": "fdi.modules.llmops.services.rules",
+    "live_model_prices": "fdi.modules.llmops.services.rules",
+    "operation_for": "fdi.modules.llmops.services.rules",
+    "resolve_code_revision": "fdi.modules.llmops.services.seed",
+    "seed_registry": "fdi.modules.llmops.services.seed",
 }
 
 

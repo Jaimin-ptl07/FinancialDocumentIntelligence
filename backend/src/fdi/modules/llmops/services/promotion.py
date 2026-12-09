@@ -27,15 +27,15 @@ from fdi.modules.llmops.domain.gate import MAX_PROMPT_CHARS
 from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind
-from fdi.modules.llmops.services.registry.gate import require_admin, swap_live
-from fdi.modules.llmops.services.registry.resolver import notify
-from fdi.modules.llmops.services.registry.rules import (
+from fdi.modules.llmops.services.gate import require_admin, swap_live
+from fdi.modules.llmops.services.resolver import notify
+from fdi.modules.llmops.services.rules import (
     draft_fingerprint,
     name_of,
     operation_for,
     subject_of,
 )
-from fdi.modules.llmops.services.registry.seed import SEED_LOCK_KEY
+from fdi.modules.llmops.services.seed import SEED_LOCK_KEY
 from fdi.shared.llm.call import Operation, prompt_hash
 
 # --- promotion: local -> prod (R5 Task 5.3, spec sec 5.8) -------------------

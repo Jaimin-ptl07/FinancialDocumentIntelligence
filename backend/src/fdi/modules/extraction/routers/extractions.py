@@ -61,7 +61,7 @@ from fdi.modules.extraction.schemas import (
 )
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schema_values import SchemaNotFound, VersionNotFound
-from fdi.modules.extraction.services.values import (
+from fdi.modules.extraction.services.views import (
     CompareValue,
     CompareView,
     DraftValue,

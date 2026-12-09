@@ -4,7 +4,7 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5 to
 5.8).
 
 Admin only: every route takes `AdminUserDep` (403 unless `app_user.is_admin`).
-The routes are thin: the gate (`fdi.modules.llmops.services.registry.gate`: approve, discard,
+The routes are thin: the gate (`fdi.modules.llmops.services.gate`: approve, discard,
 rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 `NotAdmin` 403, `LookupError` 404, `GateRefused` / `InvalidTransition` /
 `DraftConflict` 409 with the reason as the detail -- and commits.
@@ -89,7 +89,7 @@ from fdi.modules.llmops.schemas import (
     TestCallIn,
     TestCallOut,
 )
-from fdi.modules.llmops.services.registry.gate import (
+from fdi.modules.llmops.services.gate import (
     APPROVED,
     DISCARDED,
     ROLLED_BACK,
@@ -99,7 +99,7 @@ from fdi.modules.llmops.services.registry.gate import (
     gate_status,
     rollback,
 )
-from fdi.modules.llmops.services.registry.rules import MODEL_SUBJECT, PROMPT_SUBJECT
+from fdi.modules.llmops.services.rules import MODEL_SUBJECT, PROMPT_SUBJECT
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 
