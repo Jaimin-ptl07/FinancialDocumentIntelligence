@@ -42,9 +42,10 @@ from fdi.modules.evaluation.services.llm_eval.start import start_eval
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.jobs import JobRepository, execute_job
 from fdi.modules.jobs.models import OutboxEventRow
+from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
+from fdi.modules.llmops.services.registry.gate import NotAdmin
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
 from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.modules.research.supervisor.graph import SupervisorGraph

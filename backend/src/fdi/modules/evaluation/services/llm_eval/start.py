@@ -14,8 +14,6 @@ from typing import Any, cast
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.agents.domain.runtime import RunStatus
-from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents import RegistryRepository
@@ -24,6 +22,7 @@ from fdi.modules.evaluation.domain.benchmark import (
     BenchmarkError,
     combine_benchmarks,
 )
+from fdi.modules.evaluation.repositories.llm_eval_reads import LlmEvalReadRepository
 from fdi.modules.evaluation.services.llm_eval.common import (
     EVAL_START_LOCK,
     EVAL_STARTED,
@@ -58,14 +57,11 @@ from fdi.modules.llmops.domain.gate import (
     LLM_EVAL_JOB,
     EvalPlan,
 )
-from fdi.modules.research import SUPERVISOR_GRAPH
 from fdi.modules.usage import (
     SpendCap,
     UsagePrices,
     spend_today,
-    usage_cost_usd,
 )
-from fdi.modules.usage.models import LlmUsageEvent
 from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Operation
 
@@ -140,20 +136,8 @@ async def recent_costs(session: AsyncSession, kind: str, *, prices: UsagePrices,
     """The history `estimate_eval_inr` averages, from the usage ledger: the
     cost of each of the latest completed supervisor runs (S1), or of each of
     the latest `fog_mapping` stage runs (FOG), and of the latest judge calls."""
-    e = LlmUsageEvent
-    cost = func.sum(usage_cost_usd(e, prices))
-    if kind == "s1":
-        stmt = (select(cost).select_from(e)
-                .join(AgentRunRow, AgentRunRow.id == e.agent_run_id)
-                .where(AgentRunRow.graph == SUPERVISOR_GRAPH,
-                       AgentRunRow.status == RunStatus.COMPLETED.value)
-                .group_by(e.agent_run_id).order_by(func.max(e.created_at).desc())
-                .limit(RECENT))
-    else:
-        stmt = (select(cost).where(e.source == FOG_STAGE, e.stage_run_id.is_not(None))
-                .group_by(e.stage_run_id).order_by(func.max(e.created_at).desc())
-                .limit(RECENT))
-    items = [float(usd) * usd_to_inr for usd in (await session.execute(stmt)).scalars()]
+    items = [float(usd) * usd_to_inr for usd in await LlmEvalReadRepository(
+        session).recent_item_costs_usd(kind, prices=prices, fog_stage=FOG_STAGE, limit=RECENT)]
     judge = await RegistryRepository(session).recent_llm_cost_usd(
         JUDGE_SOURCE, limit=RECENT, prices=prices)
     return RecentCosts(item_inr=items, judge_inr=[usd * usd_to_inr for usd in judge])

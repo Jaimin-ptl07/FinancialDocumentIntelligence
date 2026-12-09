@@ -8,7 +8,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 from typing import cast
 
-from sqlalchemy import ColumnElement, and_, select
+from sqlalchemy import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.agents import (
@@ -36,6 +36,10 @@ from fdi.modules.evaluation.domain.judge import (
     parse_judgement,
     summarise_judgements,
 )
+from fdi.modules.evaluation.repositories.llm_eval_reads import (
+    LlmEvalReadRepository,
+    usage_of_agent_runs,
+)
 from fdi.modules.evaluation.services.llm_eval.common import (
     JUDGE_SOURCE,
     LIVE_MOVED,
@@ -52,7 +56,6 @@ from fdi.modules.evaluation.services.llm_eval.common import (
 from fdi.modules.evaluation.services.llm_eval.prepare import _side_versions
 from fdi.modules.evaluation.services.llm_eval.start import load_benchmark
 from fdi.modules.jobs import JobRepository
-from fdi.modules.jobs.models import ApiJob
 from fdi.modules.llmops import Overrides
 from fdi.modules.llmops.domain.gate import (
     LLM_EVAL_JOB,
@@ -60,7 +63,6 @@ from fdi.modules.llmops.domain.gate import (
     KindScores,
 )
 from fdi.modules.usage import DailySpendExceeded
-from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
 from fdi.shared.llm.call import Operation
 
@@ -97,7 +99,7 @@ async def _run_s1(services: EvalServices, ev: _Eval
             answers[side].append(answer)
             if ev.include_judge and item.gold.required_claims:
                 judged[side].append(await _judge(services, ev, item, answer, evidence))
-    await _require_exercised(services, ev, LlmUsageEvent.agent_run_id.in_(
+    await _require_exercised(services, ev, usage_of_agent_runs(
         [r["draft"] for r in run_ids.values()]))
     results = {side: _s1_side(score_run(Benchmark(benchmark.version, tuple(
         by_id[i] for i in ids)), answers[side])) for side in SIDES}
@@ -118,12 +120,9 @@ async def _require_exercised(services: EvalServices, ev: _Eval,
     never reach the operation would otherwise compare live with live and
     "pass". `scope` is the S1 draft side's runs, or (FOG) the eval's own
     job -- whose live-side rows carry live's versions, never the draft's."""
-    e = LlmUsageEvent
-    which = (and_(e.prompt_name == ev.draft.prompt_name, e.prompt_version == ev.draft.version)
-             if ev.kind == "prompt" else e.model_config_version == ev.draft.version)
     async with services.session_factory() as s:
-        hit = (await s.scalars(select(e.id).where(
-            scope, e.operation == ev.operation.value, which).limit(1))).first()
+        hit = await LlmEvalReadRepository(s).exercising_usage_id(
+            scope, ev.operation.value, ev.kind, ev.draft)
         await s.rollback()
     if hit is None:
         raise EvalFailed(NEVER_EXERCISED)
@@ -149,14 +148,11 @@ async def _existing_child(s: AsyncSession, ev: _Eval, side: Side, item_id: str
                          ) -> tuple[str, str, str | None] | None:
     """(run id, job id, trace id) of the child run an earlier delivery of
     this eval already submitted for (side, item), or None."""
-    job = (await s.scalars(select(ApiJob).where(
-        ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == ev.id,
-        ApiJob.params["side"].astext == side, ApiJob.params["item_id"].astext == item_id,
-    ).order_by(ApiJob.created_at).limit(1))).first()
+    reads = LlmEvalReadRepository(s)
+    job = await reads.first_child_job(ev.id, side, item_id)
     if job is None:
         return None
-    run_id = (await s.scalars(select(AgentRunRow.id).where(
-        AgentRunRow.api_job_id == job.id))).first()
+    run_id = await reads.run_id_of_job(job.id)
     if run_id is None:
         return None
     trace_id = job.params.get("trace_id")

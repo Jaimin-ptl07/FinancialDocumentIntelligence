@@ -17,6 +17,7 @@ from fdi.modules.evaluation.domain.scoring import (
     parse_groundtruth,
     score_document,
 )
+from fdi.modules.evaluation.repositories.llm_eval_reads import usage_of_api_job
 from fdi.modules.evaluation.services.llm_eval.common import (
     EVAL_KEY_PREFIX,
     FOG_STAGE,
@@ -40,7 +41,6 @@ from fdi.modules.usage import (
     DailySpendExceeded,
     admit_spend,
 )
-from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 
@@ -112,7 +112,7 @@ async def _run_fog(services: EvalServices, ev: _Eval
     # version.
     if ev.api_job_id is None:
         raise EvalFailed(NEVER_EXERCISED)
-    await _require_exercised(services, ev, LlmUsageEvent.api_job_id == ev.api_job_id)
+    await _require_exercised(services, ev, usage_of_api_job(ev.api_job_id))
     return results["live"], results["draft"], {"trace_ids": trace_ids}
 
 

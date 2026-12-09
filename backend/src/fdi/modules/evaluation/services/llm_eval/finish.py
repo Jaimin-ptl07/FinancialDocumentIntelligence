@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.evaluation.repositories.llm_eval_reads import LlmEvalReadRepository
 from fdi.modules.evaluation.services.llm_eval.common import (
     EVAL_FINISHED,
     EVAL_KEY_PREFIX,
@@ -22,19 +22,15 @@ from fdi.modules.evaluation.services.llm_eval.common import (
     log,
 )
 from fdi.modules.jobs import LeaseKeeper
-from fdi.modules.jobs.models import ApiJob
 from fdi.modules.llmops import (
     MODEL_SUBJECT,
     PROMPT_SUBJECT,
     LlmEvalRunRepository,
 )
 from fdi.modules.llmops.domain.gate import (
-    LLM_EVAL_JOB,
     Verdict,
 )
 from fdi.modules.llmops.models import LlmEvalRun
-from fdi.modules.usage import usage_cost_usd
-from fdi.modules.usage.models import LlmUsageEvent
 
 # --- finishing -------------------------------------------------------------
 
@@ -42,14 +38,11 @@ from fdi.modules.usage.models import LlmUsageEvent
 async def _cost_inr(services: EvalServices, eval_id: str, api_job_id: str | None) -> Decimal:
     """What the eval billed: every ledger row of its job and of every child
     job any delivery of it made."""
-    e = LlmUsageEvent
     async with services.session_factory() as s:
-        ids = list((await s.scalars(select(ApiJob.id).where(
-            ApiJob.kind == LLM_EVAL_JOB, ApiJob.params["eval_id"].astext == eval_id))).all())
+        reads = LlmEvalReadRepository(s)
+        ids = await reads.child_job_ids(eval_id)
         ids += [api_job_id] if api_job_id else []
-        usd = (await s.execute(select(func.coalesce(
-            func.sum(usage_cost_usd(e, services.prices)), 0)).where(
-                e.api_job_id.in_(ids)))).scalar_one() if ids else 0
+        usd = await reads.cost_usd(ids, services.prices) if ids else 0
         await s.rollback()
     return (Decimal(usd) * Decimal(str(services.usd_to_inr))).quantize(Decimal("0.0001"))
 

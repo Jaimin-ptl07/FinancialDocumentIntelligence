@@ -29,13 +29,11 @@ from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.agents.prompts import SYNTHESIZE
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
-from fdi.modules.llmops.domain.gate import prompts_of
+from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS, prompts_of
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import InvalidTransition, LlmRegistryRepository
 from fdi.modules.llmops.services.registry import gate, resolver
 from fdi.modules.llmops.services.registry.gate import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
     PROD_REFUSAL,
     GateRefused,
     NotAdmin,

@@ -446,18 +446,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Read joins (Option 1 / R11.1, Task 18): the eval job reads the LLM usage ledger -- the
-# recent costs its estimate averages (start), whether the draft was exercised (s1, fog)
-# and what the eval billed (finish). SELECTs only: its ledger rows are written through
-# documents' RegistryRepository.record_llm_call. Named per file, never a wildcard.
-# read join (Option 1): LlmUsageEvent; SELECT only
-    fdi.modules.evaluation.services.llm_eval.start
-# read join (Option 1): LlmUsageEvent; SELECT only
-    fdi.modules.evaluation.services.llm_eval.s1
-# read join (Option 1): LlmUsageEvent; SELECT only
-    fdi.modules.evaluation.services.llm_eval.fog
-# read join (Option 1): LlmUsageEvent; SELECT only
-    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -491,14 +479,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Read joins (Option 1 / R11.1, Task 18): the eval job finds its own child jobs by
-# their params (s1: a redelivery reuses a side's child; finish: the jobs its cost
-# sums). SELECTs only: the child jobs are created through JobRepository. Named per
-# file, never a wildcard.
-# read join (Option 1): ApiJob; SELECT only
-    fdi.modules.evaluation.services.llm_eval.s1
-# read join (Option 1): ApiJob; SELECT only
-    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-documents]
 name = documents is reached only through its __init__ and domain
@@ -752,14 +732,11 @@ allowed_importers =
     fdi.modules.research.routers.conversations
 # row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
     fdi.modules.research.presenters
-# Read joins (Option 1 / R11.1, Task 18): the eval job reads its child Agent runs --
-# the recent supervisor runs its estimate averages (start), a redelivered side's run
-# id, and the pins and answers of the runs AgentRunRepository returns (s1). SELECTs
-# and attribute reads only: the runs are submitted and cancelled through
-# AgentRunService. Named per file, never a wildcard.
-# read join (Option 1): AgentRunRow; SELECT only
-    fdi.modules.evaluation.services.llm_eval.start
-# read join (Option 1) and row-type use (R11.1): AgentRunRow; SELECT only
+# Row-type use (R11.1, Task 18): the eval job's s1 annotates with the Agent runs
+# agents' public AgentRunRepository returns and reads their attributes; it never
+# queries, constructs or mutates one (its SELECTs live in evaluation's
+# repositories.llm_eval_reads: Option 1). Named per file, never a wildcard.
+# row-type use (R11.1): AgentRunRow; no queries
     fdi.modules.evaluation.services.llm_eval.s1
 
 [importlinter:contract:fdi-public-api-research]
