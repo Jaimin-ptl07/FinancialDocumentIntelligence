@@ -160,7 +160,7 @@ docker compose -f docker/compose.yml -f docker/compose.obs.yml exec -T api fdi-a
 
 The image is **pinned** (`4.91.0` in `observability/compose.yml`). Langfuse releases nearly every day. Before you raise the pin:
 1. Read the release notes between the two versions.
-2. Check the OpenTelemetry property mapping (`langfuse.com/integrations/native/opentelemetry`) against `backend/src/fdi/platform/obs/langfuse.py`. The unit test `backend/tests/unit/test_langfuse.py` locks the keys FDI sends.
+2. Check the OpenTelemetry property mapping (`langfuse.com/integrations/native/opentelemetry`) against `backend/src/fdi/observability/langfuse.py`. The unit test `backend/tests/unit/test_langfuse.py` locks the keys FDI sends.
 3. Raise the tag, run `up -d`, and send one question as a canary.
 
 The stores are pinned too: `postgres:17.12`, `redis:7.4.12` and Chainguard MinIO, each by digest. Chainguard publishes only `:latest` for free, so its digest is the only pin. To bump one, pull the new image, take its digest (`docker image inspect <image> --format '{{index .RepoDigests 0}}'`), and replace the pin.
@@ -244,7 +244,7 @@ Commands below use `dc`:
   - Prices are kept to 4 decimals; more is refused (422).
   - Run the [test call](#the-model-test-call) before paying for an eval.
 
-**2. Eval (where one covers the operation).** The map is `EVAL_FOR` in [`backend/src/fdi/core/llm_gate.py`](../../backend/src/fdi/core/llm_gate.py). The builder set these subsets, and the owner may widen them there:
+**2. Eval (where one covers the operation).** The map is `EVAL_FOR` in [`backend/src/fdi/modules/llmops/domain/gate.py`](../../backend/src/fdi/modules/llmops/domain/gate.py). The builder set these subsets, and the owner may widen them there:
 
 | Operation | Eval | Items |
 |---|---|---|

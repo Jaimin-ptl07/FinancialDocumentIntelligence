@@ -549,8 +549,8 @@ Each one removes residual edges measured with the final map:
 
 The sections above are the design as approved and are kept as written. This
 section records where execution deviated, and the ruling that caused each.
-Rulings are in `.superpowers/sdd/2026-12-08-backend-modular-monolith/progress.md`
-(R3.x in `rulings-task3.md`). The result is described in
+Every ruling cited here (and in the code, tests and `.importlinter`) is defined
+in `docs/architecture/modular-monolith-rulings.md`. The result is described in
 `docs/architecture/modular-monolith.md` and decided in ADR-0027.
 
 | Design said | As built | Ruling |

@@ -7,6 +7,9 @@ changing the backend's structure, and when you need to find something.
 - Decision record: [ADR-0027](../adr/0027-modular-monolith-by-business-module.md).
 - Design (with its measured module order and every placement ruling):
   [the restructure spec](../superpowers/specs/2026-12-08-backend-modular-monolith-design.md).
+- Every ruling cited as `R<task>.<n>` or "Ruling N" in the code, tests,
+  `.importlinter` and these docs:
+  [modular-monolith-rulings.md](modular-monolith-rulings.md).
 - Where each pre-restructure file went (historical):
   [modular-monolith-path-map.md](modular-monolith-path-map.md).
 

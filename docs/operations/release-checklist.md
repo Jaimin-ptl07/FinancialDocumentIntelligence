@@ -1,6 +1,6 @@
 # Release checklist: deploys that touch the agent system
 
-These checks are required before a deploy that changes anything under `fdi.pipeline.agent*`, `supervisor`, `research*`, `fdi.platform.model_policy`, the tool registry or the agent prompts. They are not CI gates (ADR-0015): each costs minutes, money or both. Attach every result to the release (PR description or the release notes).
+These checks are required before a deploy that changes anything under `backend/src/fdi/modules/agents/**` (the agent runtime, its tool registry `agents/tools/registry.py` and the agent prompts `agents/prompts.py`), `backend/src/fdi/modules/research/**` (the supervisor, the specialists' tools and graphs, research sessions and reports) or `backend/src/fdi/infrastructure/llm/model_policy.py`. They are not CI gates (ADR-0015): each costs minutes, money or both. Attach every result to the release (PR description or the release notes).
 
 1. **Unit and integration suites green.** These include the tool-security suite, the cross-Invitee isolation probe, the offline injection corpus and the trace test.
    `cd backend && uv run pytest tests/unit && uv run pytest tests/integration -m integration`
