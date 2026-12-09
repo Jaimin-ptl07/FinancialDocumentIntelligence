@@ -544,3 +544,39 @@ Each one removes residual edges measured with the final map:
 - **R3.10** `llmops.router` (`GET /evals/{eval_id}`, via `_items_done`) →
   `ApiJob` (jobs' model). The count query moves into llmops' repository,
   where Option 1 covers it (Task 21).
+
+## As built (2026-12-09)
+
+The sections above are the design as approved and are kept as written. This
+section records where execution deviated, and the ruling that caused each.
+Rulings are in `.superpowers/sdd/2026-12-08-backend-modular-monolith/progress.md`
+(R3.x in `rulings-task3.md`). The result is described in
+`docs/architecture/modular-monolith.md` and decided in ADR-0027.
+
+| Design said | As built | Ruling |
+|---|---|---|
+| Rule 1: `api \| workers \| cli` > `modules` > `infrastructure \| observability` > `core \| shared` | `cli` > `main : lifespan` > `api \| workers` > `modules` > `infrastructure` > `observability` > `core \| shared` (`exhaustive = true`). The lifespan is its own file; the one named edge is `fdi.lifespan -> fdi.workers.tasks`, and a `fdi-composition-root-workers` contract forbids every other `workers` import from `fdi.main`/`fdi.lifespan` | R3.7, R19.3(a) |
+| agents holds `supervisor/` (split by node), the specialist registry, verification and `ask` | The supervisor (`research/supervisor/`: graph, state, output, tasks, scope, verification), the graph catalogue (`research/graphs.py`) and the specialists' registry (`research/tools/`) are research's; agents is the generic runtime. `ask` (the RT-8 tool loop) is `agents/runtime/ask.py`. Conversations' domain and repository are agents', their service and router research's | R3.1 |
+| `agents/prompts/` package | `agents/prompts.py`; the prompt catalogue `ALL_PROMPTS` is built at the composition root from every module's `PROMPTS` | R3.3 |
+| Module order hypothesis `identity \| audit \| usage \| llmops` → documents → ... | Measured: identity → audit → llmops → usage → jobs → documents → companies → facts → retrieval → extraction → agents → research → evaluation | R3.9 |
+| Each module has `cli.py`; `fdi/cli` roots delegate | Module-owned command bodies in `fdi/modules/<m>/cli.py` (identity, audit, companies, extraction, retrieval); thin roots in `fdi/cli/<cmd>.py`; `fdi-agent`, `fdi-facts` and `fdi-mirror` compose several modules and stay whole in `fdi/cli` | R3.7 superseded by R19.1 |
+| `api/dependencies.py` keeps composition glue | No `api/dependencies.py`: the auth gate went to identity, the session dep to `fdi.infrastructure.db.engine`, store/client deps to each module's `dependencies.py`; nothing was left | R3.7, R3.11 |
+| `api/router.py` includes each module's router | Plus app-level composition routers `fdi/api/routers/{health,job_results,analytics}.py` for routes that read several modules | R15.1 |
+| `workers/tasks.py` thin shims calling module `tasks.py` | No module has `tasks.py`; the four Celery tasks and their wiring stay in `fdi/workers/tasks.py`, beside the composition glue | R15.2, R19.3(d) |
+| `core/exceptions.py` | Not created: no app-owned base error existed to move | R19.3(c) |
+| `infrastructure/cache/` (Redis) | Not created: the Redis counters are `usage/infrastructure/redis_counters.py` | R3.11 |
+| `infrastructure/db/` holds `notify` | `agents/infrastructure/notify.py` (it names agents' `EVENT_CHANNEL`) | R3.9 table |
+| Rule 2: `router \| tasks \| cli` > `service(s)` > `repository \| ports \| infrastructure \| models \| schemas` > `domain` | `(routers) \| (router) \| (tasks) \| (cli)` > `(dependencies) : (presenters)` > `(graphs)` > `(supervisor)` > application tier (`services : service : pipeline : stages : runtime : tools : prompts : ...`) > `(repository) : (repositories) : (infrastructure)` > `(ports) : (models) : (schemas) : (erase) : (candidates)` > `(domain)` | R11.5, R3.9, Tasks 17–18 |
+| Rule 5: one protected contract per module | A pair per module: public API, and `models` readable only by repositories (Option 1), the models registry and the entrypoints. Row-type use of another module's ORM class is a named, commented allowed importer per file | R11.1, R17.1 |
+| Option 1 covers cross-module access | Option 1 is reads only; writes go through the owner's public repository/service (plus a `documents-no-usage-models` contract) | R10.1 |
+| `__init__` with explicit re-exports | Every module's `__init__` is lazy (PEP 562, `_EXPORTS` + `TYPE_CHECKING`), with a fresh-import cycle test | R15.4, R12.1 |
+| — | Response mappers in an optional `presenters.py` layer | R11.5 |
+| Files over ~800 lines are split | Two classes stay over: `research/supervisor/graph.py` (`SupervisorGraph`, 1,144 lines) and `retrieval/services/unified.py` (`RetrievalService`, 851); splitting either class is a structural change, not a move | R14.1 |
+| OpenAPI component names unchanged | Kept by pinning `__module__` on companies' and research's `ReportOut`/`ReportListOut` (twin class names); renaming is a follow-up | R11.4 |
+| — | Moving models changes SQLAlchemy's flush order within one flush; every flipped FK pair without `relationship()` was audited | R13.1 |
+| `pipeline-no-asyncpg` and other old contracts replaced | Dropped in Task 19 as covered by rules 1/3; an application-tier no-asyncpg contract is a follow-up | R19.3(f) |
+| Path map and codemod in `backend/tools/restructure/` | Deleted when the restructure finished (Task 20); the map survives as the frozen `docs/architecture/modular-monolith-path-map.md`, and the boundary tests that read it now read the source tree | Task 20 brief |
+| Tests mirror the source tree | Module tests are in `tests/{unit,integration}/<module>/`; cross-cutting tests stay flat in `tests/unit/`; research's integration tests stay in `tests/integration/agents/runtime/` for its `conftest.py` (follow-up) | Task 17 |
+
+Every whole-file placement that differs from the "File → module map" is in
+the appendix table above; the follow-ups are listed in ADR-0027.
