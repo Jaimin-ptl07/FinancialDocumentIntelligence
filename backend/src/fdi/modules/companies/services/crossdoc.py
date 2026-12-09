@@ -2,10 +2,9 @@
 
 Enumerates every document, reads each one's already-cached `embedding` and
 `knowledge` artifacts, clusters documents on embedding similarity, and folds each
-cluster into an entity record. A pipeline-layer service that imports platform
-(repository + store) and core -- the same shape as fdi.modules.documents.services.intake and
-fdi.modules.evaluation.services.eval_run, called by an API route. pipeline -> platform -> core
-is legal under the layers contract. Makes no new embedding call: the vectors are
+cluster into an entity record. An application service over its module's
+repositories, the artifact store and its pure domain, called by an API route.
+Makes no new embedding call: the vectors are
 the SP-13 per-section vectors already stored, mean-pooled by fdi.modules.companies.domain.crossdoc.
 """
 

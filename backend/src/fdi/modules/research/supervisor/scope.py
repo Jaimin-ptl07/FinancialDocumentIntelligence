@@ -1,7 +1,7 @@
 """The run's Company scope as the nodes read it: the single Company, the Reports'
 Companies, whether a tool call reaches outside a pinned scope (UX3, ADR-0019),
-completing a proposed Claim from the scope, and the scope line the prompts show. Cut
-out of the graph module when Task 17 split it; bodies verbatim."""
+completing a proposed Claim from the scope, and the scope line the prompts show. Split
+out of the graph module (`graph.py`)."""
 
 from collections.abc import Mapping
 from dataclasses import replace
@@ -70,7 +70,7 @@ def _named(arguments: object, keys: frozenset[str]) -> list[str]:
 
 
 async def outside_scope(s: Any, state: SupervisorState,
-                         arguments: Mapping[str, object]) -> str | None:
+                        arguments: Mapping[str, object]) -> str | None:
     """Why a call reaches outside the Conversation's pinned Companies (UX3,
     ADR-0019), or None when it does not (or nothing is pinned)."""
     scope = state.get("scope") or {}

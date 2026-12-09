@@ -6,8 +6,8 @@ The public API of this module: what other modules use, and nothing more. Never
 ORM models, never routers (the composition root imports `router` directly).
 `fdi.modules.llmops.domain` is public too.
 
-The names load on first use (PEP 562, the default template since R12.1; retrofitted
-in Task 19), not when the package is imported, so importing a submodule (its
+The names load on first use (PEP 562, the default template since R12.1), not when
+the package is imported, so importing a submodule (its
 `domain`, its `models`) never pulls in the whole module.
 """
 

@@ -1,7 +1,7 @@
 """The engine's entry points: `extract_fields` plans, reuses fresh reads and
 reads only the stale Fields unit by unit; `extract_document` runs the configured
 schema document through it; and the `extract` / `factsheet` API jobs with
-their submit-time check. Cut out of the extractor module (Task 13); bodies
+their submit-time check. Cut out of the extractor module; bodies
 verbatim."""
 
 import hashlib
@@ -243,7 +243,7 @@ async def _read_stale(
         for spec, record in zip(unit.fields, read.records, strict=True):
             f = by_spec[id(spec)]
             record = attach_regions(record, spec, doc_id=ctx.doc_id,
-                                     provenance=provenance, structure=structure)
+                                    provenance=provenance, structure=structure)
             error = read.error
             if error is None and read.asked and not record.get("answered", True):
                 error = _NOT_ANSWERED

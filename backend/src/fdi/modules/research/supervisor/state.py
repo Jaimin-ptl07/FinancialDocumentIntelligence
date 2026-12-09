@@ -1,8 +1,7 @@
 """The supervisor graph's names and limits, and its checkpointed state (the
-`State` section of the graph module, cut out when Task 17 split it; bodies
-verbatim): the graph and specialist names and usage sources, the round and task
-limits, the stop sets, the state coercers and the `TaskState` / `SupervisorState`
-shapes LangGraph checkpoints."""
+`State` section split out of the graph module): the graph and specialist names and
+usage sources, the round and task limits, the stop sets, the state coercers and
+the `TaskState` / `SupervisorState` shapes LangGraph checkpoints."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -18,31 +17,22 @@ from fdi.modules.agents import (
     RESEARCH,
     RunCancelled,
 )
-from fdi.modules.agents.domain.runtime import (
-    StopReason,
-)
+from fdi.modules.agents.domain.runtime import StopReason
 
 SUPERVISOR_GRAPH: Final = "supervisor"
 
-
 SUPERVISOR: Final = "supervisor"
-
 
 RESEARCH_AGENT: Final = RESEARCH
 
-
 SOURCE_SUPERVISOR: Final = "agent_supervisor"
-
 
 SOURCE_RESEARCH: Final = "agent_research"
 
-
 SOURCE_VERIFICATION: Final = "agent_verification"
-
 
 # The specialists a plan may delegate to (design §3.2).
 SPECIALISTS: Final = (RESEARCH, EXTRACTION, ANALYTICS, COMPARISON, REPORTING)
-
 
 # The tool-using specialists: each runs the same loop with its own prompt
 # (by name: the run's pinned version is used, registry R2), tools and usage
@@ -52,39 +42,31 @@ AGENT_PROMPTS: Final[Mapping[str, str]] = {
     ANALYTICS: "analytics", COMPARISON: "comparison",
 }
 
-
 SOURCES: Final[Mapping[str, str]] = {
     RESEARCH: SOURCE_RESEARCH, EXTRACTION: "agent_extraction",
     ANALYTICS: "agent_analytics", COMPARISON: "agent_comparison",
 }
 
-
 # Extra research rounds after verification when key figures failed.
 EXTRA_RESEARCH_ROUNDS: Final = 1
-
 
 # The most tasks one plan may hold (the dispatch budget also bounds it; the
 # verification task and the extra round need dispatches too).
 MAX_PLANNED_TASKS: Final = 5
 
-
 # A task's iteration cap above its tool budget: room to report findings.
 FINISH_ITERATIONS: Final = 2
-
 
 # Tool-call steps of a deferred reporting task (never collide with planned
 # tasks' ordinal * 1000 + iteration).
 REPORT_STEP: Final = 900_000
 
-
 _TRANSIENT: Final = (openai.APIConnectionError, openai.APITimeoutError, openai.RateLimitError,
                      openai.InternalServerError, ConnectionError, TimeoutError)
 
-
 # Stops after which no model may be called again in this run.
 HARD_STOPS: Final = frozenset({StopReason.MAX_TOKENS.value, StopReason.WALL_CLOCK.value,
-                                StopReason.DAILY_SPEND_CAP.value})
-
+                               StopReason.DAILY_SPEND_CAP.value})
 
 # Stops that end the research (UX4, #85): the hard ones, and the Invitee
 # rejecting an Approval. Unlike a hard stop, a rejection still lets the writer

@@ -57,7 +57,7 @@ def _groundtruth(directory: Path) -> list[GroundTruth]:
 
 
 async def run_fog(services: EvalServices, ev: Eval
-                   ) -> tuple[SideResult, SideResult, dict[str, object]]:
+                  ) -> tuple[SideResult, SideResult, dict[str, object]]:
     if services.extractor is None:
         raise EvalFailed("the FOG-mapping eval needs the extractor client (FDI_GPT_*)")
     schema = services.schema

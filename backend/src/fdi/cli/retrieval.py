@@ -1,5 +1,5 @@
 """`fdi-retrieval` console-script root: the command lives in retrieval's CLI
-(`fdi.modules.retrieval.cli.main_retrieval`, Task 19, R19.1). This root supplies the one
+(`fdi.modules.retrieval.cli.main_retrieval`, R19.1). This root supplies the one
 thing a module may not import: the worker's `fdi.run_stage` task."""
 
 from typing import Any

@@ -17,7 +17,8 @@ from typing import Final
 
 from fdi.modules.agents.domain.responses import fence_report_data
 
-# Re-exported: defined in core so core's own prompts can carry a hash too.
+# Re-exported: defined in the shared kernel (`fdi.shared.llm.call`) so every
+# module's prompts, domain ones included, can carry a hash too.
 from fdi.shared.llm.call import Prompt as Prompt
 
 _DATA_RULE: Final = (

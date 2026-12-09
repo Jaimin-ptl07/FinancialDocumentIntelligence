@@ -1,5 +1,5 @@
-"""The request's correlation id as a FastAPI dependency (ruling R23.1). Moved out of
-`fdi.modules.jobs.dependencies`; it only reads the id `CorrelationIdMiddleware` bound."""
+"""The request's correlation id as a FastAPI dependency (ruling R23.1): it only reads
+the id `CorrelationIdMiddleware` bound, so any module's routes can use it."""
 
 from typing import Annotated
 

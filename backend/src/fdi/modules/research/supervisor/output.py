@@ -1,6 +1,6 @@
 """The supervisor's structured model output (the `understand` node's
-`Understanding`) and the small readers of model output its nodes share. Cut out of
-the graph module when Task 17 split it; bodies verbatim."""
+`Understanding`) and the small readers of model output its nodes share. Split out of
+the graph module (`graph.py`)."""
 
 import re
 from collections.abc import Sequence
@@ -8,9 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from fdi.modules.agents.domain.plan import (
-    Intent,
-)
+from fdi.modules.agents.domain.plan import Intent
 from fdi.modules.agents.domain.responses import fence_report_data, tool_message_content
 from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.research.domain.report import ReportKind

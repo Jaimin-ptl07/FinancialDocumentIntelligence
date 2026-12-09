@@ -20,7 +20,7 @@ root (`fdi.api.router.include_routers`) includes at their original positions:
 `search_router` (`/search`, `/retrieve/vector`) right after documents' `router`,
 then companies' `POST /entities/resolve`, then `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`),
-then research's `/ask` (Task 17) and extraction's `/extract/document` ..
+then research's `/ask` and extraction's `/extract/document` ..
 `/schema/validate`. The route table keeps its order."""
 
 from collections.abc import Mapping
@@ -63,15 +63,9 @@ from fdi.modules.retrieval.services.entities import (
     entity_timeline,
 )
 from fdi.modules.retrieval.services.evidence import RetrievalRequest, inspected_body, package_body
-from fdi.modules.retrieval.services.graphquery import (
-    document_structure as document_structure_query,
-)
-from fdi.modules.retrieval.services.graphquery import (
-    neighbors as neighbors_query,
-)
-from fdi.modules.retrieval.services.graphquery import (
-    reading_order as reading_order_query,
-)
+from fdi.modules.retrieval.services.graphquery import document_structure as document_structure_query
+from fdi.modules.retrieval.services.graphquery import neighbors as neighbors_query
+from fdi.modules.retrieval.services.graphquery import reading_order as reading_order_query
 from fdi.modules.retrieval.services.legacy import legacy_search
 from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
 from fdi.modules.retrieval.services.unified import RetrievalService

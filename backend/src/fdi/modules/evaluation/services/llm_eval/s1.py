@@ -74,7 +74,7 @@ def _overrides_param(overrides: Overrides) -> dict[str, object]:
 
 
 async def run_s1(services: EvalServices, ev: Eval
-                  ) -> tuple[SideResult, SideResult, dict[str, object]]:
+                 ) -> tuple[SideResult, SideResult, dict[str, object]]:
     try:
         benchmark = load_benchmark(services.benchmark_dir)
     except (BenchmarkError, OSError, ValueError) as exc:
@@ -112,7 +112,7 @@ async def run_s1(services: EvalServices, ev: Eval
 
 
 async def require_exercised(services: EvalServices, ev: Eval,
-                             scope: ColumnElement[bool]) -> None:
+                            scope: ColumnElement[bool]) -> None:
     """R4 final review C1(b): an eval passes only if its draft side actually
     CALLED the draft -- at least one ledger row in `scope` for the
     operation, made with the draft prompt's name and version (a prompt

@@ -23,7 +23,7 @@ meaning and aliases). An automatic group never depends on its SIBLINGS --
 adding a Field to a schema must not change any other Field's definition hash,
 or story 11 ("adding one Field re-extracts only that Field") would be false.
 
-Split along its sections (Task 13 fix round 1), bodies verbatim:
+Split along its sections, bodies verbatim:
 `definitions` (types, limits, records), `parsing` (Field and group from/to
 a mapping), `rules` (validate and review), `hashing` (groups, definition
 hashes, engine specs), `diff` (version diff) and `standard` (the FDI

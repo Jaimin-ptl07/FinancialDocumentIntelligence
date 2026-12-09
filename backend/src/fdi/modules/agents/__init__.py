@@ -16,7 +16,7 @@ routers (the composition root imports the routers directly), never the adapters
 (`infrastructure/`: the composition roots build the Azure client, the checkpointer,
 the Run-event notifier and the Langfuse score sink) -- except `RunEventNotifier` as a
 type: research's Conversation event stream checks whether the notifier its
-dependency gave it can wake it (Task 17). Research's routes also use the request
+dependency gave it can wake it. Research's routes also use the request
 dependencies (`AgentBudgetDep` .. `RunEventNotifierDep`) and `/ask`'s `AskRequest`.
 The pure domain is public through `fdi.modules.agents.domain`.
 
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     # exhausted answer, the tool registry, the repositories research reads and
     # writes runs and Conversations through, and the prompts' data fence.
     # The request dependencies, the /ask request body and the Run-event notifier's
-    # type research's routes use (Task 17).
+    # type research's routes use.
     from fdi.modules.agents.dependencies import (
         AgentBudgetDep,
         AgentClientDep,

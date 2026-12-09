@@ -1,7 +1,7 @@
 """Helpers of the `plan` and `work` nodes: a specialist's pinned prompt, deferring
 the reporting task, the spans of calls the supervisor did not make and of each
-specialist turn, and a planned task's initial state. Cut out of the graph module
-when Task 17 split it; bodies verbatim."""
+specialist turn, and a planned task's initial state. Split out of the graph module
+(`graph.py`)."""
 
 from collections.abc import Awaitable, Mapping, Sequence
 from dataclasses import replace
@@ -11,12 +11,8 @@ from fdi.modules.agents import (
     RESEARCH,
     RunContext,
 )
-from fdi.modules.agents.domain.plan import (
-    PlannedTask,
-)
-from fdi.modules.research.supervisor.output import (
-    report_kind,
-)
+from fdi.modules.agents.domain.plan import PlannedTask
+from fdi.modules.research.supervisor.output import report_kind
 from fdi.modules.research.supervisor.state import (
     AGENT_PROMPTS,
     TaskState,

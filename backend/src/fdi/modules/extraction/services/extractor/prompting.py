@@ -1,7 +1,7 @@
 """The extractor's model-call seam: the `ExtractorClient` protocol (and the scripted
 `FakeExtractorClient` tests use), the `ExtractContext` every read threads through,
 the pinned prompt/model of one `extract.field` call, and its billing in the usage
-ledger. Cut out of the extractor module (Task 13); bodies verbatim."""
+ledger. Cut out of the extractor module; bodies verbatim."""
 
 import contextlib
 import uuid
@@ -120,7 +120,7 @@ async def _record_llm_usage(
 
 
 async def bill_call(*, ctx: ExtractContext, meta: CallMeta, usage: LlmCallUsage | None,
-                     failure: ModelCallFailed | None) -> None:
+                    failure: ModelCallFailed | None) -> None:
     """Record one extract() call -- spent, or failed -- in the usage ledger.
 
     Usage bookkeeping gets its own guard AND its own rollback, deliberately.

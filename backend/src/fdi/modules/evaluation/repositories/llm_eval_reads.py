@@ -1,4 +1,4 @@
-"""The `llm_eval` job's reads of other modules' rows (Option 1, Task 18 fix round 1):
+"""The `llm_eval` job's reads of other modules' rows (Option 1):
 the LLM usage ledger (usage), the eval's child API jobs (jobs) and their Agent
 runs (agents). SELECTs only -- the job writes those rows through their owners'
 public services (`RegistryRepository.record_llm_call`, `JobRepository`,

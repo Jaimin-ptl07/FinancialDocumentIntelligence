@@ -1,5 +1,5 @@
 """`fdi-audit` console-script root: the command lives in audit's CLI
-(`fdi.modules.audit.cli`, Task 19, R19.1)."""
+(`fdi.modules.audit.cli`, R19.1)."""
 
 from fdi.modules.audit import cli
 

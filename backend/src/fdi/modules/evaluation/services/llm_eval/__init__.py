@@ -52,7 +52,7 @@ An eval whose live side is degraded (the registry was unreadable, so live
 was served from a stale cache or the code) FAILS with "live side degraded"
 and no verdict: comparing a draft with a stand-in for live proves nothing.
 
-The job is a package (Task 18), cut along the module's own sections, bodies
+The job is a package, cut along the module's own sections, bodies
 verbatim: `common` (names, errors, services, the running eval's state), `start`
 (starting an eval), `prepare` (pinning both sides), `s1` and `fog` (the two
 evals), `finish` (cost, verdict, failure, report), `run` (the job body) and

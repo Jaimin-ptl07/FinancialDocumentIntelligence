@@ -2,8 +2,7 @@
 schema's key and name, the errors `SchemaService` raises, the views of
 schemas, versions and drafts (`SchemaSummary` .. `DraftView`), the helpers
 that build them, and a draft frozen for a draft run (`draft_snapshot`,
-`snapshot_view`, #87). Cut out of `fdi.modules.extraction.services.schemas`
-(Task 13 fix round 1); bodies verbatim."""
+`snapshot_view`, #87). Split out of `fdi.modules.extraction.services.schemas`."""
 
 from __future__ import annotations
 

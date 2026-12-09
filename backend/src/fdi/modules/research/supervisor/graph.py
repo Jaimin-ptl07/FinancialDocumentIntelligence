@@ -412,7 +412,7 @@ class SupervisorGraph:
                 if view is not None:
                     companies.append(await entry(view.id, view.name))
         years = fiscal_years([*as_list(u.get("fiscal_years")),
-                               *as_list(hint.get("fiscal_years"))])
+                              *as_list(hint.get("fiscal_years"))])
         basis = u.get("basis") or hint.get("basis")
         first = companies[0] if companies else None
         resolved = {
@@ -652,7 +652,7 @@ class SupervisorGraph:
                 claim = claim_from_body(c) if isinstance(c, Mapping) else None
                 if claim is not None:
                     claims.append(claim_body(scoped(claim, state, f"{t['key']}.{i + 1}",
-                                                     str(t["key"]))))
+                                                    str(t["key"]))))
         status = TaskStatus.COMPLETED
         if specialist == EXTRACTION and await self._left_for_review(ctx, str(t["task_id"])):
             status = TaskStatus.NEEDS_REVIEW
@@ -773,7 +773,7 @@ class SupervisorGraph:
                 raise RunCancelled(ctx.run_id)
             if approval.status != ApprovalStatus.APPROVED.value:
                 unmade_tool_span(name, specialist, approval="rejected",
-                                  error_kind="approval_rejected")
+                                 error_kind="approval_rejected")
                 await ctx.record_tool_call(AgentToolInvocationRow(
                     id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
                     step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,

@@ -36,8 +36,8 @@ Fiscal year (`correct_fiscal_year`) here too (S2.3). Either is marked
 `confirmed_by_invitee` and logged with who and when (append-only), and
 resolving the Report again -- re-processing, backfill -- never overwrites it.
 
-A pipeline-layer service, the same shape as `fdi.modules.companies.services.crossdoc`:
-pipeline -> platform -> core.
+An application service over companies' repositories and pure domain, like
+`fdi.modules.companies.services.crossdoc`.
 """
 
 from collections.abc import Mapping

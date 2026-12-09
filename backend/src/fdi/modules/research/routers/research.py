@@ -45,9 +45,7 @@ from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.research.models import (
-    ResearchReportRow,
-)
+from fdi.modules.research.models import ResearchReportRow
 from fdi.modules.research.presenters import (
     analytics_out,
     comparison_out,

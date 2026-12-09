@@ -1,6 +1,6 @@
 """The FDI standard schema: how the v4.3 document becomes version 1 of the
 standard schema (`compile_standard_schema`), with Field ids derived from its
-tags (`standard_field_id`). Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+tags (`standard_field_id`). Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations

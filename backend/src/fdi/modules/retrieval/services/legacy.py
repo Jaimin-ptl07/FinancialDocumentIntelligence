@@ -2,15 +2,13 @@
 `/retrieve/keyword` and the `/ask` `search` tool), served by the Retrieval
 service's hybrid path with their original semantics.
 
-Cut out of `fdi.modules.retrieval.services.unified` (restructure Task 14); the
+Cut out of `fdi.modules.retrieval.services.unified`; the
 bodies are verbatim.
 """
 
 from __future__ import annotations
 
-from pydantic import (
-    ValidationError,
-)
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents import DocumentRepository

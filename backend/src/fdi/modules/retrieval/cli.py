@@ -1,4 +1,4 @@
-"""Retrieval's two maintenance commands (Task 19, R19.1: one module CLI).
+"""Retrieval's two maintenance commands (R19.1: one module CLI).
 
 `fdi-retrieval` (`main_retrieval`) -- maintain the vector index the Retrieval service reads (S4).
 

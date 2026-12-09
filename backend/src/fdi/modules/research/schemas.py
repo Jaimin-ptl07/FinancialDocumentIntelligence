@@ -1,15 +1,13 @@
 """Research's HTTP views: the request and response bodies of `/api/v1/research`,
 `/research-reports`, `/analytics/results`, `/comparisons/results`, `/conversations`
-and `/reports` (cut out of those routers in Task 17)."""
+and `/reports`."""
 
 from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from fdi.modules.agents.domain.conversations import (
-    MAX_SCOPE_COMPANIES,
-)
+from fdi.modules.agents.domain.conversations import MAX_SCOPE_COMPANIES
 from fdi.modules.research.domain.report import ReportKind
 
 Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]

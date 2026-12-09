@@ -1,7 +1,6 @@
 """What every part of the `llm_eval` job shares: its names, limits and
 errors, the services it runs with, and the state of one running eval.
-Cut out of the single `llm_eval` module (Task 18); see the package
-docstring."""
+See the package docstring."""
 
 from __future__ import annotations
 

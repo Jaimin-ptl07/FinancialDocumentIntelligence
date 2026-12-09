@@ -23,8 +23,8 @@ from fdi.shared.llm.call import Operation
 
 
 async def prepare(services: EvalServices, eval_id: str, kind: EvalKind, draft_row_id: str,
-                   op: Operation, plan: Mapping[str, object], include_judge: bool,
-                   owner: str, api_job_id: str | None) -> Eval:
+                  op: Operation, plan: Mapping[str, object], include_judge: bool,
+                  owner: str, api_job_id: str | None) -> Eval:
     """Pin both sides and record the exact versions they will run."""
     async with services.session_factory() as s:
         draft = await draft_row(s, kind, draft_row_id)
@@ -48,8 +48,8 @@ async def prepare(services: EvalServices, eval_id: str, kind: EvalKind, draft_ro
     except Exception as exc:  # noqa: BLE001 -- a bad or unreadable draft fails the eval
         raise EvalFailed(f"the draft could not be pinned: {type(exc).__name__}: {exc}") from exc
     ev = Eval(id=eval_id, kind=kind, operation=op, plan=plan, include_judge=include_judge,
-               owner=owner, api_job_id=api_job_id, draft=draft, live=live,
-               draft_pin=draft_pin, overrides=overrides)
+              owner=owner, api_job_id=api_job_id, draft=draft, live=live,
+              draft_pin=draft_pin, overrides=overrides)
     async with services.session_factory() as s:
         repo = LlmEvalRunRepository(s)
         row = await repo.get(eval_id)

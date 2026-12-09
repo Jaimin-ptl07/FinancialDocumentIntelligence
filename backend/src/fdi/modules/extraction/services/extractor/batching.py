@@ -2,7 +2,7 @@
 service's hybrid path, scope it (candidate, basis and note-follow filters),
 rerank, render table cards, and ask the model ONCE for every Field in the unit
 ("Retrieve-once, extract-many"); plus the per-document artifacts a read uses
-(basis, structure, chunks, note map). Cut out of the extractor module (Task 13);
+(basis, structure, chunks, note map). Cut out of the extractor module;
 bodies verbatim."""
 
 import contextlib

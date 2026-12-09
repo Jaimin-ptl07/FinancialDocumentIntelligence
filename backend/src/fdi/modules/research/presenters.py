@@ -1,7 +1,6 @@
 """Research's presenters (R11.5): the response views built from its rows and the
 agent runtime's Conversation rows, and how a refused run or session becomes an HTTP
-error. Cut out of the research and conversations routers in Task 17 (the two
-routers' identical `_refused` became one `refused`)."""
+error. The research and conversations routers share one `refused`."""
 
 from fastapi import HTTPException
 

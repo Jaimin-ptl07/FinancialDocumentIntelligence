@@ -24,7 +24,6 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-
     # Report-erase hooks (R3.4): the types another module registers with.
     from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
 

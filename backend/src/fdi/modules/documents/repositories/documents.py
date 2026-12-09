@@ -29,7 +29,6 @@ class CorpusTotals(TypedDict):
     latest_ingested_at: datetime | None
 
 
-
 class DocumentRepository:
     """Document intake persistence. The caller owns the transaction."""
 

@@ -76,7 +76,8 @@ def include_routers(app: FastAPI) -> None:
 
     The public ones first: identity's /auth session routes, then /health and
     /ready (`fdi.api.routers.health`). Then the protected routes, which were
-    once one router interleaved across modules (restructure Tasks 10-18), so
+    once one router interleaved across modules (before the modular-monolith
+    restructure), so
     each part is included where its routes sat: documents' /ping-job, jobs'
     GET /jobs, the app-level job status/result routes
     (`fdi.api.routers.job_results`), documents' staleness routes, evaluation's

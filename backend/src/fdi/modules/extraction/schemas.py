@@ -94,7 +94,7 @@ class SchemaValidationView(BaseModel):
 
 
 # == `/api/v1/extraction-schemas` (routers.schemas): its request and response views,
-# cut out of the router (Task 19)
+# kept out of the router
 
 class DerivationIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -363,7 +363,7 @@ class ValidationOut(BaseModel):
 
 
 # == `/api/v1/extractions` and Extracted values (routers.extractions): its request and
-# response views, cut out of the router (Task 19)
+# response views, kept out of the router
 
 class ExtractionIn(BaseModel):
     schema_id: str

@@ -1,5 +1,5 @@
 """`fdi-admin` console-script root: the command lives in identity's CLI
-(`fdi.modules.identity.cli`, Task 19, R19.1)."""
+(`fdi.modules.identity.cli`, R19.1)."""
 
 from fdi.modules.identity import cli
 

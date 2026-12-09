@@ -8,7 +8,8 @@ or Report read path consults this module -- `CompanyRegistry` does not import
 it, and must not.
 
 The API calls `WorkspaceService`; nothing touches the workspace tables
-directly. pipeline -> platform, as `fdi.modules.companies.services.registry`.
+directly (an application service over its repository, as
+`fdi.modules.companies.services.registry`).
 """
 
 from dataclasses import dataclass

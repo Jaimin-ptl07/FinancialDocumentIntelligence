@@ -4,7 +4,7 @@ A companies router (R11.2). The composition root (`fdi.api.router`)
 includes it at the same position, between retrieval's `search_router`
 (`/search`, `/retrieve/vector`) and retrieval's `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`;
-both in `fdi.modules.retrieval.router` since Task 14), behind the same
+both in `fdi.modules.retrieval.router`), behind the same
 access-token gate."""
 
 from fastapi import APIRouter

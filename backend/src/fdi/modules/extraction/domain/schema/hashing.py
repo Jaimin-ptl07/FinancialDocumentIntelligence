@@ -1,7 +1,7 @@
 """Retrieval groups, hashing and engine specs: a Field's group
 (`resolve_group`), the part of a Field that changes what the model reads
 (`definition_hash`, `schema_hash`) and the engine's `FieldSpec`
-(`to_field_spec`). Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+(`to_field_spec`). Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations

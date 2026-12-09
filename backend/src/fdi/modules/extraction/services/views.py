@@ -2,7 +2,7 @@
 run statuses, the errors the service raises, the views (runs, values, results,
 comparisons, plans) and the helpers that build them -- values are judged when
 shown (`fdi.modules.extraction.domain.values`), never stored. Cut out of
-`fdi.modules.extraction.services.runs` (Task 13); bodies verbatim."""
+`fdi.modules.extraction.services.runs`; bodies verbatim."""
 
 from __future__ import annotations
 

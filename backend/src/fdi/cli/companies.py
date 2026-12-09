@@ -1,5 +1,5 @@
 """`fdi-companies` console-script root: the command lives in companies's CLI
-(`fdi.modules.companies.cli`, Task 19, R19.1)."""
+(`fdi.modules.companies.cli`, R19.1)."""
 
 from fdi.modules.companies import cli
 

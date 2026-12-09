@@ -58,39 +58,42 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # registry R2 (#118) sends the pinned `fog_mapping` prompt and model and
     # keys on them off-seed; the seeded prompt is MAP_PROMPT's own text, so
     # the body is unchanged.
-    # R3.3 (restructure Task 21) added the module's `PROMPTS` tuple for the
+    # R3.3 (the modular-monolith restructure) added the module's `PROMPTS` tuple for the
     # composed prompt catalogue; a constant no stage reads, body unchanged.
-    # R3.8 (restructure Task 23) moved `json_object` and `require_meta` into
+    # R3.8 (the restructure) moved `json_object` and `require_meta` into
     # fdi.shared.llm.call unchanged; fog_mapping calls neither, body unchanged.
-    # restructure Task 5 moved fdi.core.{hashing,serialization,numbers,quantity,
+    # the restructure moved fdi.core.{hashing,serialization,numbers,quantity,
     # reporting_unit,facts,llm_call,pricing} to fdi.shared and rewrote the imports of
     # the modules that use them; they leave this fdi.core closure and the import lines
     # moved, so every digest below was re-recorded. No body changed, no version bumped.
-    # restructure Task 9 moved the registry into fdi.modules.llmops: the stage's
+    # the restructure moved the registry into fdi.modules.llmops: the stage's
     # TYPE_CHECKING import of PinnedVersions now names `fdi.modules.llmops`. Import line
     # only, body unchanged, no version bumped.
-    # restructure Task 10 moved the stage framework and documents' fdi.core files into
+    # the restructure moved the stage framework and documents' fdi.core files into
     # fdi.modules.documents: each stage's imports now name `fdi.modules.documents`
     # (StageContext, REGISTRY), and the basis rules live in fdi.modules.documents.domain.
     # The closure follows the modules' `domain` packages (the old fdi.core's home), so
     # basis stays inside it. Every digest below was re-recorded; import lines and
     # module names only, no body changed, no version bumped.
-    # restructure Task 12 moved these five stages and their fdi.core closure into
+    # the restructure moved these five stages and their fdi.core closure into
     # fdi.modules.facts (stages/ and domain/, path map [moves]). Each closure is the
     # same set of files under the map (core.fog -> facts.domain.fog.objects, ...), and
     # with import statements dropped every file is identical except docstrings and
     # comments the codemod repointed at the new module paths (one wrapped). Every
     # digest below was re-recorded; no body changed, no version bumped.
-    # restructure Task 13 moved extraction into fdi.modules.extraction; the codemod
+    # the restructure moved extraction into fdi.modules.extraction; the codemod
     # repointed three docstrings in these closures at the new paths (documents'
     # basis.py, facts' factsheet.py and the fog_mapping stage). Docstrings only: every
     # digest below was re-recorded, no body changed, no version bumped.
-    # restructure Task 20 (docs sweep) repointed docstrings and comments in these
+    # the restructure's docs sweep repointed docstrings and comments in these
     # closures from the old `fdi.core`/`pipeline`/`platform` names to the current
     # paths (e.g. "Pure (`domain` law)", `documents/domain/basis.py`). The ASTs with
     # docstrings stripped are identical: every digest below was re-recorded, no body
     # changed, no version bumped.
-    "fog_mapping": (11, "863ef0a3b5dad6cb"),
+    # RF.1 (the restructure's final review) repointed the stage's module docstring at
+    # the extractor submodule that holds `_record_llm_usage` (`...extractor.prompting`).
+    # Docstring only: re-recorded, no body changed, no version bumped.
+    "fog_mapping": (11, "569b0d9b1a532900"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

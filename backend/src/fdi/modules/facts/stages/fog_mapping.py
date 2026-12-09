@@ -21,7 +21,8 @@ through as an optional keyword, defaulting to None, so every existing caller
 (including this module's own tests) is unaffected. Its lookup from
 `ctx.services` is a plain `Mapping.get`, which cannot raise on a missing key,
 and recording a call is guarded SEPARATELY from the model call that produced
-it -- a measured scar (fdi.modules.extraction.services.extractor's `_record_llm_usage` guard)
+it -- a measured scar (fdi.modules.extraction.services.extractor.prompting's
+`_record_llm_usage` guard)
 showed a failed usage write poisoning a shared DB session and silently
 killing retrieval for every later unit in a document. Costing is bookkeeping
 and must never be able to take extraction down with it.

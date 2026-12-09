@@ -1,7 +1,7 @@
 """Parsing a Field or group from a request or a stored row
 (`field_from_mapping`, `group_from_mapping`) and back (`field_to_mapping`,
 `group_to_mapping`); `default_instructions`.
-Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations

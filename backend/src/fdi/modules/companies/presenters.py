@@ -1,7 +1,7 @@
 """Companies' presenters (R11.5): the response bodies in `fdi.modules.companies.schemas`
 built from the registry's values (`company_out`, `change_out`, `report_out`), and how
 a refused registry change becomes an HTTP error (`refused`). The HTTP glue companies'
-and research's routers share (R11.3); moved out of `dependencies` in Task 17."""
+and research's routers share (R11.3)."""
 
 from fastapi import HTTPException, status
 

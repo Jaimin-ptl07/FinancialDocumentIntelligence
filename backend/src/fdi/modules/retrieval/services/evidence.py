@@ -4,7 +4,7 @@ targets, paths, channels) and validates before any I/O, the package it returns
 (Evidence, Report outcomes, path outcomes, the Fiscal-year grouping), and the
 JSON bodies the API serves them as.
 
-Cut out of `fdi.modules.retrieval.services.unified` (restructure Task 14); the
+Cut out of `fdi.modules.retrieval.services.unified`; the
 bodies are verbatim.
 """
 

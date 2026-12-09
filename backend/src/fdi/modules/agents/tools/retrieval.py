@@ -33,9 +33,7 @@ from fdi.modules.retrieval import (
     VectorStore,
     legacy_search,
 )
-from fdi.modules.retrieval import (
-    compare_concept_across_versions as compare_concept_,
-)
+from fdi.modules.retrieval import compare_concept_across_versions as compare_concept_
 from fdi.modules.retrieval import concept_lookup as concept_lookup_
 from fdi.modules.retrieval import document_structure as document_structure_
 from fdi.modules.retrieval import entity_timeline as entity_timeline_

@@ -27,9 +27,7 @@ from fdi.modules.llmops import (
     PROMPT_SUBJECT,
     LlmEvalRunRepository,
 )
-from fdi.modules.llmops.domain.gate import (
-    Verdict,
-)
+from fdi.modules.llmops.domain.gate import Verdict
 from fdi.modules.llmops.models import LlmEvalRun
 
 # --- finishing -------------------------------------------------------------

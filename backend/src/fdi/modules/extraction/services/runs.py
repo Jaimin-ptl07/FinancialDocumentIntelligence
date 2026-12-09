@@ -28,7 +28,7 @@ and the agent tools) and the Financial facts projection skip a read only a
 draft run has used, and reviewing one is refused (`DraftValue`). A
 published run that later reuses such a read adopts it.
 
-Split along its sections (Task 13), bodies verbatim: the views of runs and
+Split along its sections, bodies verbatim: the views of runs and
 Extracted values and the helpers that build them are in
 `fdi.modules.extraction.services.views`; running a run (`execute_run`) and the
 `extraction` API job are in `fdi.modules.extraction.services.execution`; this

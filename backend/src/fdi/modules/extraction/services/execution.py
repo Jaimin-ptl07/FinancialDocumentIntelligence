@@ -1,7 +1,7 @@
 """Executing an Extraction run (the worker): `execute_run` runs it Report by
 Report to a terminal status under the at-least-once contract in
 `fdi.modules.extraction.services.runs`' docstring, and the `extraction` API job
-that calls it. Cut out of `fdi.modules.extraction.services.runs` (Task 13);
+that calls it. Cut out of `fdi.modules.extraction.services.runs`;
 bodies verbatim."""
 
 from __future__ import annotations

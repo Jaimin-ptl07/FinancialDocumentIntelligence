@@ -1,7 +1,7 @@
 """What an Extraction schema is made of: the allowed data types, origins,
 basis preferences and limits, the standard schema's uuid5 namespace, the
 `Derivation`, `GroupDefinition` and `FieldDefinition` records and
-`SchemaInputError`. Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+`SchemaInputError`. Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations

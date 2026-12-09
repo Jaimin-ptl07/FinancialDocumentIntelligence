@@ -58,7 +58,7 @@ async def run_eval(eval_id: str, services: EvalServices, *,
         if owner is None:
             raise EvalFailed("the admin who started the eval no longer exists")
         ev = await prepare(services, eval_id, kind, draft_row_id, op, plan, include_judge,
-                            owner, api_job_id)
+                           owner, api_job_id)
         ev.lease, ev.deadline = lease, deadline
         if plan.get("kind") == "s1":
             live, draft, extra = await run_s1(services, ev)

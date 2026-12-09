@@ -18,10 +18,11 @@ never the tables. Rules it enforces:
   draft is an ordinary draft write (same compare-and-set), so revisions only
   ever grow.
 
-pipeline -> platform + core, like `fdi.modules.companies.services.workspaces`. The caller owns
-the transaction: writes flush, the caller commits.
+An application service over extraction's repository and pure domain, like
+`fdi.modules.companies.services.workspaces`. The caller owns the transaction:
+writes flush, the caller commits.
 
-Split (Task 13 fix round 1), bodies verbatim: the standard schema's
+Split, bodies verbatim: the standard schema's
 constants, the service's errors, the views of schemas, versions and drafts,
 the helpers that build them and the draft-run snapshot (`draft_snapshot`,
 `snapshot_view`) are in `fdi.modules.extraction.services.schema_values`;
