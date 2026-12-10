@@ -27,8 +27,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.core.retrieval import build_chunks
-from fdi.pipeline.registry import REGISTRY
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 
 
 class ChunksStage:

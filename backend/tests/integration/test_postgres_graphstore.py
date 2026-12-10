@@ -15,10 +15,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.graph import build_graph
+from fdi.modules.documents.domain.graph import build_graph
+from fdi.modules.documents.models import Document
 from fdi.pipeline.graphstore import FakeGraphStore, GraphStore
 from fdi.pipeline.stages.graphload import _namespace_edge, _namespace_node
-from fdi.platform.db.models import Document, GraphEdgeRow, GraphNodeRow
+from fdi.platform.db.models import GraphEdgeRow, GraphNodeRow
 from fdi.platform.graphstore import PostgresGraphStore
 
 pytestmark = pytest.mark.integration

@@ -23,13 +23,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import Numeric, and_, func, literal, or_, select
+from sqlalchemy import Numeric, and_, delete, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from fdi.modules.usage.models import LlmUsageEvent
+from fdi.modules.jobs.models import ApiJob
+from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
 from fdi.platform.config import Settings
-from fdi.platform.db.models import AgentRunRow, ApiJob
+from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import CallMeta
 
 # llm_usage_event.status (migration 0033).
@@ -65,8 +66,9 @@ def usage_cost_usd(e: type[LlmUsageEvent], prices: UsagePrices) -> ColumnElement
 
 
 class UsageRepository:
-    """Writes the usage ledger (`llm_usage_event`) and reads an owner's
-    spend from it."""
+    """Writes the usage ledger (`llm_usage_event`, `ocr_usage_event`) and reads
+    an owner's spend from it. Other modules write the ledger only through it
+    (R10.1): documents records OCR usage and drops a Report's rows here."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -152,3 +154,37 @@ class UsageRepository:
             )
         )
         await self._s.flush()
+
+    async def record_ocr_usage(
+        self,
+        id: str,
+        *,
+        doc_id: str,
+        stage_run_id: str,
+        correlation_id: str | None,
+        page_count: int,
+        azure_model: str,
+        duration_ms: int,
+    ) -> None:
+        """One billed OCR read (costing feature), flushed on the caller's
+        session. Moved verbatim from documents' `RegistryRepository` (R10.1)."""
+        self._s.add(
+            OcrUsageEvent(
+                id=id, doc_id=doc_id, stage_run_id=stage_run_id,
+                correlation_id=correlation_id, page_count=page_count,
+                azure_model=azure_model, duration_ms=duration_ms,
+            )
+        )
+        await self._s.flush()
+
+    async def delete_for_document(self, doc_id: str) -> None:
+        """Delete a Report's usage rows -- OCR first, then LLM -- on the caller's
+        session, without a flush: the caller deletes the rows they reference
+        (stage_run, then document) and flushes. Moved verbatim from documents'
+        `DocumentRepository.delete` (R10.1)."""
+        await self._s.execute(
+            delete(OcrUsageEvent).where(OcrUsageEvent.doc_id == doc_id)
+        )
+        await self._s.execute(
+            delete(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
+        )

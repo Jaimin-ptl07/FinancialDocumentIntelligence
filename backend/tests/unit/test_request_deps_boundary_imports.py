@@ -110,13 +110,13 @@ def _all_files() -> set[str]:
 @pytest.mark.parametrize(("module", "owners", "guard"), [
     # R3.8: the chat helpers and json_object live beside the model-call policy
     ("fdi.infrastructure.llm.model_policy", ("agents",), {"fdi.core.agent_plan"}),
-    ("fdi.platform.semantic", ("agents",), {"fdi.platform.agent"}),
+    ("fdi.modules.documents.infrastructure.azure_semantic", ("agents",), {"fdi.platform.agent"}),
     ("fdi.platform.extractor", ("agents",), {"fdi.platform.agent"}),
     # R3.8: require_meta is fdi.shared.llm.call's
-    ("fdi.pipeline.semantic", ("agents",), {"fdi.pipeline.agent"}),
+    ("fdi.modules.documents.ports.semantic", ("agents",), {"fdi.pipeline.agent"}),
     ("fdi.pipeline.extractor", ("agents",), {"fdi.pipeline.agent"}),
     # R3.8: LLM_EVAL_JOB is fdi.modules.llmops.domain.gate's
-    ("fdi.api.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
+    ("fdi.modules.jobs.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
     ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
     ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
@@ -128,7 +128,8 @@ def test_the_module_imports_nothing_the_map_sends_above_it(
 ) -> None:
     above = _modules_of(*owners)
     assert guard <= above  # guards a vacuous check
-    # An owner that has moved is imported under its new name, so compare both.
-    above |= {MOVES[o] for o in above}
+    # An owner that has moved is imported under its new name, so compare both,
+    # and its public package too: a re-export from `fdi.modules.<owner>` counts.
+    above |= {MOVES[o] for o in above} | {f"fdi.modules.{o}" for o in owners}
     imported = _imports(module)
     assert not imported & above, sorted(imported & above)

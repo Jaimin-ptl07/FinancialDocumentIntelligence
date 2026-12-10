@@ -15,30 +15,32 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.agent import TOOL_RESULT_MAX_CHARS, AgentResponse, ToolCall
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import (
+    BasisStage,
+    DagResolver,
+    RegistryRepository,
+    intake_document,
+    run_stage,
+)
+from fdi.modules.documents.pipeline.registry import StageRegistry
+from fdi.modules.documents.ports.ocr import FakeOcrClient
+from fdi.modules.documents.ports.semantic import FakeSemanticClient
+from fdi.modules.documents.stages.ast import AstStage
+from fdi.modules.documents.stages.graph import GraphStage
+from fdi.modules.documents.stages.normalize import NormalizeStage
+from fdi.modules.documents.stages.ocr import OcrStage
+from fdi.modules.documents.stages.provenance import ProvenanceStage
+from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.documents.stages.structure import StructureStage
 from fdi.modules.usage import UsagePrices
 from fdi.pipeline.agent import FakeAgentClient
 from fdi.pipeline.agent_tools import AgentContext
 from fdi.pipeline.ask import answer_question
 from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.intake import intake_document
-from fdi.pipeline.ocr import FakeOcrClient
-from fdi.pipeline.registry import StageRegistry
-from fdi.pipeline.resolver import DagResolver
-from fdi.pipeline.run import run_stage
-from fdi.pipeline.semantic import FakeSemanticClient
-from fdi.pipeline.stages.ast import AstStage
-from fdi.pipeline.stages.basis import BasisStage
 from fdi.pipeline.stages.chunks import ChunksStage
 from fdi.pipeline.stages.embedding import EmbeddingStage
-from fdi.pipeline.stages.graph import GraphStage
 from fdi.pipeline.stages.index import IndexStage
-from fdi.pipeline.stages.normalize import NormalizeStage
-from fdi.pipeline.stages.ocr import OcrStage
-from fdi.pipeline.stages.provenance import ProvenanceStage
-from fdi.pipeline.stages.semantic import SemanticStage
-from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
-from fdi.platform.db.repository import RegistryRepository
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration

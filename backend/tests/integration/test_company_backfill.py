@@ -110,7 +110,7 @@ async def test_backfill_skips_a_report_with_no_text_yet(session_factory, store) 
 
 
 async def test_one_report_failing_does_not_stop_the_others(session_factory, store) -> None:
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
 
     broken = await ingest(
         session_factory, store, doc_key=f"broken-{uuid.uuid4()}",

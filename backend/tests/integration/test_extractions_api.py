@@ -78,7 +78,7 @@ async def reports(session_factory, store, fakes) -> list[str]:
 
 async def _work(session_factory, store, fakes, accepted, extractor) -> None:
     """Play the worker for one queued run."""
-    from fdi.pipeline.jobs import execute_job
+    from fdi.modules.jobs import execute_job
 
     embedder, vector_store = fakes
     await execute_job(accepted["job_id"], job_services(
@@ -305,7 +305,7 @@ async def test_forcing_a_field_rereads_it(
 async def test_runs_are_private_and_requests_are_checked(
     api, invitee, another_invitee, reports, session_factory, store, fakes
 ) -> None:
-    from fdi.pipeline.intake import intake_document
+    from fdi.modules.documents import intake_document
 
     unindexed = await intake_document(
         pdf=b"%PDF-1.7\n%unindexed\n" + reports[0].encode(), filename="u.pdf",
@@ -480,11 +480,11 @@ async def test_extraction_uses_pinned_extract_model(
     from sqlalchemy import delete
 
     from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.jobs import execute_job
     from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
     from fdi.modules.llmops.repository import LlmRegistryRepository
     from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
     from fdi.modules.llmops.services.registry.seed import seed_registry
-    from fdi.pipeline.jobs import execute_job
     from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 

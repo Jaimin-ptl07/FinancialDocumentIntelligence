@@ -22,9 +22,9 @@ import structlog
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.ontology import CanonicalConcept
-from fdi.core.semantic import SectionType
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.domain.ontology import CanonicalConcept
+from fdi.modules.documents.domain.semantic import SectionType
 from fdi.pipeline.crossdoc import resolve_entities as resolve_entities_
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.entities import compare_concept_across_versions as compare_concept_

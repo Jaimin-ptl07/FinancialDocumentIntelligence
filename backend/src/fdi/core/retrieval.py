@@ -15,8 +15,8 @@ longer consumes a resolve_chunks() result -- there is no per-search artifact
 read behind it any more. fuse (RT-4) is the second consumer of this hit shape:
 pure Reciprocal Rank Fusion over RT-2's vector_search and RT-3's keyword_search
 hit lists. Reads inputs as plain Mappings -- no import of
-fdi.core.ast/semantic/provenance, no import of fdi.platform.*/fdi.pipeline.*
-(fdi.core.basis's pure, total `page_basis` lookup is the one exception, per
+fdi.modules.documents.domain.ast/semantic/provenance, no import of fdi.platform.*/fdi.pipeline.*
+(fdi.modules.documents.domain.basis's pure, total `page_basis` lookup is the one exception, per
 the TR-1 design: basis is a first-class dimension tagged onto every card).
 Never raises: malformed/partial input degrades per-field (section_type/page ->
 None, basis -> "unknown").
@@ -30,7 +30,7 @@ Postgres row-building step left in this module.
 import re
 from collections.abc import Mapping, Sequence
 
-from fdi.core.basis import page_basis
+from fdi.modules.documents.domain.basis import page_basis
 
 _STATEMENT_TYPE_ANCHORS: tuple[tuple[str, str], ...] = (
     ("balance sheet", "BS"),

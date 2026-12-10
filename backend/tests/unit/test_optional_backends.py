@@ -13,7 +13,7 @@ missing one is a composition bug and says so -- still never a bare KeyError.
 
 import pytest
 
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents import StageContext
 from fdi.pipeline.stages.graphload import GraphLoadStage
 from fdi.pipeline.stages.index import IndexStage
 

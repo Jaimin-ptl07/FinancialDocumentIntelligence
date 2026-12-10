@@ -28,8 +28,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.identity.models import AppUser
+from fdi.modules.jobs.models import ApiJob
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
-from fdi.platform.db.models import ApiJob
 from fdi.shared.llm.call import prompt_hash
 
 RegistryKind = Literal["prompt", "model"]

@@ -23,6 +23,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
 from fdi.modules.audit.models import AuditEventRow
+from fdi.modules.documents import RegistryRepository
+from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.jobs import JobRepository, execute_job
+from fdi.modules.jobs.models import OutboxEventRow
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
@@ -34,7 +38,6 @@ from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.agent_tool_registry import eval_refusal
-from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import (
     NEVER_EXERCISED,
     SPEND_CAP_REACHED,
@@ -47,13 +50,7 @@ from fdi.pipeline.llm_eval import (
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.models import (
-    AgentRunRow,
-    Document,
-    OutboxEventRow,
-    StageRun,
-)
-from fdi.platform.db.repository import JobRepository, RegistryRepository
+from fdi.platform.db.models import AgentRunRow
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS
@@ -760,7 +757,7 @@ async def test_a_redelivered_eval_reuses_its_item_runs(
 async def test_a_lost_lease_stops_the_eval_without_writing(
     session_factory, store, admin, registry, tmp_path
 ) -> None:
-    from fdi.pipeline.leases import LeaseKeeper
+    from fdi.modules.jobs import LeaseKeeper
 
     benchmark, doc_keys, _doc_ids = await _fog_reports(session_factory, store, tmp_path)
     started = await _start(session_factory, await _fog_prompt_draft(session_factory),

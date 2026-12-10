@@ -16,14 +16,21 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.api import limits as ratelimit
 from fdi.api.companies_deps import EraseServicesDep
-from fdi.api.documents_deps import StoreDep
-from fdi.api.jobs_deps import DispatcherDep, RateLimitsDep
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.documents.models import Document
 from fdi.modules.identity import CurrentUserDep
+from fdi.modules.jobs import (
+    UPLOADS,
+    DispatcherDep,
+    RateLimitsDep,
+    admit_upload,
+    refund,
+    set_quota_headers,
+)
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,
@@ -45,8 +52,6 @@ from fdi.pipeline.filings import (
     upload_into_company,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.models import Document
-from fdi.platform.db.repository import DocumentRepository
 
 router = APIRouter(prefix="/companies", tags=["companies"])
 log = structlog.get_logger(__name__)
@@ -474,7 +479,7 @@ async def upload_report(
         raise HTTPException(status_code=413, detail=f"file exceeds {cap_mb} MB")
     fy = fiscal_year.strip() if fiscal_year and fiscal_year.strip() else None
     # Metered only once the upload is acceptable: a 415/413 costs nothing.
-    quota = await ratelimit.admit_upload(limits, invitee_id)
+    quota = await admit_upload(limits, invitee_id)
 
     async def audit(s: AsyncSession, doc: Document) -> None:
         record_audit(
@@ -497,12 +502,12 @@ async def upload_report(
             on_created=audit,
         )
     except (CompanyCurationError, FiledElsewhere) as exc:
-        await ratelimit.refund(limits, ratelimit.UPLOADS, invitee_id)
+        await refund(limits, UPLOADS, invitee_id)
         raise _upload_refused(exc) from exc
     except Exception:
-        await ratelimit.refund(limits, ratelimit.UPLOADS, invitee_id)
+        await refund(limits, UPLOADS, invitee_id)
         raise
-    ratelimit.set_quota_headers(response, quota)
+    set_quota_headers(response, quota)
 
     started = False
     if upload.created:

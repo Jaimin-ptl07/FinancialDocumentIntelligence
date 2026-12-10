@@ -1,4 +1,4 @@
-"""Every module-level `Prompt` in fdi.core / fdi.pipeline is in ALL_PROMPTS, so
+"""Every module-level `Prompt` in fdi.core / fdi.pipeline / fdi.modules is in ALL_PROMPTS, so
 the prompt registry seeds it (R1, #117). A source scan: importing every module
 would need Settings.
 
@@ -17,7 +17,7 @@ _DEF = re.compile(r'^[A-Z_][A-Z0-9_]*\s*(?::[^=]+)?=\s*Prompt\(\s*"([a-z_]+)"', 
 def test_every_module_level_prompt_is_registered() -> None:
     root = Path(fdi.__file__).parent
     found: set[str] = set()
-    for pkg in ("core", "pipeline"):
+    for pkg in ("core", "pipeline", "modules"):
         for path in (root / pkg).rglob("*.py"):
             found |= set(_DEF.findall(path.read_text(encoding="utf-8")))
     assert found, "the scan found no Prompt definitions"

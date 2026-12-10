@@ -64,7 +64,6 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.basis import page_basis, resolve_effective_basis
 from fdi.core.evidence import Basis, Evidence, RetrievalPath
 from fdi.core.extraction_plan import (
     EngineVersions,
@@ -104,22 +103,24 @@ from fdi.core.notes import (
     build_note_map,
     find_statement_pages,
 )
-from fdi.core.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
-from fdi.core.table_render import render_table_markdown, repair_headers
 from fdi.core.xbrl import calculation_arcs, export_instance
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents import DocumentRepository, RegistryRepository
+from fdi.modules.documents.domain.basis import page_basis, resolve_effective_basis
+from fdi.modules.documents.domain.keys import extraction_key, output_hash
+from fdi.modules.documents.domain.provenance import resolve_evidence_regions, resolve_field_regions
+from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
+from fdi.modules.documents.models import Document
+from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.pipeline.keys import extraction_key, output_hash
 from fdi.pipeline.retrieval import read_chunks
 from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
 from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
-from fdi.platform.db.models import Document, FieldRead
-from fdi.platform.db.repository import DocumentRepository, RegistryRepository
+from fdi.platform.db.models import FieldRead
 from fdi.shared.llm.call import CallMeta, Operation, Prompt, require_meta
 from fdi.shared.llm.pricing import LlmCallUsage
 
@@ -682,7 +683,7 @@ def _attach_regions(
 ) -> dict[str, object]:
     """Add `source.bounding_regions` to one assemble_result record, as
     `{current: [...], prior: [...]}` -- cell-precise when `field`'s keywords
-    match a table row (fdi.core.provenance.resolve_field_regions), falling
+    match a table row (fdi.modules.documents.domain.provenance.resolve_field_regions), falling
     back to the field's whole-table/whole-section geometry
     (resolve_evidence_regions) under `current` with `prior: []` otherwise.
     Never raises."""

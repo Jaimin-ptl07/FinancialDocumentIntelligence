@@ -97,7 +97,7 @@ def _at(second: int) -> datetime:
 
 async def _seed_docs(session_factory, prefix: str) -> list[str]:
     """4 documents over 3 doc_keys; byte_size 10 + 20 + 30 + NULL."""
-    from fdi.platform.db.repository import DocumentRepository
+    from fdi.modules.documents import DocumentRepository
 
     plan = [
         (f"{prefix}-a", 1, 10),
@@ -136,7 +136,7 @@ async def _seed_runs(session_factory, stage: str, doc_ids: list[str]) -> None:
     counted every run the median would be 15.0; if it took the median over
     all latest runs regardless of status it would be 30.0.
     """
-    from fdi.platform.db.models import StageRun
+    from fdi.modules.documents.models import StageRun
 
     doc0, doc1, doc2, _doc3 = doc_ids
     rows = [
@@ -212,7 +212,7 @@ async def test_analytics_reports_corpus_totals_and_stage_throughput(
 async def test_analytics_reports_null_median_for_a_stage_with_no_done_runs(
     make_client, session_factory
 ) -> None:
-    from fdi.platform.db.models import StageRun
+    from fdi.modules.documents.models import StageRun
 
     prefix = uuid.uuid4().hex
     stage = f"probe-{prefix[:8]}"
@@ -269,9 +269,9 @@ async def test_empty_corpus_returns_zeros_not_nulls(session_factory) -> None:
     but for the length of this transaction the session genuinely sees zero
     rows, which is the only way to reach this branch of the SQL.
     """
+    from fdi.modules.documents import DocumentRepository, RegistryRepository
+    from fdi.modules.documents.models import Document, StageRun
     from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
-    from fdi.platform.db.models import Document, StageRun
-    from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
     async with session_factory() as s:
         # ocr_usage_event/llm_usage_event FK to stage_run (costing feature),

@@ -1,7 +1,7 @@
 """TR-1 P3-wire + P4b: unit tests for the pure(ish) pipeline-layer helpers
 `_basis_keep`, `_card_identity`, and `_render_table_candidate` -- no async
 session/store/embedder needed, since each takes plain Mappings/dataclasses,
-mirroring how tests/unit/test_table_render.py exercises fdi.core.table_render
+mirroring how tests/unit/test_table_render.py exercises fdi.modules.documents.domain.table_render
 directly."""
 
 from fdi.core.extractor import Candidate

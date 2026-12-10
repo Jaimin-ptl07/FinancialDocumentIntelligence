@@ -4,7 +4,7 @@ superpowers/specs/2026-07-28-costing-feature-design.md sec 3.3).
 A stage's `run()` only ever returns its artifact body -- widening that
 return contract to also carry cost data would break the "framework owns
 all I/O and persistence" principle every Stage already follows (see
-fdi.pipeline.stage's own docstring). Instead, `run_stage` constructs ONE
+fdi.modules.documents.pipeline.stage's own docstring). Instead, `run_stage` constructs ONE
 UsageAccumulator per invocation, injects it into StageContext.services
 under the key "usage", and a stage implementation that makes real LLM
 calls (currently only SemanticStage) reports each one to it as it happens

@@ -5,7 +5,7 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents import StageContext
 from fdi.pipeline.stages.fog_objects import FogObjectsStage
 from fdi.pipeline.stages.note_index import NoteIndexStage
 from fdi.pipeline.stages.statement_index import StatementIndexStage

@@ -76,7 +76,7 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
 async def _index_done(session_factory, doc_id: str) -> None:
     """The Report finished its `index` stage: it is searchable, so ready to
     research. Recorded as the worker records it, without running Milvus."""
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
 
     run_id = str(uuid.uuid4())
     async with session_factory() as s:
@@ -181,7 +181,7 @@ async def test_a_report_shows_its_page_count_as_ocr_read_it(
 ) -> None:
     """S9: the Report explorer's page count -- the largest OCR call, since a
     forced re-read bills the same pages again."""
-    from fdi.platform.db.repository import RegistryRepository
+    from fdi.modules.documents import RegistryRepository
 
     doc_id = filed_report["doc_id"]
     async with session_factory() as s:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from fdi.core.table_render import render_table_markdown
+from fdi.modules.documents.domain.table_render import render_table_markdown
 
 # A page or note is returned whole up to this many characters: enough for any
 # real annual-report page or note (the largest TCS note measured ~18k chars),

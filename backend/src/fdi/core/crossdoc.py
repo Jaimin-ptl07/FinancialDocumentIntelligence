@@ -4,7 +4,7 @@ Documents are grouped into real-world entities (companies) by clustering their
 whole-document embedding vectors: single-linkage connected components over the
 "cosine >= threshold" graph. A document's vector is the SP-13 per-section chunk
 vectors mean-pooled and L2-normalized. Every input is read as a plain
-Mapping/Sequence -- no import of fdi.core.knowledge or fdi.core.embeddings, the
+Mapping/Sequence -- no import of fdi.modules.documents.domain.knowledge or fdi.core.embeddings, the
 same "read defensively, never import the producer's types" posture consolidate/
 build_graph take. Never raises: malformed/partial input yields a smaller/emptier
 result, never an exception.

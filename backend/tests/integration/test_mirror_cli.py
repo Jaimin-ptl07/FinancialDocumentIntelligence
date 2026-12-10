@@ -19,10 +19,9 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fdi.infrastructure.db.engine import make_session_factory
-from fdi.pipeline.intake import document_key
-from fdi.pipeline.keys import artifact_key
+from fdi.modules.documents import RegistryRepository, document_key
+from fdi.modules.documents.domain.keys import artifact_key
 from fdi.platform.config import get_settings
-from fdi.platform.db.repository import RegistryRepository
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import _SETTINGS_STUBS, BACKEND_DIR
 

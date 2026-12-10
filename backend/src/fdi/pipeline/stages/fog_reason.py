@@ -18,8 +18,7 @@ from collections.abc import Mapping
 from typing import cast
 
 from fdi.core.fog_reason import reason
-from fdi.pipeline.registry import REGISTRY
-from fdi.pipeline.stage import StageContext
+from fdi.modules.documents import REGISTRY, StageContext
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.serialization import canonical_json_bytes
 

@@ -1,6 +1,6 @@
 """Persistence for Agent runs (S6, migration 0021). The lease discipline's
 `LeaseLost`, the API-job leases and the outbox live in
-`fdi.platform.db.job_repository`.
+`fdi.modules.jobs.repository`.
 
 Every state change a worker makes to a run is CONDITIONAL on the lease it
 holds (`lease_token`): a worker that lost its lease -- because its heartbeat
@@ -32,7 +32,7 @@ from fdi.core.agent_runtime import (
     TaskStatus,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.platform.db.job_repository import LeaseLost, stale_heartbeat
+from fdi.modules.jobs import LeaseLost, stale_heartbeat
 from fdi.platform.db.models import (
     AgentApprovalRow,
     AgentEventRow,

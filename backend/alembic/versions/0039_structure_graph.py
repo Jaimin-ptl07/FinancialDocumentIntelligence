@@ -3,7 +3,7 @@ docs/superpowers/specs/2026-12-05-graph-to-postgres-design.md sec 4.1)
 
 `graph_node` and `graph_edge` replace Neo4j as the store behind the
 `GraphStore` protocol. They mirror `load(nodes, edges)` exactly: ordering stays
-in `fdi.core.graph.order_reading_chain`. Both reference `document(id) ON DELETE
+in `fdi.modules.documents.domain.graph.order_reading_chain`. Both reference `document(id) ON DELETE
 CASCADE`, so erasing a Report removes its graph in the same transaction, and
 `graph_node.id` (namespaced `{doc_id}:{bare_id}`) is the primary key, so the
 pre-#59 duplicate class cannot recur. Node and edge types are closed

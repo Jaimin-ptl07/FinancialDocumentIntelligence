@@ -17,10 +17,17 @@ PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathm
 
 
 def _modules_of(*owners: str) -> set[str]:
+    """Every map key bound for `owners`. Callers add the new names and the bare
+    public packages, so a moved owner or a re-export is caught too."""
     moves = tomllib.loads(PATHMAP.read_text(encoding="utf-8"))["moves"]
     return {old for old, new in moves.items()
             if any(new == f"fdi.modules.{o}" or new.startswith(f"fdi.modules.{o}.")
                    for o in owners)}
+
+
+def _moved_names(old: set[str], owners: tuple[str, ...]) -> set[str]:
+    moves = tomllib.loads(PATHMAP.read_text(encoding="utf-8"))["moves"]
+    return {moves[o] for o in old} | {f"fdi.modules.{o}" for o in owners}
 
 
 def _imports(path: str) -> set[str]:
@@ -46,6 +53,9 @@ def test_the_module_imports_nothing_the_map_sends_above_it(
 ) -> None:
     above = _modules_of(*owners)
     assert guard <= above  # guards a vacuous check
+    # An owner that has moved is imported under its new name, and its public
+    # package too: a re-export from `fdi.modules.<owner>` counts.
+    above |= _moved_names(above, owners)
     imported = _imports(str(getattr(module, "__file__")))  # noqa: B009
     assert not imported & above, sorted(imported & above)
 

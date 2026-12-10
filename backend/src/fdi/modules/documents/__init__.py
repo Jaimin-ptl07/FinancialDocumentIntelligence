@@ -1,0 +1,92 @@
+"""documents: Report intake, artifact storage keys and reads, the stage framework
+(stage contract, registry, DAG resolver, `run_stage`) and the document-level
+stages (OCR through the structure graph), with their pure domain in `domain/`.
+
+The public API of this module: what other modules use, and nothing more. Never ORM
+models, never routers (the composition root imports `router` directly). The pure
+domain types are public through `fdi.modules.documents.domain`.
+
+The names load on first use (PEP 562), not when the package is imported. A lower
+module's repository reads `fdi.modules.documents.models` for an Option-1 join
+(audit's `repositories.log` summarises Reports and backfills their events).
+Importing that file runs this `__init__` first. If `__init__` loaded the stage
+framework and the repositories eagerly, they would import usage (and through it
+llmops) and the artifact store while audit is still half-initialised: an import
+cycle. Loading lazily keeps `import fdi.modules.documents.models` light, and the
+public names stay the same.
+"""
+
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Request dependencies (artifact store, stage resolver).
+    from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+
+    # The stage framework: other modules' stages register into REGISTRY and run
+    # with a StageContext; the worker and the company registry resolve and run them.
+    from fdi.modules.documents.pipeline.registry import REGISTRY
+    from fdi.modules.documents.pipeline.resolver import DagResolver
+    from fdi.modules.documents.pipeline.run import run_stage
+    from fdi.modules.documents.pipeline.stage import StageContext
+
+    # Repositories: the stage-run registry (with its usage-cost reads) and intake.
+    from fdi.modules.documents.repositories.documents import DocumentRepository
+    from fdi.modules.documents.repositories.registry import RegistryRepository
+
+    # Services: intake, the source-file key, and artifact reads.
+    from fdi.modules.documents.services.artifacts import read_artifact
+    from fdi.modules.documents.services.intake import document_key, intake_document
+
+    # Stages other modules run directly (the company registry re-runs basis).
+    from fdi.modules.documents.stages.basis import BasisStage
+
+_EXPORTS: dict[str, str] = {
+    "ResolverDep": "fdi.modules.documents.dependencies",
+    "StoreDep": "fdi.modules.documents.dependencies",
+    "REGISTRY": "fdi.modules.documents.pipeline.registry",
+    "DagResolver": "fdi.modules.documents.pipeline.resolver",
+    "run_stage": "fdi.modules.documents.pipeline.run",
+    "StageContext": "fdi.modules.documents.pipeline.stage",
+    "DocumentRepository": "fdi.modules.documents.repositories.documents",
+    "RegistryRepository": "fdi.modules.documents.repositories.registry",
+    "read_artifact": "fdi.modules.documents.services.artifacts",
+    "document_key": "fdi.modules.documents.services.intake",
+    "intake_document": "fdi.modules.documents.services.intake",
+    "BasisStage": "fdi.modules.documents.stages.basis",
+}
+
+
+def __getattr__(name: str) -> object:
+    module = _EXPORTS.get(name)
+    if module is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(import_module(module), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    """The public names even before first use (`dir()` would otherwise miss them)."""
+    return sorted(set(globals()) | set(__all__))
+
+
+__all__ = [
+    # dependencies
+    "ResolverDep",
+    "StoreDep",
+    # stage framework
+    "REGISTRY",
+    "DagResolver",
+    "StageContext",
+    "run_stage",
+    # repositories
+    "DocumentRepository",
+    "RegistryRepository",
+    # services
+    "document_key",
+    "intake_document",
+    "read_artifact",
+    # stages
+    "BasisStage",
+]

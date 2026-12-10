@@ -98,6 +98,7 @@ from fdi.core.issuer import fiscal_year_period
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
+from fdi.modules.documents.models import Document
 from fdi.observability import tracing
 from fdi.pipeline.agent_prompts import Prompt, as_data
 from fdi.pipeline.agent_registry import agent_registry
@@ -126,7 +127,7 @@ from fdi.pipeline.retrieval_service import RetrievalService
 from fdi.pipeline.verification import ask_citation, citations_for, evidence_views, verify_figures
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
-from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow, Document
+from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow
 from fdi.platform.db.research_repository import ResearchRepository
 from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, json_object
 

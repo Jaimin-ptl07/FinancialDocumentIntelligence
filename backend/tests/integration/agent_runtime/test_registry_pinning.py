@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import WriteClass
 from fdi.infrastructure.llm.model_policy import ModelCallPolicy, effective_model
+from fdi.modules.jobs import JobRepository
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
 from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
@@ -39,7 +40,6 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.repository import JobRepository
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
