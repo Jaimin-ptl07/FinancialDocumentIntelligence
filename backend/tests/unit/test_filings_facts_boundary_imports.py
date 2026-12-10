@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-import fdi.pipeline.filings as filings
-import fdi.pipeline.financial_facts as financial_facts
+import fdi.modules.companies.erase as erase
+import fdi.modules.companies.services.filings as filings
+import fdi.modules.facts.service as financial_facts
 
 PATHMAP = Path(__file__).resolve().parents[2] / "tools" / "restructure" / "pathmap.toml"
 
@@ -46,6 +47,8 @@ def _imports(path: str) -> set[str]:
 @pytest.mark.parametrize(("module", "owners", "guard"), [
     (filings, ("facts", "retrieval"),
      {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
+    (erase, ("facts", "retrieval"),
+     {"fdi.pipeline.financial_facts", "fdi.pipeline.vectorstore"}),
     (financial_facts, ("extraction",), {"fdi.platform.db.extraction_repository"}),
 ])
 def test_the_module_imports_nothing_the_map_sends_above_it(
@@ -67,3 +70,10 @@ def test_the_facts_service_names_no_extraction_model() -> None:
              for a in n.names}
     assert not names & {"FieldRead", "ValueReview", "ExtractionField", "ExtractionRun",
                         "ExtractionRunItem", "authoritative_read"}
+
+
+def test_the_erase_hook_types_are_a_leaf() -> None:
+    """facts and retrieval register erase hooks through these types; the module
+    names nothing else of companies, so registering loads no registry machinery."""
+    imported = _imports(str(erase.__file__))
+    assert not {m for m in imported if m.startswith("fdi.modules.")}, sorted(imported)

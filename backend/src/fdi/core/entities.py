@@ -1,6 +1,6 @@
 """Cross-document entity retrieval assembly (pure; no I/O, config, clock, RNG).
 
-build_entity_timeline reshapes fdi.core.crossdoc.consolidate_entity's existing
+build_entity_timeline reshapes fdi.modules.companies.domain.crossdoc.consolidate_entity's existing
 output into a doc_key-scoped, version-ordered timeline -- REUSING consolidate_
 entity's version-ordering and concept-presence math rather than reimplementing
 them (design spec docs/superpowers/specs/2026-07-18-rt7-crossdoc-entity-
@@ -15,7 +15,7 @@ of fdi.modules.documents.domain.ontology or any fdi.pipeline module.
 
 from collections.abc import Mapping
 
-from fdi.core.crossdoc import consolidate_entity
+from fdi.modules.companies.domain.crossdoc import consolidate_entity
 
 
 def _int_or_none(value: object) -> int | None:
@@ -38,7 +38,7 @@ def build_entity_timeline(
     doc_key: str, members: list[Mapping[str, object]]
 ) -> dict[str, object]:
     """`members`: [{doc_id, doc_key, version, knowledge}], the same shape
-    fdi.pipeline.crossdoc.resolve_entities' `stash` values use. A missing/
+    fdi.modules.companies.services.crossdoc.resolve_entities' `stash` values use. A missing/
     malformed `knowledge` degrades per consolidate_entity's own rules -- this
     function adds no new validation on top of it."""
     entity = consolidate_entity(list(members))

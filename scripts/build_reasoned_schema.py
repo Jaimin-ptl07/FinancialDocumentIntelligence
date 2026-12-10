@@ -447,7 +447,7 @@ def enrich(nodes, statement, seen, counter, table=None, inherited=(), defs=None,
                     n["taxonomy_tag"] = original
                 n["field_path"] = _uniq(f"{statement}.{n['tag']}", seen)
             # the PARENT carries the aliases too: it is the concept a report
-            # line is mapped against (fdi.core.concepts groups by parent).
+            # line is mapped against (fdi.modules.facts.domain.fog.concepts groups by parent).
             if aliases:
                 n["note_aliases"] = list(dict.fromkeys(aliases))
             enrich(children, statement, seen, counter, table, aliases, defs,

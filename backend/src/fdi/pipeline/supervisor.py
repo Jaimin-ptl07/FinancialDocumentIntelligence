@@ -94,11 +94,13 @@ from fdi.core.claims import (
     figures_in,
     verify_qualitative,
 )
-from fdi.core.issuer import fiscal_year_period
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
+from fdi.modules.companies import CompanyRegistry
+from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.documents.models import Document
+from fdi.modules.facts import FinancialFactService
 from fdi.observability import tracing
 from fdi.pipeline.agent_prompts import Prompt, as_data
 from fdi.pipeline.agent_registry import agent_registry
@@ -119,8 +121,6 @@ from fdi.pipeline.agent_tool_registry import (
     ToolEnv,
     ToolRegistry,
 )
-from fdi.pipeline.companies import CompanyRegistry
-from fdi.pipeline.financial_facts import FinancialFactService
 from fdi.pipeline.research import ResearchService
 from fdi.pipeline.research_reports import ReportWriter
 from fdi.pipeline.retrieval_service import RetrievalService

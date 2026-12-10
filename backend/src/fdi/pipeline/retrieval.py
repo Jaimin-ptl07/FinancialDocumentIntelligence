@@ -22,7 +22,7 @@ join/truncate assembly to fdi.core.retrieval.build_vector_results.
 S4: these channels are the Retrieval service's hybrid path
 (fdi.pipeline.retrieval_service). Filters now include explicit `doc_ids`,
 `bases` and `kinds`, and ALL of them -- section type included -- are applied
-by the store, built by fdi.core.evidence.scope_filter_expression from resolved
+by the store, built by fdi.modules.facts.domain.evidence.scope_filter_expression from resolved
 ids and closed vocabularies only."""
 
 from collections.abc import Mapping
@@ -30,11 +30,16 @@ from typing import cast
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.evidence import DOC_ID_RE, Basis, EvidenceKind, scope_filter_expression
 from fdi.core.retrieval import build_vector_results, fuse
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.documents.domain.semantic import SectionType
+from fdi.modules.facts.domain.evidence import (
+    DOC_ID_RE,
+    Basis,
+    EvidenceKind,
+    scope_filter_expression,
+)
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.vectorstore import VectorStore
 

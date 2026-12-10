@@ -3,7 +3,7 @@ versions and the corpus totals. The caller owns the transaction — commit is
 theirs, not ours."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 from typing import TypedDict
 
 import sqlalchemy
@@ -199,6 +199,59 @@ class DocumentRepository:
         )
         await self._s.execute(sqlalchemy.delete(Document).where(Document.id == doc_id))
         await self._s.flush()
+
+    async def set_report_link(
+        self,
+        doc_id: str,
+        *,
+        company_id: str | None,
+        link_status: str,
+        link_method: str | None,
+        keep_method: str | None = None,
+    ) -> bool:
+        """File the Report under `company_id` (None: under no Company) with
+        its link status and method. With `keep_method`, a Report whose link
+        was made by that method is left as it is and False returned -- decided
+        in the UPDATE itself, so a resolution racing an Invitee's confirm
+        cannot overwrite it."""
+        stmt = sqlalchemy.update(Document).where(Document.id == doc_id)
+        if keep_method is not None:
+            stmt = stmt.where(Document.link_method.is_distinct_from(keep_method))
+        result = await self._s.execute(
+            stmt.values(company_id=company_id, link_status=link_status, link_method=link_method)
+            .execution_options(synchronize_session=False)
+        )
+        await self._s.flush()
+        return bool(result.rowcount)  # type: ignore[attr-defined]
+
+    async def set_report_coverage(
+        self,
+        doc_id: str,
+        *,
+        fiscal_year: str | None,
+        period_start: date | None,
+        period_end: date | None,
+        report_type: str | None,
+        fiscal_year_method: str | None,
+        keep_method: str | None = None,
+    ) -> bool:
+        """What the Report covers: its Fiscal year and period, report type,
+        and how the Fiscal year was set. `keep_method` as `set_report_link`'s,
+        against `fiscal_year_method`."""
+        stmt = sqlalchemy.update(Document).where(Document.id == doc_id)
+        if keep_method is not None:
+            stmt = stmt.where(Document.fiscal_year_method.is_distinct_from(keep_method))
+        result = await self._s.execute(
+            stmt.values(
+                fiscal_year=fiscal_year,
+                period_start=period_start,
+                period_end=period_end,
+                report_type=report_type,
+                fiscal_year_method=fiscal_year_method,
+            ).execution_options(synchronize_session=False)
+        )
+        await self._s.flush()
+        return bool(result.rowcount)  # type: ignore[attr-defined]
 
     async def latest_versions(
         self,

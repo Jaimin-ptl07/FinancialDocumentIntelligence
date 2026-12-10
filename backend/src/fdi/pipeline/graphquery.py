@@ -3,7 +3,7 @@ each returning GraphStore's raw node/edge shapes enriched with a citation
 (doc_id, doc_key, version, heading, page, bounding_regions). A pipeline-layer
 service -- imports platform (GraphStore + repository + artifact store) + core
 (none directly; the ordering already happened inside GraphStore) -- the same
-shape as fdi.pipeline.crossdoc.resolve_entities and fdi.pipeline.retrieval.
+shape as fdi.modules.companies.services.crossdoc.resolve_entities and fdi.pipeline.retrieval.
 resolve_chunk, called by an API route.
 
 Kept separate from fdi.pipeline.retrieval (RT-1's chunk-resolution seam,

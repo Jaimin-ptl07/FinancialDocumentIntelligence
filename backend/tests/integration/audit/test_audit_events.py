@@ -92,7 +92,7 @@ async def test_a_request_that_fails_after_recording_leaves_no_event_and_no_chang
 ) -> None:
     """The route records, then something fails before its commit: the
     Company and its Audit event are both gone."""
-    import fdi.api.v1.companies as companies
+    import fdi.modules.companies.routers.companies as companies
 
     real = companies.record_audit
 
@@ -466,7 +466,8 @@ async def test_events_about_one_agent_run(make_client, invitee, another_invitee,
 
 async def test_the_backfill_copies_history_once(make_client, invitee, session_factory) -> None:
     from fdi.modules.audit.repositories.log import backfill_audit_events, backfill_id
-    from fdi.platform.db.models import Company, CompanyChange, ConversationRow
+    from fdi.modules.companies.models import Company, CompanyChange
+    from fdi.platform.db.models import ConversationRow
 
     user_id = await _user_id(session_factory, invitee)
     company_id, change_id, conversation_id = (str(uuid.uuid4()) for _ in range(3))

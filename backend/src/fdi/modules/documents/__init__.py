@@ -3,8 +3,9 @@
 stages (OCR through the structure graph), with their pure domain in `domain/`.
 
 The public API of this module: what other modules use, and nothing more. Never ORM
-models, never routers (the composition root imports `router` directly). The pure
-domain types are public through `fdi.modules.documents.domain`.
+models (`StageStatus`, a StrEnum in `models`, is not one), never routers (the
+composition root imports `router` directly). The pure domain types are public
+through `fdi.modules.documents.domain`.
 
 The names load on first use (PEP 562), not when the package is imported. A lower
 module's repository reads `fdi.modules.documents.models` for an Option-1 join
@@ -22,6 +23,10 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     # Request dependencies (artifact store, stage resolver).
     from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+
+    # The stage lifecycle states (a StrEnum, not an ORM class; R11.1): the company
+    # registry reads a Report's readiness from its latest stage-run statuses.
+    from fdi.modules.documents.models import StageStatus
 
     # The stage framework: other modules' stages register into REGISTRY and run
     # with a StageContext; the worker and the company registry resolve and run them.
@@ -44,6 +49,7 @@ if TYPE_CHECKING:
 _EXPORTS: dict[str, str] = {
     "ResolverDep": "fdi.modules.documents.dependencies",
     "StoreDep": "fdi.modules.documents.dependencies",
+    "StageStatus": "fdi.modules.documents.models",
     "REGISTRY": "fdi.modules.documents.pipeline.registry",
     "DagResolver": "fdi.modules.documents.pipeline.resolver",
     "run_stage": "fdi.modules.documents.pipeline.run",
@@ -75,6 +81,8 @@ __all__ = [
     # dependencies
     "ResolverDep",
     "StoreDep",
+    # stage lifecycle states (a StrEnum)
+    "StageStatus",
     # stage framework
     "REGISTRY",
     "DagResolver",

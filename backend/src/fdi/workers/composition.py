@@ -33,13 +33,16 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core import extractor as core_extractor
-from fdi.core import fog_mapping, judge
+from fdi.core import judge
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
+from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (
     JOB_HANDLERS,
     STALE_SWEEPERS,
@@ -56,7 +59,6 @@ from fdi.pipeline import (
     eval_service,
     extraction_runs,
     extractor,
-    financial_facts,
     llm_eval,
     research_reports,
     vector_erase,
@@ -65,7 +67,6 @@ from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, register_candidates
 from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.filings import ERASE_HOOKS
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.vectorstore import VectorStore
@@ -237,7 +238,7 @@ def _register_erase_hooks() -> None:
     (inside the caller's transaction), then, once that committed, re-derives
     its Company's facts -- the order the erase always ran in."""
     vector_erase.register_erase_hooks(ERASE_HOOKS)
-    financial_facts.register_erase_hooks(ERASE_HOOKS)
+    register_facts_erase_hooks(ERASE_HOOKS)
 
 
 _register_job_handlers()

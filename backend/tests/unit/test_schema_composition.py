@@ -5,8 +5,8 @@ import pathlib
 
 import pytest
 
-from fdi.core.concepts import all_concepts
 from fdi.modules.documents.domain.schema import validate_composition
+from fdi.modules.facts.domain.fog.concepts import all_concepts
 
 _DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs" / "architecture"
 

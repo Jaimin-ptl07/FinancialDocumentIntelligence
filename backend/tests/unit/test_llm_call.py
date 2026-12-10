@@ -8,13 +8,13 @@ from collections.abc import Mapping
 import pytest
 
 from fdi.core.extractor import EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT, ExtractResult
-from fdi.core.fog_mapping import MAP_PROMPT
 from fdi.core.judge import JUDGE_PROMPT
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
 from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
 from fdi.modules.usage import UsageRepository
 from fdi.pipeline import agent_prompts
 from fdi.pipeline import extractor as ex

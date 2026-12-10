@@ -2,7 +2,7 @@
 GET /documents/{id}/artifacts/{stage} route reads it: the newest completed
 stage run's `artifact_key`, fetched from the artifact store.
 
-Moved here from fdi.pipeline.crossdoc (ruling R3.8): artifacts are the
+Moved here from fdi.modules.companies.services.crossdoc (ruling R3.8): artifacts are the
 documents pipeline's outputs, and every reader (companies, facts,
 retrieval) sits above documents in the module order.
 """

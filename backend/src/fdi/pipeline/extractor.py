@@ -64,7 +64,6 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.evidence import Basis, Evidence, RetrievalPath
 from fdi.core.extraction_plan import (
     EngineVersions,
     PlanItem,
@@ -96,15 +95,6 @@ from fdi.core.extractor import (
     unit_needs_tables,
     unit_top_k,
 )
-from fdi.core.factsheet import document_factsheet
-from fdi.core.notes import (
-    NoteMap,
-    basis_bounds,
-    build_note_map,
-    find_statement_pages,
-)
-from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
-from fdi.core.xbrl import calculation_arcs, export_instance
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import DocumentRepository, RegistryRepository
@@ -113,6 +103,16 @@ from fdi.modules.documents.domain.keys import extraction_key, output_hash
 from fdi.modules.documents.domain.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
 from fdi.modules.documents.models import Document
+from fdi.modules.facts.domain.evidence import Basis, Evidence, RetrievalPath
+from fdi.modules.facts.domain.factsheet import document_factsheet
+from fdi.modules.facts.domain.fog.notes import (
+    NoteMap,
+    basis_bounds,
+    build_note_map,
+    find_statement_pages,
+)
+from fdi.modules.facts.domain.fog.statements import STATEMENT_ANCHORS, find_statement_tables
+from fdi.modules.facts.domain.xbrl import calculation_arcs, export_instance
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.retrieval import read_chunks

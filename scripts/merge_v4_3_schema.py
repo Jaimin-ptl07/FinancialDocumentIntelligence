@@ -8,7 +8,7 @@ document's mapping must reach every statement's concepts at once -- a balance
 sheet label cannot resolve against the P&L module alone.
 
 Worse, the file `load_schema` serves by default is the v3.2 seed, which carries
-ZERO `tag` keys. `fdi.core.concepts.all_concepts` requires a tag, so wiring that
+ZERO `tag` keys. `fdi.modules.facts.domain.fog.concepts.all_concepts` requires a tag, so wiring that
 seed into the FOG made the whole of Domain 1 a SILENT no-op: 0 edges, 0 facts,
 0 cost, no failure, and diagnostics identical to an honest "this report
 discloses nothing". The merged document below is what the measured gate numbers
@@ -35,7 +35,7 @@ def _dedupe_tags(node: object, seen: set[str] | None = None) -> list[str]:
     """Strip a repeat of a NODE tag already claimed earlier, in place.
 
     A guard: if two per-statement files ever define the same concept, the
-    first definition wins (as `fdi.core.concepts.all_concepts` does) and the
+    first definition wins (as `fdi.modules.facts.domain.fog.concepts.all_concepts` does) and the
     shipped file stops claiming a concept it does not uniquely define.
 
     Only a node claims its tag. A formula's `inputs` entry -- the weighted

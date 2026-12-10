@@ -40,9 +40,9 @@ bump to v4 is again the reindex mechanism; `embedding` stays cached."""
 from collections.abc import Mapping
 from typing import cast
 
-from fdi.core.evidence import chunk_kind
 from fdi.modules.documents import REGISTRY, StageContext
 from fdi.modules.documents.domain.basis import page_basis
+from fdi.modules.facts.domain.evidence import chunk_kind
 from fdi.pipeline.vectorstore import VectorStore
 
 

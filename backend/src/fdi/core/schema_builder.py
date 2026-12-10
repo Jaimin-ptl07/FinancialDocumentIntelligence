@@ -1,6 +1,6 @@
 """Pure build of the v4 field-extraction schema from the normalized taxonomy.
 
-No I/O. Consumes `fdi.core.taxonomy.parse_taxonomy`'s output and emits a schema
+No I/O. Consumes `fdi.modules.facts.domain.taxonomy.parse_taxonomy`'s output and emits a schema
 document in the same `modules -> retrieval_units -> fields` shape the pipeline
 already parses (`fdi.core.extractor.parse_field_specs`) and validates
 (`fdi.modules.documents.domain.schema.validate_extraction_schema`), plus v4 additions:

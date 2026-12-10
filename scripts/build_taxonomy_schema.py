@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "backend" / "src"))
 
 from fdi.modules.documents.domain.schema import validate_extraction_schema  # noqa: E402
 from fdi.core.schema_builder import build_schema  # noqa: E402
-from fdi.core.taxonomy import parse_taxonomy  # noqa: E402
+from fdi.modules.facts.domain.taxonomy import parse_taxonomy  # noqa: E402
 
 RAW = ROOT / "docs" / "architecture" / "taxonomy" / "taxonomy.raw.json"
 NORM = ROOT / "docs" / "architecture" / "taxonomy" / "taxonomy.normalized.json"
