@@ -47,6 +47,12 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.llmops import (
+    LlmRegistry,
+    fallback_versions,
+    resolve_code_revision,
+)
+from fdi.modules.usage import SpendCap, UsagePrices
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient
@@ -57,19 +63,16 @@ from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
 from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import EvalServices
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, resolve_code_revision
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.spend import SpendCap
 from fdi.pipeline.stages.fog_reason import FogReasonStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
     bind_correlation_id,

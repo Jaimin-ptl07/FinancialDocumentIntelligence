@@ -302,7 +302,7 @@ async def test_the_azure_judge_bills_each_call_under_eval_judge(session_factory)
     async with session_factory() as s:
         from sqlalchemy import select
 
-        from fdi.platform.db.models import LlmUsageEvent
+        from fdi.modules.usage.models import LlmUsageEvent
 
         rows = (await s.execute(
             select(LlmUsageEvent).where(LlmUsageEvent.correlation_id == run_id)

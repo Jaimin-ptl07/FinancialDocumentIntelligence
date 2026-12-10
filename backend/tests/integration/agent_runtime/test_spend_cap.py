@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from fdi.core.agent_runtime import Budget
+from fdi.modules.usage import DailySpendExceeded, SpendCap, spend_today
 from fdi.pipeline.agent_runs import AgentRunService
-from fdi.pipeline.spend import DailySpendExceeded, SpendCap, spend_today
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, new_user, run_row
 from tests.integration.agent_runtime.hardening_support import seed_spend
@@ -186,7 +186,7 @@ async def no_live_models(session_factory):  # type: ignore[no-untyped-def]
     a test that prices by the live model configs starts and ends with none."""
     from sqlalchemy import delete
 
-    from fdi.platform.db.models import ModelConfigRow
+    from fdi.modules.llmops.models import ModelConfigRow
 
     async def wipe() -> None:
         async with session_factory() as s:
@@ -202,7 +202,7 @@ async def _live_models(session_factory, prices, *, skip: frozenset[str] = frozen
                        ) -> None:
     from decimal import Decimal
 
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
     from fdi.shared.llm.call import Operation
 
     async with session_factory() as s:
@@ -266,7 +266,7 @@ async def test_an_unreadable_registry_prices_the_allowance_at_settings(
     read fails, the submit still goes through, at the settings prices."""
     from sqlalchemy.exc import OperationalError
 
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     async def broken(self):  # type: ignore[no-untyped-def]
         raise OperationalError("SELECT llm_model_config", {}, Exception("registry down"))

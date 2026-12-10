@@ -1,7 +1,7 @@
 """The `llm_eval` job (registry R4, #120; spec docs/superpowers/specs/
 2026-12-02-prompt-model-registry-design.md sec 5.4): run the eval that covers
 a draft's operation, for live AND for the draft on the same items, and decide
-the strict no-drop verdict (`fdi.core.llm_gate.regression`).
+the strict no-drop verdict (`fdi.modules.llmops.domain.gate.regression`).
 
     start_eval   the admin's request: validate the draft, resolve what will
                  run (`plan`), estimate its cost, and write the
@@ -10,7 +10,7 @@ the strict no-drop verdict (`fdi.core.llm_gate.regression`).
     run_eval     the job body: pin both sides, run them, score them, write
                  the verdict, the scores and a Markdown report
 
-Two evals (`fdi.core.llm_gate.EVAL_FOR`):
+Two evals (`fdi.modules.llmops.domain.gate.EVAL_FOR`):
 
 * **S1** -- for each benchmark item of the plan's kinds, TWO supervisor runs
   (the `/ask` graph): one pinned to live (no overrides), one with
@@ -74,7 +74,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES, Budget, RunStatus, StopReason
 from fdi.core.answer_scoring import EndpointAnswer, EvalReport, score_run
 from fdi.core.ask_result import answer_from_ask_result
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.benchmark import Benchmark, BenchmarkError, BenchmarkItem, combine_benchmarks
 from fdi.core.judge import (
     JUDGE_PROMPT,
@@ -86,7 +85,27 @@ from fdi.core.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.core.llm_gate import (
+from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit import record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity.models import AppUser
+from fdi.modules.llmops import (
+    ABANDONED,
+    EVAL_DEADLINE_SECONDS,
+    MODEL_SUBJECT,
+    PROMPT_SUBJECT,
+    UNFINISHED,
+    LlmRegistry,
+    LlmRegistryRepository,
+    NotAdmin,
+    Overrides,
+    PinnedVersions,
+    draft_fingerprint,
+    eval_past_deadline,
+    operation_for,
+)
+from fdi.modules.llmops.domain.gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
     EvalPlan,
@@ -96,8 +115,16 @@ from fdi.core.llm_gate import (
     prompts_of,
     regression,
 )
-from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.llmops.models import LlmEvalRun
+from fdi.modules.usage import (
+    DailySpendExceeded,
+    SpendCap,
+    UsagePrices,
+    admit_spend,
+    spend_today,
+    usage_cost_usd,
+)
+from fdi.modules.usage.models import LlmUsageEvent
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
@@ -108,33 +135,15 @@ from fdi.pipeline.agent_runs import (
 from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.leases import LeaseKeeper
-from fdi.pipeline.llm_registry import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    MODEL_SUBJECT,
-    PROMPT_SUBJECT,
-    UNFINISHED,
-    LlmRegistry,
-    NotAdmin,
-    Overrides,
-    PinnedVersions,
-    draft_fingerprint,
-    eval_past_deadline,
-    operation_for,
-)
 from fdi.pipeline.outbox import TOPIC_API_JOB, api_job_message
 from fdi.pipeline.schema_store import load_schema
-from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend, spend_today
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.job_repository import OutboxRepository
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import AgentRunRow, ApiJob, AppUser, LlmEvalRun, LlmUsageEvent
+from fdi.platform.db.models import AgentRunRow, ApiJob
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 

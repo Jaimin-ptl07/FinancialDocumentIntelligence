@@ -39,7 +39,7 @@ async def store(minio_client):
 
 
 async def _new_invitee(session_factory) -> tuple[str, str]:
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"

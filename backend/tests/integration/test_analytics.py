@@ -269,7 +269,8 @@ async def test_empty_corpus_returns_zeros_not_nulls(session_factory) -> None:
     but for the length of this transaction the session genuinely sees zero
     rows, which is the only way to reach this branch of the SQL.
     """
-    from fdi.platform.db.models import Document, LlmUsageEvent, OcrUsageEvent, StageRun
+    from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
+    from fdi.platform.db.models import Document, StageRun
     from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
     async with session_factory() as s:

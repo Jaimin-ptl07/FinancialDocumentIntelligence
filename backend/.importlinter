@@ -180,20 +180,23 @@ allow_indirect_imports = True
 # its module to `containers` when it switches the contract on, and tightens a
 # `:` to `|` where its own imports allow.
 #
-# [importlinter:contract:fdi-module-layers]
-# name = Inside a module: routers over services over adapters over domain
-# type = layers
-# containers =
-#     fdi.modules.identity
-# layers =
-#     (routers) | (router) | (tasks)
-#     (dependencies)
-#     (graphs)
-#     (supervisor)
-#     (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
-#     (repository) : (repositories) : (infrastructure)
-#     (ports) : (models) : (schemas)
-#     (domain)
+[importlinter:contract:fdi-module-layers]
+name = Inside a module: routers over services over adapters over domain
+type = layers
+containers =
+    fdi.modules.identity
+    fdi.modules.audit
+    fdi.modules.llmops
+    fdi.modules.usage
+layers =
+    (routers) | (router) | (tasks)
+    (dependencies)
+    (graphs)
+    (supervisor)
+    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
+    (repository) : (repositories) : (infrastructure)
+    (ports) : (models) : (schemas)
+    (domain)
 
 # --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
 # core-no-observability). Task 5 switches it on for fdi.shared; each module task
@@ -205,6 +208,8 @@ name = Domain and shared kernel are pure
 type = forbidden
 source_modules =
     fdi.shared
+    fdi.modules.audit.domain
+    fdi.modules.llmops.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -264,29 +269,29 @@ forbidden_modules =
 # adds its module. Option 1 (owner): a module's repository/repositories may
 # import another module's models for read-only joins -- and only those.
 #
-# [importlinter:contract:fdi-module-order]
-# name = Modules depend only downward in the measured order
-# type = layers
-# containers =
-#     fdi.modules
-# layers =
-#     (evaluation)
-#     (research)
-#     (agents)
-#     (extraction)
-#     (retrieval)
-#     (facts)
-#     (companies)
-#     (documents)
-#     (jobs)
-#     (usage)
-#     (llmops)
-#     (audit)
-#     (identity)
-# ignore_imports =
-#     fdi.modules.*.repository -> fdi.modules.*.models
-#     fdi.modules.*.repositories.* -> fdi.modules.*.models
-# unmatched_ignore_imports_alerting = none
+[importlinter:contract:fdi-module-order]
+name = Modules depend only downward in the measured order
+type = layers
+containers =
+    fdi.modules
+layers =
+    (evaluation)
+    (research)
+    (agents)
+    (extraction)
+    (retrieval)
+    (facts)
+    (companies)
+    (documents)
+    (jobs)
+    (usage)
+    (llmops)
+    (audit)
+    (identity)
+ignore_imports =
+    fdi.modules.*.repository -> fdi.modules.*.models
+    fdi.modules.*.repositories.* -> fdi.modules.*.models
+unmatched_ignore_imports_alerting = none
 
 # --- Rule 5: public API only. A module's PUBLIC surface is exactly its
 # `__init__` (fdi.modules.<m>) and its `domain` package. EVERY other child is
@@ -299,34 +304,140 @@ forbidden_modules =
 # the entrypoints that compose it; for `models` also every module's
 # repository/repositories (Option 1, read-only joins) and the models registry.
 #
-# [importlinter:contract:fdi-public-api-identity]
-# name = identity is reached only through its __init__ and domain
-# type = protected
-# protected_modules =
-#     fdi.modules.identity.routers
-#     fdi.modules.identity.dependencies
-#     fdi.modules.identity.repository
-#     fdi.modules.identity.schemas
-# allowed_importers =
-#     fdi.modules.identity
-#     fdi.main
-#     fdi.lifespan
-#     fdi.api
-#     fdi.workers
-#     fdi.cli
-#
-# [importlinter:contract:fdi-public-api-identity-models]
-# name = identity's ORM models are read only by repositories
-# type = protected
-# protected_modules =
-#     fdi.modules.identity.models
-# allowed_importers =
-#     fdi.modules.identity
-#     fdi.modules.*.repository
-#     fdi.modules.*.repositories
-#     fdi.infrastructure.db.models_registry
-#     fdi.main
-#     fdi.lifespan
-#     fdi.api
-#     fdi.workers
-#     fdi.cli
+# Each module task appends its own pair below, copying this one and keeping only the
+# children the module has (identity has no domain package, so none is listed).
+# Task 19 adds fdi.main and fdi.lifespan to every allowed_importers once they exist.
+[importlinter:contract:fdi-public-api-identity]
+name = identity is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.identity.routers
+    fdi.modules.identity.dependencies
+    fdi.modules.identity.repository
+    fdi.modules.identity.schemas
+allowed_importers =
+    fdi.modules.identity
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-identity-models]
+name = identity's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.identity.models
+allowed_importers =
+    fdi.modules.identity
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 18 (evaluation) deletes this entry.
+    fdi.pipeline.llm_eval
+# Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
+    fdi.platform.db
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-audit]
+name = audit is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.audit.router
+    fdi.modules.audit.dependencies
+    fdi.modules.audit.repositories
+allowed_importers =
+    fdi.modules.audit
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-audit-models]
+name = audit's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.audit.models
+allowed_importers =
+    fdi.modules.audit
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Deleted by the tasks that move each fdi.platform.db repository (agent 16, extraction 13, company 11).
+    fdi.platform.db
+
+[importlinter:contract:fdi-public-api-llmops]
+name = llmops is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.llmops.router
+    fdi.modules.llmops.dependencies
+    fdi.modules.llmops.services
+    fdi.modules.llmops.repository
+    fdi.modules.llmops.ports
+allowed_importers =
+    fdi.modules.llmops
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-llmops-models]
+name = llmops' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.llmops.models
+allowed_importers =
+    fdi.modules.llmops
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
+    fdi.pipeline.llm_eval
+# Task 16 (agents) deletes this entry (agent_ops lists pending code drafts).
+    fdi.pipeline.agent_ops
+
+[importlinter:contract:fdi-public-api-usage]
+name = usage is reached only through its __init__
+type = protected
+protected_modules =
+    fdi.modules.usage.router
+    fdi.modules.usage.dependencies
+    fdi.modules.usage.service
+    fdi.modules.usage.repository
+    fdi.modules.usage.schemas
+    fdi.modules.usage.infrastructure
+allowed_importers =
+    fdi.modules.usage
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-usage-models]
+name = usage's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.usage.models
+allowed_importers =
+    fdi.modules.usage
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
+# by the task that moves its importer; none remain after Task 19.
+# Task 16 (agents) deletes this entry (agent_ops sums the ledger for the spend alert).
+    fdi.pipeline.agent_ops
+# Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
+    fdi.pipeline.llm_eval
+# Deleted by the tasks that move each fdi.platform.db repository (documents, jobs, companies).
+    fdi.platform.db

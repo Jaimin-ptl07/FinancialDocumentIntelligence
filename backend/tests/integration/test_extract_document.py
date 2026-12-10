@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.extractor import ExtractResult, FieldSpec, parse_field_specs
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.usage import UsagePrices
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extractor import (
     ExtractContext,
@@ -52,7 +53,6 @@ from fdi.pipeline.stages.semantic import SemanticStage
 from fdi.pipeline.stages.structure import StructureStage
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration

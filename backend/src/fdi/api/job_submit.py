@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
 from fdi.api.schemas import JobAccepted
+from fdi.modules.usage import admit_spend
 from fdi.pipeline.outbox import OutboxDispatcher
-from fdi.pipeline.spend import admit_spend
 from fdi.platform.db.repository import JobRepository
 
 log = structlog.get_logger(__name__)

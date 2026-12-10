@@ -124,7 +124,7 @@ from fdi.shared.llm.call import CallMeta, Operation, Prompt, require_meta
 from fdi.shared.llm.pricing import LlmCallUsage
 
 if TYPE_CHECKING:
-    from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions
+    from fdi.modules.llmops import LlmRegistry, PinnedVersions
 
 log = structlog.get_logger(__name__)
 

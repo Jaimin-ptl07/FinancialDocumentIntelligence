@@ -12,7 +12,7 @@ from collections.abc import Iterator, Sequence
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from fdi.core.run_quality import Score
+from fdi.modules.llmops.domain.run_quality import Score
 from fdi.observability import tracing
 from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline.agent_runs import AgentRunService

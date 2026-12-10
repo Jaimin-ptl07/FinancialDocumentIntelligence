@@ -14,8 +14,6 @@ from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
-from fdi.api.auth import auth_router
-from fdi.api.auth_gate import require_access_token
 from fdi.api.errors import install_error_handlers
 from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware
@@ -24,23 +22,23 @@ from fdi.api.v1 import v1_router
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
+from fdi.modules.identity import require_access_token
+from fdi.modules.identity.routers.auth import auth_router
+from fdi.modules.llmops import LlmRegistry, fallback_versions, raw_dsn
+from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
+from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
 from fdi.observability.sentry import init_sentry
 from fdi.observability.tracing import instrument_fastapi, setup_process_tracing
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
-from fdi.pipeline.llm_ports import ModelProbe, UsageLedgerFactory
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, raw_dsn
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
-from fdi.pipeline.spend import SpendCap
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.notify import RunEventNotifier
-from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import PostgresGraphStore
 from fdi.platform.obs.logging import configure_logging
-from fdi.platform.ratelimit import DailyQuota
 from fdi.platform.vectorstore import MilvusVectorStore
 
 log = structlog.get_logger(__name__)

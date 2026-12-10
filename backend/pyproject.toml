@@ -71,7 +71,7 @@ build-backend = "hatchling.build"
 # The Invitee admin CLI (ADR-0002): the only account-creation surface. Ships
 # with the package so the deployed image has it -- `docker compose exec api
 # fdi-admin ...`.
-fdi-admin = "fdi.platform.admin_cli:main"
+fdi-admin = "fdi.cli.admin:main"
 # The deploy-day data-mirror check and graph/vector replay (T10 runbook).
 fdi-mirror = "fdi.workers.mirror_cli:main"
 # Files already-ingested Reports under their Companies (S2.1, ADR-0003).
@@ -88,7 +88,7 @@ fdi-graph = "fdi.workers.graph_cli:main"
 # relay, checkpoint retention (S6, ADR-0008/0009/0010).
 fdi-agent = "fdi.workers.agent_cli:main"
 # Copies older change history into the Audit log, once (UX7, #88, ADR-0018).
-fdi-audit = "fdi.workers.audit_cli:main"
+fdi-audit = "fdi.cli.audit:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fdi"]

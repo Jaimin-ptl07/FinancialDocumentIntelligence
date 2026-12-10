@@ -47,7 +47,6 @@ from datetime import date, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.basis import bases_present
 from fdi.core.company_names import (
     IDENTIFIER_KINDS,
@@ -60,13 +59,14 @@ from fdi.core.company_names import (
 )
 from fdi.core.issuer import fiscal_year_period
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit import record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage
 from fdi.pipeline.stages.basis import BasisStage
 from fdi.pipeline.stages.issuer import ISSUER_STAGE, IssuerStage
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import (
     Company,
     CompanyChange,

@@ -29,7 +29,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
-from fdi.pipeline.spend import DailySpendExceeded
+from fdi.modules.usage import DailySpendExceeded
 from fdi.platform.obs.logging import get_correlation_id
 
 log = structlog.get_logger(__name__)

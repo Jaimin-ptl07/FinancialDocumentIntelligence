@@ -43,7 +43,6 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.audit import spreadsheet_safe
 from fdi.core.extracted_values import compute_derived, validate_value, value_status
 from fdi.core.extraction_compare import (
     CHANGES,
@@ -66,6 +65,7 @@ from fdi.core.extraction_schema import (
 )
 from fdi.core.extractor import build_extraction_record
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extraction_schemas import (
@@ -95,7 +95,7 @@ from fdi.platform.db.models import (
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 
 if TYPE_CHECKING:
-    from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions
+    from fdi.modules.llmops import LlmRegistry, PinnedVersions
 
 log = structlog.get_logger(__name__)
 

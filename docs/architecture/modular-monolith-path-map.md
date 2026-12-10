@@ -55,7 +55,7 @@ from the spec's map, with its reason).
 | `fdi.core.llm_gate` | `fdi.modules.llmops.domain.gate` | `src/fdi/core/llm_gate.py` |
 | `fdi.core.model_prices` | `fdi.modules.llmops.domain.model_prices` | `src/fdi/core/model_prices.py` |
 | `fdi.core.run_quality` | `fdi.modules.llmops.domain.run_quality` | `src/fdi/core/run_quality.py` |
-| `fdi.pipeline.llm_registry` | `fdi.modules.llmops.services.registry` | `src/fdi/pipeline/llm_registry.py` |
+| `fdi.pipeline.llm_registry` | `fdi.modules.llmops.services.registry.resolver` | `src/fdi/pipeline/llm_registry.py` |
 | `fdi.pipeline.llm_ports` | `fdi.modules.llmops.ports` | `src/fdi/pipeline/llm_ports.py` |
 | `fdi.platform.db.llm_registry_repository` | `fdi.modules.llmops.repository` | `src/fdi/platform/db/llm_registry_repository.py` |
 | `fdi.api.v1.llm_registry` | `fdi.modules.llmops.router` | `src/fdi/api/v1/llm_registry.py` |

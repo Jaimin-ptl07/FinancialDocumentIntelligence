@@ -10,17 +10,16 @@ tables; the Company routes never consult Workspaces."""
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
 
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit import audited, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.workspaces import (
     UnknownCompany,
     WorkspaceService,
     WorkspaceSummary,
     WorkspaceView,
 )
-from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 

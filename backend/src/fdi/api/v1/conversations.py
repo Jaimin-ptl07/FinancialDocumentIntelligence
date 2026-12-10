@@ -30,12 +30,9 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep, RunEventNotifierDep
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.job_submit import submit_job
 from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
 from fdi.core.agent_runtime import TERMINAL_RUN_STATUSES
-from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_chat import (
     MAX_SCOPE_COMPANIES,
     ChatInputError,
@@ -44,12 +41,14 @@ from fdi.core.research_chat import (
     scope_company_ids,
 )
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.audit import audited, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
+from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import ConversationMessageRow, ConversationRow
 from fdi.platform.db.notify import RunEventNotifier

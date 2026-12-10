@@ -20,9 +20,6 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import (
     FieldDefinition,
     FieldDiff,
@@ -32,7 +29,9 @@ from fdi.core.extraction_schema import (
     group_to_mapping,
 )
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.pipeline.audit import schema_name
+from fdi.modules.audit import audited, record_audit, schema_name
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity import CurrentUserDep
 from fdi.pipeline.extraction_schemas import (
     DraftStatus,
     DraftView,
@@ -48,7 +47,6 @@ from fdi.pipeline.extraction_schemas import (
     VersionSummary,
     VersionView,
 )
-from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 

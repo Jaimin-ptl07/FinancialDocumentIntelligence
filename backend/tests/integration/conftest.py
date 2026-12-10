@@ -234,7 +234,7 @@ async def invitee(migrated_engine: AsyncEngine, _alembic_applied: None) -> tuple
     so a fixed email would collide with sibling tests' logins via the unique
     constraint."""
     from fdi.infrastructure.db.engine import make_session_factory
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
@@ -459,7 +459,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 @pytest.fixture
 async def another_invitee(session_factory) -> tuple[str, str]:
     """A second Invitee's (email, password), beside `invitee`."""
-    from fdi.platform.db.repository import UserRepository
+    from fdi.modules.identity.repository import UserRepository
     from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
@@ -519,7 +519,7 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     from sqlalchemy import text
 
     from fdi.api import middleware
-    from fdi.api.audit import AUDITED
+    from fdi.modules.audit.dependencies import AUDITED
 
     seen: list[tuple[object, str, str, int | None, str | None]] = []
     original = middleware.CorrelationIdMiddleware.__call__

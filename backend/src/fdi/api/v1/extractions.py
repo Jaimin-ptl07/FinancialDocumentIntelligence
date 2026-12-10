@@ -34,17 +34,16 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field
 
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.extraction_deps import ExtractorClientDep
 from fdi.api.job_submit import submit_job
 from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
-from fdi.api.llmops_deps import LlmRegistryDep
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extraction_schema import SchemaInputError
 from fdi.infrastructure.db.engine import SessionDep
+from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity import CurrentUserDep
+from fdi.modules.llmops import LlmRegistryDep
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.pipeline.audit import company_of_read, schema_name
 from fdi.pipeline.extraction_runs import (
     CompareValue,
     CompareView,
@@ -62,7 +61,6 @@ from fdi.pipeline.extraction_runs import (
     ValueView,
 )
 from fdi.pipeline.extraction_schemas import SchemaNotFound, VersionNotFound
-from fdi.platform.db.audit_repository import record_audit
 
 router = APIRouter(tags=["extractions"])
 

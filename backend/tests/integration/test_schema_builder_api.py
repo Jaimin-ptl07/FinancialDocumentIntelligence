@@ -81,7 +81,7 @@ async def test_fork_the_standard_schema_edit_two_fields_and_publish_v1_with_a_no
     assert after["draft"] == {**after["draft"], "unpublished": False, "change_count": 0,
                               "base_version": 1}
 
-    from fdi.platform.db.models import AuditEventRow as AuditEvent
+    from fdi.modules.audit.models import AuditEventRow as AuditEvent
 
     async with session_factory() as s:
         (event,) = (await s.execute(select(AuditEvent).where(

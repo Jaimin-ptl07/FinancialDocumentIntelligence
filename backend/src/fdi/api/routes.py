@@ -22,8 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
 from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
 from fdi.api.documents_deps import ResolverDep, StoreDep
 from fdi.api.evaluation_deps import CandidatesDep
@@ -94,12 +92,15 @@ from fdi.api.schemas import (
     VectorSearchResultsView,
     VectorSearchResultView,
 )
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.core.extractor import parse_field_specs
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.infrastructure.broker.health import check_broker
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.audit import audited, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity import CurrentUserDep
+from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
@@ -122,7 +123,6 @@ from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import ApiJob, Document
 from fdi.platform.db.repository import (
     CostBySource,
@@ -132,7 +132,6 @@ from fdi.platform.db.repository import (
     RegistryRepository,
     UsageEventRecord,
 )
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.pricing import ocr_cost_inr
 
 log = structlog.get_logger(__name__)

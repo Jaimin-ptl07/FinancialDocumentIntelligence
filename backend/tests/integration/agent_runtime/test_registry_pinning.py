@@ -21,6 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import WriteClass
 from fdi.infrastructure.llm.model_policy import ModelCallPolicy, effective_model
+from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
+from fdi.modules.llmops.services.registry.seed import seed_registry
 from fdi.observability import tracing
 from fdi.pipeline import agent_runs
 from fdi.pipeline.agent_graphs import AskGraph
@@ -31,13 +35,10 @@ from fdi.pipeline.agent_tool_registry import RegisteredTool, ToolEnv, ToolResult
 from fdi.pipeline.ask import ASK_PROMPT
 from fdi.pipeline.embeddings import FakeEmbeddingClient
 from fdi.pipeline.extraction_schemas import SchemaService
-from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import JobRepository
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS

@@ -62,7 +62,7 @@ from fdi.shared.llm.usage import UsageAccumulator
 from fdi.shared.serialization import canonical_json_bytes
 
 if TYPE_CHECKING:
-    from fdi.pipeline.llm_registry import PinnedVersions
+    from fdi.modules.llmops import PinnedVersions
 
 log = structlog.get_logger(__name__)
 

@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from fdi.platform.db.models import AppUser
+from fdi.modules.identity.models import AppUser
 from fdi.platform.db.repository import CompanyRepository
 from fdi.platform.db.workspace_repository import WorkspaceRepository
 from tests.integration.conftest import fresh_cin

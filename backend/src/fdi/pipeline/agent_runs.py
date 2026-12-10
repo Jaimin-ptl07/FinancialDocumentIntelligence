@@ -38,7 +38,6 @@ from langgraph.graph import StateGraph
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core import run_quality
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import (
     APPROVAL_NOTE_MAX_CHARS,
@@ -61,8 +60,6 @@ from fdi.core.agent_runtime import (
     run_finished_event,
     task_title,
 )
-from fdi.core.llm_gate import LLM_EVAL_JOB
-from fdi.core.run_quality import Score
 from fdi.infrastructure.llm.model_policy import (
     ModelCallFailed,
     RetryBudget,
@@ -71,6 +68,11 @@ from fdi.infrastructure.llm.model_policy import (
     reset_retry_budget,
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
+from fdi.modules.llmops.domain import run_quality
+from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
+from fdi.modules.llmops.domain.run_quality import Score
+from fdi.modules.usage import SpendCap, admit_spend
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
@@ -78,9 +80,7 @@ from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extractor import ExtractorClient
 from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.leases import LeaseKeeper, renewal_interval
-from fdi.pipeline.llm_registry import LlmRegistry, Overrides, PinnedVersions
 from fdi.pipeline.outbox import TOPIC_AGENT_RUN, StaleSweeperRegistry, agent_run_message
-from fdi.pipeline.spend import SpendCap, admit_spend
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
@@ -1010,7 +1010,7 @@ async def _conversation_notice(session: AsyncSession, run: AgentRunRow, why: str
 
 async def _quality(repo: AgentRunRepository, run_id: str, task_id: str | None,
                    outcome: RunOutcome) -> list[Score]:
-    """The run's quality scores (O5, `fdi.core.run_quality`), from its result,
+    """The run's quality scores (O5, `fdi.modules.llmops.domain.run_quality`), from its result,
     its tasks (with the flags its graph kept) and its tool calls. The run's
     own task (`task_id`) is finishing with it, so it counts as completed."""
     flags = outcome.task_flags or {}

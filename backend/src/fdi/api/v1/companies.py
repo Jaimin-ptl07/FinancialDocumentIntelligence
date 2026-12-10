@@ -17,13 +17,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
-from fdi.api.audit import audited
-from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.companies_deps import EraseServicesDep
 from fdi.api.documents_deps import StoreDep
 from fdi.api.jobs_deps import DispatcherDep, RateLimitsDep
-from fdi.core.audit import ActorKind, AuditPath
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
+from fdi.modules.audit import audited, record_audit
+from fdi.modules.audit.domain.events import ActorKind, AuditPath
+from fdi.modules.identity import CurrentUserDep
 from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,
@@ -45,7 +45,6 @@ from fdi.pipeline.filings import (
     upload_into_company,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.audit_repository import record_audit
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository
 

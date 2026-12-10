@@ -22,12 +22,47 @@ GOD_FILES = {"fdi.api.schemas"}
 
 
 def _path(module: str) -> Path:
+    # A file a module task has already moved is read from where it lives now.
+    module = MOVES[module] if not _exists(module) and module in MOVES else module
     base = SRC.joinpath(*module.split("."))
     return base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
 
 
+def _exists(module: str) -> bool:
+    base = SRC.joinpath(*module.split("."))
+    return base.is_dir() or base.with_suffix(".py").exists()
+
+
+def _split_package(module: str) -> Path | None:
+    """The package a moved file was split into, else None. A module task that
+    splits a moved file over ~800 lines maps its key to one submodule of a new
+    package (e.g. `services/registry/resolver`) and cuts the rest into that
+    package's siblings: a target that is the ONLY map value in its package,
+    whose old file is gone, names a split, and every file of the package is
+    the old module's code."""
+    if _exists(module) or module not in MOVES:
+        return None
+    parent = MOVES[module].rpartition(".")[0]
+    if sum(1 for new in MOVES.values() if new.rpartition(".")[0] == parent) != 1:
+        return None
+    base = SRC.joinpath(*parent.split("."))
+    return base if (base / "__init__.py").is_file() else None
+
+
+def _files(module: str) -> list[Path]:
+    split = _split_package(module)
+    return sorted(split.glob("*.py")) if split is not None else [_path(module)]
+
+
 def _imports(module: str) -> set[str]:
-    tree = ast.parse(_path(module).read_text(encoding="utf-8"))
+    imported: set[str] = set()
+    for path in _files(module):
+        imported |= _imports_of(path)
+    return imported
+
+
+def _imports_of(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     imported: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module:
@@ -42,6 +77,13 @@ def _modules_of(*owners: str) -> set[str]:
     return {old for old, new in MOVES.items()
             if any(new == f"fdi.modules.{o}" or new.startswith(f"fdi.modules.{o}.")
                    for o in owners)}
+
+
+def test_a_split_file_is_scanned_whole() -> None:
+    """Task 9 split fdi.pipeline.llm_registry into services/registry/: every
+    file of that package is scanned, not only the one the map names."""
+    names = {p.name for p in _files("fdi.pipeline.llm_registry")}
+    assert {"seed.py", "rules.py", "resolver.py", "gate.py", "promotion.py"} <= names
 
 
 def test_no_module_file_imports_api_glue() -> None:
@@ -73,11 +115,11 @@ def _all_files() -> set[str]:
     # R3.8: require_meta is fdi.shared.llm.call's
     ("fdi.pipeline.semantic", ("agents",), {"fdi.pipeline.agent"}),
     ("fdi.pipeline.extractor", ("agents",), {"fdi.pipeline.agent"}),
-    # R3.8: LLM_EVAL_JOB is fdi.core.llm_gate's
+    # R3.8: LLM_EVAL_JOB is fdi.modules.llmops.domain.gate's
     ("fdi.api.limits", ("agents",), {"fdi.pipeline.agent_runs"}),
-    ("fdi.api.v1.llm_registry", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
+    ("fdi.modules.llmops.router", ("agents",), {"fdi.pipeline.agent_runs", "fdi.api.agents_deps"}),
     # R3.7: usage reads its spend cap without naming jobs' limits
-    ("fdi.api.v1.usage", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
+    ("fdi.modules.usage.router", ("jobs",), {"fdi.api.jobs_deps", "fdi.api.limits"}),
     # R3.7: the erase services name nothing of retrieval
     ("fdi.api.companies_deps", ("retrieval",), {"fdi.api.retrieval_deps"}),
 ])
@@ -86,5 +128,7 @@ def test_the_module_imports_nothing_the_map_sends_above_it(
 ) -> None:
     above = _modules_of(*owners)
     assert guard <= above  # guards a vacuous check
+    # An owner that has moved is imported under its new name, so compare both.
+    above |= {MOVES[o] for o in above}
     imported = _imports(module)
     assert not imported & above, sorted(imported & above)

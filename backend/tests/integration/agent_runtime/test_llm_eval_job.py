@@ -22,6 +22,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
+from fdi.modules.audit.models import AuditEventRow
+from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
+from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.services.registry.gate import ABANDONED, EVAL_DEADLINE_SECONDS, NotAdmin
+from fdi.modules.llmops.services.registry.resolver import LlmRegistry, Overrides, fallback_versions
+from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.usage import UsagePrices
+from fdi.modules.usage.models import LlmUsageEvent
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -36,32 +44,16 @@ from fdi.pipeline.llm_eval import (
     run_eval,
     start_eval,
 )
-from fdi.pipeline.llm_registry import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    LlmRegistry,
-    NotAdmin,
-    Overrides,
-    fallback_versions,
-    seed_registry,
-)
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     AgentRunRow,
-    AuditEventRow,
     Document,
-    LlmEvalRun,
-    LlmUsageEvent,
-    ModelConfigRow,
     OutboxEventRow,
-    PromptVersionRow,
     StageRun,
 )
 from fdi.platform.db.repository import JobRepository, RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.call import Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS

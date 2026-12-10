@@ -48,8 +48,8 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
         get_settings.cache_clear()
         from fdi.api.app import create_app
         from fdi.api.extraction_deps import get_extractor_client
-        from fdi.api.llmops_deps import get_llm_registry
         from fdi.api.retrieval_deps import get_embedder, get_vector_store
+        from fdi.modules.llmops.dependencies import get_llm_registry
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor
@@ -480,10 +480,11 @@ async def test_extraction_uses_pinned_extract_model(
     from sqlalchemy import delete
 
     from fdi.core.extractor import EXTRACT_UNIT_PROMPT
+    from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
+    from fdi.modules.llmops.repository import LlmRegistryRepository
+    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.registry.seed import seed_registry
     from fdi.pipeline.jobs import execute_job
-    from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
-    from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
     from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 

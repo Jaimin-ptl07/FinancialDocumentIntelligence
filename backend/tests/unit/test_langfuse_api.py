@@ -145,7 +145,7 @@ def test_purge_finds_old_traces_through_paged_observations() -> None:
 
 
 def test_scores_are_pushed_to_the_trace_idempotently() -> None:
-    from fdi.core.run_quality import Score
+    from fdi.modules.llmops.domain.run_quality import Score
 
     pushed: list[dict[str, object]] = []
 
@@ -172,7 +172,7 @@ def test_scores_are_pushed_to_the_trace_idempotently() -> None:
 def test_the_score_sink_never_raises_and_is_off_without_langfuse() -> None:
     import socket
 
-    from fdi.core.run_quality import Score
+    from fdi.modules.llmops.domain.run_quality import Score
     from fdi.platform.obs.langfuse_api import score_sink
 
     assert score_sink(None) is None

@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.core.semantic import ClassifyResult, SectionType
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.usage import UsagePrices
 from fdi.pipeline.intake import intake_document
 from fdi.pipeline.keys import artifact_key, derived_input_hash
 from fdi.pipeline.ocr import FakeOcrClient
@@ -25,7 +26,6 @@ from fdi.pipeline.stages.normalize import NormalizeStage
 from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.db.usage_cost import UsagePrices
 from fdi.shared.llm.pricing import LlmCallUsage
 
 pytestmark = pytest.mark.integration
@@ -497,9 +497,10 @@ async def _seeded_registry(session_factory):  # type: ignore[no-untyped-def]
     over it (every pin reads what is live now)."""
     from sqlalchemy import delete
 
-    from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
+    from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
+    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.registry.seed import seed_registry
     from fdi.platform.config import get_settings
-    from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
     from fdi.workers.composition import ALL_PROMPTS
 
     async with session_factory() as s:
@@ -571,7 +572,7 @@ async def test_new_semantic_version_misses_the_cache(session_factory, store,
     """A new live `semantic_classify` version re-keys the stage: the same
     Report's semantic run computes a new key and calls the model again,
     with the new text."""
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     registry = await _seeded_registry(session_factory)
     doc, common = await _through_ast(session_factory, store)
@@ -610,7 +611,7 @@ async def test_an_approved_code_version_rekeys_and_a_rollback_restores_the_seed_
     key; rolling back to the seed row brings the seed key (and its cache)
     back."""
     from fdi.core.semantic import CLASSIFY_PROMPT
-    from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.modules.llmops.repository import LlmRegistryRepository
 
     registry = await _seeded_registry(session_factory)
     doc, common = await _through_ast(session_factory, store)
@@ -657,7 +658,7 @@ async def test_a_seed_row_the_code_drifted_from_keeps_the_seed_key(
     and the call sends the live seed row's text."""
     from sqlalchemy import update
 
-    from fdi.platform.db.models import PromptVersionRow
+    from fdi.modules.llmops.models import PromptVersionRow
     from fdi.shared.llm.call import prompt_hash
 
     registry = await _seeded_registry(session_factory)
