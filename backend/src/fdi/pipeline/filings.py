@@ -10,18 +10,19 @@ Checking that assertion against the CIN the Report prints happens later, when
 the issuer stage has run (`CompanyRegistry.resolve_report`).
 
 Erasing a Report fans out to every store it can leave data in; the legacy
-`DELETE /documents/{id}` and the Company-scoped delete share it.
+`DELETE /documents/{id}` and the Company-scoped delete share it. The stores
+other modules own are reached through erase hooks they register at boot
+(R3.4: `register_erase_hook`, called from `fdi.workers.composition`), so this
+module names neither retrieval nor facts.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.pipeline.companies import CompanyRegistry, UnknownCompany
-from fdi.pipeline.financial_facts import FinancialFactService
 from fdi.pipeline.intake import intake_document
-from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
@@ -105,34 +106,110 @@ async def upload_into_company(
     return Upload(doc=doc, created=False)
 
 
+@dataclass(frozen=True)
+class EraseContext:
+    """What an erase hook is given: the caller's session and artifact store,
+    the erased Report and its Company (None when it had none), and the
+    request's clients keyed by name (`"vector_store"`; a value may be None
+    when that backend is unconfigured)."""
+
+    session: AsyncSession
+    store: ArtifactStore
+    doc_id: str
+    company_id: str | None
+    services: Mapping[str, object]
+
+
+@dataclass(frozen=True)
+class ReportEraseHook:
+    """Another module's part of erasing a Report. `purge` runs inside the
+    caller's transaction, after the artifact prefixes and before the
+    Postgres row is deleted; `after_commit` runs once the caller has
+    committed the deletion."""
+
+    name: str
+    purge: Callable[[EraseContext], Awaitable[None]] | None = None
+    after_commit: Callable[[EraseContext], Awaitable[None]] | None = None
+
+
+class ReportEraseHooks:
+    """The erase hooks, run in registration order."""
+
+    def __init__(self) -> None:
+        self._hooks: dict[str, ReportEraseHook] = {}
+
+    def register(self, hook: ReportEraseHook) -> None:
+        if hook.name in self._hooks:
+            raise ValueError(f"erase hook {hook.name!r} is already registered")
+        self._hooks[hook.name] = hook
+
+    def hooks(self) -> tuple[ReportEraseHook, ...]:
+        return tuple(self._hooks.values())
+
+
+# The process's hooks: registered at boot by `fdi.workers.composition`, in
+# today's order -- the vector delete (retrieval), then the facts rebuild.
+ERASE_HOOKS = ReportEraseHooks()
+
+
+def register_erase_hook(hook: ReportEraseHook) -> None:
+    ERASE_HOOKS.register(hook)
+
+
+def _registered(hooks: ReportEraseHooks) -> tuple[ReportEraseHook, ...]:
+    """Every erase used to delete the vectors and rebuild the facts; a
+    process that never imported the composition root would silently skip
+    both, so it refuses instead, before any effect."""
+    registered = hooks.hooks()
+    if not registered:
+        raise RuntimeError(
+            "no report erase hooks are registered: import fdi.workers.composition "
+            "(the boot wiring) before erasing a Report"
+        )
+    return registered
+
+
 async def erase_report(
     session: AsyncSession,
     *,
     doc: Document,
     store: ArtifactStore,
-    vector_store: VectorStore | None,
+    services: Mapping[str, object],
+    hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
     """Erase a Report from every store it can leave data in: the artifact
-    store (its stage artifacts and extraction records), Milvus, and its
-    Postgres row with its stage history -- its structure graph goes with the
-    row (graph_node/graph_edge ON DELETE CASCADE, ADR-0026), inside the
-    caller's transaction. The caller records the Audit
-    event and commits. The two MinIO prefixes go before the row, so a crash
-    mid-way leaves an orphaned prefix (harmless, re-deletable) rather than a
-    row with no artifacts behind it."""
+    store (its stage artifacts and extraction records), each erase hook's
+    store (Milvus), and its Postgres row with its stage history -- its
+    structure graph goes with the row (graph_node/graph_edge ON DELETE
+    CASCADE, ADR-0026), inside the caller's transaction. The caller records
+    the Audit event, commits and then calls `after_erase`. The two MinIO
+    prefixes go before the row, so a crash mid-way leaves an orphaned prefix
+    (harmless, re-deletable) rather than a row with no artifacts behind it."""
+    registered = _registered(hooks)
     await store.delete_prefix(f"artifacts/{doc.id}/")
     await store.delete_prefix(f"extractions/{doc.id}/")
-    if vector_store is not None:
-        vector_store.delete_document(doc.id)
+    ctx = EraseContext(session=session, store=store, doc_id=doc.id,
+                       company_id=doc.company_id, services=services)
+    for hook in registered:
+        if hook.purge is not None:
+            await hook.purge(ctx)
     await DocumentRepository(session).delete(doc.id)
 
 
-async def rebuild_after_erase(
-    session: AsyncSession, *, store: ArtifactStore, company_id: str | None
+async def after_erase(
+    session: AsyncSession,
+    *,
+    doc_id: str,
+    store: ArtifactStore,
+    company_id: str | None,
+    services: Mapping[str, object],
+    hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """After an erased Report's deletion committed: its Observations went
-    with it (ON DELETE CASCADE), so its Company's Financial facts are
-    re-derived from what remains (S5) -- a fact it had won falls back to the
-    next Report's figure."""
-    if company_id is not None:
-        await FinancialFactService(session=session, store=store).rebuild_company(company_id)
+    """After an erased Report's deletion committed: each erase hook's
+    after-commit step, in registration order (facts re-derives its
+    Company's Financial facts from what remains)."""
+    ctx = EraseContext(session=session, store=store, doc_id=doc_id,
+                       company_id=company_id, services=services)
+    for hook in _registered(hooks):
+        if hook.after_commit is not None:
+            await hook.after_commit(ctx)

@@ -33,21 +33,13 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 
+from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    AgentBudgetDep,
-    AgentClientDep,
-    AgentGraphsDep,
-    CorrelationIdDep,
-    EmbedderDep,
-    JobDispatcherDep,
-    RateLimitsDep,
-    SessionDep,
-    StoreDep,
-    VectorStoreDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.documents_deps import StoreDep
 from fdi.api.job_submit import submit_job
+from fdi.api.jobs_deps import CorrelationIdDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.api.v1.conversations import MessageIn, PostedOut
 from fdi.core.agent_runtime import RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
@@ -66,6 +58,7 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,

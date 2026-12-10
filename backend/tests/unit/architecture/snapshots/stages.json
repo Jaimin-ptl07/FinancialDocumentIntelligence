@@ -1,0 +1,91 @@
+{
+  "ast": [
+    "normalize",
+    "ocr"
+  ],
+  "basis": [
+    "ast",
+    "provenance"
+  ],
+  "chunks": [
+    "ast",
+    "basis",
+    "provenance",
+    "semantic",
+    "structure"
+  ],
+  "embedding": [
+    "chunks"
+  ],
+  "fog_mapping": [
+    "fog_objects"
+  ],
+  "fog_objects": [
+    "note_index",
+    "ocr",
+    "statement_index",
+    "structure"
+  ],
+  "fog_reason": [
+    "fog_mapping",
+    "fog_objects"
+  ],
+  "graph": [
+    "ast",
+    "structure"
+  ],
+  "graph_load": [
+    "graph"
+  ],
+  "index": [
+    "basis",
+    "chunks",
+    "embedding"
+  ],
+  "issuer": [
+    "ast",
+    "provenance"
+  ],
+  "knowledge": [
+    "ontology",
+    "quality",
+    "semantic"
+  ],
+  "linking": [
+    "ocr"
+  ],
+  "normalize": [
+    "ocr"
+  ],
+  "note_index": [
+    "basis",
+    "ocr",
+    "structure"
+  ],
+  "ocr": [],
+  "ontology": [
+    "ast",
+    "structure"
+  ],
+  "ping": [],
+  "provenance": [
+    "graph",
+    "ocr"
+  ],
+  "quality": [
+    "ast",
+    "ontology",
+    "structure"
+  ],
+  "semantic": [
+    "ast"
+  ],
+  "statement_index": [
+    "basis",
+    "ocr",
+    "structure"
+  ],
+  "structure": [
+    "ocr"
+  ]
+}

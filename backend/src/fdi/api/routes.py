@@ -21,29 +21,16 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
+from fdi.api.agents_deps import AgentBudgetDep, AgentClientDep, AgentGraphsDep
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    AgentBudgetDep,
-    AgentClientDep,
-    AgentGraphsDep,
-    CandidatesDep,
-    CorrelationIdDep,
-    DispatcherDep,
-    EmbedderDep,
-    EntityThresholdDep,
-    ExtractionSchemaPathDep,
-    ExtractorClientDep,
-    GraphStoreDep,
-    JobDispatcherDep,
-    RateLimitsDep,
-    ResolverDep,
-    SessionDep,
-    SessionFactoryDep,
-    StoreDep,
-    VectorStoreDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.companies_deps import EntityThresholdDep, EraseServicesDep
+from fdi.api.documents_deps import ResolverDep, StoreDep
+from fdi.api.evaluation_deps import CandidatesDep
+from fdi.api.extraction_deps import ExtractionSchemaPathDep, ExtractorClientDep
 from fdi.api.job_submit import submit_job as _submit_job
+from fdi.api.jobs_deps import CorrelationIdDep, DispatcherDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.retrieval_deps import EmbedderDep, GraphStoreDep, VectorStoreDep
 from fdi.api.schemas import (
     AnalyticsView,
     AskRequest,
@@ -115,7 +102,8 @@ from fdi.core.schema import bump_patch_version, validate_extraction_schema
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.crossdoc import resolve_entities
 from fdi.pipeline.entities import compare_concept_across_versions, entity_timeline
-from fdi.pipeline.filings import erase_report, rebuild_after_erase
+from fdi.pipeline.extractor import DocumentNotFound, DocumentNotIndexed, indexed_document
+from fdi.pipeline.filings import after_erase, erase_report
 from fdi.pipeline.graphquery import (
     document_structure as document_structure_query,
 )
@@ -126,12 +114,7 @@ from fdi.pipeline.graphquery import (
     reading_order as reading_order_query,
 )
 from fdi.pipeline.intake import document_key, intake_document
-from fdi.pipeline.jobs import (
-    DocumentNotFound,
-    DocumentNotIndexed,
-    JobKind,
-    indexed_document,
-)
+from fdi.pipeline.jobs import JobKind
 from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
 from fdi.pipeline.schema_store import load_schema, save_schema
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
@@ -139,6 +122,7 @@ from fdi.pipeline.tables import concept_lookup, get_tables
 from fdi.platform.broker.health import check_broker
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import ApiJob, Document
 from fdi.platform.db.repository import (
     CostBySource,
@@ -545,7 +529,7 @@ async def delete_document(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
-    vector_store: VectorStoreDep,
+    erase_services: EraseServicesDep,
     user_id: CurrentUserDep,
 ) -> None:
     """Erase a filing so the same file can be re-uploaded and re-run from
@@ -568,7 +552,7 @@ async def delete_document(
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
 
-    await erase_report(session, doc=doc, store=store, vector_store=vector_store)
+    await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
@@ -577,7 +561,8 @@ async def delete_document(
                  "fiscal_year": fiscal_year},
     )
     await session.commit()
-    await rebuild_after_erase(session, store=store, company_id=company_id)
+    await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
+                      services=erase_services)
 
 
 @router.post(

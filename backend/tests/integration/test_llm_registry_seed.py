@@ -9,13 +9,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.llm_call import Operation, Prompt
-from fdi.pipeline import agent_prompts
-from fdi.pipeline.agent_prompts import ALL_PROMPTS
 from fdi.pipeline.llm_registry import SeedReport, seed_registry
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AuditEventRow, ModelConfigRow, PromptVersionRow
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -32,9 +31,10 @@ async def session_factory(
     yield factory
 
 
-async def _seed(factory: async_sessionmaker[AsyncSession]) -> SeedReport:
+async def _seed(factory: async_sessionmaker[AsyncSession],
+                prompts: tuple[Prompt, ...] = ALL_PROMPTS) -> SeedReport:
     async with factory() as s:
-        report = await seed_registry(s, get_settings(), code_revision="abc123")
+        report = await seed_registry(s, get_settings(), prompts, code_revision="abc123")
         await s.commit()
     return report
 
@@ -44,11 +44,28 @@ async def _rows(factory: async_sessionmaker[AsyncSession], name: str) -> list[Pr
         return await LlmRegistryRepository(s).prompt_history(name)
 
 
-def _patch(monkeypatch: pytest.MonkeyPatch, name: str, text: str) -> None:
-    patched = tuple(
+def _patched(name: str, text: str) -> tuple[Prompt, ...]:
+    """The catalogue with prompt `name`'s code text changed to `text`."""
+    return tuple(
         Prompt(p.name, p.version, text) if p.name == name else p for p in ALL_PROMPTS
     )
-    monkeypatch.setattr(agent_prompts, "ALL_PROMPTS", patched)
+
+
+async def test_seed_registry_uses_the_catalogue_it_is_given(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """The catalogue is injected (R3.3): exactly the prompts passed are
+    seeded, nothing read from a module-level catalogue."""
+    catalogue = (Prompt("fake_one", 3, "first fake prompt"),
+                 Prompt("fake_two", 0, "second fake prompt"))
+    async with session_factory() as s:
+        report = await seed_registry(s, get_settings(), catalogue, code_revision=None)
+        await s.commit()
+    assert report.seeded_prompts == ["fake_one", "fake_two"]
+    async with session_factory() as s:
+        live = await LlmRegistryRepository(s).live_prompts()
+    assert {n: (r.version, r.text) for n, r in live.items()} == {
+        "fake_one": (3, "first fake prompt"), "fake_two": (0, "second fake prompt")}
 
 
 async def test_seed_is_identity(session_factory: async_sessionmaker[AsyncSession]) -> None:
@@ -86,11 +103,11 @@ async def test_seed_is_idempotent(session_factory: async_sessionmaker[AsyncSessi
 
 
 async def test_changed_code_prompt_becomes_code_draft(
-    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await _seed(session_factory)
-    _patch(monkeypatch, "plan", "a changed plan prompt")
-    report = await _seed(session_factory)
+    changed = _patched("plan", "a changed plan prompt")
+    report = await _seed(session_factory, changed)
     assert report.code_drafts == ["plan"]
     rows = await _rows(session_factory, "plan")
     draft = next(r for r in rows if r.status == "draft")
@@ -104,19 +121,17 @@ async def test_changed_code_prompt_becomes_code_draft(
                 AuditEventRow.action == "llm_registry.code_draft",
                 AuditEventRow.subject_id == draft.id)))
     assert [(e.actor_kind, e.subject_id) for e in events] == [("system", draft.id)]
-    third = await _seed(session_factory)  # same text again: nothing new
+    third = await _seed(session_factory, changed)  # same text again: nothing new
     assert third.code_drafts == []
     assert len(await _rows(session_factory, "plan")) == 2
 
 
 async def test_different_code_draft_replaces_in_place(
-    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await _seed(session_factory)
-    _patch(monkeypatch, "plan", "first")
-    await _seed(session_factory)
-    _patch(monkeypatch, "plan", "second")
-    await _seed(session_factory)
+    await _seed(session_factory, _patched("plan", "first"))
+    await _seed(session_factory, _patched("plan", "second"))
     rows = await _rows(session_factory, "plan")
     drafts = [r for r in rows if r.status == "draft"]
     assert [(d.text, d.origin) for d in drafts] == [("second", "code")]
@@ -124,7 +139,7 @@ async def test_different_code_draft_replaces_in_place(
 
 
 async def test_code_draft_discards_a_screen_draft(
-    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await _seed(session_factory)
     async with session_factory() as s:
@@ -132,8 +147,7 @@ async def test_code_draft_discards_a_screen_draft(
             "plan", "screen text", origin="screen", user_id=None, note=None)
         screen_id, screen_version = screen.id, screen.version
         await s.commit()
-    _patch(monkeypatch, "plan", "code text")
-    report = await _seed(session_factory)
+    report = await _seed(session_factory, _patched("plan", "code text"))
     assert report.code_drafts == ["plan"]
     rows = {r.id: r for r in await _rows(session_factory, "plan")}
     assert rows[screen_id].status == "discarded"
@@ -144,8 +158,8 @@ async def test_code_draft_discards_a_screen_draft(
         actions = sorted(e.action for e in await s.scalars(
             select(AuditEventRow).where(AuditEventRow.subject_id.in_(list(rows)))))
     assert actions == ["llm_registry.code_draft", "llm_registry.draft_discarded"]
-    _patch(monkeypatch, "plan", "code text, again")  # replaced in place: note carried
-    await _seed(session_factory)
+    # replaced in place: note carried
+    await _seed(session_factory, _patched("plan", "code text, again"))
     again = next(r for r in await _rows(session_factory, "plan") if r.status == "draft")
     assert again.id == code.id and again.note == code.note
 
@@ -169,13 +183,13 @@ async def test_code_text_matching_a_retired_version_creates_no_draft(
 
 
 async def test_prod_seeds_no_code_drafts(
-    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     await _seed(session_factory)
-    _patch(monkeypatch, "plan", "changed in code")
     async with session_factory() as s:
         report = await seed_registry(
-            s, get_settings().model_copy(update={"env": "prod"}), code_revision="abc")
+            s, get_settings().model_copy(update={"env": "prod"}),
+            _patched("plan", "changed in code"), code_revision="abc")
         await s.commit()
     assert report.code_drafts == []
     rows = await _rows(session_factory, "plan")

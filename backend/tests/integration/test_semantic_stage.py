@@ -500,14 +500,15 @@ async def _seeded_registry(session_factory):  # type: ignore[no-untyped-def]
     from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
     from fdi.platform.config import get_settings
     from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+    from fdi.workers.composition import ALL_PROMPTS
 
     async with session_factory() as s:
         await s.execute(delete(PromptVersionRow))
         await s.execute(delete(ModelConfigRow))
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     return LlmRegistry(session_factory, refresh_seconds=0.0,
-                       fallback=fallback_versions(get_settings()))
+                       fallback=fallback_versions(get_settings(), ALL_PROMPTS))
 
 
 async def _through_ast(session_factory, store):  # type: ignore[no-untyped-def]

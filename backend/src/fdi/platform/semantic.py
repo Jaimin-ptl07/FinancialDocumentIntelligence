@@ -16,9 +16,14 @@ from openai import AzureOpenAI
 
 from fdi.core.llm_call import CallMeta
 from fdi.core.semantic import ClassifyResult
-from fdi.platform.agent import call_usage, chat_reply, effective_model
 from fdi.platform.config import Settings
-from fdi.platform.model_policy import ChatRequest, ModelCallPolicy
+from fdi.platform.model_policy import (
+    ChatRequest,
+    ModelCallPolicy,
+    call_usage,
+    chat_reply,
+    effective_model,
+)
 
 
 class AzureOpenAIClient:

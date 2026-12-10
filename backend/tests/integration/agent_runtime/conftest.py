@@ -32,6 +32,7 @@ from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.security import hash_password
 from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -109,6 +110,7 @@ def make_runtime(session_factory, store, _checkpoints):
             session_factory=session_factory, store=store,
             checkpointer=lambda: open_checkpointer(_checkpoints),
             agent_client=agent,  # type: ignore[arg-type]
+            prompts=ALL_PROMPTS,
             embedder=embedder, vector_store=vector_store, lease_seconds=lease_seconds,
             graphs=graphs or {"ask": AskGraph()}, extractor=extractor,
             extraction_approval_cells=extraction_approval_cells, score_sink=score_sink,

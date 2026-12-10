@@ -59,7 +59,7 @@ def test_a_drop_never_reads_as_equal_values() -> None:
 
 
 def test_every_prompt_maps_to_an_operation() -> None:
-    from fdi.pipeline.agent_prompts import ALL_PROMPTS
+    from fdi.workers.composition import ALL_PROMPTS
 
     assert {p.name for p in ALL_PROMPTS} == set(PROMPT_OPERATION)
     assert PROMPT_OPERATION["extract_unit"] is Operation.EXTRACT_FIELD

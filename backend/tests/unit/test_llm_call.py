@@ -19,7 +19,7 @@ from fdi.pipeline.semantic import FakeSemanticClient
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.stages.semantic import SemanticStage
 from fdi.pipeline.usage import UsageAccumulator
-from fdi.platform.db.repository import RegistryRepository
+from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.model_policy import ModelCallFailed
 
 
@@ -64,7 +64,7 @@ def test_an_agent_row_without_its_call_meta_is_refused() -> None:
         def add(self, _row: object) -> None:  # pragma: no cover - never reached
             raise AssertionError("a refused row must not be added")
 
-    repo = RegistryRepository(_NoSession())  # type: ignore[arg-type]
+    repo = UsageRepository(_NoSession())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="CallMeta"):
         asyncio.run(repo.record_llm_usage(
             "id", doc_id=None, stage_run_id=None, source="agent_research",

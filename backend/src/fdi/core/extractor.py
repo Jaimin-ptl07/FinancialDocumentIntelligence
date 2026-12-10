@@ -468,6 +468,10 @@ EXTRACT_UNIT_PROMPT = Prompt("extract_unit", 0, (
     "null} if dual-period) and confidence to 0.0 -- never guess."
 ))
 
+# This module's contribution to the prompt catalogue (R3.3): the composition
+# root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.
+PROMPTS: tuple[Prompt, ...] = (EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT)
+
 
 def build_extraction_messages(field: FieldSpec, candidates: Sequence[Candidate]) -> tuple[str, str]:
     """(system, user) messages for ExtractorClient.extract. system states

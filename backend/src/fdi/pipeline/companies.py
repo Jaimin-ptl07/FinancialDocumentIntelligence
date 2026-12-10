@@ -59,7 +59,7 @@ from fdi.core.company_names import (
     normalize_identifier,
 )
 from fdi.core.issuer import fiscal_year_period
-from fdi.pipeline.crossdoc import read_artifact
+from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage

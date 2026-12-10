@@ -11,7 +11,6 @@ import pytest
 from structlog.testing import capture_logs
 
 from fdi.core.llm_call import ModelChoice, Operation, Prompt
-from fdi.pipeline.agent_prompts import ALL_PROMPTS
 from fdi.pipeline.llm_registry import (
     LlmRegistry,
     Overrides,
@@ -20,6 +19,7 @@ from fdi.pipeline.llm_registry import (
     raw_dsn,
 )
 from fdi.platform.config import Settings
+from fdi.workers.composition import ALL_PROMPTS
 
 NAME = ALL_PROMPTS[0].name
 
@@ -99,13 +99,13 @@ def _make(refresh: float = 30.0) -> tuple[LlmRegistry, SimpleNamespace]:
         yield object()
 
     reg = LlmRegistry(factory, refresh_seconds=refresh,
-                      fallback=fallback_versions(_settings()),
+                      fallback=fallback_versions(_settings(), ALL_PROMPTS),
                       source_factory=lambda _s: FakeSource(state))
     return reg, state
 
 
 def test_fallback_versions_match_the_seed() -> None:
-    fb = fallback_versions(_settings())
+    fb = fallback_versions(_settings(), ALL_PROMPTS)
     assert {p.name: p for p in ALL_PROMPTS} == dict(fb.prompts)
     assert set(fb.models) == {op.value for op in Operation}
     choice = fb.models[Operation.ASK_TURN.value]
@@ -226,7 +226,7 @@ def test_raw_dsn_is_the_url_with_the_plain_driver() -> None:
 
 
 def test_pinned_versions_are_read_only() -> None:
-    fb = fallback_versions(_settings())
+    fb = fallback_versions(_settings(), ALL_PROMPTS)
     with pytest.raises(TypeError):
         fb.prompts["x"] = ALL_PROMPTS[0]  # type: ignore[index]
 
@@ -344,7 +344,7 @@ async def test_overrides_must_be_matching_drafts() -> None:
     with capture_logs() as logs:
         pinned = await reg.pin_with_overrides(Overrides({}, {Operation.PLAN.value: "d2"}))
     choice = pinned.model(Operation.PLAN)
-    fb = fallback_versions(_settings()).models[Operation.PLAN.value]
+    fb = fallback_versions(_settings(), ALL_PROMPTS).models[Operation.PLAN.value]
     assert choice is not None and choice.input_usd_per_mtok == fb.input_usd_per_mtok
     assert any(e["log_level"] == "warning" for e in logs)
 
@@ -436,8 +436,8 @@ async def test_seed_ness_is_the_pinned_rows_origin() -> None:
     state.prompts[1].origin = "screen"  # the draft "d-prompt"
     drafted = await reg.pin_with_overrides(Overrides({NAME: "d-prompt"}, {}))
     assert NAME in drafted.off_seed_prompts
-    assert not fallback_versions(_settings()).off_seed_prompts
-    assert not fallback_versions(_settings()).off_seed_models
+    assert not fallback_versions(_settings(), ALL_PROMPTS).off_seed_prompts
+    assert not fallback_versions(_settings(), ALL_PROMPTS).off_seed_models
 
 
 

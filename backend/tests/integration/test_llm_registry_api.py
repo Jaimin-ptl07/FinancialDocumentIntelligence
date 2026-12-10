@@ -39,6 +39,7 @@ from fdi.platform.db.models import (
     PromptVersionRow,
 )
 from fdi.platform.db.repository import UserRepository
+from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration
 
@@ -63,7 +64,7 @@ async def session_factory(
 
     await clear()
     async with factory() as s:
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield factory
     await clear()  # leave no odd live config or queued eval for the next module
@@ -136,10 +137,12 @@ def _concrete(path: str) -> str:
 
 
 def test_every_registry_route_is_in_the_403_matrix() -> None:
-    from fdi.api.v1.llm_registry import router
+    from fdi.api.v1.llm_registry import gate_router, router
+    from fdi.api.v1.llm_registry_eval import router as eval_router
 
-    declared = {(m, r.path.removeprefix(router.prefix))
-                for r in router.routes for m in getattr(r, "methods", set())}
+    declared = {(m, r.path.removeprefix(rt.prefix))
+                for rt in (router, eval_router, gate_router)
+                for r in rt.routes for m in getattr(r, "methods", set())}
     assert declared == {(m, p) for m, p, _ in ROUTES}
 
 
@@ -447,7 +450,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     from types import SimpleNamespace
 
     import fdi.platform.agent as agent_mod
-    from fdi.api.deps import get_agent_client
+    from fdi.api.llmops_deps import get_model_probe
     from fdi.platform.model_policy import ModelCallPolicy
 
     seen: list[dict[str, object]] = []
@@ -470,7 +473,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
     fake_client = agent_mod.AzureOpenAIAgentClient(
         endpoint="https://x", key="k", deployment="settings-dep", model="gpt-4.1",
         api_version="v", policy=ModelCallPolicy(max_attempts=1, sleep=lambda _: None))
-    client._transport.app.dependency_overrides[get_agent_client] = lambda: fake_client
+    client._transport.app.dependency_overrides[get_model_probe] = lambda: fake_client
     return seen
 
 

@@ -114,6 +114,10 @@ to a tag or to "unmapped".\
 # The mapping call's identity in the usage ledger (unversioned until Phase 2).
 MAP_PROMPT = Prompt("fog_mapping", 0, _SYSTEM)
 
+# This module's contribution to the prompt catalogue (R3.3): the composition
+# root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.
+PROMPTS: tuple[Prompt, ...] = (MAP_PROMPT,)
+
 
 def _ranked_candidates(unit: MapUnit) -> tuple[ConceptCandidate, ...]:
     """`unit.candidates`, best-affinity-first for the labels being asked.

@@ -1,0 +1,411 @@
+# Path map for the modular-monolith restructure (Task 3).
+#
+# [moves]   "old.dotted.module" = "new.dotted.module". `apply --only <prefix>`
+#           git-mvs every entry whose NEW path is under <prefix> and rewrites
+#           references (longest-prefix over the KEYS only).
+#           Packages whose children move to different places are mapped file by
+#           file (never the package key), so `apply` never meets a key nested
+#           under a selected package key. No new path has an old key as a dotted
+#           prefix, so `apply` is idempotent.
+#           A target over ~800 lines is split into a package of the same name by
+#           its module task (noted in the comment above its line).
+# [manual]  files the move tool does not touch: they are split or moved by hand
+#           in the task named, or are package markers. Value = where they go.
+#
+# Generated doc: docs/architecture/modular-monolith-path-map.md
+# (`python tools/restructure/pathmap_doc.py`). Measured module order and every
+# deviation from the spec's map: the spec's "Measured module order" appendix.
+
+[moves]
+
+# ---------------------------------------------------------------- shared kernel
+"fdi.core.hashing" = "fdi.shared.hashing"
+"fdi.core.serialization" = "fdi.shared.serialization"
+"fdi.core.numbers" = "fdi.shared.numbers"
+"fdi.core.quantity" = "fdi.shared.quantity"
+"fdi.core.reporting_unit" = "fdi.shared.reporting_unit"
+"fdi.core.facts" = "fdi.shared.facts"
+"fdi.core.llm_call" = "fdi.shared.llm.call"
+"fdi.core.pricing" = "fdi.shared.llm.pricing"
+"fdi.pipeline.usage" = "fdi.shared.llm.usage"
+
+# --------------------------------------------------------------- infrastructure
+"fdi.platform.db.engine" = "fdi.infrastructure.db.engine"
+"fdi.platform.db.listener" = "fdi.infrastructure.db.listener"
+"fdi.platform.storage.artifact_store" = "fdi.infrastructure.storage.artifact_store"
+"fdi.platform.broker.health" = "fdi.infrastructure.broker.health"
+"fdi.platform.model_policy" = "fdi.infrastructure.llm.model_policy"
+"fdi.platform.ocr" = "fdi.infrastructure.ocr.azure"
+"fdi.platform.embeddings" = "fdi.infrastructure.embeddings.bge"
+
+# ---------------------------------------------------------------- observability
+"fdi.platform.obs.tracing" = "fdi.observability.tracing"
+"fdi.platform.obs.sentry" = "fdi.observability.sentry"
+"fdi.platform.obs.langfuse" = "fdi.observability.langfuse"
+
+# ------------------------------------------------------------- api / cli roots
+"fdi.api.v1.openapi" = "fdi.api.openapi"
+# cross-store deploy tool, no owning module
+"fdi.workers.mirror_cli" = "fdi.cli.mirror"
+# R3.7: every console-script module lives in fdi/cli (above api | workers)
+"fdi.platform.admin_cli" = "fdi.cli.admin"
+"fdi.workers.audit_cli" = "fdi.cli.audit"
+"fdi.workers.companies_cli" = "fdi.cli.companies"
+"fdi.workers.facts_cli" = "fdi.cli.facts"
+"fdi.workers.schemas_cli" = "fdi.cli.schemas"
+"fdi.workers.agent_cli" = "fdi.cli.agent"
+# fdi-retrieval and fdi-graph: Task 19 merges retrieval_graph into fdi.cli.retrieval
+# (main_retrieval, main_graph)
+"fdi.workers.retrieval_cli" = "fdi.cli.retrieval"
+"fdi.workers.graph_cli" = "fdi.cli.retrieval_graph"
+
+# --------------------------------------------------------------------- identity
+# the /auth/* session routes (login, refresh, logout)
+"fdi.api.auth" = "fdi.modules.identity.routers.auth"
+# R3.7/R3.11 (Task 23): CurrentUserDep and the auth gate (require_access_token,
+# require_admin, AdminUserDep), cut out of api/auth and api/deps: identity's public API
+"fdi.api.auth_gate" = "fdi.modules.identity.dependencies"
+
+# ------------------------------------------------------------------------ audit
+"fdi.core.audit" = "fdi.modules.audit.domain.events"
+# R3.9 (spec: p/audit -> service). It is read-only SELECTs over every module's tables
+# (subject summaries, backfill), so it lives with the repositories (Option 1).
+"fdi.pipeline.audit" = "fdi.modules.audit.repositories.log"
+"fdi.platform.db.audit_repository" = "fdi.modules.audit.repositories.events"
+"fdi.api.audit" = "fdi.modules.audit.dependencies"
+"fdi.api.v1.audit_events" = "fdi.modules.audit.router"
+
+# ------------------------------------------------------------------------ usage
+"fdi.pipeline.spend" = "fdi.modules.usage.service"
+"fdi.platform.ratelimit" = "fdi.modules.usage.infrastructure.redis_counters"
+"fdi.platform.db.usage_cost" = "fdi.modules.usage.repository"
+"fdi.api.v1.usage" = "fdi.modules.usage.router"
+# R3.7 (Task 23): the spend-cap dependency, cut out of api/deps
+"fdi.api.usage_deps" = "fdi.modules.usage.dependencies"
+
+# ----------------------------------------------------------------------- llmops
+"fdi.core.llm_gate" = "fdi.modules.llmops.domain.gate"
+"fdi.core.model_prices" = "fdi.modules.llmops.domain.model_prices"
+"fdi.core.run_quality" = "fdi.modules.llmops.domain.run_quality"
+# 1,549 lines: its module task splits it into services/{prompts,models,releases,cache}.py
+"fdi.pipeline.llm_registry" = "fdi.modules.llmops.services.registry"
+# R21.1 (Task 21): the UsageLedger port the registry's test call writes through.
+"fdi.pipeline.llm_ports" = "fdi.modules.llmops.ports"
+"fdi.platform.db.llm_registry_repository" = "fdi.modules.llmops.repository"
+# 910 lines: its module task splits it into routers/ if it stays over ~800
+"fdi.api.v1.llm_registry" = "fdi.modules.llmops.router"
+# R3.7 (Task 23): the registry, usage-ledger and model-probe dependencies, cut out of api/deps
+"fdi.api.llmops_deps" = "fdi.modules.llmops.dependencies"
+
+# -------------------------------------------------------------------- documents
+"fdi.core.ocr_schema" = "fdi.modules.documents.domain.ocr_schema"
+"fdi.core.ast" = "fdi.modules.documents.domain.ast"
+"fdi.core.structure" = "fdi.modules.documents.domain.structure"
+"fdi.core.table_grid" = "fdi.modules.documents.domain.table_grid"
+"fdi.core.table_render" = "fdi.modules.documents.domain.table_render"
+"fdi.core.tables" = "fdi.modules.documents.domain.tables"
+"fdi.core.semantic" = "fdi.modules.documents.domain.semantic"
+"fdi.core.quality" = "fdi.modules.documents.domain.quality"
+"fdi.core.provenance" = "fdi.modules.documents.domain.provenance"
+"fdi.core.links" = "fdi.modules.documents.domain.links"
+"fdi.core.knowledge" = "fdi.modules.documents.domain.knowledge"
+"fdi.core.basis" = "fdi.modules.documents.domain.basis"
+"fdi.core.graph" = "fdi.modules.documents.domain.graph"
+"fdi.core.ontology" = "fdi.modules.documents.domain.ontology"
+"fdi.core.concept_values" = "fdi.modules.documents.domain.concept_values"
+"fdi.core.schema" = "fdi.modules.documents.domain.schema"
+# R3.9 (spec: retrieval). It is OCR normalisation (canonical element roles), used by the
+# normalize and structure stages only
+"fdi.core.unified" = "fdi.modules.documents.domain.unified"
+"fdi.pipeline.intake" = "fdi.modules.documents.services.intake"
+# R3.8 (Task 23): read_artifact, cut out of pipeline/crossdoc
+"fdi.pipeline.artifacts" = "fdi.modules.documents.services.artifacts"
+# R3.7 (Task 23): the artifact store, MinIO and resolver dependencies, cut out of api/deps
+"fdi.api.documents_deps" = "fdi.modules.documents.dependencies"
+"fdi.pipeline.keys" = "fdi.modules.documents.domain.keys"
+"fdi.pipeline.ocr" = "fdi.modules.documents.ports.ocr"
+"fdi.pipeline.semantic" = "fdi.modules.documents.ports.semantic"
+"fdi.platform.semantic" = "fdi.modules.documents.infrastructure.azure_semantic"
+"fdi.pipeline.stage" = "fdi.modules.documents.pipeline.stage"
+"fdi.pipeline.run" = "fdi.modules.documents.pipeline.run"
+"fdi.pipeline.registry" = "fdi.modules.documents.pipeline.registry"
+"fdi.pipeline.resolver" = "fdi.modules.documents.pipeline.resolver"
+"fdi.pipeline.stages.ocr" = "fdi.modules.documents.stages.ocr"
+"fdi.pipeline.stages.normalize" = "fdi.modules.documents.stages.normalize"
+"fdi.pipeline.stages.structure" = "fdi.modules.documents.stages.structure"
+"fdi.pipeline.stages.ast" = "fdi.modules.documents.stages.ast"
+"fdi.pipeline.stages.semantic" = "fdi.modules.documents.stages.semantic"
+"fdi.pipeline.stages.quality" = "fdi.modules.documents.stages.quality"
+"fdi.pipeline.stages.provenance" = "fdi.modules.documents.stages.provenance"
+"fdi.pipeline.stages.linking" = "fdi.modules.documents.stages.linking"
+"fdi.pipeline.stages.knowledge" = "fdi.modules.documents.stages.knowledge"
+"fdi.pipeline.stages.ontology" = "fdi.modules.documents.stages.ontology"
+"fdi.pipeline.stages.basis" = "fdi.modules.documents.stages.basis"
+"fdi.pipeline.stages.graph" = "fdi.modules.documents.stages.graph"
+"fdi.pipeline.stages.ping" = "fdi.modules.documents.stages.ping"
+
+# -------------------------------------------------------------------- companies
+"fdi.core.issuer" = "fdi.modules.companies.domain.issuer"
+"fdi.core.company_names" = "fdi.modules.companies.domain.names"
+"fdi.core.crossdoc" = "fdi.modules.companies.domain.crossdoc"
+# 1,027 lines: its module task splits it into services/{registry,reports,resolution}.py
+"fdi.pipeline.companies" = "fdi.modules.companies.services.registry"
+"fdi.pipeline.filings" = "fdi.modules.companies.services.filings"
+"fdi.pipeline.crossdoc" = "fdi.modules.companies.services.crossdoc"
+"fdi.pipeline.stages.issuer" = "fdi.modules.companies.stages.issuer"
+"fdi.api.v1.companies" = "fdi.modules.companies.routers.companies"
+# R3.9 (spec: identity). A Workspace is an Invitee's set of Companies: it validates them
+# against the Company registry and records audit events (identity must sit below both)
+"fdi.pipeline.workspaces" = "fdi.modules.companies.services.workspaces"
+"fdi.platform.db.workspace_repository" = "fdi.modules.companies.repositories.workspaces"
+"fdi.api.v1.workspaces" = "fdi.modules.companies.routers.workspaces"
+# R3.7 (Task 23): the erase-services and entity-threshold dependencies, cut out of api/deps
+"fdi.api.companies_deps" = "fdi.modules.companies.dependencies"
+
+# ------------------------------------------------------------------------ facts
+"fdi.core.fog" = "fdi.modules.facts.domain.fog.objects"
+"fdi.core.fog_build" = "fdi.modules.facts.domain.fog.build"
+"fdi.core.fog_mapping" = "fdi.modules.facts.domain.fog.mapping"
+"fdi.core.fog_reason" = "fdi.modules.facts.domain.fog.reason"
+"fdi.core.mapping" = "fdi.modules.facts.domain.fog.line_mapping"
+"fdi.core.memory" = "fdi.modules.facts.domain.fog.memory"
+"fdi.core.concepts" = "fdi.modules.facts.domain.fog.concepts"
+"fdi.core.notes" = "fdi.modules.facts.domain.fog.notes"
+"fdi.core.note_plan" = "fdi.modules.facts.domain.fog.note_plan"
+"fdi.core.statements" = "fdi.modules.facts.domain.fog.statements"
+"fdi.core.formula" = "fdi.modules.facts.domain.fog.formula"
+"fdi.core.compose" = "fdi.modules.facts.domain.fog.compose"
+"fdi.core.financial_facts" = "fdi.modules.facts.domain.financial_facts"
+"fdi.core.fact_projection" = "fdi.modules.facts.domain.projection"
+"fdi.core.derivation" = "fdi.modules.facts.domain.derivation"
+"fdi.core.validation" = "fdi.modules.facts.domain.validation"
+"fdi.core.confidence" = "fdi.modules.facts.domain.confidence"
+"fdi.core.coverage" = "fdi.modules.facts.domain.coverage"
+"fdi.core.factsheet" = "fdi.modules.facts.domain.factsheet"
+"fdi.core.xbrl" = "fdi.modules.facts.domain.xbrl"
+"fdi.core.ratios" = "fdi.modules.facts.domain.ratios"
+"fdi.core.taxonomy" = "fdi.modules.facts.domain.taxonomy"
+"fdi.core.calculation" = "fdi.modules.facts.domain.calculation"
+"fdi.core.comparison" = "fdi.modules.facts.domain.comparison"
+# R3.8 (spec: retrieval): a pure type facts' projection needs; facts sits below retrieval
+"fdi.core.evidence" = "fdi.modules.facts.domain.evidence"
+"fdi.pipeline.financial_facts" = "fdi.modules.facts.service"
+# R3.5 (Task 22): the reviewed-value reads, an Option-1 read join on extraction's models
+"fdi.platform.db.facts_repository" = "fdi.modules.facts.repository"
+"fdi.pipeline.stages.fog_mapping" = "fdi.modules.facts.stages.fog_mapping"
+"fdi.pipeline.stages.fog_objects" = "fdi.modules.facts.stages.fog_objects"
+"fdi.pipeline.stages.fog_reason" = "fdi.modules.facts.stages.fog_reason"
+# R3.9 (spec: documents). Both compute FOG indexes (fog_build)
+"fdi.pipeline.stages.note_index" = "fdi.modules.facts.stages.note_index"
+"fdi.pipeline.stages.statement_index" = "fdi.modules.facts.stages.statement_index"
+"fdi.api.v1.financial" = "fdi.modules.facts.router"
+
+# ------------------------------------------------------------------- extraction
+# 855 lines: its module task splits it into domain/schema/ if it stays over ~800
+"fdi.core.extraction_schema" = "fdi.modules.extraction.domain.schema"
+"fdi.core.extractor" = "fdi.modules.extraction.domain.extractor"
+"fdi.core.extracted_values" = "fdi.modules.extraction.domain.values"
+"fdi.core.extraction_plan" = "fdi.modules.extraction.domain.plan"
+"fdi.core.extraction_compare" = "fdi.modules.extraction.domain.compare"
+"fdi.core.schema_builder" = "fdi.modules.extraction.domain.schema_builder"
+# 1,114 lines: its module task splits it into services/extractor/{orchestrator,prompting,batching}.py
+"fdi.pipeline.extractor" = "fdi.modules.extraction.services.extractor"
+# 1,205 lines: its module task splits it into services/{runs,values,review}.py
+"fdi.pipeline.extraction_runs" = "fdi.modules.extraction.services.runs"
+# 851 lines: its module task splits it into a package if it stays over ~800
+"fdi.pipeline.extraction_schemas" = "fdi.modules.extraction.services.schemas"
+"fdi.pipeline.schema_store" = "fdi.modules.extraction.services.schema_store"
+"fdi.platform.db.extraction_repository" = "fdi.modules.extraction.repository"
+"fdi.platform.extractor" = "fdi.modules.extraction.infrastructure.azure_extractor"
+"fdi.api.v1.extraction_schemas" = "fdi.modules.extraction.routers.schemas"
+"fdi.api.v1.extractions" = "fdi.modules.extraction.routers.extractions"
+# R3.7 (Task 23): the extractor-client and schema-path dependencies, cut out of api/deps
+"fdi.api.extraction_deps" = "fdi.modules.extraction.dependencies"
+
+# -------------------------------------------------------------------- retrieval
+"fdi.core.retrieval" = "fdi.modules.retrieval.domain.chunks"
+"fdi.core.evidence_context" = "fdi.modules.retrieval.domain.evidence_context"
+"fdi.pipeline.retrieval" = "fdi.modules.retrieval.services.search"
+# 1,139 lines: its module task splits it into services/{hybrid,evidence,graph}.py
+"fdi.pipeline.retrieval_service" = "fdi.modules.retrieval.services.unified"
+"fdi.pipeline.graphquery" = "fdi.modules.retrieval.services.graphquery"
+"fdi.pipeline.tables" = "fdi.modules.retrieval.services.tables"
+# R3.9 (spec: companies). RT-7 cross-document entity RETRIEVAL (timeline, concept
+# comparison over pipeline.tables.concept_lookup)
+"fdi.core.entities" = "fdi.modules.retrieval.domain.entities"
+"fdi.pipeline.entities" = "fdi.modules.retrieval.services.entities"
+"fdi.pipeline.graphstore" = "fdi.modules.retrieval.ports.graph"
+"fdi.pipeline.vectorstore" = "fdi.modules.retrieval.ports.vector"
+# R3.4 (Task 22): retrieval's Report-erase hook (the vector delete)
+"fdi.pipeline.vector_erase" = "fdi.modules.retrieval.services.erase"
+"fdi.pipeline.embeddings" = "fdi.modules.retrieval.ports.embeddings"
+"fdi.platform.vectorstore" = "fdi.modules.retrieval.infrastructure.milvus"
+"fdi.platform.graphstore" = "fdi.modules.retrieval.infrastructure.postgres_graph"
+# R3.9 (spec: documents). It builds the retrieval chunks (core/retrieval.build_chunks)
+"fdi.pipeline.stages.chunks" = "fdi.modules.retrieval.stages.chunks"
+"fdi.pipeline.stages.index" = "fdi.modules.retrieval.stages.index"
+"fdi.pipeline.stages.graphload" = "fdi.modules.retrieval.stages.graphload"
+"fdi.pipeline.stages.embedding" = "fdi.modules.retrieval.stages.embedding"
+"fdi.api.v1.retrieval" = "fdi.modules.retrieval.router"
+# R3.7 (Task 23): the embedder, vector-store and graph-store dependencies, cut out of api/deps
+"fdi.api.retrieval_deps" = "fdi.modules.retrieval.dependencies"
+
+# ------------------------------------------------------------------------- jobs
+"fdi.pipeline.jobs" = "fdi.modules.jobs.service"
+"fdi.pipeline.dispatch" = "fdi.modules.jobs.dispatch"
+"fdi.pipeline.outbox" = "fdi.modules.jobs.outbox"
+"fdi.pipeline.leases" = "fdi.modules.jobs.leases"
+"fdi.api.job_submit" = "fdi.modules.jobs.submission"
+# R3.6 (spec: usage): job admission -- daily quotas and the in-flight cap counted from api_job
+"fdi.api.limits" = "fdi.modules.jobs.limits"
+# R3.2 (Task 4): LeaseLost, JobLeaseRepository and OutboxRepository, cut out of
+# db/agent_repository; the jobs task adds JobRepository's slice of db/repository to it
+"fdi.platform.db.job_repository" = "fdi.modules.jobs.repository"
+# R3.7 (Task 23): the dispatcher, rate-limit and correlation-id dependencies, cut out of api/deps
+"fdi.api.jobs_deps" = "fdi.modules.jobs.dependencies"
+
+# ----------------------------------------------------------------------- agents
+# R3.1: agents = the generic agent runtime (runs, tool registry/toolbox, generic
+# tools, prompts, AgentClient port/adapter, checkpointer, claims domain) and
+# conversations (message threads linked to runs; agent_runs writes them).
+"fdi.core.agent" = "fdi.modules.agents.domain.responses"
+"fdi.core.agent_plan" = "fdi.modules.agents.domain.plan"
+"fdi.core.agent_runtime" = "fdi.modules.agents.domain.runtime"
+"fdi.core.claims" = "fdi.modules.agents.domain.claims"
+"fdi.core.answer_policy" = "fdi.modules.agents.domain.answer_policy"
+# R3.1 (spec: research): conversation paging/streaming rules; the conversation repository needs them
+"fdi.core.research_chat" = "fdi.modules.agents.domain.conversations"
+"fdi.pipeline.agent" = "fdi.modules.agents.ports"
+"fdi.platform.agent" = "fdi.modules.agents.infrastructure.azure_agent"
+"fdi.platform.checkpoint" = "fdi.modules.agents.infrastructure.checkpointer"
+# R3.9 (spec: infrastructure/db): it imports agents' EVENT_CHANNEL (Run-event wake-ups)
+"fdi.platform.db.notify" = "fdi.modules.agents.infrastructure.notify"
+# R3.9 (spec: llmops/infrastructure): returns agents' StopReason; callers are the agents CLI and the worker
+"fdi.platform.obs.langfuse_api" = "fdi.modules.agents.infrastructure.langfuse_api"
+# 1,053 lines: its module task splits it into runtime/{runs,execution,events}.py
+"fdi.pipeline.agent_runs" = "fdi.modules.agents.runtime.runs"
+"fdi.pipeline.agent_toolbox" = "fdi.modules.agents.runtime.toolbox"
+"fdi.pipeline.agent_ops" = "fdi.modules.agents.runtime.ops"
+# spec: agents/supervisor. RT-8's generic /ask tool loop; agents.prompts holds its ASK_PROMPT
+"fdi.pipeline.ask" = "fdi.modules.agents.runtime.ask"
+"fdi.pipeline.agent_tool_registry" = "fdi.modules.agents.tools.registry"
+"fdi.pipeline.agent_tools" = "fdi.modules.agents.tools.retrieval"
+"fdi.pipeline.agent_tools_analytics" = "fdi.modules.agents.tools.analytics"
+"fdi.pipeline.agent_prompts" = "fdi.modules.agents.prompts"
+# JobLeaseRepository / OutboxRepository / LeaseLost were cut out into db/job_repository (Task 4, R3.2)
+"fdi.platform.db.agent_repository" = "fdi.modules.agents.repositories.runs"
+# R3.1 (spec: research)
+"fdi.platform.db.conversation_repository" = "fdi.modules.agents.repositories.conversations"
+"fdi.api.v1.agent_runs" = "fdi.modules.agents.routers.runs"
+"fdi.api.v1.run_events" = "fdi.modules.agents.routers.events"
+# R3.7 (Task 23): the budget, graph-catalogue, run-event-notifier and agent-client
+# dependencies, cut out of api/deps
+"fdi.api.agents_deps" = "fdi.modules.agents.dependencies"
+
+# --------------------------------------------------------------------- research
+# R3.1: research = the agentic-research application built on the agent runtime.
+"fdi.core.research" = "fdi.modules.research.domain.findings"
+"fdi.core.research_report" = "fdi.modules.research.domain.report"
+"fdi.core.report_diff" = "fdi.modules.research.domain.report_diff"
+# R3.1 (spec: agents/supervisor). 1,406 lines: its module task splits it into
+# supervisor/{graph,plan,delegate,verify,answer,record}.py
+"fdi.pipeline.supervisor" = "fdi.modules.research.supervisor.graph"
+# R3.1 (spec: agents/supervisor)
+"fdi.pipeline.verification" = "fdi.modules.research.supervisor.verification"
+# R3.1 (spec: agents/runtime): the graph catalogue (ask, supervisor, research report)
+"fdi.pipeline.agent_graphs" = "fdi.modules.research.graphs"
+# R3.1 (spec: agents/tools): the full specialist registry, incl. research_reports' tools
+"fdi.pipeline.agent_registry" = "fdi.modules.research.tools.specialists"
+# R3.1 (spec: agents/tools): writes through ResearchRepository
+"fdi.pipeline.agent_tools_extraction" = "fdi.modules.research.tools.extraction"
+"fdi.pipeline.research" = "fdi.modules.research.services.sessions"
+"fdi.pipeline.research_reports" = "fdi.modules.research.services.reports"
+"fdi.pipeline.conversations" = "fdi.modules.research.services.conversations"
+"fdi.platform.db.research_repository" = "fdi.modules.research.repository"
+"fdi.api.v1.research" = "fdi.modules.research.routers.research"
+"fdi.api.v1.reports" = "fdi.modules.research.routers.reports"
+"fdi.api.v1.conversations" = "fdi.modules.research.routers.conversations"
+
+# ------------------------------------------------------------------- evaluation
+"fdi.core.benchmark" = "fdi.modules.evaluation.domain.benchmark"
+"fdi.core.answer_scoring" = "fdi.modules.evaluation.domain.answer_scoring"
+"fdi.core.ask_result" = "fdi.modules.evaluation.domain.ask_result"
+"fdi.core.judge" = "fdi.modules.evaluation.domain.judge"
+"fdi.core.scoring" = "fdi.modules.evaluation.domain.scoring"
+"fdi.core.metrics" = "fdi.modules.evaluation.domain.metrics"
+"fdi.core.eval_types" = "fdi.modules.evaluation.domain.types"
+"fdi.core.eval_cost" = "fdi.modules.evaluation.domain.cost"
+"fdi.core.retrieval_scoring" = "fdi.modules.evaluation.domain.retrieval_scoring"
+# spec R3.2 note (Task 23): the built-in eval candidate and its toy dataset are
+# evaluation's own (pure; they import evaluation's types). The documents mapping
+# left a documents -> evaluation edge.
+"fdi.pipeline.candidates.uppercase" = "fdi.modules.evaluation.domain.uppercase"
+"fdi.pipeline.evaluation" = "fdi.modules.evaluation.services.runner"
+"fdi.pipeline.eval_service" = "fdi.modules.evaluation.services.eval_run"
+"fdi.pipeline.dataset_store" = "fdi.modules.evaluation.repositories.datasets"
+# R3.3 (spec: llmops). The registry-gate eval RUNNER: it runs the supervisor, the stages
+# and the benchmark scoring, so it sits above every module it runs (llmops is
+# consumed by all of them for pinned versions and must stay low).
+# 1,249 lines: its module task splits it into services/llm_eval/{job,scoring}.py
+"fdi.pipeline.llm_eval" = "fdi.modules.evaluation.services.llm_eval"
+# R3.3 (Task 21): the registry's two draft-eval routes, cut out of v1/llm_registry.
+# fdi.api.v1 includes this router between llmops' `router` and `gate_router`.
+"fdi.api.v1.llm_registry_eval" = "fdi.modules.evaluation.routers.registry_eval"
+# R3.7 (Task 23): the eval-candidates dependency, cut out of api/deps
+"fdi.api.evaluation_deps" = "fdi.modules.evaluation.dependencies"
+
+[manual]
+# god files: each module task cuts its slice (module-move recipe steps 2-4)
+"fdi.platform.db.models" = "Base -> fdi.infrastructure.db.base (Task 5); each module's ORM classes -> fdi.modules.<m>.models (module tasks); authoritative_read (a predicate over FieldRead/ExtractionRun/ExtractionRunItem, moved here in Task 22 for R3.5) -> fdi.modules.extraction.models"
+"fdi.platform.db.repository" = "each module's repository classes -> fdi.modules.<m>.repository or repositories/ (module tasks); RegistryRepository.record_llm_usage -> usage (R3.3; done in Task 21: UsageRepository in db/usage_cost)"
+"fdi.api.routes" = "each module's handlers -> fdi.modules.<m>.router or routers/, included at their original position (module tasks)"
+"fdi.api.schemas" = "each module's Pydantic models -> fdi.modules.<m>.schemas (module tasks)"
+# entrypoints
+"fdi.api.app" = "fdi.main (create_app, app) + fdi.lifespan (Task 19)"
+"fdi.api.v1" = "package __init__ holding v1_router -> fdi.api.router (Task 19)"
+"fdi.workers.tasks" = "task bodies -> fdi.modules.<m>.tasks (Tasks 12, 15, 16); the four pinned @app.task shims stay in fdi.workers.tasks"
+"fdi.workers.app" = "stays: fdi.workers.app"
+"fdi.workers.composition" = "stays: fdi.workers.composition (collects every module's stages, job handlers, outbox sweepers, erase hooks and prompts: R3.2-R3.4)"
+"fdi.platform.config" = "fdi.core.config (Task 19)"
+"fdi.platform.security" = "fdi.core.security (Task 19)"
+"fdi.platform.obs.logging" = "fdi.core.logging (Task 19)"
+"fdi.pipeline.stages" = "package __init__ (stage registration imports) -> each module's stages/__init__.py, collected by fdi.workers.composition (Tasks 10-14, 19)"
+# unchanged
+"fdi.api.errors" = "stays: fdi.api.errors"
+"fdi.api.middleware" = "stays: fdi.api.middleware"
+# package markers
+"fdi" = "stays: package root"
+"fdi.api" = "stays: package marker"
+"fdi.workers" = "stays: package marker"
+"fdi.core" = "old pure-domain package marker; deleted when empty, then re-created as app plumbing (Task 19)"
+"fdi.pipeline" = "package marker; deleted when empty (Task 19)"
+"fdi.pipeline.candidates" = "package marker; deleted when empty (evaluation task)"
+"fdi.platform" = "package marker; deleted when empty (Task 19)"
+"fdi.platform.db" = "package marker; deleted when empty (Task 19)"
+"fdi.platform.obs" = "package marker; deleted when empty (Task 19)"
+"fdi.platform.broker" = "package marker; deleted when empty (Task 5)"
+"fdi.platform.storage" = "package marker; deleted when empty (Task 5)"
+
+[decouple]
+# Hand edits the decoupling task (the new Task 4) makes BEFORE any move, per the
+# controller's Task 3 rulings. Informational: `apply` does not read this table.
+# Old path = what changes in it. Each entry removes residual import edges listed
+# in the spec appendix "Measured module order".
+"fdi.pipeline.jobs" = "R3.2: every job kind registers its handler; JobServices leaves jobs (each handler gets its deps via composition)"
+"fdi.pipeline.outbox" = "R3.2: the stale sweep calls per-topic sweepers; agents registers its run sweep"
+"fdi.pipeline.candidates.uppercase" = "R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.domain.uppercase), which removes its documents -> evaluation edge"
+"fdi.pipeline.llm_registry" = "R3.3: seed_registry and fallback_versions take the prompt catalogue (no import of agent_prompts)"
+"fdi.pipeline.agent_runs" = "R3.3: code_versions takes the catalogue; R3.8 (done in Task 23): LLM_EVAL_JOB -> fdi.core.llm_gate (llmops domain)"
+"fdi.pipeline.agent_prompts" = "R3.3: ALL_PROMPTS is built by composition from each module's prompts"
+"fdi.api.v1.llm_registry" = "R3.3: POST /{kind}/{name}/draft/eval and GET .../estimate -> an evaluation router included at their original position; R3.10: _items_done's api_job count (used by GET /evals/{eval_id}) -> llmops' repository (Option 1; Task 21)"
+"fdi.pipeline.filings" = "R3.4 (done in Task 22): ReportEraseHook registry (register_erase_hook); retrieval (fdi.pipeline.vector_erase: vector delete) and facts (rebuild_after_erase) register at boot from fdi.workers.composition, same call order; the erase routes pass EraseServicesDep (app glue) instead of the vector store"
+"fdi.pipeline.financial_facts" = "R3.5 (done in Task 22): the reviewed-value reads (FieldRead/ValueReview/ExtractionField, authoritative_read) -> facts' repository fdi.platform.db.facts_repository (Option 1); authoritative_read itself -> fdi.platform.db.models (extraction's models)"
+"fdi.pipeline.spend" = "R3.6: the AgentRunRow/ApiJob joins -> usage's repository (Option 1)"
+"fdi.platform.db.agent_repository" = "R3.2 (done in Task 4): JobLeaseRepository, OutboxRepository, LeaseLost -> fdi.platform.db.job_repository (jobs' repository)"
+"fdi.core.agent_plan" = "R3.8 (done in Task 23): json_object -> fdi.core.llm_call (fdi.shared.llm.call)"
+"fdi.platform.agent" = "R3.8 (done in Task 23): chat_reply, effective_model, call_usage -> fdi.platform.model_policy (fdi.infrastructure.llm.model_policy)"
+"fdi.pipeline.agent" = "R3.8 (done in Task 23): require_meta -> fdi.core.llm_call (fdi.shared.llm.call)"
+"fdi.pipeline.crossdoc" = "R3.8 (done in Task 23): read_artifact -> fdi.pipeline.artifacts (fdi.modules.documents.services.artifacts)"
+"fdi.api.auth" = "R3.11 (done in Task 23): CurrentUserDep and the auth gate -> fdi.api.auth_gate (fdi.modules.identity.dependencies); the login/token routes stay (fdi.modules.identity.routers.auth)"
+"fdi.api.deps" = "R3.7 (done in Task 23; the file is gone): the auth gate -> fdi.api.auth_gate; SessionDep/SessionFactoryDep -> fdi.platform.db.engine; store/client deps -> fdi.api.<module>_deps (each module's dependencies); usage's spend cap and llmops' model probe read app.state themselves; no composition glue was left"
+"fdi.pipeline.candidates" = "Task 23: the dead side-effect import of uppercase is gone (candidates register from fdi.workers.composition)"

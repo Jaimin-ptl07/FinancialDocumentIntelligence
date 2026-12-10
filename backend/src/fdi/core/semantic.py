@@ -33,6 +33,10 @@ CLASSIFY_PROMPT = Prompt("semantic_classify", 0, (
     "DIRECTORS_REPORT, OTHER."
 ))
 
+# This module's contribution to the prompt catalogue (R3.3): the composition
+# root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.
+PROMPTS: tuple[Prompt, ...] = (CLASSIFY_PROMPT,)
+
 
 @dataclass(frozen=True)
 class ClassifyResult:

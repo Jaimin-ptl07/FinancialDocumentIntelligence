@@ -46,7 +46,6 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.pipeline import candidates as _candidates  # noqa: F401 - registers eval candidates
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
@@ -54,7 +53,7 @@ from fdi.pipeline.agent_runs import AgentRunService, RunRejected, RuntimeDeps
 from fdi.pipeline.companies import resolve_and_commit
 from fdi.pipeline.evaluation import CANDIDATES
 from fdi.pipeline.financial_facts import project_document
-from fdi.pipeline.jobs import JobServices, execute_job
+from fdi.pipeline.jobs import execute_job
 from fdi.pipeline.llm_eval import EvalServices
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, resolve_code_revision
 from fdi.pipeline.outbox import OutboxPublisher, publish_pending
@@ -78,7 +77,7 @@ from fdi.platform.obs.logging import (
 )
 from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.workers.app import AGENT_QUEUE, app
-from fdi.workers.composition import task_runtime
+from fdi.workers.composition import ALL_PROMPTS, JobServices, task_runtime
 
 log = structlog.get_logger(__name__)
 
@@ -333,7 +332,8 @@ def llm_registry(settings: Settings) -> LlmRegistry:
     """This process's registry resolver, built on first use."""
     global _LLM_REGISTRY
     if _LLM_REGISTRY is None:
-        _LLM_REGISTRY = LlmRegistry(_task_session, fallback=fallback_versions(settings),
+        _LLM_REGISTRY = LlmRegistry(_task_session,
+                                    fallback=fallback_versions(settings, ALL_PROMPTS),
                                     listen_dsn=None)
     return _LLM_REGISTRY
 
@@ -367,7 +367,8 @@ async def _run_agent_async(run_id: str, dispatch_version: int, *, db_url: str | 
         _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
         deps = RuntimeDeps(
             session_factory=rt.session_factory, store=rt.store, checkpointer=checkpointer,
-            agent_client=c.agent, embedder=c.embedder, vector_store=c.vector_store,
+            agent_client=c.agent, prompts=ALL_PROMPTS, embedder=c.embedder,
+            vector_store=c.vector_store,
             graph_store=c.graph_store, entity_threshold=rt.settings.entity_sim_threshold,
             lease_seconds=rt.settings.agent_lease_seconds,
             graphs=default_graphs(ask_max_tool_calls=rt.settings.agent_ask_max_tool_calls),
@@ -395,6 +396,6 @@ def run_agent_task(run_id: str, dispatch_version: int, correlation_id: str = "")
 
 
 __all__ = [
-    "AGENT_QUEUE", "FACT_PROJECTION_TRIGGERS", "project_facts_task", "run_agent_task",
-    "run_job_task", "run_stage_task",
+    "AGENT_QUEUE", "ALL_PROMPTS", "FACT_PROJECTION_TRIGGERS", "project_facts_task",
+    "run_agent_task", "run_job_task", "run_stage_task",
 ]

@@ -29,6 +29,7 @@ from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from fdi.platform.db.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import UserRepository
+from fdi.workers.composition import ALL_PROMPTS
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate, job_services
 from tests.integration.extraction_support import AnsweringClient, indexed_report
@@ -66,7 +67,7 @@ async def seeded(session_factory: async_sessionmaker[Any], stub_fdi_env: None
 
     await clear()
     async with session_factory() as s:
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield
     await clear()
@@ -101,7 +102,8 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.deps import get_embedder, get_extractor_client, get_vector_store
+        from fdi.api.extraction_deps import get_extractor_client
+        from fdi.api.retrieval_deps import get_embedder, get_vector_store
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor
@@ -178,7 +180,7 @@ async def test_preview_and_values_follow_an_approved_model_change(
     report = await indexed_report(session_factory, store, embedder=embedder,
                                   vector_store=vector_store)
     worker_registry = LlmRegistry(session_factory, refresh_seconds=0.0,
-                                  fallback=fallback_versions(get_settings()))
+                                  fallback=fallback_versions(get_settings(), ALL_PROMPTS))
 
     async def run_and_work(client: AsyncClient, body: dict[str, object]) -> None:
         from fdi.pipeline.jobs import execute_job

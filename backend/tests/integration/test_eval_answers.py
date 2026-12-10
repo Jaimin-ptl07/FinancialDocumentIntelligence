@@ -143,7 +143,8 @@ def _benchmark(doc_key: str):
 async def test_run_eval_scores_ask_answers_end_to_end(
     session_factory, store, indexed_doc, invitee, app_factory, tmp_path,
 ) -> None:
-    from fdi.api.deps import get_agent_client, get_embedder, get_vector_store
+    from fdi.api.agents_deps import get_agent_client
+    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.pipeline.jobs import execute_job
 
     doc, marker, embedder, vector_store = indexed_doc
@@ -237,7 +238,7 @@ async def test_a_job_that_never_finishes_times_out_and_the_run_continues(
     """Nobody plays the worker here: the first job stays queued past its
     timeout, and -- one job in flight per Invitee -- the second submission
     is refused. Both are recorded as failed items with their reasons."""
-    from fdi.api.deps import get_agent_client
+    from fdi.api.agents_deps import get_agent_client
 
     app = app_factory()
     app.dependency_overrides[get_agent_client] = lambda: FakeAgentClient([])

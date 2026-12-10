@@ -13,7 +13,8 @@ from redis.asyncio import Redis
 from sentry_sdk.integrations.fastapi import FastApiIntegration
 from sentry_sdk.integrations.starlette import StarletteIntegration
 
-from fdi.api.auth import auth_router, require_access_token
+from fdi.api.auth import auth_router
+from fdi.api.auth_gate import require_access_token
 from fdi.api.errors import install_error_handlers
 from fdi.api.limits import EXPOSED_HEADERS, RateLimits
 from fdi.api.middleware import CorrelationIdMiddleware
@@ -21,6 +22,7 @@ from fdi.api.routes import public_router, router
 from fdi.api.v1 import v1_router
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
 from fdi.pipeline.extraction_schemas import import_standard_schema_file
+from fdi.pipeline.llm_ports import UsageLedgerFactory
 from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, raw_dsn
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.resolver import DagResolver
@@ -29,6 +31,7 @@ from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.notify import RunEventNotifier
+from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import PostgresGraphStore
@@ -98,6 +101,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.graph_store = PostgresGraphStore(app.state.session_factory)
     app.state.entity_threshold = settings.entity_sim_threshold
     app.state.agent_client = AzureOpenAIAgentClient.from_settings(settings)
+    # R21.1: the usage ledger llmops' test call writes through (a factory
+    # taking the request's session; `UsageRepository` satisfies `UsageLedger`).
+    usage_ledger: UsageLedgerFactory = UsageRepository  # mypy checks the fit
+    app.state.usage_ledger = usage_ledger
     app.state.extractor_client = AzureOpenAIExtractorClient.from_settings(settings)
     app.state.extraction_schema_path = settings.extraction_schema_path
     app.state.extraction_run_max_reports = settings.extraction_run_max_reports
@@ -144,6 +151,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     from fdi.pipeline.dispatch import FactProjectionDispatcher, StageDispatcher
     from fdi.pipeline.outbox import OutboxDispatcher, OutboxPublisher
     from fdi.workers.tasks import (
+        ALL_PROMPTS,
         project_facts_task,
         run_agent_task,
         run_job_task,
@@ -194,24 +202,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # long-lived loop, so it LISTENs -- an approval's NOTIFY reaches it at
     # once. Routes that plan or judge extraction reads pin from it.
     app.state.llm_registry = LlmRegistry(
-        app.state.session_factory, fallback=fallback_versions(settings),
+        app.state.session_factory, fallback=fallback_versions(settings, ALL_PROMPTS),
         listen_dsn=raw_dsn(settings.database_url))
     app.state.llm_registry.start_listening()
     # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
     app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
 
-    # `api -> pipeline` is a legal edge in the import contract (only
-    # `api -> workers` is the one exemption carved out above), so this import
-    # is ordinary, not a composition-root special case. It is still done here,
-    # not at module level, so that importing `fdi.api.app` for its FastAPI type
-    # alone does not have the side effect of registering candidates.
-    #
-    # `fdi.pipeline.candidates` is imported for its side effect: importing
-    # `uppercase` registers `UppercaseCandidate` into the module-level
-    # `CANDIDATES` registry. Without this import the registry stays empty in
-    # this process and every `/eval` call 404s with "candidate not found",
-    # even for `"uppercase"`.
-    import fdi.pipeline.candidates  # noqa: F401
+    # `CANDIDATES` is filled at boot (R3.2): importing `fdi.workers.tasks`
+    # above imports the worker's composition root, `fdi.workers.composition`,
+    # which registers the built-in eval candidates (`UppercaseCandidate`)
+    # along with every job kind's handler and every outbox sweeper. Without
+    # that import the registry stays empty in this process and every `/eval`
+    # call 404s with "candidate not found", even for `"uppercase"`. It is
+    # done here, not at module level, so that importing `fdi.api.app` for its
+    # FastAPI type alone does not have the side effect of registering them.
     from fdi.pipeline.evaluation import CANDIDATES
 
     app.state.candidates = CANDIDATES

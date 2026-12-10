@@ -6,11 +6,15 @@ run. Everything it calls is pure or already transaction-scoped; this module
 owns the one `commit()`.
 """
 
+import uuid
+from typing import Protocol
+
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.metrics import ExactMatch, Metric
 from fdi.pipeline.dataset_store import get_dataset
 from fdi.pipeline.evaluation import CANDIDATES, CandidateRegistry, run_eval
+from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.platform.db.repository import EvalRepository
 from fdi.platform.storage.artifact_store import ArtifactStore
 
@@ -42,3 +46,39 @@ async def run_evaluation(
         )
         await s.commit()
     return outcome.aggregate
+
+
+# --------------------------------------------------------------------------
+# The `eval` API job (T5, R3.2: registered with the generic job runner).
+# --------------------------------------------------------------------------
+
+
+class EvalJobServices(Protocol):
+    """The slice of a job's services an `eval` job reads."""
+
+    @property
+    def session_factory(self) -> "async_sessionmaker[AsyncSession]": ...
+    @property
+    def store(self) -> ArtifactStore: ...
+    @property
+    def candidates(self) -> CandidateRegistry: ...
+
+
+async def _eval(params: dict[str, object], services: EvalJobServices, ref: JobRef) -> object:
+    candidate = str(params["candidate"])
+    if candidate not in services.candidates.all():
+        raise JobRejected(f"candidate {candidate!r} not found")
+    dataset_version = params["dataset_version"]
+    if not isinstance(dataset_version, int):
+        raise JobRejected(f"dataset_version must be an integer, got {dataset_version!r}")
+    run_id = str(uuid.uuid4())
+    aggregate = await run_evaluation(
+        run_id=run_id, candidate_name=candidate, dataset_name=str(params["dataset"]),
+        dataset_version=dataset_version, session_factory=services.session_factory,
+        store=services.store, candidates=services.candidates,
+    )
+    return {"run_id": run_id, "aggregate": aggregate}
+
+
+def register_job_handlers(registry: JobHandlerRegistry) -> None:
+    registry.register("eval", _eval)

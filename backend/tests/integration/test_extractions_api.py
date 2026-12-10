@@ -47,12 +47,9 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
         from fdi.api.app import create_app
-        from fdi.api.deps import (
-            get_embedder,
-            get_extractor_client,
-            get_llm_registry,
-            get_vector_store,
-        )
+        from fdi.api.extraction_deps import get_extractor_client
+        from fdi.api.llmops_deps import get_llm_registry
+        from fdi.api.retrieval_deps import get_embedder, get_vector_store
 
         app = create_app()
         app.dependency_overrides[get_extractor_client] = lambda: extractor
@@ -376,7 +373,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
     """An unexpected crash marks the job failed (terminal, never redelivered
     to completion), so the run must be failed too -- else it reads `running`
     forever and refuses a retry."""
-    import fdi.pipeline.jobs as jobs
+    import fdi.pipeline.extraction_runs as extraction_runs
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -387,7 +384,7 @@ async def test_a_crashed_run_is_failed_and_can_be_retried(
         async def crash(*_args, **_kwargs):
             raise RuntimeError("worker lost its database")
 
-        monkeypatch.setattr(jobs, "execute_run", crash)
+        monkeypatch.setattr(extraction_runs, "execute_run", crash)
         with pytest.raises(RuntimeError):
             await _work(session_factory, store, fakes, accepted, model)
         monkeypatch.undo()
@@ -488,6 +485,7 @@ async def test_extraction_uses_pinned_extract_model(
     from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
     from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
     from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+    from fdi.workers.composition import ALL_PROMPTS
 
     model = _MetaRecorder()
     embedder, vector_store = fakes
@@ -495,10 +493,10 @@ async def test_extraction_uses_pinned_extract_model(
         async with session_factory() as s:
             await s.execute(delete(PromptVersionRow))
             await s.execute(delete(ModelConfigRow))
-            await seed_registry(s, get_settings(), code_revision=None)
+            await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
             await s.commit()
         registry = LlmRegistry(session_factory, refresh_seconds=0.0,
-                               fallback=fallback_versions(get_settings()))
+                               fallback=fallback_versions(get_settings(), ALL_PROMPTS))
 
         async def work(accepted: dict) -> None:
             await execute_job(accepted["job_id"], job_services(

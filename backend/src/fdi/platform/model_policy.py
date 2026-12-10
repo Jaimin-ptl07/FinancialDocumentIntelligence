@@ -47,9 +47,8 @@ import httpx
 import openai
 import structlog
 
-from fdi.core.agent_plan import json_object
-from fdi.core.llm_call import CallMeta
-from fdi.core.pricing import LlmCallUsage
+from fdi.core.llm_call import CallMeta, ModelChoice, json_object
+from fdi.core.pricing import LlmCallUsage, llm_cost_usd
 from fdi.platform.obs import tracing
 
 log = structlog.get_logger(__name__)
@@ -362,3 +361,66 @@ def _record_reply(s: Any, r: ChatReply, meta: CallMeta) -> None:
     answer = r.tool_calls_json if kind == REPLY_TOOL_CALLS else r.content
     if answer:
         tracing.content(s, "fdi.content.answer", answer)
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def chat_reply(resp: object) -> ChatReply:
+    """A chat completion as its `model.call` span describes it (O2): tokens,
+    what Azure says it served, and the reply. Read defensively -- a test's
+    fake SDK reply may carry only some of it."""
+    usage = getattr(resp, "usage", None)
+    choices = getattr(resp, "choices", None) or []
+    first = choices[0] if choices else None
+    msg = getattr(first, "message", None)
+    calls = list(getattr(msg, "tool_calls", None) or [])
+    calls_json = json.dumps([
+        {"id": getattr(c, "id", None), "name": getattr(c.function, "name", None),
+         "arguments": getattr(c.function, "arguments", None)}
+        for c in calls if getattr(c, "function", None) is not None],
+        ensure_ascii=False) if calls else None
+    return ChatReply(
+        input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0) if usage else 0,
+        output_tokens=int(getattr(usage, "completion_tokens", 0) or 0) if usage else 0,
+        response_model=_text(getattr(resp, "model", None)),
+        response_id=_text(getattr(resp, "id", None)),
+        finish_reason=_text(getattr(first, "finish_reason", None)),
+        system_fingerprint=_text(getattr(resp, "system_fingerprint", None)),
+        tool_calls=len(calls), content=_text(getattr(msg, "content", None)),
+        tool_calls_json=calls_json)
+
+
+def effective_model(meta: CallMeta, *, deployment: str, model: str) -> tuple[str, str, float]:
+    """(deployment, model, temperature) a call runs with: the pinned model
+    config's when `meta.model` is set (registry R2), else the client's own
+    settings at temperature 0, exactly as before."""
+    if meta.model is None:
+        return deployment, model, 0.0
+    return meta.model.deployment, meta.model.model, meta.model.temperature
+
+
+def call_usage(resp: object, *, model: str, deployment: str, start: float, info: CallInfo,
+               tool_calls: int = 0, choice: ModelChoice | None = None) -> LlmCallUsage:
+    """A chat completion's ledger facts: tokens, time since `start`, the
+    policy's attempts and span ids, and what Azure says it served (`model`
+    is the build, e.g. gpt-4.1-2025-04-14; read defensively -- a test's fake
+    SDK reply may not carry it)."""
+    usage = getattr(resp, "usage", None)
+    choices = getattr(resp, "choices", None) or []
+    served = getattr(resp, "model", None)
+    finish = getattr(choices[0], "finish_reason", None) if choices else None
+    input_tokens = int(usage.prompt_tokens or 0) if usage else 0
+    output_tokens = int(usage.completion_tokens or 0) if usage else 0
+    cost_usd = None if choice is None else llm_cost_usd(
+        input_tokens, output_tokens, choice.input_usd_per_mtok, choice.output_usd_per_mtok)
+    return LlmCallUsage(
+        model=model, input_tokens=input_tokens, output_tokens=output_tokens,
+        duration_ms=int((time.perf_counter() - start) * 1000), attempts=info.attempts,
+        deployment=deployment or None,
+        model_version=served if isinstance(served, str) and served else None,
+        finish_reason=finish if isinstance(finish, str) and finish else None,
+        tool_calls=tool_calls, trace_id=info.trace_id, span_id=info.span_id,
+        model_config_version=choice.version if choice else None, cost_usd=cost_usd,
+    )

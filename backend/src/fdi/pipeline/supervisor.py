@@ -64,7 +64,6 @@ from fdi.core.agent_plan import (
     PlanError,
     PlannedTask,
     assemble_memory,
-    json_object,
     plan_from_body,
     ready,
     single_task_plan,
@@ -96,7 +95,7 @@ from fdi.core.claims import (
     verify_qualitative,
 )
 from fdi.core.issuer import fiscal_year_period
-from fdi.core.llm_call import REPAIR, SPECIALIST_TURNS, Operation
+from fdi.core.llm_call import REPAIR, SPECIALIST_TURNS, Operation, json_object
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind

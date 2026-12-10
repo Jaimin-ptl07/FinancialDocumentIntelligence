@@ -90,8 +90,8 @@ from fdi.core.financial_facts import Observation, Source
 from fdi.core.fog_reason import fact_claims
 from fdi.core.semantic import SectionType
 from fdi.core.statements import STATEMENT_ANCHORS
+from fdi.pipeline.artifacts import read_artifact
 from fdi.pipeline.companies import CompanyRegistry
-from fdi.pipeline.crossdoc import read_artifact
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.financial_facts import FinancialFactService
 from fdi.pipeline.retrieval import bm25_search, hybrid_search, vector_search

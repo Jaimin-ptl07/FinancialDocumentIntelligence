@@ -264,9 +264,10 @@ async def authenticate(client: AsyncClient, creds: tuple[str, str]) -> None:
 
 def job_services(session_factory, store, **overrides):
     """`JobServices` for playing the worker eagerly (T5): every client off
-    unless a test passes the fake its route was served."""
+    unless a test passes the fake its route was served. Importing the
+    composition root also registers every job kind's handler (R3.2)."""
     from fdi.pipeline.evaluation import CANDIDATES
-    from fdi.pipeline.jobs import JobServices
+    from fdi.workers.composition import JobServices
 
     fields = {
         "session_factory": session_factory,

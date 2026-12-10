@@ -15,6 +15,15 @@ from fdi.core.llm_call import Operation
 # both refused past it, and when empty or only whitespace.
 MAX_PROMPT_CHARS: Final = 100_000
 
+# The one API job kind whose runs may carry `llm_overrides` (registry R4 adds
+# the kind; spec sec 2: no other path serves a draft).
+LLM_EVAL_JOB: Final = "llm_eval"
+# An `llm_eval` job's runs bill the ledger under `eval_<source>`
+# (`fdi.pipeline.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
+# product spend -- and, being owned by the admin who started the eval, still
+# counts against their daily cap. They are also READ-ONLY: every write tool
+# refuses, and the supervisor records no Research session (spec sec 2).
+
 _S1_ALL: Final = ("fact_lookup", "calculation", "cross_company", "research", "unanswerable")
 
 # The metrics the gate compares, in report order.

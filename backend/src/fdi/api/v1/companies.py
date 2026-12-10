@@ -18,16 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.api import limits as ratelimit
 from fdi.api.audit import audited
-from fdi.api.auth import CurrentUserDep
-from fdi.api.deps import (
-    CorrelationIdDep,
-    DispatcherDep,
-    RateLimitsDep,
-    SessionDep,
-    SessionFactoryDep,
-    StoreDep,
-    VectorStoreDep,
-)
+from fdi.api.auth_gate import CurrentUserDep
+from fdi.api.companies_deps import EraseServicesDep
+from fdi.api.documents_deps import StoreDep
+from fdi.api.jobs_deps import CorrelationIdDep, DispatcherDep, RateLimitsDep
 from fdi.core.audit import ActorKind, AuditPath
 from fdi.pipeline.companies import (
     REPORT_TYPE_ANNUAL,
@@ -44,12 +38,13 @@ from fdi.pipeline.companies import (
 )
 from fdi.pipeline.filings import (
     FiledElsewhere,
+    after_erase,
     erase_report,
-    rebuild_after_erase,
     upload_into_company,
 )
 from fdi.platform.config import get_settings
 from fdi.platform.db.audit_repository import record_audit
+from fdi.platform.db.engine import SessionDep, SessionFactoryDep
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository
 
@@ -533,7 +528,7 @@ async def delete_report(
     doc_id: str,
     session: SessionDep,
     store: StoreDep,
-    vector_store: VectorStoreDep,
+    erase_services: EraseServicesDep,
     invitee_id: CurrentUserDep,
 ) -> Response:
     """Delete one version of a Report filed under this Company, from every
@@ -546,7 +541,7 @@ async def delete_report(
         )
     filename, doc_key, version, fiscal_year = (
         doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
-    await erase_report(session, doc=doc, store=store, vector_store=vector_store)
+    await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
         subject_id=doc_id, company_id=company_id, user_id=invitee_id,
@@ -556,5 +551,6 @@ async def delete_report(
                  "fiscal_year": fiscal_year},
     )
     await session.commit()
-    await rebuild_after_erase(session, store=store, company_id=company_id)
+    await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
+                      services=erase_services)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

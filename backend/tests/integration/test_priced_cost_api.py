@@ -15,6 +15,7 @@ from fdi.pipeline.spend import SpendCap
 from fdi.platform.config import get_settings
 from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository, UserRepository
+from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.security import hash_password
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate
@@ -65,7 +66,7 @@ async def _priced_row(session_factory) -> tuple[str, str]:  # type: ignore[no-un
         repo = RegistryRepository(s)
         await repo.create_document(doc_id)
         await repo.start_run(run_id, doc_id, "semantic", 5, "hash1", "corr-priced")
-        await repo.record_llm_usage(
+        await UsageRepository(s).record_llm_usage(
             str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id, source="semantic_classify",
             correlation_id="corr-priced", model="gpt-4.1-mini", input_tokens=TOKENS[0],
             output_tokens=TOKENS[1], duration_ms=1, user_id=str(user.id),

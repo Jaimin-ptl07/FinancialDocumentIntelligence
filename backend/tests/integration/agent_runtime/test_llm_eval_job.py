@@ -64,6 +64,7 @@ from fdi.platform.db.models import (
 )
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices
+from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, submit_run
 from tests.integration.agent_runtime.supervisor_support import (
     Acme,
@@ -96,7 +97,7 @@ async def seeded(session_factory: async_sessionmaker[AsyncSession], stub_fdi_env
     async with session_factory() as s:
         await s.execute(delete(PromptVersionRow))
         await s.execute(delete(ModelConfigRow))
-        await seed_registry(s, get_settings(), code_revision=None)
+        await seed_registry(s, get_settings(), ALL_PROMPTS, code_revision=None)
         await s.commit()
     yield
 
@@ -114,7 +115,7 @@ async def _no_eval_in_flight(session_factory) -> None:  # type: ignore[no-untype
 @pytest.fixture
 def registry(session_factory, seeded) -> LlmRegistry:  # type: ignore[no-untyped-def]
     return LlmRegistry(session_factory, refresh_seconds=0.0,
-                       fallback=fallback_versions(get_settings()))
+                       fallback=fallback_versions(get_settings(), ALL_PROMPTS))
 
 
 @pytest.fixture

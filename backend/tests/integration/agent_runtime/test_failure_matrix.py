@@ -33,6 +33,7 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
 from fdi.platform.checkpoint import open_checkpointer
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.workers.composition import ALL_PROMPTS
 from tests.harness.faults import (
     DownVectorStore,
     FlakyModel,
@@ -255,7 +256,7 @@ async def test_minio_down_means_nothing_is_verified_without_its_evidence(
     deps = RuntimeDeps(
         session_factory=session_factory, store=unreachable_store(),
         checkpointer=lambda: open_checkpointer(_checkpoints), agent_client=agent,
-        graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
+        prompts=ALL_PROMPTS, graphs={SUPERVISOR_GRAPH: SupervisorGraph()})
     run_id = await _submit(session_factory, user_id, "ACME revenue and why other income rose?")
     assert await AgentRunService(deps).execute(run_id, 1) == "completed"
     claims = {c["kind"]: c["status"] for c in
@@ -291,7 +292,8 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
     deps = RuntimeDeps(
         session_factory=make_session_factory(engine), store=store,
         checkpointer=lambda: open_checkpointer(proxied),
-        agent_client=agent, graphs={SUPERVISOR_GRAPH: SupervisorGraph()}, lease_seconds=30)
+        agent_client=agent, prompts=ALL_PROMPTS, graphs={SUPERVISOR_GRAPH: SupervisorGraph()},
+        lease_seconds=30)
     try:
         run_id = await _submit(session_factory, user_id, "ACME revenue FY2025-26?")
         before = await _invocations(session_factory, run_id)
@@ -310,6 +312,7 @@ async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
         await proxy.up()
         with scenario.recovering():
             await make_stale(session_factory, run_id)
+            import fdi.workers.composition  # noqa: F401 -- registers the sweepers
             from fdi.pipeline.outbox import sweep_stale
 
             await sweep_stale(session_factory, lease_seconds=30)

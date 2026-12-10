@@ -103,11 +103,13 @@ from fdi.pipeline.outbox import OutboxPublisher, publish_pending, sweep_stale
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.agent_repository import AgentRunRepository, OutboxRepository
+from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.engine import make_engine, make_session_factory
+from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.obs.logging import configure_logging
+from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task
 
 log = structlog.get_logger(__name__)
@@ -217,7 +219,7 @@ async def _seed_registry(settings: Settings, code_revision: str | None) -> int:
     engine = make_engine(settings.database_url)
     try:
         async with make_session_factory(engine)() as s:
-            report = await seed_registry(s, settings, code_revision=code_revision)
+            report = await seed_registry(s, settings, ALL_PROMPTS, code_revision=code_revision)
             await s.commit()
     finally:
         await engine.dispose()

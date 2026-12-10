@@ -16,9 +16,8 @@ from sqlalchemy import text as sa_text
 
 from fdi.core.agent import AgentResponse, ToolCall
 from fdi.core.evidence import ref_for_fog_node
-from fdi.core.llm_call import CallMeta
+from fdi.core.llm_call import CallMeta, require_meta
 from fdi.core.pricing import LlmCallUsage
-from fdi.pipeline.agent import require_meta
 from fdi.pipeline.agent_prompts import (
     ANALYTICS,
     COMPARISON,

@@ -28,7 +28,7 @@ from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 
-from fdi.api.deps import require_admin
+from fdi.api.auth_gate import require_admin
 from fdi.platform.config import get_settings
 from fdi.platform.db.repository import JobRepository
 from fdi.platform.db.research_repository import ResearchRepository
@@ -52,7 +52,7 @@ COVERED_ELSEWHERE = {
 }
 # Admin-only path prefixes, with the suite that checks every route under them
 # answers 403 to a non-admin. Each route skipped here must depend on
-# `fdi.api.deps.require_admin` (asserted below).
+# `fdi.api.auth_gate.require_admin` (asserted below).
 ADMIN_ONLY = {
     "/api/v1/admin/llm-registry/":
         "tests/integration/test_llm_registry_api.py::test_non_admin_gets_403_everywhere",
@@ -83,8 +83,8 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
+        from fdi.api.agents_deps import get_agent_client
         from fdi.api.app import create_app
-        from fdi.api.deps import get_agent_client
 
         async with session_factory() as s:
             email = (await s.execute(text("SELECT email FROM app_user WHERE id = :id"),
