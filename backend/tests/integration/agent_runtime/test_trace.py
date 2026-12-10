@@ -11,9 +11,9 @@ import pytest
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
+from fdi.observability import tracing
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.platform.obs import tracing
 from tests.integration.agent_runtime.conftest import BIG_BUDGET
 from tests.integration.agent_runtime.hardening_support import FlakyModel, rate_limited
 from tests.integration.agent_runtime.supervisor_support import (
@@ -245,7 +245,7 @@ async def test_langfuse_down_run_completes(session_factory, make_runtime, user_i
     import socket
     import time
 
-    from fdi.platform.obs.langfuse import LangfuseConfig, otlp_processor
+    from fdi.observability.langfuse import LangfuseConfig, otlp_processor
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -280,7 +280,7 @@ async def test_live_langfuse_receives_one_connected_trace(session_factory, make_
 
     import httpx
 
-    from fdi.platform.obs.langfuse import LangfuseConfig, otlp_processor
+    from fdi.observability.langfuse import LangfuseConfig, otlp_processor
 
     config = LangfuseConfig(host=os.environ["LANGFUSE_TEST_HOST"],
                             public_key=os.environ["LANGFUSE_TEST_PUBLIC_KEY"],

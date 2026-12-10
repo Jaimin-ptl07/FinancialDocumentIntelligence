@@ -29,11 +29,9 @@ from sqlalchemy import (
 )
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, aliased, mapped_column
+from sqlalchemy.orm import Mapped, aliased, mapped_column
 
-
-class Base(DeclarativeBase):
-    pass
+from fdi.infrastructure.db.base import Base
 
 
 class StageStatus(enum.StrEnum):
@@ -879,7 +877,7 @@ class FinancialObservationRow(Base):
     scale: Mapped[Decimal] = mapped_column(Numeric, nullable=False)
     unit: Mapped[str] = mapped_column(String(32), nullable=False)
     unit_printed: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
-    # Where the unit was read: `fdi.core.reporting_unit.UNIT_FROM_*` (#68).
+    # Where the unit was read: `fdi.shared.reporting_unit.UNIT_FROM_*` (#68).
     unit_source: Mapped[str] = mapped_column(String(24), nullable=False, server_default="")
     normalised: Mapped[Decimal | None] = mapped_column(Numeric, nullable=True)
     period_kind: Mapped[str] = mapped_column(String(16), nullable=False)

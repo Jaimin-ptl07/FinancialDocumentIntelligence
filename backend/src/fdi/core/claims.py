@@ -38,8 +38,8 @@ from enum import StrEnum
 from typing import Final
 
 from fdi.core.financial_facts import previous_fiscal_year
-from fdi.core.numbers import parse_decimal, printed_places
-from fdi.core.reporting_unit import ReportingUnit, column_period_ends, unit_from_text
+from fdi.shared.numbers import parse_decimal, printed_places
+from fdi.shared.reporting_unit import ReportingUnit, column_period_ends, unit_from_text
 
 
 class ClaimKind(StrEnum):

@@ -15,7 +15,7 @@ import pytest
 from fdi.core.semantic import ClassifyResult, SectionType
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.stages.semantic import SemanticClassificationError, SemanticStage
-from fdi.pipeline.usage import UsageAccumulator
+from fdi.shared.llm.usage import UsageAccumulator
 
 
 class _FailingClient:

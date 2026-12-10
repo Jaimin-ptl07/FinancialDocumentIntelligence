@@ -1,6 +1,6 @@
 """Pure stage: no client, no cost, and both artifacts it reads are declared."""
 
-from fdi.core.serialization import canonical_json_bytes
+from fdi.shared.serialization import canonical_json_bytes
 
 _FOG = {
     "doc_id": "doc-1",

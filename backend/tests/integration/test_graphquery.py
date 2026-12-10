@@ -9,6 +9,8 @@ from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core.semantic import SectionType
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.graphquery import document_structure, neighbors, reading_order
 from fdi.pipeline.graphstore import FakeGraphStore
 from fdi.pipeline.intake import intake_document
@@ -25,8 +27,6 @@ from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.provenance import ProvenanceStage
 from fdi.pipeline.stages.semantic import SemanticStage
 from fdi.pipeline.stages.structure import StructureStage
-from fdi.platform.db.engine import make_session_factory
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 

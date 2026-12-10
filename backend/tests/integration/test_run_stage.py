@@ -8,15 +8,15 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.core.hashing import sha256_hex
-from fdi.core.serialization import canonical_json_bytes
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.keys import artifact_key, root_input_hash
 from fdi.pipeline.registry import StageRegistry
 from fdi.pipeline.resolver import DagResolver
 from fdi.pipeline.run import run_stage
 from fdi.pipeline.stage import StageContext
-from fdi.platform.db.engine import make_session_factory
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.hashing import sha256_hex
+from fdi.shared.serialization import canonical_json_bytes
 
 pytestmark = pytest.mark.integration
 

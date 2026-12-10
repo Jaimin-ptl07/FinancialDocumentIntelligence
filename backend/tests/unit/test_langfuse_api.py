@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from fdi.platform.obs.langfuse import LangfuseConfig
+from fdi.observability.langfuse import LangfuseConfig
 from fdi.platform.obs.langfuse_api import (
     MODEL_NAME,
     SCORE_CONFIGS,

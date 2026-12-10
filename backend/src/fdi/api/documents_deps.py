@@ -7,8 +7,8 @@ from typing import Annotated
 from fastapi import Depends, Request
 from minio import Minio
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.resolver import DagResolver
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 def get_store(request: Request) -> ArtifactStore:

@@ -14,16 +14,16 @@ import time
 
 from openai import AzureOpenAI
 
-from fdi.core.llm_call import CallMeta
 from fdi.core.semantic import ClassifyResult
-from fdi.platform.config import Settings
-from fdi.platform.model_policy import (
+from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
     call_usage,
     chat_reply,
     effective_model,
 )
+from fdi.platform.config import Settings
+from fdi.shared.llm.call import CallMeta
 
 
 class AzureOpenAIClient:
@@ -34,7 +34,7 @@ class AzureOpenAIClient:
         policy: ModelCallPolicy | None = None,
     ) -> None:
         # S10: the SDK's own retries are off; the model-call policy retries
-        # (fdi.platform.model_policy), with the policy's per-call timeout.
+        # (fdi.infrastructure.llm.model_policy), with the policy's per-call timeout.
         self._policy = policy or ModelCallPolicy()
         self._sdk = AzureOpenAI(azure_endpoint=endpoint, api_key=key, api_version=api_version,
                                 max_retries=0, timeout=self._policy.timeout_seconds)

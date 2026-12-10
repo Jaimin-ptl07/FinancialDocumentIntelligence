@@ -23,7 +23,7 @@ import httpx
 import openai
 
 from fdi.core.agent import AgentResponse
-from fdi.platform.model_policy import ChatReply, ChatRequest, ModelCallPolicy
+from fdi.infrastructure.llm.model_policy import ChatReply, ChatRequest, ModelCallPolicy
 
 _REQ = httpx.Request("POST", "https://fake.openai.azure.com/openai/deployments/x/chat")
 
@@ -180,7 +180,7 @@ def unreachable_store(bucket: str = "test-artifacts"):  # type: ignore[no-untype
     import urllib3
     from minio import Minio
 
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     http = urllib3.PoolManager(timeout=urllib3.Timeout(connect=1, read=1),
                                retries=urllib3.Retry(total=0))

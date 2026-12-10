@@ -10,8 +10,8 @@ retrieval) sits above documents in the module order.
 from collections.abc import Mapping
 from typing import cast
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 async def read_artifact(

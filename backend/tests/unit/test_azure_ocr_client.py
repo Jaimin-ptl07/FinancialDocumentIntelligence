@@ -2,7 +2,7 @@
 
 import pytest
 
-from fdi.platform import ocr
+from fdi.infrastructure.ocr import azure as ocr
 from fdi.platform.config import Settings
 from tests.conftest import TEST_SIGNING_SECRET
 

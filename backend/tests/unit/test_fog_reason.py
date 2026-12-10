@@ -79,7 +79,7 @@ def test_reason_carries_the_facts_through():
 
 
 def test_reason_is_deterministic():
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     a = reason(_FOG, _MAPPING, _SCHEMA, basis="consolidated")
     b = reason(_FOG, _MAPPING, _SCHEMA, basis="consolidated")

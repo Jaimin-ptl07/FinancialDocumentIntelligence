@@ -86,7 +86,6 @@ from fdi.core.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
@@ -98,6 +97,8 @@ from fdi.core.llm_gate import (
     regression,
 )
 from fdi.core.scoring import GroundTruth, facts_from_fog, parse_groundtruth, score_document
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_runs import (
     AgentRunService,
@@ -126,7 +127,6 @@ from fdi.pipeline.schema_store import load_schema
 from fdi.pipeline.spend import DailySpendExceeded, SpendCap, admit_spend, spend_today
 from fdi.pipeline.stage import StageContext
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
-from fdi.pipeline.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
@@ -135,8 +135,8 @@ from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import AgentRunRow, ApiJob, AppUser, LlmEvalRun, LlmUsageEvent
 from fdi.platform.db.repository import DocumentRepository, JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices, usage_cost_usd
-from fdi.platform.obs import tracing
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.call import Operation
+from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX, UsageAccumulator
 
 log = structlog.get_logger(__name__)
 

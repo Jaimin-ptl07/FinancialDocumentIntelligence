@@ -29,7 +29,7 @@ from tests.conftest import TEST_SIGNING_SECRET
 ENTRY = {
     "api_app": "fdi.api.app:app",
     "celery_app": "fdi.workers.app:app",
-    "orm_base": "fdi.platform.db.models:Base",
+    "orm_base": "fdi.infrastructure.db.models_registry:Base",
     "stage_registry": "fdi.pipeline.registry:REGISTRY",
     # Importing these registers things: the built-in stages, the Celery tasks.
     "stages_package": "fdi.pipeline.stages",

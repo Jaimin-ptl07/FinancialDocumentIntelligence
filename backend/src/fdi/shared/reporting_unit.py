@@ -297,7 +297,7 @@ def note_table_unit(ocr: Mapping[str, object], table_index: int) -> ReportingUni
 
 
 def unit_for_kind(kind: str, statement_unit: ReportingUnit) -> ReportingUnit:
-    """The unit a line of quantity `kind` (`fdi.core.quantity`) is in, given
+    """The unit a line of quantity `kind` (`fdi.shared.quantity`) is in, given
     its statement's printed unit. Per-share figures are rupees whatever the
     header says; counts and ratios are not money."""
     if kind == "per_share":

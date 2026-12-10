@@ -12,10 +12,10 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.core.numbers import parse_amount
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import CompanyRepository, RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.numbers import parse_amount
 
 ST = "st:consolidated:profit_and_loss"
 BS = "st:consolidated:balance_sheet"

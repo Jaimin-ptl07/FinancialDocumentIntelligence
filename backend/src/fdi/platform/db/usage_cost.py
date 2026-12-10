@@ -27,9 +27,9 @@ from sqlalchemy import Numeric, and_, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
-from fdi.core.llm_call import CallMeta
 from fdi.platform.config import Settings
 from fdi.platform.db.models import AgentRunRow, ApiJob, LlmUsageEvent
+from fdi.shared.llm.call import CallMeta
 
 # llm_usage_event.status (migration 0033).
 CALL_OK: Final = "ok"

@@ -6,7 +6,7 @@ Design: `docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md`
 (its appendix "Measured module order" gives the order and every deviation
 from the spec's map, with its reason).
 
-## Moved by the tool (233 files)
+## Moved by the tool (234 files)
 
 | Old module | New module | Old file |
 |---|---|---|
@@ -29,6 +29,7 @@ from the spec's map, with its reason).
 | `fdi.platform.obs.tracing` | `fdi.observability.tracing` | `src/fdi/platform/obs/tracing.py` |
 | `fdi.platform.obs.sentry` | `fdi.observability.sentry` | `src/fdi/platform/obs/sentry.py` |
 | `fdi.platform.obs.langfuse` | `fdi.observability.langfuse` | `src/fdi/platform/obs/langfuse.py` |
+| `fdi.platform.obs.request` | `fdi.observability.correlation` | `src/fdi/platform/obs/request.py` |
 | `fdi.api.v1.openapi` | `fdi.api.openapi` | `src/fdi/api/v1/openapi.py` |
 | `fdi.workers.mirror_cli` | `fdi.cli.mirror` | `src/fdi/workers/mirror_cli.py` |
 | `fdi.platform.admin_cli` | `fdi.cli.admin` | `src/fdi/platform/admin_cli.py` |
@@ -236,7 +237,7 @@ from the spec's map, with its reason).
 | `fdi.core.eval_types` | `fdi.modules.evaluation.domain.types` | `src/fdi/core/eval_types.py` |
 | `fdi.core.eval_cost` | `fdi.modules.evaluation.domain.cost` | `src/fdi/core/eval_cost.py` |
 | `fdi.core.retrieval_scoring` | `fdi.modules.evaluation.domain.retrieval_scoring` | `src/fdi/core/retrieval_scoring.py` |
-| `fdi.pipeline.candidates.uppercase` | `fdi.modules.evaluation.domain.uppercase` | `src/fdi/pipeline/candidates/uppercase.py` |
+| `fdi.pipeline.candidates.uppercase` | `fdi.modules.evaluation.candidates.uppercase` | `src/fdi/pipeline/candidates/uppercase.py` |
 | `fdi.pipeline.evaluation` | `fdi.modules.evaluation.services.runner` | `src/fdi/pipeline/evaluation.py` |
 | `fdi.pipeline.eval_service` | `fdi.modules.evaluation.services.eval_run` | `src/fdi/pipeline/eval_service.py` |
 | `fdi.pipeline.dataset_store` | `fdi.modules.evaluation.repositories.datasets` | `src/fdi/pipeline/dataset_store.py` |
@@ -281,7 +282,7 @@ from the spec's map, with its reason).
 |---|---|
 | `fdi.pipeline.jobs` | R3.2: every job kind registers its handler; JobServices leaves jobs (each handler gets its deps via composition) |
 | `fdi.pipeline.outbox` | R3.2: the stale sweep calls per-topic sweepers; agents registers its run sweep |
-| `fdi.pipeline.candidates.uppercase` | R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.domain.uppercase), which removes its documents -> evaluation edge |
+| `fdi.pipeline.candidates.uppercase` | R3.2/spec: evaluation registers its candidates (done in Task 4); Task 23 maps the file itself to evaluation (fdi.modules.evaluation.candidates.uppercase), which removes its documents -> evaluation edge |
 | `fdi.pipeline.llm_registry` | R3.3: seed_registry and fallback_versions take the prompt catalogue (no import of agent_prompts) |
 | `fdi.pipeline.agent_runs` | R3.3: code_versions takes the catalogue; R3.8 (done in Task 23): LLM_EVAL_JOB -> fdi.core.llm_gate (llmops domain) |
 | `fdi.pipeline.agent_prompts` | R3.3: ALL_PROMPTS is built by composition from each module's prompts |

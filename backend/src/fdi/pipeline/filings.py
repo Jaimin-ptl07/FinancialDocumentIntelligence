@@ -21,11 +21,11 @@ from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.companies import CompanyRegistry, UnknownCompany
 from fdi.pipeline.intake import intake_document
 from fdi.platform.db.models import Document
 from fdi.platform.db.repository import DocumentRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 class FiledElsewhere(Exception):

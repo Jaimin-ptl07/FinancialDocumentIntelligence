@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from fdi.api.audit import audited
 from fdi.api.auth_gate import CurrentUserDep
 from fdi.core.audit import ActorKind, AuditPath
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.workspaces import (
     UnknownCompany,
     WorkspaceService,
@@ -20,7 +21,6 @@ from fdi.pipeline.workspaces import (
     WorkspaceView,
 )
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
 

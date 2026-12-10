@@ -16,12 +16,12 @@ import httpx
 import pytest
 from minio import Minio
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.platform.obs.logging import (
     bind_correlation_id,
     clear_correlation_id,
     get_correlation_id,
 )
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 
@@ -227,8 +227,8 @@ async def test_presigned_url_survives_the_same_origin_edge(
     "edge" here is a plain GET at MinIO carrying the public Host header: SigV4
     signs Host and path (not scheme), so this is exactly the request Caddy makes.
     """
+    from fdi.infrastructure.storage.artifact_store import build_presign_client
     from fdi.platform.config import Settings
-    from fdi.platform.storage.artifact_store import build_presign_client
     from tests.conftest import TEST_SIGNING_SECRET
 
     cfg = minio_container.get_config()
@@ -273,8 +273,8 @@ async def test_presigned_url_survives_the_same_origin_edge(
 def test_presign_client_defaults_to_the_store_scheme() -> None:
     """Unset FDI_S3_PUBLIC_SECURE keeps the dev arrangement: the presign scheme
     follows FDI_S3_SECURE, as it did before the edge existed."""
+    from fdi.infrastructure.storage.artifact_store import build_presign_client
     from fdi.platform.config import Settings
-    from fdi.platform.storage.artifact_store import build_presign_client
     from tests.conftest import TEST_SIGNING_SECRET
 
     settings = Settings(

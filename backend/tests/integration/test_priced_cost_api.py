@@ -10,10 +10,10 @@ from decimal import Decimal
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.pipeline.agent_ops import spend_report
 from fdi.pipeline.spend import SpendCap
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository, UserRepository
 from fdi.platform.db.usage_cost import UsageRepository
 from fdi.platform.security import hash_password

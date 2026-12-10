@@ -14,7 +14,7 @@ call site that forgets fails in the default suite, not in production."""
 from typing import Protocol, runtime_checkable
 
 from fdi.core.agent import AgentResponse
-from fdi.core.llm_call import CallMeta, require_meta
+from fdi.shared.llm.call import CallMeta, require_meta
 
 
 @runtime_checkable

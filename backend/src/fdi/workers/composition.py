@@ -34,7 +34,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.core import extractor as core_extractor
 from fdi.core import fog_mapping, judge, semantic
-from fdi.core.llm_call import Prompt
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
+from fdi.infrastructure.ocr.azure import AzureOcrClient
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline import (
     agent_prompts,
     agent_runs,
@@ -65,14 +68,11 @@ from fdi.pipeline.outbox import (
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings, get_settings
-from fdi.platform.db.engine import make_engine, make_session_factory
-from fdi.platform.embeddings import BgeEmbeddingClient
 from fdi.platform.extractor import AzureOpenAIExtractorClient
 from fdi.platform.graphstore import PostgresGraphStore
-from fdi.platform.ocr import AzureOcrClient
 from fdi.platform.semantic import AzureOpenAIClient
-from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.platform.vectorstore import MilvusVectorStore
+from fdi.shared.llm.call import Prompt
 
 # Every Prompt in the codebase -- the nine agent prompts, then extraction's,
 # the FOG mapping's, the judge's, semantic classification's and /ask's -- for

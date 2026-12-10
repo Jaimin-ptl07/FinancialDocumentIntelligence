@@ -38,12 +38,14 @@ from fdi.api.audit import audited
 from fdi.api.auth_gate import CurrentUserDep
 from fdi.api.documents_deps import StoreDep
 from fdi.api.job_submit import submit_job
-from fdi.api.jobs_deps import CorrelationIdDep, JobDispatcherDep, RateLimitsDep
+from fdi.api.jobs_deps import JobDispatcherDep, RateLimitsDep
 from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.api.v1.conversations import MessageIn, PostedOut
 from fdi.core.agent_runtime import RunStatus
 from fdi.core.audit import ActorKind, AuditPath, clip
 from fdi.core.research_report import ReportKind
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.observability.correlation import CorrelationIdDep
 from fdi.pipeline.agent_runs import RunNotFound, RunRejected
 from fdi.pipeline.conversations import ConversationService, Posted
 from fdi.pipeline.research import ResearchService
@@ -58,7 +60,6 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.config import get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
 from fdi.platform.db.models import (
     AnalyticsResultRow,
     ComparisonResultRow,

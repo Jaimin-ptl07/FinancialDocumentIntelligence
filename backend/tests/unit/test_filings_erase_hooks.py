@@ -9,6 +9,7 @@ from typing import cast
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline import filings
 from fdi.pipeline.filings import (
     EraseContext,
@@ -18,7 +19,6 @@ from fdi.pipeline.filings import (
     erase_report,
 )
 from fdi.platform.db.models import Document
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 class _Store:

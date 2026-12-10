@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.api.middleware import HEADER
 from fdi.core.model_prices import PRICES_AS_OF
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.pipeline.llm_registry import (
     ABANDONED,
     EVAL_DEADLINE_SECONDS,
@@ -29,7 +30,6 @@ from fdi.pipeline.llm_registry import (
     seed_registry,
 )
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import (
     AuditEventRow,
@@ -451,7 +451,7 @@ def _test_call_client(client, monkeypatch, *, fail: Exception | None, usage: boo
 
     import fdi.platform.agent as agent_mod
     from fdi.api.llmops_deps import get_model_probe
-    from fdi.platform.model_policy import ModelCallPolicy
+    from fdi.infrastructure.llm.model_policy import ModelCallPolicy
 
     seen: list[dict[str, object]] = []
 

@@ -7,9 +7,9 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.llm_ports import ModelProbe, UsageLedger, UsageLedgerFactory
 from fdi.pipeline.llm_registry import LlmRegistry
-from fdi.platform.db.engine import SessionDep
 
 
 def get_llm_registry(request: Request) -> LlmRegistry | None:
@@ -28,10 +28,11 @@ def get_usage_ledger(request: Request, session: SessionDep) -> UsageLedger:
 
 
 def get_model_probe(request: Request) -> ModelProbe | None:
-    """The process's model client (`app.state.agent_client`, the agent
-    runtime's), as the registry's test call sees it: a `ModelProbe`. None
-    when no Azure OpenAI client is configured."""
-    probe: ModelProbe | None = request.app.state.agent_client
+    """The process's model client as the registry's test call sees it: a
+    `ModelProbe`, `app.state.model_probe`, which the composition root sets to
+    the agent client (R23.1). None when no Azure OpenAI client is configured.
+    Tests override this function (`dependency_overrides[get_model_probe]`)."""
+    probe: ModelProbe | None = request.app.state.model_probe
     return probe
 
 

@@ -17,14 +17,14 @@ or failed investigation can be explained after the fact. Three pieces:
   `content(...)`, a no-op unless content tracing is on
   (`FDI_LLM_TRACE_CONTENT`, default on since LLM observability O2,
   ADR-0024). Content is meant for the self-hosted Langfuse only: Sentry's
-  `before_send_transaction` scrubber (`fdi.platform.obs.sentry`) deletes
+  `before_send_transaction` scrubber (`fdi.observability.sentry`) deletes
   every `CONTENT_KEYS` key, so none of it is sent to Sentry.
 * **Sampling.** Every span of an Agent run is sampled (runs are what need
   explaining); a configurable fraction of plain API requests is.
 
 Export: when Sentry is active, Sentry's own span processor turns the
 OpenTelemetry spans into Sentry transactions (content scrubbed). When
-Langfuse is configured (O3, ADR-0024), `fdi.platform.obs.langfuse`'s
+Langfuse is configured (O3, ADR-0024), `fdi.observability.langfuse`'s
 processor exports the LLM-relevant spans, with content, over OTLP to the
 self-hosted `fdi-obs` stack. Either one turns tracing on; with neither,
 spans would go nowhere and tracing stays off. Tests pass an exporter.
@@ -235,7 +235,7 @@ def configure_tracing(*, service: str, sample_ratio: float = 0.1, sentry: bool =
 
     `sentry`: Sentry is active, so its span processor exports every sampled
     span. `langfuse`: the Langfuse span processor (O3,
-    `fdi.platform.obs.langfuse`), beside Sentry's. `content`: model prompts
+    `fdi.observability.langfuse`), beside Sentry's. `content`: model prompts
     and replies, tool arguments (never sent to Sentry: its scrubber removes
     them). `exporter`: an extra exporter (tests: in-memory)."""
     with _lock:
@@ -277,8 +277,8 @@ def setup_process_tracing(service: str, *, sentry_active: bool, celery: bool = F
     to receive it (or the debug switch asks). Settings that cannot be built
     (pytest collection) mean off. Returns whether tracing is on."""
     try:
+        from fdi.observability.langfuse import LangfuseConfig
         from fdi.platform.config import get_settings
-        from fdi.platform.obs.langfuse import LangfuseConfig
 
         settings = get_settings()
         ratio = settings.trace_sample_ratio
@@ -291,7 +291,7 @@ def setup_process_tracing(service: str, *, sentry_active: bool, celery: bool = F
     processor: SpanProcessor | None = None
     if langfuse is not None:
         try:
-            from fdi.platform.obs.langfuse import otlp_processor
+            from fdi.observability.langfuse import otlp_processor
 
             processor = otlp_processor(langfuse)
         except Exception as exc:  # noqa: BLE001 -- an add-on never blocks boot

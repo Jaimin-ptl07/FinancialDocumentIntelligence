@@ -138,7 +138,7 @@ class PolicyExtractor:
     SERVED_MODEL = "gpt-4.1-2025-04-14"
 
     def __init__(self, inner: AnsweringClient) -> None:
-        from fdi.platform.model_policy import ModelCallPolicy
+        from fdi.infrastructure.llm.model_policy import ModelCallPolicy
 
         self.inner = inner
         self.policy = ModelCallPolicy(sleep=lambda _s: None)
@@ -147,8 +147,8 @@ class PolicyExtractor:
         import dataclasses
         import json
 
-        from fdi.core.llm_call import CallMeta
-        from fdi.platform.model_policy import ChatReply, ChatRequest
+        from fdi.infrastructure.llm.model_policy import ChatReply, ChatRequest
+        from fdi.shared.llm.call import CallMeta
 
         assert isinstance(meta, CallMeta)
 

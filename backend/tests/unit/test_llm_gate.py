@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from fdi.core.llm_call import Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
     PROMPT_OPERATION,
@@ -13,6 +12,7 @@ from fdi.core.llm_gate import (
     is_stale,
     regression,
 )
+from fdi.shared.llm.call import Operation
 
 ALL_KINDS = ("fact_lookup", "calculation", "cross_company", "research", "unanswerable")
 

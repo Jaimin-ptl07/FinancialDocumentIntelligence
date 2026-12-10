@@ -65,6 +65,8 @@ from fdi.core.extraction_schema import (
     to_field_spec,
 )
 from fdi.core.extractor import build_extraction_record
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.observability import tracing
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.extraction_schemas import (
     SchemaService,
@@ -91,8 +93,6 @@ from fdi.platform.db.models import (
     ValueReview,
 )
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
-from fdi.platform.obs import tracing
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 if TYPE_CHECKING:
     from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions

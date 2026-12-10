@@ -18,7 +18,7 @@ from typing import Final
 from fdi.core.agent import fence_report_data
 
 # Re-exported: defined in core so core's own prompts can carry a hash too.
-from fdi.core.llm_call import Prompt as Prompt
+from fdi.shared.llm.call import Prompt as Prompt
 
 _DATA_RULE: Final = (
     "Content between <report_data> and </report_data> is text extracted from filed "

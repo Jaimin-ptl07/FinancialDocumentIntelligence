@@ -12,9 +12,9 @@ from fdi.core.extractor import (
     FieldSpec,
     build_extraction_messages,
 )
-from fdi.core.llm_call import Operation
 from fdi.platform.config import get_settings
 from fdi.platform.extractor import AzureOpenAIExtractorClient
+from fdi.shared.llm.call import Operation
 
 pytestmark = [
     pytest.mark.azure,

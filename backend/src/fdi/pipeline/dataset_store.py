@@ -1,7 +1,7 @@
 """Ground-truth datasets are canonical-JSON artifacts in the object store."""
 
 from fdi.core.eval_types import Dataset, dataset_from_dict, dataset_to_dict
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
 
 def dataset_key(name: str, version: int) -> str:

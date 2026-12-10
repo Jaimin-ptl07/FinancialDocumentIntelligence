@@ -7,7 +7,7 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.platform.db.engine import make_session_factory
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices, UsageRepository
 
@@ -363,9 +363,9 @@ async def test_llm_call_row_carries_model_config_version_and_cost(session_factor
     failed pinned call keeps the version, with no cost."""
     from sqlalchemy import select
 
-    from fdi.core.llm_call import ModelChoice, Operation, Prompt
-    from fdi.core.pricing import LlmCallUsage
     from fdi.platform.db.models import LlmUsageEvent
+    from fdi.shared.llm.call import ModelChoice, Operation, Prompt
+    from fdi.shared.llm.pricing import LlmCallUsage
 
     choice = ModelChoice(7, "mini", "gpt-4.1-mini", 0.2, 2.0, 8.0)
     meta = Prompt("p", 1, "t").meta(Operation.ASK_TURN, model=choice)

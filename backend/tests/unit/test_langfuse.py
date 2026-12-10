@@ -16,8 +16,8 @@ import pytest
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from fdi.platform.obs import tracing
-from fdi.platform.obs.langfuse import (
+from fdi.observability import tracing
+from fdi.observability.langfuse import (
     LangfuseConfig,
     LangfuseSpanProcessor,
     langfuse_attributes,

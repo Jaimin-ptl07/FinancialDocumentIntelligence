@@ -41,7 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from fdi.core.benchmark import Benchmark, BenchmarkItem
-from fdi.core.llm_call import Prompt
+from fdi.shared.llm.call import Prompt
 
 # Enough for several notes' worth of tool results, well inside the judge
 # model's context; beyond it the evidence is cut, and the judge is told so.

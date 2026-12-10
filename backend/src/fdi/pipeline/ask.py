@@ -15,7 +15,8 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import dedup_citations, extract_citations, tool_message_content
-from fdi.core.llm_call import ModelChoice, Operation, Prompt
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.pipeline.embeddings import EmbeddingClient
@@ -23,8 +24,7 @@ from fdi.pipeline.graphstore import GraphStore
 from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.model_policy import ModelCallFailed
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 log = structlog.get_logger(__name__)
 

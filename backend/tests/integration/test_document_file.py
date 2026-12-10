@@ -108,7 +108,7 @@ async def test_file_unknown_document_is_404(make_client) -> None:
 async def test_file_document_without_a_checksum_is_404(make_client, migrated_engine) -> None:
     """An early-intake row (RegistryRepository.create_document) has no
     checksum, so there is no content-addressed blob to serve."""
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
     from fdi.platform.db.repository import RegistryRepository
 
     doc_id = str(uuid.uuid4())

@@ -1,4 +1,4 @@
-from fdi.core.pricing import LlmCallUsage, llm_cost_inr, ocr_cost_inr
+from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr, ocr_cost_inr
 
 
 def test_ocr_cost_inr_zero_pages() -> None:
@@ -43,7 +43,7 @@ def test_llm_call_usage_is_frozen() -> None:
 def test_llm_cost_usd_is_an_exact_decimal_at_eight_places() -> None:
     from decimal import Decimal
 
-    from fdi.core.pricing import llm_cost_usd
+    from fdi.shared.llm.pricing import llm_cost_usd
 
     # 1M input @ $2/M + 100k output @ $8/M = $2.80, exactly
     assert llm_cost_usd(1_000_000, 100_000, 2.0, 8.0) == Decimal("2.80000000")

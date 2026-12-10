@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
 from fdi.core.agent_runtime import WriteClass
-from fdi.core.llm_call import Operation
+from fdi.infrastructure.llm.model_policy import ModelCallPolicy, effective_model
+from fdi.observability import tracing
 from fdi.pipeline import agent_runs
 from fdi.pipeline.agent_graphs import AskGraph
 from fdi.pipeline.agent_prompts import RESEARCH
@@ -38,8 +39,7 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
 from fdi.platform.db.repository import JobRepository
-from fdi.platform.model_policy import ModelCallPolicy, effective_model
-from fdi.platform.obs import tracing
+from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
 from tests.integration.agent_runtime.supervisor_support import (

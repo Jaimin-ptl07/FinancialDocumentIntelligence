@@ -8,6 +8,8 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.graphstore import FakeGraphStore
 from fdi.pipeline.intake import intake_document
 from fdi.pipeline.keys import artifact_key, derived_input_hash
@@ -21,9 +23,7 @@ from fdi.pipeline.stages.graphload import GraphLoadStage
 from fdi.pipeline.stages.normalize import NormalizeStage
 from fdi.pipeline.stages.ocr import OcrStage
 from fdi.pipeline.stages.structure import StructureStage
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 

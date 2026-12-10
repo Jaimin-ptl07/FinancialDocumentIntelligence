@@ -2,7 +2,7 @@
 
 import pytest
 
-from fdi.core.numbers import looks_numeric, parse_amount, row_amounts
+from fdi.shared.numbers import looks_numeric, parse_amount, row_amounts
 
 
 @pytest.mark.parametrize(("printed", "expected"), [
@@ -65,7 +65,7 @@ def test_is_nil_marker_separates_an_explicit_nil_from_an_empty_cell():
     number. But a caption row has no amount cells (empty) while a nil row has
     amount cells the issuer filled in with an explicit nil, and a nil row misread
     as a caption re-labels every row beneath it."""
-    from fdi.core.numbers import is_nil_marker
+    from fdi.shared.numbers import is_nil_marker
 
     assert is_nil_marker("-") is True
     assert is_nil_marker(" – ") is True

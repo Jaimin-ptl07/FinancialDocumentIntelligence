@@ -22,7 +22,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 def session_factory(migrated_engine):
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 
@@ -31,7 +31,7 @@ def session_factory(migrated_engine):
 async def store(minio_client):
     """The APP's bucket (`settings.s3_bucket`'s default), so what the eager
     runner writes and what the app reads are the same objects."""
-    from fdi.platform.storage.artifact_store import ArtifactStore
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
     s = ArtifactStore(minio_client, bucket="artifacts")
     await s.ensure_bucket()
@@ -219,10 +219,10 @@ async def test_eval_job_is_running_while_it_works_then_succeeds(
 ) -> None:
     """`running` observed through the HTTP seam: the store the job reads its
     dataset from polls the job before answering."""
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.pipeline.candidates.uppercase import toy_dataset
     from fdi.pipeline.dataset_store import put_dataset
     from fdi.pipeline.jobs import execute_job
-    from fdi.platform.storage.artifact_store import ArtifactStore
 
     await put_dataset(store, toy_dataset())
     seen: list[str] = []

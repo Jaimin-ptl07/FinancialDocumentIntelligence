@@ -3,7 +3,7 @@ Azure OpenAI call."""
 
 import pytest
 
-from fdi.core.llm_call import Operation, Prompt
+from fdi.shared.llm.call import Operation, Prompt
 from tests.conftest import TEST_SIGNING_SECRET
 
 META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)

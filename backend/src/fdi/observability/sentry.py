@@ -30,7 +30,7 @@ import sentry_sdk
 import structlog
 from sentry_sdk.transport import Transport
 
-from fdi.platform.obs.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
+from fdi.observability.tracing import CONTENT_KEYS, LANGFUSE_CONTENT_KEYS
 
 log = structlog.get_logger(__name__)
 
@@ -78,7 +78,7 @@ def init_sentry(
         return True
     try:
         # S10 (ADR-0015): with `tracing`, spans come from OpenTelemetry
-        # (fdi.platform.obs.tracing) and Sentry exports them; Sentry's own
+        # (fdi.observability.tracing) and Sentry exports them; Sentry's own
         # instrumentation steps aside (`instrumenter="otel"`). Sampling is
         # OpenTelemetry's, so Sentry keeps every span it is handed.
         extra: dict[str, Any] = (

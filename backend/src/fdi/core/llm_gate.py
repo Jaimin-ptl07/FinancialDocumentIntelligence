@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from fdi.core.llm_call import Operation
+from fdi.shared.llm.call import Operation
 
 # The longest prompt text the registry stores (spec sec 5.1): a draft saved
 # through the admin API and a version imported from another environment are
@@ -19,7 +19,7 @@ MAX_PROMPT_CHARS: Final = 100_000
 # the kind; spec sec 2: no other path serves a draft).
 LLM_EVAL_JOB: Final = "llm_eval"
 # An `llm_eval` job's runs bill the ledger under `eval_<source>`
-# (`fdi.pipeline.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
+# (`fdi.shared.llm.usage.EVAL_SOURCE_PREFIX`), so eval spend is never read as
 # product spend -- and, being owned by the admin who started the eval, still
 # counts against their daily cap. They are also READ-ONLY: every write tool
 # refuses, and the supervisor records no Research session (spec sec 2).

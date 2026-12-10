@@ -2,7 +2,7 @@
 
 import hashlib
 
-from fdi.core.serialization import canonical_json_bytes
+from fdi.shared.serialization import canonical_json_bytes
 
 
 def output_hash(body: object) -> str:

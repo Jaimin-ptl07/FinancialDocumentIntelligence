@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.ontology import CanonicalConcept
 from fdi.core.tables import filter_tables, find_concept_rows
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.platform.db.repository import RegistryRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 
 async def _read_structure(

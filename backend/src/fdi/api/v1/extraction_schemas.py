@@ -31,6 +31,7 @@ from fdi.core.extraction_schema import (
     field_to_mapping,
     group_to_mapping,
 )
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.audit import schema_name
 from fdi.pipeline.extraction_schemas import (
     DraftStatus,
@@ -48,7 +49,6 @@ from fdi.pipeline.extraction_schemas import (
     VersionView,
 )
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 

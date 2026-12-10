@@ -180,7 +180,7 @@ def test_output_is_deterministic():
     """`==` cannot see set or dict ordering leaking into the body. The artifact
     is content-ADDRESSED, so assert the canonical BYTES and an externally-fixed
     order."""
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     first = build_note_index(_OCR, _BASIS)
     assert canonical_json_bytes(first) == canonical_json_bytes(

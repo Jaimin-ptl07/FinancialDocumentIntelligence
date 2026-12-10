@@ -23,7 +23,7 @@ import structlog
 
 from fdi.core.agent_runtime import StopReason
 from fdi.core.run_quality import Score
-from fdi.platform.obs.langfuse import LangfuseConfig
+from fdi.observability.langfuse import LangfuseConfig
 
 log = structlog.get_logger(__name__)
 

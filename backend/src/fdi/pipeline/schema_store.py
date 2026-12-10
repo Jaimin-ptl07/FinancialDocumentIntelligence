@@ -24,7 +24,7 @@ import asyncio
 import json
 from collections.abc import Mapping
 
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 
 SCHEMA_KEY = "schema/field-extraction-schema.json"
 

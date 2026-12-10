@@ -20,9 +20,10 @@ from typing import Final
 from celery import Celery
 from sentry_sdk.integrations.celery import CeleryIntegration
 
+import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
+from fdi.observability.sentry import init_sentry, tag_celery_correlation_ids
+from fdi.observability.tracing import instrument_libraries, setup_process_tracing
 from fdi.platform.config import get_settings
-from fdi.platform.obs.sentry import init_sentry, tag_celery_correlation_ids
-from fdi.platform.obs.tracing import instrument_libraries, setup_process_tracing
 
 # Agent runs' queue (S6, design §15). Its own worker service consumes it
 # (`-Q fdi.agent`, docker/compose.yml `agent-worker`); the pipeline worker

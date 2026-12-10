@@ -46,6 +46,8 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline import stages as _stages  # noqa: F401 - registers built-in stages
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_graphs import budget_from_settings, default_graphs
@@ -68,14 +70,12 @@ from fdi.pipeline.supervisor import SUPERVISOR_GRAPH
 from fdi.platform.checkpoint import checkpoints_ready, open_checkpointer, run_coroutine
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.usage_cost import UsagePrices
-from fdi.platform.obs.langfuse import LangfuseConfig
 from fdi.platform.obs.langfuse_api import score_sink
 from fdi.platform.obs.logging import (
     bind_correlation_id,
     clear_correlation_id,
     new_correlation_id,
 )
-from fdi.platform.storage.artifact_store import ArtifactStore
 from fdi.workers.app import AGENT_QUEUE, app
 from fdi.workers.composition import ALL_PROMPTS, JobServices, task_runtime
 

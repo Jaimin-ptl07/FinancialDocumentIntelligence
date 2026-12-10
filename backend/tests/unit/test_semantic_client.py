@@ -1,6 +1,6 @@
-from fdi.core.llm_call import Operation, Prompt
 from fdi.core.semantic import SectionType
 from fdi.pipeline.semantic import FakeSemanticClient, SemanticClient
+from fdi.shared.llm.call import Operation, Prompt
 
 META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
 

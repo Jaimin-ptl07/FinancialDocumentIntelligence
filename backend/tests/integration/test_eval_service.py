@@ -11,13 +11,13 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.candidates.uppercase import UppercaseCandidate, toy_dataset
 from fdi.pipeline.dataset_store import put_dataset
 from fdi.pipeline.eval_service import run_evaluation
 from fdi.pipeline.evaluation import CandidateRegistry
-from fdi.platform.db.engine import make_session_factory
 from fdi.platform.db.repository import EvalRepository
-from fdi.platform.storage.artifact_store import ArtifactStore
 
 pytestmark = pytest.mark.integration
 

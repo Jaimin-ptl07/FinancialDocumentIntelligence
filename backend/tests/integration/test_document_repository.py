@@ -10,7 +10,7 @@ import uuid
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from fdi.platform.db.engine import make_session_factory
+from fdi.infrastructure.db.engine import make_session_factory
 from fdi.platform.db.repository import DocumentRepository
 
 pytestmark = pytest.mark.integration

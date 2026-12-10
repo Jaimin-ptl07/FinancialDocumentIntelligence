@@ -6,8 +6,8 @@ from decimal import Decimal
 
 import pytest
 
-from fdi.core.numbers import parse_amount, parse_decimal, printed_places
-from fdi.core.reporting_unit import (
+from fdi.shared.numbers import parse_amount, parse_decimal, printed_places
+from fdi.shared.reporting_unit import (
     NUMBER,
     RATIO,
     RUPEES,

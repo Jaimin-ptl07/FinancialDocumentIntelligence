@@ -20,8 +20,8 @@ the model-call policy gave up on is an entry too (`record_failed`): a
 from dataclasses import dataclass, field
 from typing import Final
 
-from fdi.core.llm_call import CallMeta
-from fdi.core.pricing import LlmCallUsage
+from fdi.shared.llm.call import CallMeta
+from fdi.shared.llm.pricing import LlmCallUsage
 
 # Registry R4: the ledger source prefix of every model call an `llm_eval`
 # job's work makes (migration 0035), so eval spend is never read as product

@@ -95,10 +95,10 @@ from fdi.core.claims import (
     verify_qualitative,
 )
 from fdi.core.issuer import fiscal_year_period
-from fdi.core.llm_call import REPAIR, SPECIALIST_TURNS, Operation, json_object
 from fdi.core.research import TaskOutput, assemble_findings
 from fdi.core.research_chat import answer_chunks
 from fdi.core.research_report import ReportKind
+from fdi.observability import tracing
 from fdi.pipeline.agent_prompts import Prompt, as_data
 from fdi.pipeline.agent_registry import agent_registry
 from fdi.pipeline.agent_runs import (
@@ -128,7 +128,7 @@ from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentRunRow, AgentToolInvocationRow, Document
 from fdi.platform.db.research_repository import ResearchRepository
-from fdi.platform.obs import tracing
+from fdi.shared.llm.call import REPAIR, SPECIALIST_TURNS, Operation, json_object
 
 log = structlog.get_logger(__name__)
 

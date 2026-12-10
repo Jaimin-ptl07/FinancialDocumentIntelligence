@@ -93,7 +93,7 @@ forbidden_modules =
 
 # S10 (ADR-0015): tracing and monitoring are I/O; `core` stays pure. Spans and
 # correlation attributes are opened in `pipeline` / `platform`
-# (`fdi.platform.obs.tracing`), never in a domain rule.
+# (`fdi.observability.tracing`), never in a domain rule.
 [importlinter:contract:core-no-observability]
 name = core does not import tracing or monitoring
 type = forbidden
@@ -104,7 +104,7 @@ forbidden_modules =
     sentry_sdk
 
 # Registry R5 (Task 5.1b): the Postgres LISTEN connection is platform I/O
-# (`fdi.platform.db.listener`); `pipeline` reaches the database through
+# (`fdi.infrastructure.db.listener`); `pipeline` reaches the database through
 # platform, never through the asyncpg driver itself (indirect, via
 # platform, is the point: allowed).
 [importlinter:contract:pipeline-no-asyncpg]
@@ -198,28 +198,67 @@ allow_indirect_imports = True
 # --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
 # core-no-observability). Task 5 switches it on for fdi.shared; each module task
 # adds `fdi.modules.<m>.domain` to source_modules. Task 19 adds the new
-# `fdi.core.config` to forbidden_modules once it exists.
-#
-# [importlinter:contract:fdi-domain-purity]
-# name = Domain and shared kernel are pure
-# type = forbidden
-# source_modules =
-#     fdi.shared
-#     fdi.modules.identity.domain
-# forbidden_modules =
-#     sqlalchemy
-#     fastapi
-#     celery
-#     httpx
-#     redis
-#     openai
-#     langgraph
-#     langchain_core
-#     pymilvus
-#     opentelemetry
-#     sentry_sdk
-#     fdi.infrastructure
-#     fdi.observability
+# `fdi.core.config` to forbidden_modules once it exists (until then the config
+# module is fdi.platform.config).
+[importlinter:contract:fdi-domain-purity]
+name = Domain and shared kernel are pure
+type = forbidden
+source_modules =
+    fdi.shared
+# A module task adds `fdi.modules.<m>.domain` here.
+forbidden_modules =
+    sqlalchemy
+    fastapi
+    celery
+    httpx
+    redis
+    openai
+    langgraph
+    langchain_core
+    pymilvus
+    opentelemetry
+    sentry_sdk
+    fdi.infrastructure
+    fdi.observability
+    fdi.platform.config
+
+# --- Rule 1, the part that can be expressed already: infrastructure sits above
+# observability, which sits above the shared kernel. Not exhaustive: the rest of
+# the tree is still in fdi-layers until Task 19 replaces both with
+# fdi-entrypoints.
+[importlinter:contract:fdi-infrastructure-layers]
+name = Infrastructure above observability above the shared kernel
+type = layers
+containers =
+    fdi
+layers =
+    infrastructure
+    observability
+    shared
+
+# Transitional (Task 5): code that left fdi.platform is no longer covered by the
+# old fdi-layers contract, so its downward-only direction is pinned here.
+# Task 19's fdi-entrypoints contract replaces both of these.
+[importlinter:contract:transitional-core-below-infrastructure]
+name = core does not import infrastructure or observability
+type = forbidden
+source_modules =
+    fdi.core
+forbidden_modules =
+    fdi.infrastructure
+    fdi.observability
+
+[importlinter:contract:transitional-infrastructure-below-application]
+name = infrastructure, observability and shared do not import pipeline, api or workers
+type = forbidden
+source_modules =
+    fdi.infrastructure
+    fdi.observability
+    fdi.shared
+forbidden_modules =
+    fdi.pipeline
+    fdi.api
+    fdi.workers
 
 # --- Rule 4: module dependency order (measured; top first). Each module task
 # adds its module. Option 1 (owner): a module's repository/repositories may

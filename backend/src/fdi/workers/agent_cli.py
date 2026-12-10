@@ -80,6 +80,7 @@ from typing import Any
 
 import structlog
 
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.pipeline.agent_ops import (
     INFO,
     Alert,
@@ -104,7 +105,6 @@ from fdi.pipeline.spend import SpendCap
 from fdi.platform.checkpoint import delete_threads, run_coroutine, setup_checkpoints
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.agent_repository import AgentRunRepository
-from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.job_repository import OutboxRepository
 from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
 from fdi.platform.db.repository import UserRepository
@@ -436,7 +436,7 @@ def _langfuse(settings: Settings, args: argparse.Namespace,
 
     import httpx
 
-    from fdi.platform.obs.langfuse import LangfuseConfig
+    from fdi.observability.langfuse import LangfuseConfig
     from fdi.platform.obs.langfuse_api import LangfuseApi
 
     config = LangfuseConfig.from_settings(settings)

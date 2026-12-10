@@ -2,7 +2,7 @@
 EQWVR came back as 260 with a contested spread of 3.6 BILLION -- the weighted
 average share count 361,80,87,518 competing with share capital 362."""
 
-from fdi.core.quantity import KINDS, classify_quantity
+from fdi.shared.quantity import KINDS, classify_quantity
 
 
 def test_a_share_count_is_a_count():

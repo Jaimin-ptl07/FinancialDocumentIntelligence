@@ -98,18 +98,18 @@ from fdi.core.extractor import (
     unit_top_k,
 )
 from fdi.core.factsheet import document_factsheet
-from fdi.core.llm_call import CallMeta, Operation, Prompt, require_meta
 from fdi.core.notes import (
     NoteMap,
     basis_bounds,
     build_note_map,
     find_statement_pages,
 )
-from fdi.core.pricing import LlmCallUsage
 from fdi.core.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.core.statements import STATEMENT_ANCHORS, find_statement_tables
 from fdi.core.table_render import render_table_markdown, repair_headers
 from fdi.core.xbrl import calculation_arcs, export_instance
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.embeddings import EmbeddingClient
 from fdi.pipeline.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.pipeline.keys import extraction_key, output_hash
@@ -120,8 +120,8 @@ from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.extraction_repository import ExtractionRepository
 from fdi.platform.db.models import Document, FieldRead
 from fdi.platform.db.repository import DocumentRepository, RegistryRepository
-from fdi.platform.model_policy import ModelCallFailed
-from fdi.platform.storage.artifact_store import ArtifactStore
+from fdi.shared.llm.call import CallMeta, Operation, Prompt, require_meta
+from fdi.shared.llm.pricing import LlmCallUsage
 
 if TYPE_CHECKING:
     from fdi.pipeline.llm_registry import LlmRegistry, PinnedVersions

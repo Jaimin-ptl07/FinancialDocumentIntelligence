@@ -1,0 +1,11 @@
+"""Imports every module that defines ORM classes, so `Base.metadata` holds every table.
+
+Alembic's `env.py`, the API app and the worker app import this module; the metadata
+freeze test reads `Base` through it. Each module's `models` is added here when the
+module moves in.
+"""
+
+import fdi.platform.db.models  # noqa: F401
+from fdi.infrastructure.db.base import Base
+
+__all__ = ["Base"]

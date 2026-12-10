@@ -23,13 +23,13 @@ from pydantic import BaseModel
 from fdi.api.documents_deps import StoreDep
 from fdi.api.retrieval_deps import EmbedderDep, VectorStoreDep
 from fdi.core.evidence import parse_evidence_id
+from fdi.infrastructure.db.engine import SessionDep
 from fdi.pipeline.retrieval_service import (
     RetrievalRequest,
     RetrievalService,
     inspected_body,
     package_body,
 )
-from fdi.platform.db.engine import SessionDep
 
 router = APIRouter(tags=["retrieval"])
 

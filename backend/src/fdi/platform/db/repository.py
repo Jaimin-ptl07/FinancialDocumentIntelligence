@@ -13,9 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.eval_types import EvalOutcome
-from fdi.core.facts import RunFacts
-from fdi.core.llm_call import CallMeta
-from fdi.core.pricing import LlmCallUsage
 from fdi.platform.db.models import (
     ApiJob,
     AppUser,
@@ -39,6 +36,9 @@ from fdi.platform.db.usage_cost import (
     UsageRepository,
     usage_cost_usd,
 )
+from fdi.shared.facts import RunFacts
+from fdi.shared.llm.call import CallMeta
+from fdi.shared.llm.pricing import LlmCallUsage
 
 
 class CompanySummaryRow(TypedDict):

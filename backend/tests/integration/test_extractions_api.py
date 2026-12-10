@@ -408,8 +408,8 @@ async def test_an_extraction_run_is_one_trace(
     call under it -- Langfuse names it `extraction.run`, session = the run."""
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-    from fdi.platform.obs import tracing
-    from fdi.platform.obs.langfuse import LangfuseConfig, LangfuseSpanProcessor
+    from fdi.observability import tracing
+    from fdi.observability.langfuse import LangfuseConfig, LangfuseSpanProcessor
     from tests.integration.extraction_support import PolicyExtractor
 
     model = PolicyExtractor(AnsweringClient())
@@ -480,11 +480,11 @@ async def test_extraction_uses_pinned_extract_model(
     from sqlalchemy import delete
 
     from fdi.core.extractor import EXTRACT_UNIT_PROMPT
-    from fdi.core.llm_call import Operation
     from fdi.pipeline.jobs import execute_job
     from fdi.pipeline.llm_registry import LlmRegistry, fallback_versions, seed_registry
     from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
     from fdi.platform.db.models import ModelConfigRow, PromptVersionRow
+    from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 
     model = _MetaRecorder()

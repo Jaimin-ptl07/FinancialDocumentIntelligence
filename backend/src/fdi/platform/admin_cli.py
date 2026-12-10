@@ -33,8 +33,8 @@ from typing import NoReturn
 
 from sqlalchemy.exc import IntegrityError
 
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.platform.config import get_settings
-from fdi.platform.db.engine import make_engine, make_session_factory
 from fdi.platform.db.repository import UserRepository
 from fdi.platform.security import hash_password
 

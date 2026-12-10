@@ -4,7 +4,7 @@ ADR-0024).
 
 OpenTelemetry stays the only instrumentation API: this module adds one more
 span processor beside Sentry's, wired up ONLY by
-`fdi.platform.obs.tracing.configure_tracing`. It
+`fdi.observability.tracing.configure_tracing`. It
 
 * **filters**: only the spans that explain model behaviour are exported
   (`RELEVANT`). SQL, HTTP, MinIO and Celery spans still go to Sentry, never

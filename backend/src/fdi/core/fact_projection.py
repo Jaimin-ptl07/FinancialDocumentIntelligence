@@ -51,9 +51,10 @@ from fdi.core.financial_facts import (
     previous_period_end,
 )
 from fdi.core.fog_reason import fact_claims
-from fdi.core.numbers import is_nil_marker, parse_amount, parse_decimal
-from fdi.core.quantity import classify_quantity
-from fdi.core.reporting_unit import (
+from fdi.core.statements import printed_amounts, table_rows
+from fdi.shared.numbers import is_nil_marker, parse_amount, parse_decimal
+from fdi.shared.quantity import classify_quantity
+from fdi.shared.reporting_unit import (
     UNKNOWN,
     ReportingUnit,
     column_period_ends,
@@ -61,7 +62,6 @@ from fdi.core.reporting_unit import (
     table_unit,
     unit_for_kind,
 )
-from fdi.core.statements import printed_amounts, table_rows
 
 # Bumped whenever the rows this module emits for the same artifacts change, so
 # a stored projection made by an older version is re-made (`projection_key`).

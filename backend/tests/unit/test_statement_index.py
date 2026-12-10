@@ -120,7 +120,7 @@ def test_output_is_deterministic_for_content_addressing():
     """`==` cannot see set or dict ordering. The artifact is content-ADDRESSED,
     so the property that matters is the canonical BYTES, plus an ordering fixed
     externally rather than by whatever the implementation happened to emit."""
-    from fdi.core.serialization import canonical_json_bytes
+    from fdi.shared.serialization import canonical_json_bytes
 
     ocr = {"paragraphs": [], "tables": [_pl_table(150), _pl_table(100)]}
     first = build_statement_index(ocr, _BASIS)

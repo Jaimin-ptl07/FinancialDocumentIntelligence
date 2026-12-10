@@ -13,7 +13,7 @@ a line with no taxonomy home surfaces as `unmapped` instead of vanishing, and
 the note's own total becomes the arbiter for its components.
 
 The mapper assigns CONCEPTS ONLY. Every value already sits on a LineItem,
-parsed by `fdi.core.numbers.parse_amount`; letting the model restate one
+parsed by `fdi.shared.numbers.parse_amount`; letting the model restate one
 reintroduces the comma bug this codebase already paid for.
 
 Pure (`fdi.core` law): no I/O, deterministic, total.
@@ -27,9 +27,9 @@ from dataclasses import dataclass
 
 from fdi.core.concepts import MAX_CANDIDATES, ConceptCandidate, normalize
 from fdi.core.fog import Edge
-from fdi.core.llm_call import Prompt
 from fdi.core.mapping import lexical_match
 from fdi.core.memory import MemoryKey, MemoryStore, recall
+from fdi.shared.llm.call import Prompt
 
 _UNMAPPED = {"unmapped", "none", "null", "n/a", "-", ""}
 

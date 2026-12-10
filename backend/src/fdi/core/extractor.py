@@ -62,8 +62,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.llm_call import Prompt
-from fdi.core.pricing import LlmCallUsage
+from fdi.shared.llm.call import Prompt
+from fdi.shared.llm.pricing import LlmCallUsage
 
 _NUMERIC_DATA_TYPES = frozenset({"decimal", "integer"})
 

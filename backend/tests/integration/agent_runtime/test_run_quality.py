@@ -13,10 +13,10 @@ import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from fdi.core.run_quality import Score
+from fdi.observability import tracing
+from fdi.observability.langfuse import LangfuseConfig
 from fdi.pipeline.agent_runs import AgentRunService
 from fdi.pipeline.supervisor import SUPERVISOR_GRAPH, SupervisorGraph
-from fdi.platform.obs import tracing
-from fdi.platform.obs.langfuse import LangfuseConfig
 from fdi.platform.obs.langfuse_api import score_sink
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, run_row
 from tests.integration.agent_runtime.supervisor_support import (

@@ -49,7 +49,6 @@ from fdi.api.audit import audited
 from fdi.api.auth_gate import AdminUserDep
 from fdi.api.llmops_deps import ModelProbeDep, UsageLedgerDep
 from fdi.core.audit import ActorKind, AuditPath
-from fdi.core.llm_call import CallMeta, ModelChoice, Operation
 from fdi.core.llm_gate import (
     EVAL_FOR,
     LLM_EVAL_JOB,
@@ -58,7 +57,8 @@ from fdi.core.llm_gate import (
     prompts_of,
 )
 from fdi.core.model_prices import KNOWN_PRICES, PRICES_AS_OF, known_prices
-from fdi.core.pricing import LlmCallUsage
+from fdi.infrastructure.db.engine import SessionDep
+from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
 from fdi.pipeline.llm_ports import UsageLedger
 from fdi.pipeline.llm_registry import (
     APPROVED,
@@ -79,7 +79,6 @@ from fdi.pipeline.llm_registry import (
 )
 from fdi.platform.config import Settings, get_settings
 from fdi.platform.db.audit_repository import record_audit
-from fdi.platform.db.engine import SessionDep
 from fdi.platform.db.llm_registry_repository import (
     DraftConflict,
     InvalidTransition,
@@ -91,7 +90,8 @@ from fdi.platform.db.models import (
     ModelConfigRow,
     PromptVersionRow,
 )
-from fdi.platform.model_policy import ModelCallFailed, error_kind
+from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
+from fdi.shared.llm.pricing import LlmCallUsage
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 # The gate's routes (approve, discard, rollback). A separate router only so

@@ -44,13 +44,13 @@ from typing import TYPE_CHECKING, cast
 
 import structlog
 
-from fdi.core.llm_call import Operation
 from fdi.core.semantic import CLASSIFY_PROMPT, ClassifyResult, SectionType, build_snippet
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.pipeline.registry import REGISTRY
 from fdi.pipeline.semantic import SemanticClient
 from fdi.pipeline.stage import StageContext
-from fdi.pipeline.usage import UsageAccumulator
-from fdi.platform.model_policy import ModelCallFailed
+from fdi.shared.llm.call import Operation
+from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
     from fdi.pipeline.llm_registry import PinnedVersions

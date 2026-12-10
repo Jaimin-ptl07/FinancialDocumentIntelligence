@@ -5,9 +5,9 @@ import pytest
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.pipeline.financial_facts import FinancialFactService
-from fdi.platform.db.engine import make_session_factory
-from fdi.platform.storage.artifact_store import ArtifactStore
 from tests.integration.financial_fixtures import SCHEMA, Seeded, acme_specs, seed_company
 
 pytestmark = pytest.mark.integration

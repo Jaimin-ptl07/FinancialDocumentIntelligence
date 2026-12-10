@@ -48,8 +48,8 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
-from fdi.core.numbers import printed_places
-from fdi.core.reporting_unit import ReportingUnit
+from fdi.shared.numbers import printed_places
+from fdi.shared.reporting_unit import ReportingUnit
 
 
 class Column(StrEnum):

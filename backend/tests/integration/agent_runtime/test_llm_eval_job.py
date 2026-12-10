@@ -22,8 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.agent import AgentResponse
 from fdi.core.extractor import ExtractResult
-from fdi.core.llm_call import Operation
-from fdi.core.pricing import LlmCallUsage
 from fdi.pipeline import llm_eval
 from fdi.pipeline.agent_prompts import SYNTHESIZE
 from fdi.pipeline.agent_runs import AgentRunService
@@ -64,6 +62,8 @@ from fdi.platform.db.models import (
 )
 from fdi.platform.db.repository import JobRepository, RegistryRepository
 from fdi.platform.db.usage_cost import UsagePrices
+from fdi.shared.llm.call import Operation
+from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.workers.composition import ALL_PROMPTS
 from tests.integration.agent_runtime.conftest import BIG_BUDGET, submit_run
 from tests.integration.agent_runtime.supervisor_support import (

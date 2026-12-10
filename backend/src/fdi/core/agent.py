@@ -15,7 +15,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from fdi.core.pricing import LlmCallUsage
+from fdi.shared.llm.pricing import LlmCallUsage
 
 
 @dataclass(frozen=True)

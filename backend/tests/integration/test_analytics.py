@@ -78,7 +78,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
 @pytest.fixture
 def session_factory(migrated_engine):
-    from fdi.platform.db.engine import make_session_factory
+    from fdi.infrastructure.db.engine import make_session_factory
 
     return make_session_factory(migrated_engine)
 

@@ -6,7 +6,7 @@ structurally satisfies that protocol without importing it -- `platform` may
 not import `pipeline` per the layered architecture contract.
 
 The SDK client and credential are imported at module level (rather than
-inside `analyze`) so tests can monkeypatch `fdi.platform.ocr.
+inside `analyze`) so tests can monkeypatch `fdi.infrastructure.ocr.azure.
 DocumentIntelligenceClient` / `AzureKeyCredential` with fakes -- no live
 Azure call in the suite.
 """

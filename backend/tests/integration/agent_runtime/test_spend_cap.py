@@ -202,8 +202,8 @@ async def _live_models(session_factory, prices, *, skip: frozenset[str] = frozen
                        ) -> None:
     from decimal import Decimal
 
-    from fdi.core.llm_call import Operation
     from fdi.platform.db.llm_registry_repository import LlmRegistryRepository
+    from fdi.shared.llm.call import Operation
 
     async with session_factory() as s:
         repo = LlmRegistryRepository(s)
@@ -221,7 +221,7 @@ async def test_spend_cap_counts_a_cheap_model_cheaply(session_factory, no_live_m
     prices, so the Invitee is not refused for spend they did not make. What
     is left is still turned into tokens at the settings prices: an outage
     would bill at them however cheap the live configs are."""
-    from fdi.core.pricing import llm_cost_usd
+    from fdi.shared.llm.pricing import llm_cost_usd
 
     cheap = (0.25, 1.0)  # 1/10 of CAP's 2.5 / 10
     await _live_models(session_factory, cheap)
@@ -280,6 +280,6 @@ async def test_an_unreadable_registry_prices_the_allowance_at_settings(
 
 
 def _operations():  # type: ignore[no-untyped-def]
-    from fdi.core.llm_call import Operation
+    from fdi.shared.llm.call import Operation
 
     return list(Operation)
