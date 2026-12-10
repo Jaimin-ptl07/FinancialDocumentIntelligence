@@ -32,12 +32,12 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
+from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
+from fdi.modules.retrieval.stages.chunks import ChunksStage
+from fdi.modules.retrieval.stages.embedding import EmbeddingStage
+from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.pipeline.agent import FakeAgentClient
-from fdi.pipeline.embeddings import FakeEmbeddingClient
-from fdi.pipeline.stages.chunks import ChunksStage
-from fdi.pipeline.stages.embedding import EmbeddingStage
-from fdi.pipeline.stages.index import IndexStage
-from fdi.pipeline.vectorstore import FakeVectorStore
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import job_services
@@ -141,8 +141,8 @@ async def test_run_eval_scores_ask_answers_end_to_end(
     session_factory, store, indexed_doc, invitee, app_factory, tmp_path,
 ) -> None:
     from fdi.api.agents_deps import get_agent_client
-    from fdi.api.retrieval_deps import get_embedder, get_vector_store
     from fdi.modules.jobs import execute_job
+    from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 
     doc, marker, embedder, vector_store = indexed_doc
     agent = FakeAgentClient([

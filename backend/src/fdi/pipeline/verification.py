@@ -27,8 +27,8 @@ from fdi.core.claims import (
 )
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import EvidenceKind, parse_evidence_id
+from fdi.modules.retrieval import InspectedEvidence, RetrievalService
 from fdi.observability import tracing
-from fdi.pipeline.retrieval_service import InspectedEvidence, RetrievalService
 from fdi.shared.numbers import parse_decimal
 from fdi.shared.reporting_unit import UNKNOWN, ReportingUnit, unit_from_text
 

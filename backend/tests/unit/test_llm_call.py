@@ -7,17 +7,22 @@ from collections.abc import Mapping
 
 import pytest
 
-from fdi.core.extractor import EXTRACT_FIELD_PROMPT, EXTRACT_UNIT_PROMPT, ExtractResult
 from fdi.core.judge import JUDGE_PROMPT
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
 from fdi.modules.documents.stages.semantic import SemanticStage
+from fdi.modules.extraction.domain.extractor import (
+    EXTRACT_FIELD_PROMPT,
+    EXTRACT_UNIT_PROMPT,
+    ExtractResult,
+)
+from fdi.modules.extraction.services.extractor import batching as ex
+from fdi.modules.extraction.services.extractor import prompting
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
 from fdi.modules.usage import UsageRepository
 from fdi.pipeline import agent_prompts
-from fdi.pipeline import extractor as ex
 from fdi.pipeline.ask import ASK_PROMPT
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation, Prompt, prompt_hash
 from fdi.shared.llm.usage import UsageAccumulator
@@ -149,7 +154,7 @@ def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:
         module_id=1, module_name="Assets", unit_id="U1", field_path="assets.CB")
     unit = ex.UnitSpec(unit_id="U1", unit_title="Assets", retrieval_query="cash",
                        locator_keywords=(), fields=(field,))
-    monkeypatch.setattr(ex, "_record_llm_usage", record)
+    monkeypatch.setattr(prompting, "_record_llm_usage", record)
     monkeypatch.setattr(ex, "_pool_checked", pool)
     class _Ctx:
         doc_id = "d1"

@@ -19,6 +19,13 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRepository
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.documents.models import Document
+from fdi.modules.extraction.models import (
+    ExtractionField,
+    ExtractionSchema,
+    ExtractionSchemaVersion,
+    FieldRead,
+    ValueReview,
+)
 from fdi.modules.facts import FinancialFactService, project_document
 from fdi.modules.facts.domain.evidence import Basis, RetrievalPath
 from fdi.modules.facts.domain.financial_facts import FactStatus, GapReason, Source
@@ -29,14 +36,7 @@ from fdi.modules.facts.models import (
     FinancialValidationRow,
 )
 from fdi.modules.identity.models import AppUser
-from fdi.pipeline.retrieval_service import RetrievalRequest, RetrievalService, Scope
-from fdi.platform.db.models import (
-    ExtractionField,
-    ExtractionSchema,
-    ExtractionSchemaVersion,
-    FieldRead,
-    ValueReview,
-)
+from fdi.modules.retrieval import RetrievalRequest, RetrievalService, Scope
 from tests.integration.financial_fixtures import (
     SCHEMA,
     ReportSpec,
@@ -269,7 +269,12 @@ async def test_an_invitees_correction_becomes_the_fact(
         version = ExtractionSchemaVersion(id="v-" + doc_id[:30], schema_id=schema.id,
                                           version=1, definition_hash="h", review_threshold=0.5,
                                           groups=[], field_count=2)
-        s.add_all([user, schema, version])
+        # The user first, in its own flush: the unit of work orders INSERTs of
+        # mappers no relationship() links by "module.Class", and extraction's
+        # models now sort before identity's (Task 13).
+        s.add(user)
+        await s.flush()
+        s.add_all([schema, version])
         await s.flush()
         for fid, tag in (("f-pat", "PATR"), ("f-pbt", "PBTR")):
             s.add(ExtractionField(id=f"{fid}-{doc_id[:20]}", version_id=version.id,

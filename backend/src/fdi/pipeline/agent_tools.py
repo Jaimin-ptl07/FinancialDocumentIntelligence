@@ -26,15 +26,20 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import resolve_entities as resolve_entities_
 from fdi.modules.documents.domain.ontology import CanonicalConcept
 from fdi.modules.documents.domain.semantic import SectionType
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.entities import compare_concept_across_versions as compare_concept_
-from fdi.pipeline.entities import entity_timeline as entity_timeline_
-from fdi.pipeline.graphquery import document_structure as document_structure_
-from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.retrieval_service import RetrievalService, legacy_search
-from fdi.pipeline.tables import concept_lookup as concept_lookup_
-from fdi.pipeline.tables import get_tables as get_tables_
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.modules.retrieval import (
+    EmbeddingClient,
+    GraphStore,
+    RetrievalService,
+    VectorStore,
+    legacy_search,
+)
+from fdi.modules.retrieval import (
+    compare_concept_across_versions as compare_concept_,
+)
+from fdi.modules.retrieval import concept_lookup as concept_lookup_
+from fdi.modules.retrieval import document_structure as document_structure_
+from fdi.modules.retrieval import entity_timeline as entity_timeline_
+from fdi.modules.retrieval import get_tables as get_tables_
 
 log = structlog.get_logger(__name__)
 

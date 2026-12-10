@@ -2,9 +2,9 @@
 
 A Report's reviewed Extracted values are Observations' second source: facts
 reads extraction's `field_read`, `value_review` and `extraction_field` here,
-joined on extraction's ORM models alone, so the Financial fact service
-(`fdi.modules.facts.service`) names nothing of extraction's. Extraction's
-models are still in `fdi.platform.db.models` until extraction moves (Task 13).
+joined on extraction's ORM models (`fdi.modules.extraction.models`, with
+`authoritative_read`) alone, so the Financial fact service
+(`fdi.modules.facts.service`) names nothing of extraction's.
 """
 
 from __future__ import annotations
@@ -14,13 +14,13 @@ from typing import cast
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.facts.domain.projection import ExtractedValue
-from fdi.platform.db.models import (
+from fdi.modules.extraction.models import (
     ExtractionField,
     FieldRead,
     ValueReview,
     authoritative_read,
 )
+from fdi.modules.facts.domain.projection import ExtractedValue
 
 
 async def reviewed_extracted_values(session: AsyncSession, doc_id: str) -> list[ExtractedValue]:

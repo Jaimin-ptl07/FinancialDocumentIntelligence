@@ -9,7 +9,7 @@ node's own paragraph -- never a text/label match, never ambiguous.
 
 Chunk resolution (`resolve_chunk_regions`, `resolve_evidence_regions`) is the
 read side an answer-highlighting UI needs. It reads `provenance` and
-`structure` as plain Mappings -- no import of fdi.core.retrieval/graph/
+`structure` as plain Mappings -- no import of fdi.modules.retrieval.domain.chunks/graph/
 table_grid, no import of fdi.pipeline.*/fdi.platform.* -- and is explicit
 about where the join is lossy; see `resolve_chunk_regions`'s docstring."""
 
@@ -267,7 +267,7 @@ def resolve_evidence_regions(
     """Union of `resolve_chunk_regions` over an extracted field's
     evidence_ids, in citation order, deduplicated on (page_number, polygon).
 
-    An evidence_id is `f"{doc_id}:{chunk_id}"` (fdi.pipeline.extractor). A
+    An evidence_id is `f"{doc_id}:{chunk_id}"` (fdi.modules.extraction.services.extractor). A
     bare chunk id with no prefix is accepted too; an id prefixed with a
     DIFFERENT document's id is not this document's geometry and contributes
     nothing. Non-str entries are skipped. Pure, total, never raises."""

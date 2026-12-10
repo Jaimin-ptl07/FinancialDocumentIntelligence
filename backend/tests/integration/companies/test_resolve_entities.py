@@ -51,8 +51,8 @@ from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.quality import QualityStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.pipeline.stages.chunks import ChunksStage
-from fdi.pipeline.stages.embedding import EmbeddingStage
+from fdi.modules.retrieval.stages.chunks import ChunksStage
+from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 
 pytestmark = pytest.mark.integration
 

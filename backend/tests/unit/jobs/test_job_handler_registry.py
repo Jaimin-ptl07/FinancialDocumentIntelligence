@@ -54,8 +54,9 @@ def test_jobs_imports_no_kind_module() -> None:
 
     tree = ast.parse(Path(str(jobs.__file__)).read_text(encoding="utf-8"))
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    for kind_module in ("fdi.pipeline.ask", "fdi.pipeline.extractor",
-                        "fdi.pipeline.extraction_runs", "fdi.pipeline.eval_service",
+    for kind_module in ("fdi.pipeline.ask",
+                        "fdi.modules.extraction.services.extractor.orchestrator",
+                        "fdi.modules.extraction.services.execution", "fdi.pipeline.eval_service",
                         "fdi.pipeline.evaluation", "fdi.pipeline.llm_eval",
                         "fdi.pipeline.research_reports", "fdi.pipeline.agent",
                         "fdi.pipeline.agent_tools", "fdi.modules.facts.domain.factsheet",

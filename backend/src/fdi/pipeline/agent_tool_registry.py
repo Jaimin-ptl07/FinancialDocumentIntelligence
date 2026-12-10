@@ -48,6 +48,7 @@ from fdi.core.agent import TOOL_RESULT_MAX_CHARS, tool_message_content
 from fdi.core.agent_runtime import WriteClass
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRegistry
+from fdi.modules.extraction import ExtractorClient
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import (
     Evidence,
@@ -58,16 +59,15 @@ from fdi.modules.facts.domain.evidence import (
 )
 from fdi.modules.facts.domain.financial_facts import Column, FinancialFact
 from fdi.modules.facts.domain.projection import line_item_evidence_id
-from fdi.observability import tracing
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.retrieval_service import (
+from fdi.modules.retrieval import (
+    EmbeddingClient,
     RetrievalRequest,
     RetrievalService,
     Scope,
     StructuralTarget,
+    VectorStore,
 )
-from fdi.pipeline.vectorstore import VectorStore
+from fdi.observability import tracing
 
 if TYPE_CHECKING:
     from fdi.modules.llmops import PinnedVersions

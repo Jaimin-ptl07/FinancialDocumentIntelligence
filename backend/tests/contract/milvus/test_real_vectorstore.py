@@ -10,8 +10,8 @@ import uuid
 import pytest
 from pymilvus.exceptions import MilvusException
 
+from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.platform.config import get_settings
-from fdi.platform.vectorstore import MilvusVectorStore
 
 pytestmark = [
     pytest.mark.milvus,

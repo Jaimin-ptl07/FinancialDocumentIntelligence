@@ -176,7 +176,7 @@ class DocumentRepository:
         doc_key/version filter check AND its doc_key/version citation join --
         an empty hit list must not become a wasted round trip). Unknown ids are
         simply absent from the result, not an error -- same "omit, don't raise"
-        posture as resolve_chunks (fdi/pipeline/retrieval.py)."""
+        posture as resolve_chunks (fdi/modules/retrieval/services/search.py)."""
         if not ids:
             return {}
         rows = (

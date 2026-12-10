@@ -20,7 +20,7 @@ async def read_artifact(
     """The latest `stage` artifact for `doc_id`, or None -- same read path as
     the GET /documents/{id}/artifacts/{stage} route.
 
-    Public (RT-7's fdi.pipeline.entities reuses this for `knowledge`, the same
+    Public (RT-7's fdi.modules.retrieval.services.entities reuses this for `knowledge`, the same
     "one document's store failure isolates, does not abort the whole scan"
     posture resolve_entities relies on for its corpus-wide loop).
 

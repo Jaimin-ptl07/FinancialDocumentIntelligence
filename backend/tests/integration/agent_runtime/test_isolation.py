@@ -44,7 +44,7 @@ PUBLIC_PARAMS = frozenset({"company_id", "doc_id", "doc_key", "evidence_id", "co
                            "identifier_id", "fiscal_year"})
 # Per-Invitee path parameters covered by another suite, with where.
 COVERED_ELSEWHERE = {
-    ("/api/v1/extractions/", "run_id"): "tests/integration/test_extractions_api.py",
+    ("/api/v1/extractions/", "run_id"): "tests/integration/extraction/test_extractions_api.py",
     ("/api/v1/analytics/results/", "result_id"):
         "tests/integration/agent_runtime/test_research_api.py",
     ("/api/v1/comparisons/results/", "result_id"):

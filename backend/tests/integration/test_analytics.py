@@ -32,7 +32,7 @@ import pytest
 import sqlalchemy
 from httpx import ASGITransport, AsyncClient
 
-from fdi.pipeline.vectorstore import FakeVectorStore
+from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate

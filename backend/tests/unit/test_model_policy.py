@@ -375,8 +375,8 @@ class _RecordingSDK:
 def _clients() -> list[tuple[str, object, object]]:
     """(name, client, sdk) for the three Azure clients, SDK swapped for a fake."""
     from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
     from fdi.platform.agent import AzureOpenAIAgentClient
-    from fdi.platform.extractor import AzureOpenAIExtractorClient
 
     out = []
     for name, cls, content in (("agent", AzureOpenAIAgentClient, "hi"),

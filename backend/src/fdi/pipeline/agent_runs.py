@@ -69,6 +69,7 @@ from fdi.infrastructure.llm.model_policy import (
 )
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import RegistryRepository
+from fdi.modules.extraction import ExtractorClient
 from fdi.modules.jobs import (
     TOPIC_AGENT_RUN,
     JobRepository,
@@ -83,14 +84,11 @@ from fdi.modules.llmops import LlmRegistry, Overrides, PinnedVersions
 from fdi.modules.llmops.domain import run_quality
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.llmops.domain.run_quality import Score
+from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.usage import SpendCap, admit_spend
 from fdi.observability import tracing
 from fdi.pipeline.agent import AgentClient
 from fdi.pipeline.agent_tools import AgentContext
-from fdi.pipeline.embeddings import EmbeddingClient
-from fdi.pipeline.extractor import ExtractorClient
-from fdi.pipeline.graphstore import GraphStore
-from fdi.pipeline.vectorstore import VectorStore
 from fdi.platform.db.agent_repository import AgentRunRepository
 from fdi.platform.db.conversation_repository import ConversationRepository
 from fdi.platform.db.models import AgentApprovalRow, AgentRunRow, AgentToolInvocationRow

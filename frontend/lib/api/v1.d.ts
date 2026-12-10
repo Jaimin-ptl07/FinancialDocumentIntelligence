@@ -1320,7 +1320,7 @@ export interface paths {
          *     per Field and Report `changed`, `new` (only B found a value), `lost`
          *     (only A did) or `unchanged`, with counts. Fields match by their stable
          *     Field id, else by tag when the tag is unique on both sides
-         *     (`fdi.core.extraction_compare`). Values compare as read. A read: not
+         *     (`fdi.modules.extraction.domain.compare`). Values compare as read. A read: not
          *     audited.
          */
         get: operations["compare_extractions_api_v1_extractions_compare_get"];

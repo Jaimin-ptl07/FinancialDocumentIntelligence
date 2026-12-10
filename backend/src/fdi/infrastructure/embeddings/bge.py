@@ -34,7 +34,7 @@ plain Python list. Discipline: every value crossing this module's boundary is
 rebuilt by hand into a plain `list[float]`, never returned raw, so
 warn_return_any has nothing to catch beyond that single, expected `Any` hop
 through numpy's `tolist()` -- same discipline as MilvusVectorStore
-(fdi/platform/vectorstore.py), no blanket ignore needed.
+(fdi/modules/retrieval/infrastructure/milvus.py), no blanket ignore needed.
 """
 
 from fastembed import TextEmbedding

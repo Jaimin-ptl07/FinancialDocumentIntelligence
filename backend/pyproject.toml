@@ -77,13 +77,13 @@ fdi-mirror = "fdi.workers.mirror_cli:main"
 # Files already-ingested Reports under their Companies (S2.1, ADR-0003).
 fdi-companies = "fdi.cli.companies:main"
 # Imports the FDI standard Extraction schema as its next version (S3, ADR-0004).
-fdi-schemas = "fdi.workers.schemas_cli:main"
+fdi-schemas = "fdi.cli.schemas:main"
 # Rebuilds the vector index into schema v3 for the Retrieval service (S4, ADR-0005).
-fdi-retrieval = "fdi.workers.retrieval_cli:main"
+fdi-retrieval = "fdi.cli.retrieval:main"
 # Projects Reports into Observations and Financial facts (S5, ADR-0006).
 fdi-facts = "fdi.cli.facts:main"
 # Reloads Reports' structure graphs into Postgres from their `graph` artifacts (ADR-0026).
-fdi-graph = "fdi.workers.graph_cli:main"
+fdi-graph = "fdi.cli.retrieval_graph:main"
 # Operates the agent runtime: checkpoint setup (deploy step), the outbox
 # relay, checkpoint retention (S6, ADR-0008/0009/0010).
 fdi-agent = "fdi.workers.agent_cli:main"
