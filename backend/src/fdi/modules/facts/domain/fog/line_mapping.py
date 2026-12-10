@@ -30,9 +30,9 @@ Deliberate asymmetry: TOLERANT at leaf level, STRICT at total level. Swapping
 two siblings is harmless when the parent still ties (both roll into the same
 downstream ratio); a total that does not tie is never acceptable.
 
-Pure (`fdi.core` law): no I/O, no LLM, deterministic, total. The lexical pass
+Pure (`domain` law): no I/O, no LLM, deterministic, total. The lexical pass
 here resolves most lines for free; only what it cannot decide needs a model,
-and that call lives in the pipeline layer.
+and that call lives in the stage (`fdi.modules.facts.stages.fog_mapping`).
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
-"""evaluation's request and response views: `/eval` and the leaderboard (cut out
-of `fdi.api.schemas`; `EvalResultView` is also the body of a succeeded `eval`
-job), and the registry's draft-eval routes (cut out of their router)."""
+"""evaluation's request and response views: `/eval` and the leaderboard
+(`EvalResultView` is also the body of a succeeded `eval` job), and the
+registry's draft-eval routes."""
 
 from pydantic import BaseModel
 

@@ -29,7 +29,6 @@ class CorpusTotals(TypedDict):
     latest_ingested_at: datetime | None
 
 
-
 class DocumentRepository:
     """Document intake persistence. The caller owns the transaction."""
 
@@ -292,6 +291,14 @@ class DocumentRepository:
             Document.period_end.desc().nullslast(), Document.created_at.desc(), Document.id
         )
         return list((await self._s.execute(stmt)).scalars().all())
+
+    async def filed_document_ids(self) -> list[str]:
+        """Every Report version filed under a Company (`company_id` set), oldest
+        first: what `fdi-facts backfill` projects."""
+        return list((await self._s.execute(
+            select(Document.id).where(Document.company_id.is_not(None))
+            .order_by(Document.created_at, Document.id)
+        )).scalars())
 
     async def ids_for(self, *, doc_key: str | None, version: int | None) -> list[str]:
         """Document ids matching a doc_key and/or version. Used to scope a

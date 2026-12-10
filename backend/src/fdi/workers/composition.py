@@ -19,6 +19,13 @@ facts rebuild -- the order an erase always ran them in). The worker, the
 relay CLI and the API (through `fdi.workers.tasks`) all import it, so the
 registries are filled once per process.
 
+It collects every module's stages, too:
+importing each module's `stages` package registers its built-in stages into
+documents' stage registry, so any process that imports this module -- the
+worker, the relay, the API through `fdi.workers.tasks` -- has the full DAG.
+Registration order does not reach behaviour: `DagResolver` orders stages by
+(depth, name), never by registration.
+
 It also assembles the prompt catalogue (R3.3), `ALL_PROMPTS`: every module's
 `PROMPTS`, in the order the registry has always seeded them. The registry
 (`seed_registry`, `fallback_versions`) and the agent runtime
@@ -32,6 +39,7 @@ from dataclasses import dataclass
 from minio import Minio
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
@@ -42,6 +50,12 @@ from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.runtime import ask
 from fdi.modules.agents.runtime import runs as agent_runs
 from fdi.modules.companies import ERASE_HOOKS
+from fdi.modules.companies import (
+    stages as companies_stages,  # noqa: F401 - import for its registration side effect
+)
+from fdi.modules.documents import (
+    stages as documents_stages,  # noqa: F401 - import for its registration side effect
+)
 from fdi.modules.documents.domain import semantic
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.evaluation import (
@@ -59,6 +73,9 @@ from fdi.modules.extraction.services import execution as extraction_runs
 from fdi.modules.extraction.services.extractor import orchestrator as extractor
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
+from fdi.modules.facts import (
+    stages as facts_stages,  # noqa: F401 - import for its registration side effect
+)
 from fdi.modules.facts.domain.fog import mapping as fog_mapping
 from fdi.modules.jobs import (
     JOB_HANDLERS,
@@ -72,9 +89,11 @@ from fdi.modules.llmops import LlmRegistry
 from fdi.modules.research.services import reports as research_reports
 from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
 from fdi.modules.retrieval import register_erase_hooks as register_vector_erase_hooks
+from fdi.modules.retrieval import (
+    stages as retrieval_stages,  # noqa: F401 - import for its registration side effect
+)
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.call import Prompt
 
 # Every Prompt in the codebase -- the nine agent prompts, then extraction's,

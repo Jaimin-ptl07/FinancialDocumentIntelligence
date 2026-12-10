@@ -1,7 +1,7 @@
 """Regenerate the normalized taxonomy + v4 field-extraction schema from the
 committed raw grid. Deterministic; run after `dump_taxonomy_grid.py`.
 
-Runnable with the backend venv (pure `fdi.core`, no openpyxl):
+Runnable with the backend venv (pure `fdi.modules.*.domain`, no openpyxl):
     backend/.venv/Scripts/python.exe scripts/build_taxonomy_schema.py
 
 Reads:  docs/architecture/taxonomy/taxonomy.raw.json

@@ -76,7 +76,8 @@ contract — so without it a green architecture reads as a violation.
 
 ## Architecture rules
 
-1. **`fdi.core` is pure** — no I/O, config, clock or RNG. Enforced by `lint-imports`.
+1. **Every module's `domain/` and `fdi.shared` are pure** — no I/O, config, clock or RNG.
+   Enforced by `lint-imports` (`fdi-domain-purity`; see `docs/architecture/modular-monolith.md`).
 2. **Never `async def` under `@app.task`** — Celery reports SUCCESS and does nothing.
    Enforced by an AST test.
 3. **Never build a loop, engine or pool at module import** — `fork()` copies the loop

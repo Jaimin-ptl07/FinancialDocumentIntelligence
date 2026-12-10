@@ -464,7 +464,7 @@ def eval_past_deadline() -> ColumnElement[bool]:
         timedelta(seconds=EVAL_DEADLINE_SECONDS), Interval)
 
 
-# --- the eval job's `llm_eval_run` rows (R10.1, Task 18) ----------------------
+# --- the eval job's `llm_eval_run` rows (R10.1, R18.2) ----------------------
 # llmops owns the table: the gate reads an eval's verdict from it and the
 # registry's admin API shows its progress. The job that runs the eval
 # (evaluation's `llm_eval`) sits above every module it runs, so it reads and

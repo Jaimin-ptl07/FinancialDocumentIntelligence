@@ -1,7 +1,7 @@
 """The engine's entry points: `extract_fields` plans, reuses fresh reads and
 reads only the stale Fields unit by unit; `extract_document` runs the configured
 schema document through it; and the `extract` / `factsheet` API jobs with
-their submit-time check. Cut out of the extractor module (Task 13); bodies
+their submit-time check. Cut out of the extractor module; bodies
 verbatim."""
 
 import hashlib
@@ -41,12 +41,12 @@ from fdi.modules.extraction.domain.plan import (
 from fdi.modules.extraction.models import FieldRead
 from fdi.modules.extraction.repository import ExtractionRepository
 from fdi.modules.extraction.services.extractor.batching import (
-    _attach_regions,
-    _basis_artifact_for,
-    _note_map_for,
-    _read_chunks_for,
-    _read_latest_artifact,
-    _read_unit,
+    attach_regions,
+    basis_artifact_for,
+    note_map_for,
+    read_chunks_for,
+    read_latest_artifact,
+    read_unit,
 )
 from fdi.modules.extraction.services.extractor.prompting import ExtractContext, ExtractorClient
 from fdi.modules.extraction.services.schema_store import load_schema
@@ -219,22 +219,22 @@ async def _read_stale(
     run_id: str | None,
     out: dict[str, FieldResult],
 ) -> None:
-    provenance = await _read_latest_artifact(ctx, "provenance")
-    structure = await _read_latest_artifact(ctx, "structure")
-    basis_artifact = await _basis_artifact_for(ctx)
+    provenance = await read_latest_artifact(ctx, "provenance")
+    structure = await read_latest_artifact(ctx, "structure")
+    basis_artifact = await basis_artifact_for(ctx)
     units = group_fields_by_unit([f.spec for f in fields])
     preferred = units[0].basis_preference if units else "standalone"
     effective_basis = resolve_effective_basis(basis_artifact, preferred)
-    chunks = list(await _read_chunks_for(ctx))
+    chunks = list(await read_chunks_for(ctx))
     note_maps: dict[str, NoteMap | None] = {}
     by_spec = {id(f.spec): f for f in fields}
     for unit in units:
         preference = effective_basis or unit.basis_preference
         if preference not in note_maps:
-            note_maps[preference] = await _note_map_for(
+            note_maps[preference] = await note_map_for(
                 ctx, basis_artifact=basis_artifact, preference=preference
             )
-        read = await _read_unit(
+        read = await read_unit(
             ctx=ctx, unit=unit, client=client, basis_artifact=basis_artifact,
             structure=structure, note_map=note_maps[preference], chunks=chunks,
             effective_basis=effective_basis,
@@ -242,8 +242,8 @@ async def _read_stale(
         stored: list[tuple[EngineField, str]] = []
         for spec, record in zip(unit.fields, read.records, strict=True):
             f = by_spec[id(spec)]
-            record = _attach_regions(record, spec, doc_id=ctx.doc_id,
-                                     provenance=provenance, structure=structure)
+            record = attach_regions(record, spec, doc_id=ctx.doc_id,
+                                    provenance=provenance, structure=structure)
             error = read.error
             if error is None and read.asked and not record.get("answered", True):
                 error = _NOT_ANSWERED

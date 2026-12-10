@@ -27,9 +27,8 @@ field order -- NOT one call per field, the pre-batching behaviour.
 ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
 mirroring fdi.modules.agents.ports.AgentClient.complete exactly.
 AzureOpenAIExtractorClient (fdi.modules.extraction.infrastructure.azure_extractor, does
-I/O) structurally
-satisfies this protocol without importing it -- platform may not import
-pipeline. FakeExtractorClient lives here for tests: no live Azure OpenAI
+I/O) structurally satisfies this protocol without importing it: the adapter never
+names the port. FakeExtractorClient lives here for tests: no live Azure OpenAI
 call anywhere in the default suite. extract_field (single-field pooling/
 prompting) is preserved unchanged for callers that hold one FieldSpec; it is
 NOT routed through extract_unit, and is neither basis-filtered nor
@@ -40,8 +39,8 @@ search, client.extract) individually, so one UNIT's failure degrades that
 unit's fields to well-formed null records, never the whole document's batch
 -- extract_field does the same at field granularity for its own callers.
 The basis/render helpers below are pure guarded-total functions (never
-raise on any input shape), matching fdi.core's own posture even though they
-live in this pipeline module (they read the two artifacts extract_document
+raise on any input shape), matching the pure `domain` posture even though
+they live in this service module (they read the two artifacts extract_document
 already fetched, not fresh I/O of their own).
 
 ExtractContext carries doc_id AND doc_key AND version (resolved ONCE by the
@@ -53,7 +52,7 @@ directly, with no per-field `DocumentRepository.get` lookup inside the loop
 -- avoiding an O(fields) redundant single-row lookup per document that
 resolving only doc_id would require.
 
-The module is a package (Task 13), split along its sections with every body
+The module is a package, split along its sections with every body
 verbatim: `prompting` (the client seam, ExtractContext, the pinned call and its
 billing), `batching` (one Retrieval Unit's pool, filters, render and single call,
 and the per-document artifacts it reads) and `orchestrator` (`extract_fields`,

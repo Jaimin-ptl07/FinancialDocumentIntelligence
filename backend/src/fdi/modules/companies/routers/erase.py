@@ -2,9 +2,9 @@
 through companies' erase (`erase_report`, then `after_erase` once committed) --
 the same path as the Company-scoped `DELETE /api/v1/companies/{id}/reports/{doc_id}`.
 
-Moved out of `fdi.api.routes`' `erase_router` (Task 11). The composition
-root includes it at the same position, between documents' `intake_router` and
-documents' `router`, behind the same access-token gate."""
+The composition root (`fdi.api.router`) includes it at its original position,
+between documents' `intake_router` and documents' `router`, behind the
+access-token gate."""
 
 from fastapi import APIRouter, HTTPException, status
 

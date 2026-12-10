@@ -213,7 +213,7 @@ def test_index_stage_version_is_4() -> None:
 
 
 async def test_index_is_successor_of_embedding_and_chunks() -> None:
-    import fdi.pipeline.stages  # noqa: F401 - registers built-ins
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
     from fdi.modules.documents import DagResolver as _DagResolver
 

@@ -1,11 +1,12 @@
 """BgeEmbeddingClient -- EmbeddingClient backed by a local BGE-small model via
 fastembed (BAAI/bge-small-en-v1.5, 384-dim, ONNX runtime, CPU).
 
-Lives in `platform` (does I/O -- loads/downloads model weights), not
-`pipeline`: the `EmbeddingClient` protocol, `EmbeddingStage`, and
-`FakeEmbeddingClient` live in `fdi.pipeline`. This module structurally
-satisfies that protocol without importing it -- `platform` may not import
-`pipeline` per the layered architecture contract.
+Lives in `fdi.infrastructure` (does I/O -- loads/downloads model weights):
+the `EmbeddingClient` protocol and `FakeEmbeddingClient` live in
+`fdi.modules.retrieval.ports.embeddings`, `EmbeddingStage` in
+`fdi.modules.retrieval.stages.embedding`. This module structurally satisfies
+that protocol without importing it -- `fdi.infrastructure` sits below the
+modules and may not import them (import-linter rule 1).
 
 `fastembed.TextEmbedding` is imported at module level (rather than inside
 `embed`) so tests can monkeypatch `fdi.infrastructure.embeddings.bge.TextEmbedding` with
@@ -39,14 +40,15 @@ through numpy's `tolist()` -- same discipline as MilvusVectorStore
 
 from fastembed import TextEmbedding
 
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 
 _EMBED_BATCH_SIZE = 32
 
 
 class BgeEmbeddingClient:
     """EmbeddingClient backed by a local BGE-small model (fastembed, CPU).
-    Lives in platform (does I/O: loads/downloads model weights on first use)."""
+    Lives in `fdi.infrastructure` (does I/O: loads/downloads model weights on
+    first use)."""
 
     def __init__(self, model: str) -> None:
         self.model = model

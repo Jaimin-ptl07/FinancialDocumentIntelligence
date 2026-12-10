@@ -21,6 +21,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.api.middleware import HEADER
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.identity.repository import UserRepository
@@ -28,10 +29,9 @@ from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS
 from fdi.modules.llmops.domain.model_prices import PRICES_AS_OF
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.gate import PROD_REFUSAL
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.usage.models import LlmUsageEvent
-from fdi.platform.config import get_settings
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

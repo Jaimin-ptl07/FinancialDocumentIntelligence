@@ -1,7 +1,7 @@
 """Extraction's ORM models (S3, ADR-0004, migration 0019): schemas, their
 published versions and Fields, the draft, runs, Field reads and their reviews,
 plus `authoritative_read`, the predicate every reader of reviewed values filters
-on. Cut out of `fdi.platform.db.models`; timestamps are server-side."""
+on. Timestamps are server-side."""
 
 from datetime import datetime
 

@@ -1,16 +1,17 @@
 """A job's status and result: `GET /jobs/{job_id}` and `GET /jobs/{job_id}/result`
-(T5), cut out of `fdi.api.routes` (R15.1).
+(T5): an app-level composition router (R15.1).
 
 They stay at app level, not in jobs: the status falls back to a ping job (a
 stage run, read through documents' repository and artifact store), and the
 result is re-validated through the view of the module that owns the job's
 kind (agents' `/ask`, extraction's `/extract/document`, evaluation's `/eval`).
-jobs sits below all of those. `fdi.api.app` includes this router right after
+jobs sits below all of those. `fdi.api.router` includes this router right after
 jobs' `GET /jobs`, so the route table keeps its order.
 """
 
 from fastapi import APIRouter, HTTPException, Response
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents.schemas import AskResponse
 from fdi.modules.documents import RegistryRepository, StoreDep
@@ -18,7 +19,6 @@ from fdi.modules.evaluation.schemas import EvalResultView
 from fdi.modules.extraction.schemas import ExtractDocumentView
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobRepository, JobView, api_job_view
-from fdi.platform.config import get_settings
 
 router = APIRouter()
 

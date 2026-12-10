@@ -108,8 +108,8 @@ def test_extract_non_dict_json_returns_empty_dict(monkeypatch: pytest.MonkeyPatc
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.core.config import Settings
     from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
-    from fdi.platform.config import Settings
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",

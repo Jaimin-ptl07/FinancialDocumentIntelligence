@@ -2,9 +2,9 @@
 
 ToolCall/AgentResponse live here (not fdi.modules.agents.ports) because
 fdi.modules.agents.infrastructure.azure_agent.AzureOpenAIAgentClient must construct an
-AgentResponse to
-satisfy fdi.modules.agents.ports.AgentClient structurally without importing
-pipeline (platform may not import pipeline) -- see design spec decision 2.
+AgentResponse to satisfy fdi.modules.agents.ports.AgentClient structurally, and a
+pure domain type is the one both can import (an adapter does not import the ports
+it satisfies) -- see design spec decision 2.
 extract_citations/dedup_citations are the one place every RT tool's
 differently-shaped result becomes ONE Citation shape
 ({doc_id, doc_key, version, heading, page, chunk_id, table_index, row_label,

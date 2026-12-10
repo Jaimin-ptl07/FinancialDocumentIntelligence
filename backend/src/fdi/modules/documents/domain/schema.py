@@ -1,5 +1,5 @@
 """Pure validation of artifact bodies and of the field-extraction schema
-document. No I/O — belongs in fdi.core."""
+document. No I/O — belongs in a pure `domain`."""
 
 import math
 import re
@@ -48,7 +48,7 @@ def bump_patch_version(version: str) -> str:
     """"3.1.0" -> "3.1.1". A version that is not exactly three dot-separated
     integers is returned unchanged -- unreachable from PUT /schema (the
     validator rejects a non-semver `version` before the bump ever runs), but
-    total rather than raising, like everything else in fdi.core."""
+    total rather than raising, like everything else in a `domain`."""
     parts = version.split(".")
     if len(parts) != 3:
         return version

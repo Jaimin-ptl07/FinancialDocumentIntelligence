@@ -32,6 +32,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.agents.dependencies import RunEventNotifierDep
 from fdi.modules.agents.domain.runtime import (
@@ -50,7 +51,6 @@ from fdi.modules.documents import RegistryRepository
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep
 from fdi.modules.usage import UsagePrices
-from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
 

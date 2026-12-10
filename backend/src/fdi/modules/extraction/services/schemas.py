@@ -18,10 +18,11 @@ never the tables. Rules it enforces:
   draft is an ordinary draft write (same compare-and-set), so revisions only
   ever grow.
 
-pipeline -> platform + core, like `fdi.modules.companies.services.workspaces`. The caller owns
-the transaction: writes flush, the caller commits.
+An application service over extraction's repository and pure domain, like
+`fdi.modules.companies.services.workspaces`. The caller owns the transaction:
+writes flush, the caller commits.
 
-Split (Task 13 fix round 1), bodies verbatim: the standard schema's
+Split, bodies verbatim: the standard schema's
 constants, the service's errors, the views of schemas, versions and drafts,
 the helpers that build them and the draft-run snapshot (`draft_snapshot`,
 `snapshot_view`) are in `fdi.modules.extraction.services.schema_values`;
@@ -79,12 +80,12 @@ from fdi.modules.extraction.services.schema_values import (
     VersionNotFound,
     VersionSummary,
     VersionView,
-    _default_for,
-    _fields_from_rows,
-    _groups_from,
-    _summary,
-    _threshold,
+    default_for,
+    fields_from_rows,
+    groups_from,
     is_editable_by,
+    valid_threshold,
+    version_summary,
 )
 
 
@@ -112,7 +113,8 @@ class SchemaService:
         rows = await self._repo.list_versions(schema_id)
         emails = await self._repo.emails_of(v.published_by for v in rows)
         return [
-            dataclasses.replace(_summary(v), published_by_email=emails.get(v.published_by or ""))
+            dataclasses.replace(version_summary(v),
+                                published_by_email=emails.get(v.published_by or ""))
             for v in rows
         ]
 
@@ -217,7 +219,7 @@ class SchemaService:
         parsed_groups = self._parse_groups(groups)
         parsed = self._parse_fields(fields)
         threshold = (current.review_threshold if review_threshold is None
-                     else _threshold(review_threshold))
+                     else valid_threshold(review_threshold))
         return await self._write_draft(schema, current, parsed, parsed_groups, threshold,
                                        revision)
 
@@ -243,7 +245,7 @@ class SchemaService:
                                                      if k != "field_id"}}
                 if "instructions" not in changes and any(
                     k in changes for k in ("name", "description", "statement")
-                ) and f.instructions == _default_for(f):
+                ) and f.instructions == default_for(f):
                     merged["instructions"] = ""  # keep the default in step
                 out.append(field_from_mapping(merged, field_id=f.field_id))
                 found = True
@@ -475,7 +477,7 @@ class SchemaService:
                                field_count=latest.field_count if latest else 0,
                                unpublished=False, added=0, removed=0, changed=0)
         fields = tuple(field_from_mapping(f, field_id=str(f["field_id"])) for f in draft.fields)
-        groups = _groups_from(draft.groups)
+        groups = groups_from(draft.groups)
         if latest is None:
             return DraftStatus(revision=draft.revision, base_version=None,
                                field_count=len(fields), unpublished=bool(fields),
@@ -484,7 +486,7 @@ class SchemaService:
             return DraftStatus(revision=draft.revision, base_version=latest.version,
                                field_count=len(fields), unpublished=False,
                                added=0, removed=0, changed=0)
-        diff = diff_fields(_fields_from_rows(await self._repo.fields_of(latest.id)), fields)
+        diff = diff_fields(fields_from_rows(await self._repo.fields_of(latest.id)), fields)
         return DraftStatus(revision=draft.revision, base_version=latest.version,
                            field_count=len(fields), unpublished=True,
                            added=len(diff.added), removed=len(diff.removed),
@@ -505,9 +507,9 @@ class SchemaService:
     async def _version_view(self, row: ExtractionSchemaVersion) -> VersionView:
         field_rows = await self._repo.fields_of(row.id)
         return VersionView(
-            schema_id=row.schema_id, summary=_summary(row),
-            review_threshold=row.review_threshold, groups=_groups_from(row.groups),
-            fields=_fields_from_rows(field_rows),
+            schema_id=row.schema_id, summary=version_summary(row),
+            review_threshold=row.review_threshold, groups=groups_from(row.groups),
+            fields=fields_from_rows(field_rows),
             definition_hashes={r.field_id: r.definition_hash for r in field_rows},
         )
 
@@ -525,7 +527,7 @@ class SchemaService:
         else:
             fields = tuple(field_from_mapping(f, field_id=str(f["field_id"]))
                            for f in draft.fields)
-            groups = _groups_from(draft.groups)
+            groups = groups_from(draft.groups)
             threshold, revision, base = draft.review_threshold, draft.revision, draft.base_version
         latest_fields = latest_view.fields if latest_view else ()
         unpublished = (
@@ -643,5 +645,5 @@ async def import_standard_schema_file(
     doc = await asyncio.to_thread(_read)
     if not isinstance(doc, dict):
         raise SchemaInputError([f"{path} does not hold a JSON object"])
-    _summary, version = await service.import_standard(compile_standard_schema(doc))
+    version_summary, version = await service.import_standard(compile_standard_schema(doc))
     return version

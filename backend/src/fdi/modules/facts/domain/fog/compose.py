@@ -19,7 +19,7 @@ A parent the report prints keeps the reported value. The formula becomes a
 CHECK on it rather than a replacement, which is what lets TCS's DEPEXP = 4,288
 stand while its DEP/AMT children are both null.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

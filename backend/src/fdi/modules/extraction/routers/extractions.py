@@ -28,20 +28,40 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Awaitable, Callable
-from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel, Field
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.extraction.dependencies import ExtractorClientDep
 from fdi.modules.extraction.domain.schema.definitions import SchemaInputError
+from fdi.modules.extraction.schemas import (
+    ColumnOut,
+    CompareCellOut,
+    CompareFieldOut,
+    CompareOut,
+    CompareReportOut,
+    CompareValueOut,
+    ExtractionIn,
+    PlanCellOut,
+    PlanOut,
+    ReportRowOut,
+    ResultTableOut,
+    ReviewIn,
+    ReviewListOut,
+    ReviewOut,
+    RunAccepted,
+    RunListOut,
+    RunOut,
+    RunReportOut,
+    RunSummaryOut,
+    ValueOut,
+)
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schema_values import SchemaNotFound, VersionNotFound
-from fdi.modules.extraction.services.values import (
+from fdi.modules.extraction.services.views import (
     CompareValue,
     CompareView,
     DraftValue,
@@ -63,202 +83,6 @@ from fdi.observability.correlation import CorrelationIdDep
 
 router = APIRouter(tags=["extractions"])
 
-
-
-# -- bodies -----------------------------------------------------------------
-
-
-class ExtractionIn(BaseModel):
-    schema_id: str
-    version: int | None = Field(
-        default=None, ge=1,
-        description="The published version to run. Default: the latest. Not with use_draft.")
-    use_draft: bool = Field(
-        default=False,
-        description="Run the schema's current draft as a dry run (owner only). The draft "
-                    "is frozen into the run; its values are never authoritative.")
-    report_ids: list[str] = Field(min_length=1, max_length=50)
-    field_ids: list[str] | None = Field(
-        default=None, description="Default: every Field of the version."
-    )
-    force_field_ids: list[str] = Field(
-        default=[], description="Fields to read again even when their value is fresh."
-    )
-
-
-class ReviewIn(BaseModel):
-    action: Literal["accepted", "corrected", "rejected"] = Field(
-        description="accepted: the value as read is right; corrected: `value` replaces it; "
-                    "rejected: it is wrong and nothing replaces it.")
-    value: object = None
-    note: str = Field(default="", max_length=4000)
-
-
-# -- responses --------------------------------------------------------------
-
-
-class RunAccepted(BaseModel):
-    run_id: str
-    job_id: str
-    correlation_id: str
-    status: str
-
-
-class RunReportOut(BaseModel):
-    doc_id: str
-    status: str
-    counts: dict[str, int]
-    error: str | None
-
-
-class RunSummaryOut(BaseModel):
-    filled: int = Field(description="Fields read with a value (derived Fields excluded).")
-    missing: int = Field(description="Fields with no value: not in the Report, failed, "
-                                     "or not read yet.")
-    low_confidence: int = Field(description="Filled, but under the review threshold.")
-    reports: int
-    reports_done: int
-
-
-class RunOut(BaseModel):
-    id: str
-    schema_id: str
-    version: int | None = Field(description="None for a draft run.")
-    is_draft: bool
-    draft_revision: int | None
-    draft_base_version: int | None
-    status: str
-    field_ids: list[str] | None
-    forced_field_ids: list[str]
-    counts: dict[str, int]
-    reports: list[RunReportOut]
-    retry_of: str | None
-    job_id: str | None
-    error: str | None
-    created_at: datetime
-    started_at: datetime | None
-    finished_at: datetime | None
-    duration_seconds: float | None
-    started_by: str
-    started_by_email: str | None
-    summary: RunSummaryOut
-
-
-class RunListOut(BaseModel):
-    runs: list[RunOut]
-
-
-class PlanCellOut(BaseModel):
-    doc_id: str
-    field_id: str
-    action: str
-    reason: str
-
-
-class PlanOut(BaseModel):
-    schema_id: str
-    version: int | None = Field(description="None for a plan of the draft.")
-    is_draft: bool
-    to_extract: int
-    summary: dict[str, int]
-    cells: list[PlanCellOut]
-
-
-class ReviewOut(BaseModel):
-    action: str
-    value: object
-    note: str
-    user_id: str
-    created_at: datetime
-
-
-class ValueOut(BaseModel):
-    field_id: str
-    status: str
-    value: object
-    value_as_read: object
-    confidence: float | None
-    basis: str | None
-    read_id: str | None
-    provenance: dict[str, object]
-    problems: list[str]
-    review: ReviewOut | None
-    derived_from: list[str]
-    missing_inputs: list[str]
-    error: str | None
-    read_at: datetime | None
-    stale: bool
-
-
-class ColumnOut(BaseModel):
-    field_id: str
-    name: str
-    tag: str | None
-    origin: str
-    data_type: str
-    unit: str | None
-
-
-class ReportRowOut(BaseModel):
-    doc_id: str
-    doc_key: str | None
-    fiscal_year: str | None
-    company_id: str | None
-    values: list[ValueOut]
-
-
-class ResultTableOut(BaseModel):
-    schema_id: str
-    version: int | None = Field(description="None for a draft run's results.")
-    is_draft: bool
-    columns: list[ColumnOut]
-    rows: list[ReportRowOut]
-
-
-class CompareValueOut(BaseModel):
-    value: object
-    status: str
-    confidence: float | None
-    read_id: str | None
-
-
-class CompareCellOut(BaseModel):
-    doc_id: str
-    change: Literal["changed", "new", "lost", "unchanged"]
-    a: CompareValueOut | None
-    b: CompareValueOut | None
-
-
-class CompareFieldOut(BaseModel):
-    key: str
-    name: str
-    tag: str | None
-    field_id_a: str | None
-    field_id_b: str | None
-    matched_by: Literal["field_id", "tag"] | None
-    counts: dict[str, int]
-    cells: list[CompareCellOut]
-
-
-class CompareReportOut(BaseModel):
-    doc_id: str
-    doc_key: str | None
-    fiscal_year: str | None
-    company_id: str | None
-
-
-class CompareOut(BaseModel):
-    run_a: RunOut
-    run_b: RunOut
-    reports: list[CompareReportOut]
-    reports_only_in_a: list[str]
-    reports_only_in_b: list[str]
-    totals: dict[str, int]
-    fields: list[CompareFieldOut]
-
-
-class ReviewListOut(BaseModel):
-    reviews: list[ReviewOut]
 
 
 # -- mapping ----------------------------------------------------------------

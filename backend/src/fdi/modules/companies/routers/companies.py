@@ -16,6 +16,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, 
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
@@ -61,7 +62,6 @@ from fdi.modules.jobs import (
     set_quota_headers,
 )
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.platform.config import get_settings
 
 router = APIRouter(prefix="/companies", tags=["companies"])
 log = structlog.get_logger(__name__)

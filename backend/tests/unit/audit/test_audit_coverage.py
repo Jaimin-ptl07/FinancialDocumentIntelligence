@@ -16,7 +16,7 @@ from typing import Any
 
 from fastapi.routing import iter_route_contexts
 
-from fdi.api.v1 import v1_router
+from fdi.api.router import v1_router
 from fdi.modules.audit.dependencies import AUDITED
 
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
@@ -81,7 +81,7 @@ def test_every_audited_route_calls_record_audit() -> None:
     """A declaration with no write behind it would pass the enumeration and
     record nothing. The write may sit in a module-level helper the route
     calls (`_audit`, `_run_audit`, `_draft_edited`), or in the registry
-    gate the route calls (`fdi.modules.llmops.services.registry.gate.approve` / `discard` /
+    gate the route calls (`fdi.modules.llmops.services.gate.approve` / `discard` /
     `rollback`, `fdi.modules.evaluation.services.llm_eval.start_eval` each record their own)."""
     silent = []
     for route in _mutating_routes():

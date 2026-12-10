@@ -4,7 +4,7 @@ docs/superpowers/specs/2026-12-02-prompt-model-registry-design.md sec 5.5 to
 5.8).
 
 Admin only: every route takes `AdminUserDep` (403 unless `app_user.is_admin`).
-The routes are thin: the gate (`fdi.modules.llmops.services.registry.gate`: approve, discard,
+The routes are thin: the gate (`fdi.modules.llmops.services.gate`: approve, discard,
 rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 `NotAdmin` 403, `LookupError` 404, `GateRefused` / `InvalidTransition` /
 `DraftConflict` 409 with the reason as the detail -- and commits.
@@ -12,7 +12,7 @@ rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 The draft's eval routes (`POST /{kind}/{name}/draft/eval` and its
 `/estimate`) live in `fdi.modules.evaluation.routers.registry_eval` (R3.3: the eval runs
 the stages, the supervisor and the scoring, so it sits above the registry).
-`fdi.api.v1` includes this module's `router`, then that eval router, then
+`fdi.api.router`'s `v1_router` includes this module's `router`, then that eval router, then
 `gate_router`: the order the routes were always registered in.
 
 * A prompt draft's text must hold something other than whitespace and be at
@@ -41,6 +41,7 @@ from types import SimpleNamespace
 import openai
 from fastapi import APIRouter, HTTPException, Response, status
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, error_kind
 from fdi.modules.audit import audited, record_audit
@@ -88,7 +89,7 @@ from fdi.modules.llmops.schemas import (
     TestCallIn,
     TestCallOut,
 )
-from fdi.modules.llmops.services.registry.gate import (
+from fdi.modules.llmops.services.gate import (
     APPROVED,
     DISCARDED,
     ROLLED_BACK,
@@ -98,14 +99,13 @@ from fdi.modules.llmops.services.registry.gate import (
     gate_status,
     rollback,
 )
-from fdi.modules.llmops.services.registry.rules import MODEL_SUBJECT, PROMPT_SUBJECT
-from fdi.platform.config import Settings, get_settings
+from fdi.modules.llmops.services.rules import MODEL_SUBJECT, PROMPT_SUBJECT
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.pricing import LlmCallUsage
 
 router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])
 # The gate's routes (approve, discard, rollback). A separate router only so
-# that `fdi.api.v1` can include the eval routes (`llm_registry_eval`, which
+# that `fdi.api.router` can include the eval routes (`llm_registry_eval`, which
 # sat between them and the draft routes) at their original position: routes
 # match in registration order (R3.3).
 gate_router = APIRouter(prefix="/admin/llm-registry", tags=["llm-registry"])

@@ -21,6 +21,7 @@ from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.security import hash_password
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents.domain.responses import AgentResponse
@@ -36,7 +37,6 @@ from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import GraphSpec, RuntimeDeps
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.research.graphs import AskGraph
-from fdi.platform.security import hash_password
 from fdi.workers.composition import ALL_PROMPTS
 
 pytestmark = pytest.mark.integration

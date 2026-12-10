@@ -10,11 +10,12 @@ prompt's text is visible as a change of `prompt_hash` even before anyone
 bumps its version.
 
 `Prompt` lives here, not in `fdi.modules.agents.prompts`, because some
-prompts are `core`'s own (the extraction, FOG-mapping, semantic and judge
-system prompts): they need a hash too, and `core` cannot import upward.
+prompts belong to lower modules (the extraction, FOG-mapping, semantic and
+judge system prompts): they need a hash too, and they cannot import agents
+(module order, rule 4).
 The agent prompts module re-exports it.
 
-Pure (`fdi.core` law): no I/O, no clock, no tracing import.
+Pure (`domain` law): no I/O, no clock, no tracing import.
 """
 
 from __future__ import annotations

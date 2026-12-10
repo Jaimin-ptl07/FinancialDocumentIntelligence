@@ -14,7 +14,7 @@ here, when the value is shown, and is never stored (ADR-0004):
   inputs (a correction carries into every total built on it), computed only
   when every input is present.
 
-Pure (`fdi.core` law): no I/O, deterministic, never raises on any input.
+Pure (`domain` law): no I/O, deterministic, never raises on any input.
 """
 
 from __future__ import annotations

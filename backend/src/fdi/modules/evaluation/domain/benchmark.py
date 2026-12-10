@@ -26,7 +26,7 @@ skips a bad file instead, but there the cost is a smaller denominator that the
 report still shows; here a typo in a gold value would silently score a correct
 answer as a miss, and nothing downstream could tell the two apart.
 
-Pure (`fdi.core` law): no I/O, deterministic.
+Pure (`domain` law): no I/O, deterministic.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ class Gold:
     """`expected_tools` names the answering endpoint's tools a good plan
     calls for this item; None (not empty) when the item does not say, so
     tool selection is not scored for it. The names are not checked against
-    `/ask`'s tool registry: that lives outside `fdi.core`, and a later
+    `/ask`'s tool registry: that lives outside this pure `domain`, and a later
     endpoint (S7) may name its tools differently.
 
     `formula` is how a `calculation` item's gold values were derived by
@@ -154,7 +154,7 @@ def combine_benchmarks(
     """Several kind files' bodies -- (file name, parsed JSON) -- as one
     benchmark. Raises `BenchmarkError` when there are none, when a file is
     malformed (naming it), when they disagree on version, or when an item id
-    repeats across them. The file reading is the caller's (`core` is pure)."""
+    repeats across them. The file reading is the caller's (`domain` is pure)."""
     if not files:
         raise BenchmarkError(f"no benchmark files in {where}")
     parts = []

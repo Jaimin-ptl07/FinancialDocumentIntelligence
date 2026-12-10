@@ -3,8 +3,8 @@ ClassifyResult` protocol (`meta`: the call's `CallMeta`, required -- LLM
 observability O1; `system`: the classifier's system prompt text, the run's
 pinned version -- registry R2).
 
-`AzureOpenAIClient` (platform, does I/O) structurally satisfies this without
-importing it -- `platform` may not import `pipeline`. `FakeSemanticClient`
+`AzureOpenAIClient` (`documents.infrastructure.azure_semantic`, does I/O)
+structurally satisfies this without importing it. `FakeSemanticClient`
 lives here for tests: no live Azure OpenAI call anywhere in the suite.
 """
 

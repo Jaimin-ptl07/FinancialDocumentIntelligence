@@ -1,4 +1,4 @@
-"""The Langfuse span processor (LLM observability O3, fdi.platform.obs.
+"""The Langfuse span processor (LLM observability O3, fdi.observability.
 langfuse): which spans reach Langfuse, how each maps onto Langfuse v4's
 OpenTelemetry properties, that the parent chain survives the filter, and
 that a dead Langfuse costs the application nothing.

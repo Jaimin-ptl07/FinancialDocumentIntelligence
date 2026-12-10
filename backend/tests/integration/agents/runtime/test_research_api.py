@@ -9,10 +9,10 @@ from contextlib import asynccontextmanager
 import pytest
 from sqlalchemy import text as sa_text
 
+from fdi.core.config import get_settings
 from fdi.modules.research.services.reports import RESEARCH_REPORT_GRAPH, ResearchReportGraph
 from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.agents.runtime.conftest import new_user, run_row
 from tests.integration.agents.runtime.supervisor_support import (
@@ -48,7 +48,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.app import create_app
+        from fdi.main import create_app
         from fdi.modules.agents.dependencies import get_agent_client
 
         uid = user_id or await new_user(session_factory)
@@ -230,9 +230,9 @@ async def test_saved_results_are_served_only_to_their_owner(
         session_id = (await owner.post("/api/v1/research", json={
             "title": "ACME margins", "company_id": acme.company_id})).json()[
             "research_session_id"]
+        from fdi.core.config import get_settings as settings
         from fdi.modules.agents.runtime.runs import AgentRunService
         from fdi.modules.research.graphs import budget_from_settings
-        from fdi.platform.config import get_settings as settings
 
         async with session_factory() as s:
             submitted = await AgentRunService.submit(

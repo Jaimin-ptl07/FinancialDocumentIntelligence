@@ -4,7 +4,7 @@ Pure and free -- every input is already on the graph. That is the point of
 putting the model in one stage upstream: a new ratio, a changed tolerance or a
 taxonomy edit re-runs all of this at zero marginal cost.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

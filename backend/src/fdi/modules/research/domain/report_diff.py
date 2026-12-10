@@ -26,12 +26,12 @@ decision (`eval_answers.py diff` refuses unless forced). The mode is read
 from the report's top level, else its stamp; two reports that carry no mode
 compare.
 
-Never raises (`fdi.core` is total): what cannot be read -- a report that is
+Never raises (a `domain` is total): what cannot be read -- a report that is
 not an object, an item with no id or no `completed` flag -- is left out
 and named in `problems`, so a caller can refuse rather than trust a diff
 that silently lost items.
 
-Pure (`fdi.core` law): no I/O, deterministic.
+Pure (`domain` law): no I/O, deterministic.
 """
 
 from __future__ import annotations

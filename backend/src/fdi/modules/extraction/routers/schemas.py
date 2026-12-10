@@ -14,11 +14,8 @@ Everything goes through `fdi.modules.extraction.services.schemas.SchemaService`.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
 
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit, schema_name
@@ -30,6 +27,33 @@ from fdi.modules.extraction.domain.schema.definitions import (
 )
 from fdi.modules.extraction.domain.schema.diff import FieldDiff
 from fdi.modules.extraction.domain.schema.parsing import field_to_mapping, group_to_mapping
+from fdi.modules.extraction.schemas import (
+    DiffOut,
+    DraftOut,
+    DraftReplace,
+    DraftStatusOut,
+    DraftValidateIn,
+    FieldBody,
+    FieldChangeOut,
+    FieldCreate,
+    FieldOut,
+    FieldUpdate,
+    ForkIn,
+    GroupOut,
+    IssueOut,
+    LineageOut,
+    PublishIn,
+    RevisionIn,
+    SchemaCreate,
+    SchemaListOut,
+    SchemaOut,
+    SchemaPatch,
+    ValidationOut,
+    VersionDiffOut,
+    VersionListOut,
+    VersionOut,
+    VersionSummaryOut,
+)
 from fdi.modules.extraction.services.schema_values import (
     DraftStatus,
     DraftView,
@@ -49,275 +73,6 @@ from fdi.modules.identity import CurrentUserDep
 
 router = APIRouter(prefix="/extraction-schemas", tags=["extraction-schemas"])
 
-
-
-# -- bodies ---------------------------------------------------------------
-
-
-class DerivationIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    method: str = "sum"
-    inputs: list[str | dict[str, object]] = []
-
-
-class _FieldBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    description: str | None = None
-    data_type: str | None = None
-    unit: str | None = None
-    instructions: str | None = None
-    statement: str | None = None
-    group: str | None = None
-    tag: str | None = None
-    aliases: list[str] | None = None
-    note_aliases: list[str] | None = None
-    periods: list[str] | None = None
-    allowed_values: list[str] | None = None
-    origin: str | None = None
-    derivation: DerivationIn | None = None
-    required: bool | None = None
-    validation: dict[str, object] | None = None
-    extra: dict[str, object] | None = None
-
-
-class FieldIn(_FieldBody):
-    """A Field as submitted. Omit `field_id` for a new Field; keep it to
-    edit an existing one (its identity, and its cached reads, survive)."""
-
-    field_id: str | None = None
-    name: str = Field(min_length=1, max_length=200)
-    # Read-only (served on versions): accepted and ignored, so a client can
-    # PUT back exactly the Fields it GOT.
-    definition_hash: str | None = Field(default=None, exclude=True)
-
-
-class FieldPatch(_FieldBody):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-
-
-class GroupIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    key: str = Field(min_length=1, max_length=64)
-    title: str | None = None
-    retrieval_query: str = Field(min_length=1, max_length=4000)
-    locator_keywords: list[str] = []
-    basis_preference: str = "standalone"
-    statement: str | None = None
-
-
-class CopyFrom(BaseModel):
-    schema_id: str
-    version: int | None = Field(default=None, ge=1)
-
-
-class SchemaCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
-    description: str = Field(default="", max_length=4000)
-    copy_from: CopyFrom | None = None
-
-
-class SchemaPatch(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=4000)
-
-
-class DraftReplace(BaseModel):
-    revision: int = Field(ge=0)
-    fields: list[FieldIn]
-    groups: list[GroupIn] = []
-    review_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
-
-
-class FieldCreate(BaseModel):
-    revision: int = Field(ge=0)
-    field: FieldIn
-
-
-class FieldUpdate(BaseModel):
-    revision: int = Field(ge=0)
-    changes: FieldPatch
-
-
-class PublishIn(BaseModel):
-    revision: int = Field(ge=0)
-    notes: str = Field(
-        min_length=1, max_length=4000,
-        description="The change note, stored on the version. Required and not blank.",
-    )
-
-
-class ForkIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    version: int | None = Field(
-        default=None, ge=1, description="The published version to fork; default the latest."
-    )
-    name: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = Field(default=None, max_length=4000)
-
-
-class RevisionIn(BaseModel):
-    """A draft write that carries no content of its own (restore, discard):
-    it still names the revision it was based on."""
-
-    revision: int = Field(ge=0)
-
-
-class DraftValidateIn(BaseModel):
-    """Leave both out to validate the stored draft; send the Fields (and
-    groups) about to be saved to validate those instead. Entries are taken
-    as raw objects, so every problem comes back as an issue, not a 422."""
-
-    fields: list[dict[str, object]] | None = None
-    groups: list[dict[str, object]] | None = None
-
-
-# -- responses --------------------------------------------------------------
-
-
-class LineageOut(BaseModel):
-    """Where a fork came from. `schema_id` is null once the source is gone."""
-
-    schema_id: str | None
-    name: str | None
-    version: int | None
-
-
-class DraftStatusOut(BaseModel):
-    """The draft against the latest version: `change_count` Fields added,
-    removed or changed since `base_version`."""
-
-    revision: int
-    base_version: int | None
-    field_count: int
-    unpublished: bool
-    change_count: int
-    added: int
-    removed: int
-    changed: int
-
-
-class SchemaOut(BaseModel):
-    id: str
-    name: str
-    description: str
-    is_standard: bool
-    owned_by_me: bool
-    owner_user_id: str | None
-    owner_kind: Literal["fdi", "me", "other"] = Field(
-        description="`fdi`: a read-only system schema (owner null). `me`: the caller's."
-    )
-    owner_email: str | None
-    latest_version: int | None
-    field_count: int = Field(description="Fields in the latest published version.")
-    draft: DraftStatusOut
-    forked_from: LineageOut | None
-    last_run_at: datetime | None = Field(
-        description="When the caller last started an Extraction run of this schema."
-    )
-    created_at: datetime
-    updated_at: datetime
-
-
-class SchemaListOut(BaseModel):
-    schemas: list[SchemaOut]
-
-
-class FieldOut(BaseModel):
-    field_id: str
-    name: str
-    description: str
-    data_type: str
-    unit: str | None
-    instructions: str
-    statement: str | None
-    group: str | None
-    tag: str | None
-    aliases: list[str]
-    note_aliases: list[str]
-    periods: list[str]
-    allowed_values: list[str]
-    origin: str
-    derivation: dict[str, object] | None
-    required: bool
-    validation: dict[str, object]
-    extra: dict[str, object]
-    definition_hash: str | None = None
-
-
-class GroupOut(BaseModel):
-    key: str
-    title: str
-    retrieval_query: str
-    locator_keywords: list[str]
-    basis_preference: str
-    statement: str | None
-
-
-class VersionSummaryOut(BaseModel):
-    version: int
-    definition_hash: str
-    field_count: int
-    notes: str
-    published_by: str | None
-    published_by_email: str | None = None
-    published_at: datetime
-    source_version: str | None
-
-
-class VersionListOut(BaseModel):
-    versions: list[VersionSummaryOut]
-
-
-class VersionOut(VersionSummaryOut):
-    schema_id: str
-    review_threshold: float
-    groups: list[GroupOut]
-    fields: list[FieldOut]
-
-
-class FieldChangeOut(BaseModel):
-    field_id: str
-    name: str
-    changed: list[str]
-
-
-class DiffOut(BaseModel):
-    added: list[FieldOut]
-    removed: list[FieldOut]
-    changed: list[FieldChangeOut]
-
-
-class VersionDiffOut(DiffOut):
-    from_version: int
-    to_version: int
-
-
-class DraftOut(BaseModel):
-    schema_id: str
-    revision: int
-    base_version: int | None
-    review_threshold: float
-    unpublished: bool
-    groups: list[GroupOut]
-    fields: list[FieldOut]
-    changes: DiffOut
-
-
-class IssueOut(BaseModel):
-    message: str
-    field_id: str | None
-    group: str | None
-
-
-class ValidationOut(BaseModel):
-    """`valid` is false exactly when there is an error: what saving or
-    publishing would refuse. Warnings never block."""
-
-    valid: bool
-    errors: list[IssueOut]
-    warnings: list[IssueOut]
-    field_count: int
-    group_count: int
 
 
 # -- mapping ----------------------------------------------------------------
@@ -398,7 +153,7 @@ def _draft_out(d: DraftView) -> DraftOut:
     )
 
 
-def _field_body(f: _FieldBody) -> dict[str, object]:
+def _field_body(f: FieldBody) -> dict[str, object]:
     body = f.model_dump(exclude_unset=True)
     if "derivation" in body and body["derivation"] is None:
         body.pop("derivation")

@@ -1,8 +1,9 @@
 """The EmbeddingClient seam: an `embed(texts) -> list[list[float]]` protocol.
 
-`AzureOpenAIEmbeddingClient` (platform, does I/O) structurally satisfies this
-without importing it -- `platform` may not import `pipeline`. `FakeEmbeddingClient`
-lives here for tests: no live Azure OpenAI call anywhere in the suite.
+`BgeEmbeddingClient` (`fdi.infrastructure.embeddings.bge`, does I/O)
+structurally satisfies this without importing it -- `fdi.infrastructure` may not
+import a module. `FakeEmbeddingClient` lives here for tests: no model load
+anywhere in the default suite.
 """
 
 import hashlib

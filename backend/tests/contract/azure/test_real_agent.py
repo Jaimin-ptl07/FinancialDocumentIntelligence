@@ -6,9 +6,9 @@ import os
 
 import pytest
 
+from fdi.core.config import get_settings
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.runtime.ask import ASK_PROMPT
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 
 pytestmark = [

@@ -129,7 +129,7 @@ def test_front_matter_numbering_cannot_hijack_a_note_reference():
 
 
 def test_two_regions_of_one_basis_are_merged_not_overwritten():
-    """`core/basis.py` collapses only CONSECUTIVE same-basis anchors, so
+    """`documents/domain/basis.py` collapses only CONSECUTIVE same-basis anchors, so
     [standalone, consolidated, standalone] is a real shape. Assigning per region
     threw the first region's notes away silently."""
     basis = {
@@ -205,7 +205,7 @@ def test_malformed_input_never_raises():
 
 
 def test_the_stage_is_registered_with_the_right_deps():
-    import fdi.pipeline.stages  # noqa: F401 - triggers registration
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
 
     stage = REGISTRY.get("note_index")

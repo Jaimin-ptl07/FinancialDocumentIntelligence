@@ -1,7 +1,6 @@
 """Retrieval's HTTP views. The unversioned search, entity, table, keyword/hybrid
-and graph routes' requests and responses (cut out of `fdi.api.schemas`), and the
-Evidence package views of `/api/v1/retrieval` and `/api/v1/evidence` (cut out of
-the v1 router, where they were inline). Restructure Task 14; bodies verbatim.
+and graph routes' requests and responses, and the Evidence package views of
+`/api/v1/retrieval` and `/api/v1/evidence`.
 """
 
 from typing import Literal

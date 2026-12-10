@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from fdi.core.config import get_settings
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.platform.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import authenticate, job_services
 from tests.integration.extraction_support import AnsweringClient, indexed_report
@@ -46,7 +46,7 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.app import create_app
+        from fdi.main import create_app
         from fdi.modules.extraction.dependencies import get_extractor_client
         from fdi.modules.llmops.dependencies import get_llm_registry
         from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
@@ -257,7 +257,7 @@ async def test_a_redelivered_run_pays_nothing_twice(
 
     from fdi.modules.extraction.models import ExtractionRun, ExtractionRunReport
     from fdi.modules.extraction.services.execution import execute_run
-    from fdi.modules.extraction.services.values import EngineDeps
+    from fdi.modules.extraction.services.views import EngineDeps
 
     model = AnsweringClient()
     async with api(invitee, model) as client:
@@ -484,8 +484,8 @@ async def test_extraction_uses_pinned_extract_model(
     from fdi.modules.jobs import execute_job
     from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
     from fdi.modules.llmops.repository import LlmRegistryRepository
-    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-    from fdi.modules.llmops.services.registry.seed import seed_registry
+    from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.seed import seed_registry
     from fdi.shared.llm.call import Operation
     from fdi.workers.composition import ALL_PROMPTS
 

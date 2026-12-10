@@ -7,7 +7,7 @@ add more. The activity block, though, depends on the exact fields of a few:
 the plan, each task, each tool call and each Approval. Those are pinned here
 as models, so
 
-* `fdi.api.v1.openapi` publishes them as components of the committed OpenAPI
+* `fdi.api.openapi` publishes them as components of the committed OpenAPI
   document, and the frontend's generated types (`lib/api/v1.d.ts`) carry
   them -- a field renamed here fails the frontend's typecheck;
 * `tests/unit/test_run_event_contract.py` builds each event the way the

@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import INVITEE_PASSWORD, authenticate, job_services
 
@@ -39,8 +39,8 @@ async def store(minio_client):
 
 
 async def _new_invitee(session_factory) -> tuple[str, str]:
+    from fdi.core.security import hash_password
     from fdi.modules.identity.repository import UserRepository
-    from fdi.platform.security import hash_password
 
     email = f"invitee-{uuid.uuid4().hex}@example.test"
     async with session_factory() as s:
@@ -71,7 +71,7 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
 
-        from fdi.api.app import create_app
+        from fdi.main import create_app
 
         app = create_app()
         if dependency_overrides:

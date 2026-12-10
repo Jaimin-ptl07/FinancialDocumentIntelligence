@@ -20,11 +20,11 @@ from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.agents.tools.registry import (
     ANALYTICS,
     COMPARISON,
+    Args,
     RegisteredTool,
     ToolEnv,
     ToolResult,
-    _Args,
-    _dec,
+    dec,
     fact_evidence_id,
 )
 from fdi.modules.facts import FinancialFactsError
@@ -45,7 +45,7 @@ _FY = Annotated[str, StringConstraints(pattern=r"^FY\d{4}(-\d{2})?$")]
 _Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
 
 
-class _NoArgs(_Args):
+class _NoArgs(Args):
     pass
 
 
@@ -57,13 +57,13 @@ async def _list_metrics(args: BaseModel, env: ToolEnv) -> ToolResult:
         "description": m.description} for m in CATALOGUE.values()]})
 
 
-class SubjectArgs(_Args):
+class SubjectArgs(Args):
     company_id: _Id | None = Field(default=None, description="default: the run's Company")
     fiscal_year: _FY
     basis: Literal["consolidated", "standalone"] = "consolidated"
 
 
-class CompareArgs(_Args):
+class CompareArgs(Args):
     mode: Literal["historical", "peer"]
     concept: _Tag | None = Field(default=None, description="a taxonomy tag, e.g. RFOGRS")
     metric: _Tag | None = Field(default=None, description="a Metric from list_metrics")
@@ -80,7 +80,7 @@ def subject_value_body(v: SubjectValue) -> dict[str, object]:
     s = v.subject
     out: dict[str, object] = {
         "company_id": s.company_id, "fiscal_year": s.fiscal_year, "basis": s.basis,
-        "value": _dec(v.value), "unit": v.unit, "normalised": _dec(v.normalised),
+        "value": dec(v.value), "unit": v.unit, "normalised": dec(v.normalised),
         "gap": v.gap, "evidence_ids": [],
     }
     item = v.item
@@ -95,7 +95,7 @@ def subject_value_body(v: SubjectValue) -> dict[str, object]:
                 "reasons": list(item.reasons),
                 "evidence_ids": sorted({fact_evidence_id(i.fact) for i in item.inputs}),
                 "inputs": [{"name": i.name, "concept": i.concept,
-                            "fiscal_year": i.fiscal_year, "value": _dec(i.fact.value),
+                            "fiscal_year": i.fiscal_year, "value": dec(i.fact.value),
                             "unit": i.fact.unit.label,
                             "evidence_id": fact_evidence_id(i.fact)} for i in item.inputs]}
     return out
@@ -111,7 +111,7 @@ def comparison_body(c: Comparison, measure_kind: str) -> dict[str, object]:
         "values": [subject_value_body(v) for v in c.values],
         "verdicts": [{"a": v.a, "b": v.b, "comparable": v.comparable,
                       "reasons": list(v.reasons), "warnings": list(v.warnings),
-                      "change": _dec(v.change), "change_percent": _dec(v.change_percent)}
+                      "change": dec(v.change), "change_percent": dec(v.change_percent)}
                      for v in c.verdicts],
         "needs_report_text": needs_text,
     }

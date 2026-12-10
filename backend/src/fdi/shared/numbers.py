@@ -22,7 +22,7 @@ WHAT REAL FILINGS PRINT
     .*  *  NA    "less than half a unit" / not applicable -> None
     1,10,270 Cr  a trailing unit word         -> 110270
 
-Pure (`fdi.core` law): no I/O, deterministic, total -- every input returns either
+Pure (`domain` law): no I/O, deterministic, total -- every input returns either
 a number or None, and nothing raises.
 """
 

@@ -9,13 +9,13 @@ from fdi.modules.evaluation.services.llm_eval.common import (
     EvalFailed,
     EvalKind,
     EvalServices,
-    _LeaseGone,
+    LeaseGone,
     log,
 )
-from fdi.modules.evaluation.services.llm_eval.finish import _fail, _finish
-from fdi.modules.evaluation.services.llm_eval.fog import _run_fog
-from fdi.modules.evaluation.services.llm_eval.prepare import _prepare
-from fdi.modules.evaluation.services.llm_eval.s1 import _run_s1
+from fdi.modules.evaluation.services.llm_eval.finish import fail, finish
+from fdi.modules.evaluation.services.llm_eval.fog import run_fog
+from fdi.modules.evaluation.services.llm_eval.prepare import prepare
+from fdi.modules.evaluation.services.llm_eval.s1 import run_s1
 from fdi.modules.jobs import LeaseKeeper
 from fdi.modules.llmops import EVAL_DEADLINE_SECONDS, LlmEvalRunRepository
 from fdi.modules.llmops.domain.gate import regression
@@ -57,20 +57,20 @@ async def run_eval(eval_id: str, services: EvalServices, *,
     try:
         if owner is None:
             raise EvalFailed("the admin who started the eval no longer exists")
-        ev = await _prepare(services, eval_id, kind, draft_row_id, op, plan, include_judge,
-                            owner, api_job_id)
+        ev = await prepare(services, eval_id, kind, draft_row_id, op, plan, include_judge,
+                           owner, api_job_id)
         ev.lease, ev.deadline = lease, deadline
         if plan.get("kind") == "s1":
-            live, draft, extra = await _run_s1(services, ev)
+            live, draft, extra = await run_s1(services, ev)
         else:
-            live, draft, extra = await _run_fog(services, ev)
+            live, draft, extra = await run_fog(services, ev)
         verdict = regression(live.side, draft.side)
         ev.check_lease()
-        await _finish(services, ev, verdict=verdict, live=live, draft=draft, extra=extra)
-    except _LeaseGone:
+        await finish(services, ev, verdict=verdict, live=live, draft=draft, extra=extra)
+    except LeaseGone:
         log.warning("llm_eval.lease_lost", eval_id=eval_id)
     except EvalFailed as exc:
-        await _fail(services, eval_id, str(exc), lease=lease)
+        await fail(services, eval_id, str(exc), lease=lease)
     except Exception as exc:
-        await _fail(services, eval_id, f"{type(exc).__name__}: {exc}", lease=lease)
+        await fail(services, eval_id, f"{type(exc).__name__}: {exc}", lease=lease)
         raise

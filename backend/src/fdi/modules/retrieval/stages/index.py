@@ -22,7 +22,7 @@ ingested documents re-run `index` -- and only `index` -- to backfill `text`/
 `doc_id`; `embedding` artifacts stay cached, so there is no re-embedding and no
 extra Azure cost.
 
-Pre-check finding: `MilvusVectorStore.upsert` (platform/vectorstore.py) spreads
+Pre-check finding: `MilvusVectorStore.upsert` (retrieval/infrastructure/milvus.py) spreads
 `**metadata` directly into each row dict passed to `MilvusClient.upsert` --
 there is no fixed collection-schema column list to extend. `section_type`
 (str | None) and `page` (int | None) are scalar values of the same shape as the

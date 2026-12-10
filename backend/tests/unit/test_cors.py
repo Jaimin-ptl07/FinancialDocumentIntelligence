@@ -17,8 +17,8 @@ CORS headers are applied by the middleware regardless of what the route does.
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from fdi.api.app import create_app
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
+from fdi.main import create_app
 from tests.conftest import TEST_SIGNING_SECRET
 
 DEV_ORIGIN = "http://localhost:3000"
@@ -108,7 +108,7 @@ async def test_a_configured_origin_is_granted_and_the_default_is_replaced(
 
 async def test_an_unconfigured_environment_still_grants_the_dev_origin() -> None:
     """create_app() runs at IMPORT time (`app = create_app()` at the bottom of
-    fdi/api/app.py) and in every test whose fixtures clear FDI_* -- so an
+    fdi/main.py) and in every test whose fixtures clear FDI_* -- so an
     unbuildable Settings must fall back to the historical dev default, not
     raise and fail collection of the whole suite."""
     transport = ASGITransport(app=create_app())

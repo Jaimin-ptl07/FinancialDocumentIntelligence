@@ -80,6 +80,8 @@ from typing import Any
 
 import structlog
 
+from fdi.core.config import Settings, get_settings
+from fdi.core.logging import configure_logging
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.agents.infrastructure.checkpointer import (
     delete_threads,
@@ -110,8 +112,6 @@ from fdi.modules.llmops import (
     seed_registry,
 )
 from fdi.modules.usage import SpendCap
-from fdi.platform.config import Settings, get_settings
-from fdi.platform.obs.logging import configure_logging
 from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task
 
@@ -167,7 +167,7 @@ def health_report(alerts: Sequence[Alert]) -> tuple[list[str], int]:
 
 async def _relay(settings: Settings, *, once: bool) -> None:
     # Say which broker this process publishes to, rather than inheriting the
-    # one fdi.workers.app froze at first import (see fdi.api.app's lifespan).
+    # one fdi.workers.app froze at first import (see fdi.main's lifespan).
     run_agent_task.app.conf.broker_url = settings.broker_url
     run_agent_task.app.conf.result_backend = settings.result_backend
     publisher = OutboxPublisher(agent_run=run_agent_task, api_job=run_job_task)

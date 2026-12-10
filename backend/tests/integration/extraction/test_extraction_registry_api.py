@@ -22,13 +22,13 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from fdi.core.config import get_settings
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-from fdi.modules.llmops.services.registry.seed import seed_registry
+from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from fdi.platform.config import get_settings
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
 from tests.conftest import TEST_SIGNING_SECRET
@@ -102,7 +102,7 @@ async def api(postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch, fa
         }.items():
             monkeypatch.setenv(key, value)
         get_settings.cache_clear()
-        from fdi.api.app import create_app
+        from fdi.main import create_app
         from fdi.modules.extraction.dependencies import get_extractor_client
         from fdi.modules.retrieval.dependencies import get_embedder, get_vector_store
 

@@ -16,7 +16,7 @@ interpolates, and compose.prod.yml's `!reset` tags are not plain YAML anyway.
 import re
 from pathlib import Path
 
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 
 REPO = Path(__file__).resolve().parents[3]
 

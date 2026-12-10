@@ -119,8 +119,8 @@ def test_agent_client_malformed_tool_json_does_not_raise(monkeypatch: pytest.Mon
 
 
 def test_from_settings_none_when_unconfigured() -> None:
+    from fdi.core.config import Settings
     from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
-    from fdi.platform.config import Settings
 
     s = Settings(
         database_url="postgresql+asyncpg://u:p@h:5432/db",

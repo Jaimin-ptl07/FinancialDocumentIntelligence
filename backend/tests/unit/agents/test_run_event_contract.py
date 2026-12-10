@@ -7,7 +7,7 @@ import json
 import pytest
 from pydantic import ValidationError
 
-from fdi.api.v1.openapi import v1_openapi
+from fdi.api.openapi import v1_openapi
 from fdi.modules.agents.domain.runtime import (
     APPROVAL_TEXT_MAX_CHARS,
     TASK_TITLE_MAX_CHARS,

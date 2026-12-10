@@ -34,6 +34,7 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents import (
     REPORTING,
     AgentRunService,
+    Args,
     GraphSpec,
     RegisteredTool,
     RunCancelled,
@@ -47,9 +48,6 @@ from fdi.modules.agents import (
     ToolResult,
     as_data,
     traced_node,
-)
-from fdi.modules.agents import (
-    Args as _Args,
 )
 from fdi.modules.agents.domain.runtime import (
     Budget,
@@ -162,21 +160,21 @@ async def save_body(session: AsyncSession, store: ArtifactStore, report: Researc
 # --------------------------------------------------------------------------
 
 
-class _NoArgs(_Args):
+class _NoArgs(Args):
     pass
 
 
-class ParagraphArgs(_Args):
+class ParagraphArgs(Args):
     text: Annotated[str, StringConstraints(min_length=1, max_length=3_000)]
     claims: list[int] = Field(default_factory=list, max_length=40)
 
 
-class SectionArgs(_Args):
+class SectionArgs(Args):
     heading: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     paragraphs: list[ParagraphArgs] = Field(min_length=1, max_length=12)
 
 
-class SaveReportArgs(_Args):
+class SaveReportArgs(Args):
     title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
     sections: list[SectionArgs] = Field(min_length=1, max_length=12)
 

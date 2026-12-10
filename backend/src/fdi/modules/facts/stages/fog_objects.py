@@ -2,7 +2,7 @@
 
 Zero LLM calls -- every value here is parsed, not read by a model.
 
-`ocr` IS A DECLARED DEP because this stage READS it. `pipeline/run.py` builds
+`ocr` IS A DECLARED DEP because this stage READS it. `documents/pipeline/run.py` builds
 `input_hash` from the DECLARED deps only, so an undeclared read sits outside the
 cache key: an OCR re-run that corrects a cell value inside a note table changes
 neither `note_index` (it holds no values) nor `statement_index` (page,

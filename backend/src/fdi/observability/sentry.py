@@ -65,8 +65,8 @@ def init_sentry(
     start) would make enabling monitoring the most dangerous thing an
     operator can do. repr(exc), not exc_info: init can run before logging is
     configured, and structlog's fallback renderer draws tracebacks through
-    rich, whose glyphs are unencodable on cp1252 stdout (see api/app.py's
-    lifespan note).
+    rich, whose glyphs are unencodable on cp1252 stdout (see `fdi.lifespan`'s
+    note).
 
     `transport` exists for tests: it is the one seam sentry_sdk offers for
     observing what would be sent without sending it. Production never passes

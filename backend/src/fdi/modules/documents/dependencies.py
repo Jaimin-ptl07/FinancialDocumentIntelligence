@@ -1,6 +1,6 @@
 """Documents' request-scoped dependencies (ruling R3.7): the artifact store
 and object storage client, and the stage DAG resolver, all built in
-lifespan. Moved out of `fdi.api.deps`."""
+lifespan (`fdi.lifespan`)."""
 
 from typing import Annotated
 

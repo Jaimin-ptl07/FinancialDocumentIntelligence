@@ -1,6 +1,6 @@
 """Whole-schema rules: what makes a set of Fields valid (`validate_fields`)
 and the issues a review shows (`review_fields`, `SchemaIssue`).
-Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations

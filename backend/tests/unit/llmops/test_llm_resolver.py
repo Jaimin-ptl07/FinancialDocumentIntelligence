@@ -10,14 +10,14 @@ from typing import Any
 import pytest
 from structlog.testing import capture_logs
 
-from fdi.modules.llmops.services.registry.resolver import (
+from fdi.core.config import Settings
+from fdi.modules.llmops.services.resolver import (
     LlmRegistry,
     Overrides,
     PinnedVersions,
     fallback_versions,
     raw_dsn,
 )
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.workers.composition import ALL_PROMPTS
 
@@ -114,7 +114,7 @@ def test_fallback_versions_match_the_seed() -> None:
 
 async def test_resolver_caches_until_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+    monkeypatch.setattr("fdi.modules.llmops.services.resolver.time.monotonic",
                         lambda: clock[0])
     reg, state = _make(refresh=30.0)
     first = await reg.pin()
@@ -158,7 +158,7 @@ async def test_failure_serves_a_recent_cache_then_falls_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+    monkeypatch.setattr("fdi.modules.llmops.services.resolver.time.monotonic",
                         lambda: clock[0])
     reg, state = _make(refresh=30.0)
     good = await reg.pin()
@@ -186,7 +186,7 @@ async def test_outage_is_remembered_for_one_refresh_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+    monkeypatch.setattr("fdi.modules.llmops.services.resolver.time.monotonic",
                         lambda: clock[0])
     reg, state = _make(refresh=30.0)
     state.fail = True
@@ -262,7 +262,7 @@ async def test_failing_listen_connect_retries_once_per_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+    monkeypatch.setattr("fdi.modules.llmops.services.resolver.time.monotonic",
                         lambda: clock[0])
     calls = []
 
@@ -459,7 +459,7 @@ async def test_an_outage_serves_the_off_seed_code_fallback_at_model_version_0() 
 
 async def test_a_stale_cache_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     clock = [1000.0]
-    monkeypatch.setattr("fdi.modules.llmops.services.registry.resolver.time.monotonic",
+    monkeypatch.setattr("fdi.modules.llmops.services.resolver.time.monotonic",
                         lambda: clock[0])
     reg, state = _make(refresh=30.0)
     good = await reg.pin()

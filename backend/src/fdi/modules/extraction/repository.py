@@ -1,7 +1,7 @@
 """Persistence for Extraction schemas, per-Field reads, reviews and runs (S3).
 
 The caller owns the transaction: writes flush, the caller commits.
-`fdi.pipeline.extraction` is the only caller -- routes and the worker go
+`fdi.modules.extraction.services` is the only caller -- routes and the worker go
 through its services, never these tables (same rule as the workspace and
 company repositories).
 

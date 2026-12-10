@@ -1,7 +1,7 @@
 """Agents' ORM models: the agent runtime's application record of each Agent run
 (S6, migration 0021, ADR-0008: runs, their Agent tasks, Run events, Approvals and
-tool invocations) and Conversations (S7, migration 0022, ADR-0011). Cut out of
-`fdi.platform.db.models`; timestamps are server-side."""
+tool invocations) and Conversations (S7, migration 0022, ADR-0011). Timestamps are
+server-side."""
 
 from datetime import datetime
 

@@ -46,7 +46,7 @@ def _env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(key)
     for k, v in REQUIRED_ENV.items():
         monkeypatch.setenv(k, v)
-    from fdi.platform.config import get_settings
+    from fdi.core.config import get_settings
 
     get_settings.cache_clear()
     yield
@@ -152,7 +152,7 @@ def test_task_discovery_is_deferred_not_forced() -> None:
 
 def test_worker_concurrency_honours_the_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FDI_WORKER_CONCURRENCY", "7")
-    from fdi.platform.config import get_settings
+    from fdi.core.config import get_settings
 
     get_settings.cache_clear()
     from fdi.workers.app import create_celery_app

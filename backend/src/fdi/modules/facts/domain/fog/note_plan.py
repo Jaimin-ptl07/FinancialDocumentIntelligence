@@ -27,7 +27,7 @@ One call per NOTE, not per concept. TCS's P&L face cites 11 notes; the taxonomy
 beneath them holds 188 leaves. Asking per concept would be 188 calls that mostly
 re-read the same tables.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

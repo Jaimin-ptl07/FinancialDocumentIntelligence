@@ -35,7 +35,7 @@ part of the grouping key, so nothing can merge them.
 
 Values are exact decimals as printed. Nothing here touches a binary float.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

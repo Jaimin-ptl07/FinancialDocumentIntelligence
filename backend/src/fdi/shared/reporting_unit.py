@@ -10,7 +10,7 @@ read from the page text immediately before the table, nearest first.
 Per-share figures are printed in rupees whatever the statement's header says,
 and counts and ratios carry no currency at all; `unit_for_kind` applies that.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

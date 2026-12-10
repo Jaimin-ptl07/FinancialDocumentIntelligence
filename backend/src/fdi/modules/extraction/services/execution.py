@@ -1,7 +1,7 @@
 """Executing an Extraction run (the worker): `execute_run` runs it Report by
 Report to a terminal status under the at-least-once contract in
 `fdi.modules.extraction.services.runs`' docstring, and the `extraction` API job
-that calls it. Cut out of `fdi.modules.extraction.services.runs` (Task 13);
+that calls it. Cut out of `fdi.modules.extraction.services.runs`;
 bodies verbatim."""
 
 from __future__ import annotations
@@ -18,12 +18,12 @@ from fdi.modules.documents import DocumentRepository
 from fdi.modules.extraction.repository import ExtractionRepository
 from fdi.modules.extraction.services.extractor.orchestrator import EngineField, extract_fields
 from fdi.modules.extraction.services.extractor.prompting import ExtractContext, ExtractorClient
-from fdi.modules.extraction.services.values import (
+from fdi.modules.extraction.services.views import (
     TERMINAL,
     EngineDeps,
     RunNotFound,
-    _engine_fields,
     run_definition,
+    to_engine_fields,
 )
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
 from fdi.modules.retrieval import EmbeddingClient, VectorStore
@@ -94,7 +94,7 @@ async def _execute_run(
         await repo.set_run_status(run_id, status="running", started=run.started_at is None)
         await s.commit()
 
-    engine_fields = _engine_fields(view, selected)
+    engine_fields = to_engine_fields(view, selected)
     derived_ids = [f.field_id for f in view.fields
                    if f.field_id in set(selected) and f.origin == "derived"]
     totals: dict[str, int] = {}

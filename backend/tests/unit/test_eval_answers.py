@@ -812,7 +812,7 @@ def test_eval_credentials_in_the_environment_do_not_stop_the_stack_settings_load
     """FDI_EVAL_* are the eval script's, not the stack's: Settings rejects every
     FDI_ variable it does not know, so --judge (which builds Settings) would
     never start if they were left in the environment."""
-    from fdi.platform.config import Settings
+    from fdi.core.config import Settings
     from tests.unit.test_config import REQUIRED
 
     for k, v in REQUIRED.items():

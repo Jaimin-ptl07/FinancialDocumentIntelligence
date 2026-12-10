@@ -1,6 +1,5 @@
 """Agents' HTTP views: the /ask request and the body an `ask` job serves (RT-8; the
-supervisor's answer since S7), re-validated by `GET /jobs/{job_id}/result`. Cut out of
-`fdi.api.schemas`."""
+supervisor's answer since S7), re-validated by `GET /jobs/{job_id}/result`."""
 
 from pydantic import BaseModel, Field
 

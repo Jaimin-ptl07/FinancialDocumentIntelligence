@@ -1,7 +1,7 @@
 """Retrieval groups, hashing and engine specs: a Field's group
 (`resolve_group`), the part of a Field that changes what the model reads
 (`definition_hash`, `schema_hash`) and the engine's `FieldSpec`
-(`to_field_spec`). Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+(`to_field_spec`). Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from collections.abc import Mapping, Sequence
 
 from fdi.modules.extraction.domain.extractor import FieldSpec
 from fdi.modules.extraction.domain.schema.definitions import (
-    _MAX_TEXT,
+    MAX_TEXT,
     STATEMENT_LABELS,
     FieldDefinition,
     GroupDefinition,
@@ -40,7 +40,7 @@ def resolve_group(f: FieldDefinition, groups: Mapping[str, GroupDefinition]) -> 
         )
     query = " ".join(p for p in (f.name, f.description, " ".join(f.aliases)) if p)
     return GroupDefinition(key=f"auto:field:{f.field_id}", title=f.name,
-                           retrieval_query=query[:_MAX_TEXT], locator_keywords=f.aliases)
+                           retrieval_query=query[:MAX_TEXT], locator_keywords=f.aliases)
 
 
 def _canonical(obj: object) -> str:

@@ -12,7 +12,7 @@ did not fail is fresh. Anything else is planned with the first reason that
 applies, in this order: forced, missing, previously failed (same key, failed),
 definition changed, prompt changed, retrieval changed, model changed.
 
-Pure (`fdi.core` law): no I/O, deterministic, total over its inputs.
+Pure (`domain` law): no I/O, deterministic, total over its inputs.
 """
 
 from __future__ import annotations

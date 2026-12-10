@@ -46,21 +46,24 @@ def test_boot_registers_all_current_kinds() -> None:
 
 
 def test_jobs_imports_no_kind_module() -> None:
-    """jobs sits low (R3.2): it names no handler's module."""
+    """jobs sits low (R3.2): no jobs file imports any module above it (where every
+    handler lives), at any depth -- `...services.llm_eval.job` included."""
     import ast
     from pathlib import Path
 
-    import fdi.modules.jobs.service as jobs
+    import fdi.modules.jobs as jobs_pkg
 
-    tree = ast.parse(Path(str(jobs.__file__)).read_text(encoding="utf-8"))
-    imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    for kind_module in ("fdi.modules.agents.runtime.ask",
-                        "fdi.modules.extraction.services.extractor.orchestrator",
-                        "fdi.modules.extraction.services.execution",
-                        "fdi.modules.evaluation.services.eval_run",
-                        "fdi.modules.evaluation.services.runner",
-                        "fdi.modules.evaluation.services.llm_eval",
-                        "fdi.modules.research.services.reports", "fdi.modules.agents.ports",
-                        "fdi.modules.agents.tools.retrieval", "fdi.modules.facts.domain.factsheet",
-                        "fdi.modules.facts.domain.xbrl"):
-        assert kind_module not in imported
+    higher = ("documents", "companies", "facts", "retrieval", "extraction", "agents",
+              "research", "evaluation")
+    prefixes = tuple(f"fdi.modules.{m}" for m in higher)
+    root = Path(str(jobs_pkg.__file__)).parent
+    files = sorted(root.rglob("*.py"))
+    assert any(f.name == "service.py" for f in files)
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported = {n.module for n in ast.walk(tree)
+                    if isinstance(n, ast.ImportFrom) and n.module}
+        imported |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import)
+                     for a in n.names}
+        for name in imported:
+            assert not (name == "fdi.modules" or name.startswith(prefixes)), (path.name, name)

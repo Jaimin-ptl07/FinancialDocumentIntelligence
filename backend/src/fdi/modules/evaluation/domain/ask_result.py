@@ -6,7 +6,7 @@ entries) and `tool_trace` (AskToolTraceEntryView entries). Shared by the S1
 harness (`scripts/eval_answers.py`) and the `llm_eval` job, so both score
 exactly the same reading of an answer.
 
-Pure (`fdi.core` law): no I/O.
+Pure (`domain` law): no I/O.
 """
 
 from __future__ import annotations

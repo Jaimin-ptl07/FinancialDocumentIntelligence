@@ -102,7 +102,7 @@ def test_provenance_is_carried():
     assert facility.page == 301
     assert facility.table_index == 0
     # `row_index` counts VALUED rows (the id hashes on it); `source_row` is the
-    # raw grid row, and only that can address a cell in `core/provenance.py`.
+    # raw grid row, and only that can address a cell in `documents/domain/provenance.py`.
     assert facility.row_index == 0
     assert facility.source_row == 1
 

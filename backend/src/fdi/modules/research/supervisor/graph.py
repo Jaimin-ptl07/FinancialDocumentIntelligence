@@ -122,23 +122,23 @@ from fdi.modules.research.services.reports import ReportWriter
 from fdi.modules.research.services.sessions import ResearchService
 from fdi.modules.research.supervisor.output import (
     Understanding,
-    _data_tool_message,
-    _fiscal_years,
-    _report_kind,
+    data_tool_message,
+    fiscal_years,
+    report_kind,
 )
 from fdi.modules.research.supervisor.scope import (
-    _outside_scope,
-    _scope_line,
-    _scoped,
-    _single_company,
+    outside_scope,
+    scope_line,
+    scoped,
+    single_company,
 )
 from fdi.modules.research.supervisor.state import (
-    _ENDING_STOPS,
-    _FINISH_ITERATIONS,
-    _HARD_STOPS,
-    _REPORT_STEP,
+    ENDING_STOPS,
     EXTRA_RESEARCH_ROUNDS,
+    FINISH_ITERATIONS,
+    HARD_STOPS,
     MAX_PLANNED_TASKS,
+    REPORT_STEP,
     RESEARCH_AGENT,
     SOURCE_RESEARCH,
     SOURCE_SUPERVISOR,
@@ -147,19 +147,19 @@ from fdi.modules.research.supervisor.state import (
     SPECIALISTS,
     SUPERVISOR,
     SUPERVISOR_GRAPH,
+    Called,
     SupervisorState,
-    _Called,
-    _int,
-    _list,
-    _map,
-    _retry_on,
+    as_int,
+    as_list,
+    as_map,
+    retry_on,
 )
 from fdi.modules.research.supervisor.tasks import (
-    _defer_reporting,
-    _in_task,
-    _specialist_prompt,
-    _task_state,
-    _unmade_tool_span,
+    defer_reporting,
+    in_task,
+    specialist_prompt,
+    task_state,
+    unmade_tool_span,
 )
 from fdi.modules.research.supervisor.verification import (
     ask_citation,
@@ -200,7 +200,7 @@ class SupervisorGraph:
         budget plus room to report, plus the step its last calls run in) for
         the first and the extra round, a verify after each, then answer,
         record and report -- a backstop under the budget."""
-        per_round = (budget.max_tool_calls_per_task or 8) + _FINISH_ITERATIONS + 2
+        per_round = (budget.max_tool_calls_per_task or 8) + FINISH_ITERATIONS + 2
         return 4 + (EXTRA_RESEARCH_ROUNDS + 1) * per_round * 2 + 14
 
     def tasks(self, request: str) -> Sequence[tuple[str, str]]:
@@ -215,10 +215,10 @@ class SupervisorGraph:
             "research_session_id": run.research_session_id,
             "hint": {"company_id": run.company_id,
                      # UX3: the Conversation's scope, when it pinned one.
-                     "company_ids": [c for c in _list(params.get("company_ids"))
+                     "company_ids": [c for c in as_list(params.get("company_ids"))
                                      if isinstance(c, str)][:10],
                      "conversation_id": run.conversation_id,
-                     "fiscal_years": _fiscal_years(_list(params.get("fiscal_years"))),
+                     "fiscal_years": fiscal_years(as_list(params.get("fiscal_years"))),
                      "basis": params.get("basis") if params.get("basis") in (
                          "consolidated", "standalone") else None,
                      "max_rounds": params.get("max_rounds")},
@@ -255,7 +255,7 @@ class SupervisorGraph:
 
     def build(self, ctx: RunContext) -> StateGraph:  # type: ignore[type-arg]
         retry = RetryPolicy(max_attempts=ctx.budget.max_retries_per_task + 1,
-                            retry_on=_retry_on)
+                            retry_on=retry_on)
         g: StateGraph = StateGraph(SupervisorState)  # type: ignore[type-arg]
 
         async def context(state: SupervisorState) -> dict[str, object]:
@@ -280,7 +280,7 @@ class SupervisorGraph:
                 u = Understanding()
             return {"intent": u.intent.value, "understanding": {
                 "company_names": [n for n in u.company_names if isinstance(n, str)][:3],
-                "fiscal_years": _fiscal_years(u.fiscal_years), "basis": u.basis,
+                "fiscal_years": fiscal_years(u.fiscal_years), "basis": u.basis,
                 "clarification": u.clarification, "reason": u.reason}}
 
         async def scope(state: SupervisorState) -> dict[str, object]:
@@ -342,14 +342,14 @@ class SupervisorGraph:
             if isinstance(session_id, str):
                 found = await ResearchService(s).memory(session_id)
                 known = {(c.get("text"), c.get("value"), c.get("fiscal_year"))
-                         for c in _list(memory.get("verified_claims")) if isinstance(c, Mapping)}
+                         for c in as_list(memory.get("verified_claims")) if isinstance(c, Mapping)}
                 extra = [c for c in found
                          if (c.get("text"), c.get("value"), c.get("fiscal_year")) not in known]
-                memory["verified_claims"] = [*extra, *_list(memory.get("verified_claims"))]
+                memory["verified_claims"] = [*extra, *as_list(memory.get("verified_claims"))]
                 session_claims = len(extra)
             await s.rollback()
-        tracing.set_current({"fdi.memory.messages": len(_list(memory.get("messages"))),
-                             "fdi.memory.claims": len(_list(memory.get("verified_claims"))),
+        tracing.set_current({"fdi.memory.messages": len(as_list(memory.get("messages"))),
+                             "fdi.memory.claims": len(as_list(memory.get("verified_claims"))),
                              "fdi.memory.session_claims": session_claims})
         return {"memory": memory}
 
@@ -366,7 +366,7 @@ class SupervisorGraph:
         if intent == Intent.NEEDS_CLARIFICATION.value and u.get("clarification"):
             return {"outcome": {"kind": "clarification", "text": str(u["clarification"])}}
 
-        pinned = [c for c in _list(hint.get("company_ids")) if isinstance(c, str)]
+        pinned = [c for c in as_list(hint.get("company_ids")) if isinstance(c, str)]
         companies: list[dict[str, object]] = []
         async with ctx.session() as s:
             registry = CompanyRegistry(s, ctx.deps.store)
@@ -381,7 +381,7 @@ class SupervisorGraph:
                             if v is not None]
             in_scope = {v.id for v in pinned_views}
             scope_names = ", ".join(v.name for v in pinned_views)
-            names = [n for n in _list(u.get("company_names")) if isinstance(n, str)]
+            names = [n for n in as_list(u.get("company_names")) if isinstance(n, str)]
             for name in names[:3]:
                 res = await registry.resolve_company(name)
                 options = ([(res.company.id, res.company.name)] if res.company is not None
@@ -411,8 +411,8 @@ class SupervisorGraph:
                 view = await registry.get_company(str(hint["company_id"]))
                 if view is not None:
                     companies.append(await entry(view.id, view.name))
-        years = _fiscal_years([*_list(u.get("fiscal_years")),
-                               *_list(hint.get("fiscal_years"))])
+        years = fiscal_years([*as_list(u.get("fiscal_years")),
+                              *as_list(hint.get("fiscal_years"))])
         basis = u.get("basis") or hint.get("basis")
         first = companies[0] if companies else None
         resolved = {
@@ -424,7 +424,7 @@ class SupervisorGraph:
             # Pinned by the Conversation: tools may not reach outside it.
             "restricted": bool(pinned_views),
             "pinned_ids": [v.id for v in pinned_views],
-            "reports": [r for c in companies for r in _list(c["reports"])],
+            "reports": [r for c in companies for r in as_list(c["reports"])],
             "fiscal_years": years, "basis": basis,
         }
         await ctx.emit(event(EventType.SCOPE_RESOLVED,
@@ -432,9 +432,9 @@ class SupervisorGraph:
                              company_ids=[str(c["company_id"]) for c in companies],
                              fiscal_years=list(years),
                              basis=basis if isinstance(basis, str) else None,
-                             reports=len(_list(resolved["reports"]))))
+                             reports=len(as_list(resolved["reports"]))))
         tracing.set_current({"fdi.scope.companies": len(companies),
-                             "fdi.scope.reports": len(_list(resolved["reports"])),
+                             "fdi.scope.reports": len(as_list(resolved["reports"])),
                              "fdi.scope.restricted": bool(pinned_views)})
         return {"scope": resolved}
 
@@ -453,18 +453,18 @@ class SupervisorGraph:
                           .replace("{specialists}", ", ".join(SPECIALISTS)))
                 body = await self._ask_json(
                     ctx, plan_prompt, json.dumps({"question": question,
-                                                   "scope": _scope_line(state)},
+                                                   "scope": scope_line(state)},
                                                   ensure_ascii=False),
                     operation=Operation.PLAN, step=1, source=SOURCE_SUPERVISOR,
                     agent=SUPERVISOR, system=system)
                 try:
                     candidate = validate_plan(plan_from_body(body), specialists=SPECIALISTS,
                                               max_tasks=max_tasks)
-                    planned, report = _defer_reporting(candidate, body)
+                    planned, report = defer_reporting(candidate, body)
                 except PlanError as exc:
                     log.info("supervisor.plan_rejected", run_id=ctx.run_id, error=str(exc))
                     planned = single_task_plan(question, RESEARCH_AGENT)
-        tasks = [_task_state(t, i) for i, t in enumerate(planned)]
+        tasks = [task_state(t, i) for i, t in enumerate(planned)]
         specialists = sorted({t.specialist for t in planned} | ({REPORTING} if report else set()))
         # The checklist the activity block ticks off (UX4, #85): one item per
         # planned task, in plan order -- the deferred report last.
@@ -495,7 +495,7 @@ class SupervisorGraph:
         # 1. Make the calls the last model turns asked for (deterministic from
         #    the checkpoint, so a resumed step re-runs the same calls).
         acting = [t for t in tasks if t.get("status") == "running" and t.get("pending")]
-        acted = await asyncio.gather(*(_in_task("act", t, self._act(ctx, state, t))
+        acted = await asyncio.gather(*(in_task("act", t, self._act(ctx, state, t))
                                        for t in acting))
         awaiting = [str(a["_awaiting"]) for a in acted if a.get("_awaiting")]
         if awaiting:
@@ -507,12 +507,12 @@ class SupervisorGraph:
         tasks = [by_key.get(str(t["key"]), t) for t in tasks]
         # A rejected Approval ends the run's work too (UX4, #85): nothing more
         # is dispatched, and the answer is written from what is verified.
-        hard = next((a.get("_stop") for a in acted if a.get("_stop") in _ENDING_STOPS), None)
+        hard = next((a.get("_stop") for a in acted if a.get("_stop") in ENDING_STOPS), None)
 
         # 2. Start what is ready (after the calls: a pause never re-dispatches).
         plan = [PlannedTask(key=str(t["key"]), specialist=str(t["specialist"]),
                             description=str(t["description"]),
-                            depends_on=tuple(str(d) for d in _list(t.get("depends_on"))))
+                            depends_on=tuple(str(d) for d in as_list(t.get("depends_on"))))
                 for t in tasks]
         done = {str(t["key"]) for t in tasks if t.get("status") in ("done", "stopped")}
         running = {str(t["key"]) for t in tasks if t.get("status") == "running"}
@@ -538,11 +538,11 @@ class SupervisorGraph:
         # 3. The next model turn of every running task with no calls owed.
         thinking = [t for t in tasks if t.get("status") == "running" and not t.get("pending")]
         if hard is None:
-            thought = await asyncio.gather(*(_in_task("think", t, self._think(ctx, state, t))
+            thought = await asyncio.gather(*(in_task("think", t, self._think(ctx, state, t))
                                              for t in thinking))
             by_key = {str(r["key"]): r for r in thought}
             tasks = [by_key.get(str(t["key"]), t) for t in tasks]
-            hard = next((r.get("_stop") for r in thought if r.get("_stop") in _HARD_STOPS),
+            hard = next((r.get("_stop") for r in thought if r.get("_stop") in HARD_STOPS),
                         None)
         for t in tasks:
             t.pop("_stop", None)
@@ -563,9 +563,9 @@ class SupervisorGraph:
             # follow-up such as "consolidated, latest year" is only a task
             # alongside the question it answers.
             "conversation": memory.get("messages", []),
-            "scope": _scope_line(state),
-            "company_id": _single_company(state),
-            "companies": _list(scope.get("companies")),
+            "scope": scope_line(state),
+            "company_id": single_company(state),
+            "companies": as_list(scope.get("companies")),
             "reports": scope.get("reports", []),
             "already_verified": memory.get("verified_claims", []),
         }
@@ -573,25 +573,25 @@ class SupervisorGraph:
             {"role": "system", "content": system},
             {"role": "user", "content": json.dumps(intro, ensure_ascii=False, default=str)},
         ]
-        for rnd in _list(t.get("rounds")):
-            calls = _list(_map(rnd).get("calls"))
+        for rnd in as_list(t.get("rounds")):
+            calls = as_list(as_map(rnd).get("calls"))
             messages.append({"role": "assistant", "tool_calls": [
                 {"id": c["id"], "type": "function",
                  "function": {"name": c["name"], "arguments": json.dumps(c["arguments"])}}
                 for c in calls]})
             for c in calls:
-                row = results.get((_int(_map(rnd).get("step")), str(c["id"])))
+                row = results.get((as_int(as_map(rnd).get("step")), str(c["id"])))
                 result: object = row.result if row is not None else {
                     "error": "this tool call was not made (the task stopped first)"}
                 messages.append({"role": "tool", "tool_call_id": c["id"],
-                                 "content": _data_tool_message(result)})
+                                 "content": data_tool_message(result)})
         return messages
 
     def _limit(self, ctx: RunContext, state: SupervisorState) -> int:
         limit = ctx.budget.max_tool_calls_per_task or 8
         hint = state.get("hint") or {}
         if isinstance(hint.get("max_rounds"), int):
-            limit = min(limit, _int(hint["max_rounds"]))
+            limit = min(limit, as_int(hint["max_rounds"]))
         return limit
 
     async def _think(self, ctx: RunContext, state: SupervisorState,
@@ -600,17 +600,17 @@ class SupervisorGraph:
         the next step) -- or its findings, which end the task."""
         t = dict(task)
         specialist = str(t.get("specialist") or RESEARCH)
-        iteration = _int(t.get("iteration"))
-        tool_calls = _int(t.get("tool_calls"))
+        iteration = as_int(t.get("iteration"))
+        tool_calls = as_int(t.get("tool_calls"))
         stop = await ctx.guard("tool", task_tool_calls=tool_calls)
-        if stop is not None and stop.value in _HARD_STOPS:
+        if stop is not None and stop.value in HARD_STOPS:
             await ctx.finish_task(str(t["task_id"]), TaskStatus.CANCELLED,
                                   error=f"stopped: {stop.value}")
             return t | {"status": "stopped", "_stop": stop.value}
         finishing = stop is not None or iteration >= self._limit(ctx, state) + \
-            _FINISH_ITERATIONS - 1
+            FINISH_ITERATIONS - 1
         invocations = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
-        prompt = _specialist_prompt(ctx, specialist)
+        prompt = specialist_prompt(ctx, specialist)
         messages = self._messages(state, t, invocations, system=prompt.text)
         if finishing:
             messages.append({"role": "user", "content": (
@@ -626,9 +626,9 @@ class SupervisorGraph:
         # What this turn's context holds (O2, spec §5.3), on its
         # `agent.specialist` span.
         tracing.set_current({
-            "fdi.context.rounds": len(_list(t.get("rounds"))),
+            "fdi.context.rounds": len(as_list(t.get("rounds"))),
             "fdi.context.chars": len(json.dumps(messages, ensure_ascii=False, default=str)),
-            "fdi.context.memory_claims": len(_list(
+            "fdi.context.memory_claims": len(as_list(
                 (state.get("memory") or {}).get("verified_claims")))})
         # Findings come back as one JSON object; prose there is dropped.
         meta = prompt.meta(
@@ -639,7 +639,7 @@ class SupervisorGraph:
         await ctx.record_model_step(resp.usage, step=iteration, source=source, meta=meta,
                                     count_step=False, agent=specialist)
         if resp.tool_calls and not finishing:
-            step_key = _int(t.get("ordinal")) * 1000 + iteration
+            step_key = as_int(t.get("ordinal")) * 1000 + iteration
             calls = [{"id": c.id, "name": c.name, "arguments": dict(c.arguments)}
                      for c in resp.tool_calls]
             return t | {"pending": {"step": step_key, "calls": calls},
@@ -651,8 +651,8 @@ class SupervisorGraph:
             for i, c in enumerate(raw):
                 claim = claim_from_body(c) if isinstance(c, Mapping) else None
                 if claim is not None:
-                    claims.append(claim_body(_scoped(claim, state, f"{t['key']}.{i + 1}",
-                                                     str(t["key"]))))
+                    claims.append(claim_body(scoped(claim, state, f"{t['key']}.{i + 1}",
+                                                    str(t["key"]))))
         status = TaskStatus.COMPLETED
         if specialist == EXTRACTION and await self._left_for_review(ctx, str(t["task_id"])):
             status = TaskStatus.NEEDS_REVIEW
@@ -671,7 +671,7 @@ class SupervisorGraph:
         review (design §4.3: doubtful values go to review, not into results)?"""
         for r in await ctx.invocations():
             if r.task_id == task_id and r.tool in ("run_extraction", "get_extracted_values") \
-                    and isinstance(r.result, Mapping) and _list(r.result.get("needs_review")):
+                    and isinstance(r.result, Mapping) and as_list(r.result.get("needs_review")):
                 return True
         return False
 
@@ -681,10 +681,10 @@ class SupervisorGraph:
         task with them recorded -- or, at a call that needs an Approval still
         pending, marked `_awaiting` (the calls before it are made and kept)."""
         t = dict(task)
-        pending = _map(t.get("pending"))
-        step_key = _int(pending.get("step"))
-        calls = [_map(c) for c in _list(pending.get("calls"))]
-        tool_calls = _int(t.get("tool_calls"))
+        pending = as_map(t.get("pending"))
+        step_key = as_int(pending.get("step"))
+        calls = [as_map(c) for c in as_list(pending.get("calls"))]
+        tool_calls = as_int(t.get("tool_calls"))
         invocations = {(r.step, r.tool_call_id): r for r in await ctx.invocations()}
         made = 0
         stopped: str | None = None
@@ -703,9 +703,9 @@ class SupervisorGraph:
             if called.rejected:
                 stopped = StopReason.APPROVAL_REJECTED.value
                 break
-        rounds = [*_list(t.get("rounds")), {"step": step_key, "calls": calls[:made]}]
+        rounds = [*as_list(t.get("rounds")), {"step": step_key, "calls": calls[:made]}]
         out = t | {"rounds": rounds, "tool_calls": tool_calls + made, "pending": None}
-        if stopped in _ENDING_STOPS:
+        if stopped in ENDING_STOPS:
             await ctx.finish_task(str(t["task_id"]), TaskStatus.CANCELLED,
                                   error=f"stopped: {stopped}")
             out |= {"status": "stopped", "_stop": stopped}
@@ -717,13 +717,13 @@ class SupervisorGraph:
         session_id = state.get("research_session_id")
         # Several Companies and none named: a search defaults to their Reports.
         doc_ids: tuple[str, ...] = ()
-        if len(_list(scope.get("company_ids"))) > 1:
-            doc_ids = tuple(str(r["doc_id"]) for r in _list(scope.get("reports"))
+        if len(as_list(scope.get("company_ids"))) > 1:
+            doc_ids = tuple(str(r["doc_id"]) for r in as_list(scope.get("reports"))
                             if isinstance(r, Mapping) and r.get("doc_id"))
         return ToolEnv(
             session=s, store=ctx.deps.store, embedder=ctx.deps.embedder,
             vector_store=ctx.deps.vector_store,
-            company_id=_single_company(state), scope_doc_ids=doc_ids,
+            company_id=single_company(state), scope_doc_ids=doc_ids,
             user_id=ctx.user_id, run_id=ctx.run_id, write_key=f"{step}:{call_id}",
             research_session_id=session_id if isinstance(session_id, str) else None,
             session_factory=ctx.deps.session_factory, extractor=ctx.deps.extractor,
@@ -732,7 +732,7 @@ class SupervisorGraph:
 
     async def _call_tool(self, ctx: RunContext, state: SupervisorState,
                          t: Mapping[str, object], step: int, ordinal: int,
-                         call: Mapping[str, object]) -> _Called:
+                         call: Mapping[str, object]) -> Called:
         """Make one tool call and record it. Says whether the call waits on
         the Invitee (its Approval id; nothing was made) or was rejected."""
         name = str(call["name"])
@@ -743,13 +743,13 @@ class SupervisorGraph:
         shown = {"call_id": str(call["id"]), "task_id": str(t["task_id"]),
                  "args": tool_argument_summary(arguments)}
         async with ctx.session() as s:
-            outside = await _outside_scope(s, state, arguments)
+            outside = await outside_scope(s, state, arguments)
             gate = None if outside else await self._registry.gate(
                 specialist, name, arguments, self._env(ctx, state, s, step, str(call["id"])))
             await s.rollback()
         if outside is not None:
             # The Conversation pinned its Companies: nothing outside is read.
-            _unmade_tool_span(name, specialist, outside_scope=True, error_kind="outside_scope")
+            unmade_tool_span(name, specialist, outside_scope=True, error_kind="outside_scope")
             await ctx.record_tool_call(AgentToolInvocationRow(
                 id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
                 step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
@@ -759,7 +759,7 @@ class SupervisorGraph:
             ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
                      agent=specialist, duration_ms=0, evidence=0,
                      preview=tool_result_preview({"error": outside}), **shown))
-            return _Called()
+            return Called()
         approved = False
         if gate is not None:
             approval = await ctx.approval(tool_call_key=key, action=gate.action,
@@ -767,13 +767,13 @@ class SupervisorGraph:
                                           impact=gate.impact, tool=name, agent=specialist,
                                           call_id=str(call["id"]), task_id=str(t["task_id"]))
             if approval.status == ApprovalStatus.PENDING.value:
-                _unmade_tool_span(name, specialist, approval="pending")
-                return _Called(awaiting=approval.id)
+                unmade_tool_span(name, specialist, approval="pending")
+                return Called(awaiting=approval.id)
             if approval.status == ApprovalStatus.WITHDRAWN.value:
                 raise RunCancelled(ctx.run_id)
             if approval.status != ApprovalStatus.APPROVED.value:
-                _unmade_tool_span(name, specialist, approval="rejected",
-                                  error_kind="approval_rejected")
+                unmade_tool_span(name, specialist, approval="rejected",
+                                 error_kind="approval_rejected")
                 await ctx.record_tool_call(AgentToolInvocationRow(
                     id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]),
                     step=step, ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
@@ -784,7 +784,7 @@ class SupervisorGraph:
                 ), event(EventType.TOOL_COMPLETED, tool=name, step=step, ok=False,
                          rejected=True, agent=specialist, duration_ms=0, evidence=0,
                          preview="not run: you rejected it", **shown))
-                return _Called(rejected=True)
+                return Called(rejected=True)
             approved = True
         await ctx.emit(event(EventType.TOOL_STARTED, tool=name, step=step, agent=specialist,
                              **shown))
@@ -806,12 +806,12 @@ class SupervisorGraph:
         if evidence:
             events.append(event(EventType.EVIDENCE_FOUND, tool=name, count=evidence))
         if name == "run_extraction" and outcome.error is None:
-            plan = _map(outcome.result.get("plan"))
+            plan = as_map(outcome.result.get("plan"))
             events.append(event(EventType.EXTRACTION_PLANNED,
                                 extraction_run_id=outcome.result.get("extraction_run_id"),
-                                to_extract=_int(plan.get("to_extract")),
-                                reused=_int(plan.get("to_reuse")),
-                                needs_review=len(_list(outcome.result.get("needs_review")))))
+                                to_extract=as_int(plan.get("to_extract")),
+                                reused=as_int(plan.get("to_reuse")),
+                                needs_review=len(as_list(outcome.result.get("needs_review")))))
         await ctx.record_tool_call(AgentToolInvocationRow(
             id=str(uuid.uuid4()), run_id=ctx.run_id, task_id=str(t["task_id"]), step=step,
             ordinal=ordinal, tool_call_id=str(call["id"]), tool=name,
@@ -820,7 +820,7 @@ class SupervisorGraph:
             status="failed" if outcome.error else "completed", result=outcome.result,
             error=outcome.error, evidence_count=evidence, duration_ms=duration_ms,
         ), *events)
-        return _Called()
+        return Called()
 
     # ------------------------------------------------------------ verify
 
@@ -863,7 +863,7 @@ class SupervisorGraph:
                     f"Find Evidence that establishes these figures correctly: {detail}"
                     if failed else f"Find Evidence that answers: {state['question']}")
                 tasks = list(state.get("tasks", []))
-                tasks.append(_task_state(PlannedTask(
+                tasks.append(task_state(PlannedTask(
                     key=f"r{rounds + 1}", specialist=RESEARCH_AGENT,
                     description=description[:1000]), len(tasks)))
                 out |= {"tasks": tasks, "research_rounds": rounds + 1}
@@ -893,7 +893,7 @@ class SupervisorGraph:
             body = await self._ask_json(ctx, ctx.prompt("verify_qualitative"), as_data(payload),
                                         operation=Operation.VERIFY_QUALITATIVE, step=2,
                                         source=SOURCE_VERIFICATION, agent=VERIFICATION)
-            for v in _list(_map(body).get("verdicts")):
+            for v in as_list(as_map(body).get("verdicts")):
                 if isinstance(v, Mapping):
                     try:
                         verdicts[str(v.get("claim_id"))] = (
@@ -923,10 +923,10 @@ class SupervisorGraph:
         claims = [c for c in (claim_from_body(b) for b in state.get("claims") or [])
                   if c is not None]
         verified = [c for c in claims if c.status is ClaimStatus.VERIFIED]
-        lead = _scope_line(state)
+        lead = scope_line(state)
         text: str | None = None
         stop_reason = state.get("stop_reason")
-        if verified and stop_reason not in _HARD_STOPS:
+        if verified and stop_reason not in HARD_STOPS:
             stop = await ctx.guard("step")
             if stop is None:
                 numbered = [{"n": i, "claim": c.text, "value": c.value, "unit": c.unit,
@@ -999,7 +999,7 @@ class SupervisorGraph:
 
     def _wants_report(self, state: SupervisorState) -> bool:
         return bool(state.get("report")) and bool(state.get("research_session_id")) \
-            and state.get("stop_reason") not in _HARD_STOPS
+            and state.get("stop_reason") not in HARD_STOPS
 
     async def _record(self, ctx: RunContext, state: SupervisorState) -> dict[str, object]:
         """Save the run's Findings, Evidence snapshots and results into its
@@ -1013,7 +1013,7 @@ class SupervisorGraph:
         wanted = bool(state.get("report")) and outcome.get("kind") == "answer"
         if not isinstance(session_id, str) and not wanted:
             return {}
-        claims = [c for c in (claim_from_body(b) for b in _list(outcome.get("claims")))
+        claims = [c for c in (claim_from_body(b) for b in as_list(outcome.get("claims")))
                   if c is not None]
         tasks = [TaskOutput(key=str(t.get("key")), specialist=str(t.get("specialist")),
                             description=str(t.get("description") or ""),
@@ -1070,7 +1070,7 @@ class SupervisorGraph:
         request = state.get("report") or {}
         session_id = state.get("research_session_id")
         assert isinstance(session_id, str)
-        kind = _report_kind(request.get("kind"))
+        kind = report_kind(request.get("kind"))
         instructions = str(request.get("instructions") or "")
         async with ctx.session() as s:
             repo = ResearchRepository(s)
@@ -1090,7 +1090,7 @@ class SupervisorGraph:
             specialist=REPORTING, description=f"Write a {kind.value.replace('_', ' ')}",
             key=str(request["key"]) if request.get("key") else None)
         written = await self._writer.write(ctx, session_id=session_id, task_id=task_id,
-                                           step_base=_REPORT_STEP, instructions=instructions)
+                                           step_base=REPORT_STEP, instructions=instructions)
         await ctx.finish_task(task_id, TaskStatus.COMPLETED)
         await ctx.emit(event(EventType.REPORT_SAVED, report_id=written.report_id,
                              fallback=written.fallback))
@@ -1103,16 +1103,16 @@ class SupervisorGraph:
         assert isinstance(o, Mapping)
         kind = str(o.get("kind") or "answer")
         text = str(o.get("text") or "")
-        claims = _list(o.get("claims"))
-        not_verified = _list(o.get("not_verified"))
-        citations = _list(o.get("citations"))
-        scope = _map(final.get("scope"))
+        claims = as_list(o.get("claims"))
+        not_verified = as_list(o.get("not_verified"))
+        citations = as_list(o.get("citations"))
+        scope = as_map(final.get("scope"))
         scope.pop("reports", None)
         stop = final.get("stop_reason")
         stop_reason = StopReason(stop) if isinstance(stop, str) else None
         task_flags = {str(t["task_id"]): {"truncated": bool(t.get("truncated")),
                                           "json_dropped": bool(t.get("json_dropped"))}
-                      for t in _list(final.get("tasks"))
+                      for t in as_list(final.get("tasks"))
                       if isinstance(t, Mapping) and t.get("task_id")}
         if stop_reason is None and any(f["truncated"] for f in task_flags.values()):
             # O5 (#106): research the per-task tool budget cut short is not a
@@ -1121,13 +1121,13 @@ class SupervisorGraph:
         status = RunStatus.COMPLETED_PARTIAL if stop_reason else RunStatus.COMPLETED
         trace = [{"round": r.step, "tool": r.tool, "arguments": dict(r.arguments),
                   "result": r.result, "error": r.error} for r in await ctx.invocations()]
-        recorded = _map(final.get("recorded"))
-        written = _map(final.get("report_written"))
+        recorded = as_map(final.get("recorded"))
+        written = as_map(final.get("report_written"))
         result = {"kind": kind, "answer": text, "intent": final.get("intent"), "scope": scope,
                   "claims": claims, "not_verified": not_verified, "citations": citations,
                   "policy_replaced": bool(o.get("policy_replaced")),
                   "research_session_id": final.get("research_session_id"),
-                  "findings_saved": _int(recorded.get("findings")),
+                  "findings_saved": as_int(recorded.get("findings")),
                   "research_report_id": written.get("report_id")}
         job_result = {"answer": text,
                       "citations": [ask_citation(c) for c in citations if isinstance(c, Mapping)],

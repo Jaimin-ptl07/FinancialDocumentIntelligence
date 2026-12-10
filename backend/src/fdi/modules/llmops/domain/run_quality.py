@@ -9,7 +9,7 @@ and on its Langfuse trace.
 The names and data types match `fdi.modules.agents.infrastructure.langfuse_api.SCORE_CONFIGS`
 (the score configs `fdi-agent setup-langfuse` creates).
 
-Pure (`fdi.core` law): no I/O, no clock, no tracing.
+Pure (`domain` law): no I/O, no clock, no tracing.
 """
 
 from __future__ import annotations

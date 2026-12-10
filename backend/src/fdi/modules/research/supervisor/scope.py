@@ -1,7 +1,7 @@
 """The run's Company scope as the nodes read it: the single Company, the Reports'
 Companies, whether a tool call reaches outside a pinned scope (UX3, ADR-0019),
-completing a proposed Claim from the scope, and the scope line the prompts show. Cut
-out of the graph module when Task 17 split it; bodies verbatim."""
+completing a proposed Claim from the scope, and the scope line the prompts show. Split
+out of the graph module (`graph.py`)."""
 
 from collections.abc import Mapping
 from dataclasses import replace
@@ -14,15 +14,15 @@ from fdi.modules.agents.domain.claims import (
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.research.supervisor.state import (
     SupervisorState,
-    _list,
-    _map,
+    as_list,
+    as_map,
 )
 
 
-def _single_company(state: SupervisorState) -> str | None:
+def single_company(state: SupervisorState) -> str | None:
     """The run's Company when its scope holds exactly one (a tool's default)."""
     scope = state.get("scope") or {}
-    ids = [c for c in _list(scope.get("company_ids")) if isinstance(c, str)]
+    ids = [c for c in as_list(scope.get("company_ids")) if isinstance(c, str)]
     company = scope.get("company_id")
     if len(ids) > 1:
         return None
@@ -32,7 +32,7 @@ def _single_company(state: SupervisorState) -> str | None:
 def _report_companies(state: SupervisorState) -> dict[str, str]:
     """doc_id -> company_id over the scope's Reports."""
     return {str(r["doc_id"]): str(r["company_id"])
-            for r in _list((state.get("scope") or {}).get("reports"))
+            for r in as_list((state.get("scope") or {}).get("reports"))
             if isinstance(r, Mapping) and r.get("doc_id") and r.get("company_id")}
 
 
@@ -69,15 +69,15 @@ def _named(arguments: object, keys: frozenset[str]) -> list[str]:
     return out
 
 
-async def _outside_scope(s: Any, state: SupervisorState,
-                         arguments: Mapping[str, object]) -> str | None:
+async def outside_scope(s: Any, state: SupervisorState,
+                        arguments: Mapping[str, object]) -> str | None:
     """Why a call reaches outside the Conversation's pinned Companies (UX3,
     ADR-0019), or None when it does not (or nothing is pinned)."""
     scope = state.get("scope") or {}
     if not scope.get("restricted"):
         return None
-    allowed = {c for c in _list(scope.get("pinned_ids")) if isinstance(c, str)}
-    names = ", ".join(str(_map(c).get("name")) for c in _list(scope.get("companies")))
+    allowed = {c for c in as_list(scope.get("pinned_ids")) if isinstance(c, str)}
+    names = ", ".join(str(as_map(c).get("name")) for c in as_list(scope.get("companies")))
     refusal = (f"outside this conversation's scope ({names}); use only its Companies' "
                "Reports")
     if any(c not in allowed for c in _named(arguments, _COMPANY_KEYS)):
@@ -92,7 +92,7 @@ async def _outside_scope(s: Any, state: SupervisorState,
     return None
 
 
-def _scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) -> Claim:
+def scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) -> Claim:
     """A proposed Claim completed from the run's scope: its Company (the
     scope's one Company, or the one its Evidence's Reports belong to), and the
     basis when the scope fixed one and the Claim named none."""
@@ -100,23 +100,23 @@ def _scoped(claim: Claim, state: SupervisorState, claim_id: str, task_key: str) 
     basis = scope.get("basis")
     return replace(
         claim, claim_id=claim_id, task_id=task_key, status=ClaimStatus.PENDING, checks=(),
-        company_id=claim.company_id or _single_company(state)
+        company_id=claim.company_id or single_company(state)
         or _evidence_company(claim, state),
         basis=claim.basis or (basis if isinstance(basis, str) else None),
     )
 
 
-def _scope_line(state: SupervisorState) -> str:
+def scope_line(state: SupervisorState) -> str:
     scope = state.get("scope") or {}
     name = scope.get("company_name")
-    names = [str(_map(c).get("name")) for c in _list(scope.get("companies"))
-             if _map(c).get("name")]
+    names = [str(as_map(c).get("name")) for c in as_list(scope.get("companies"))
+             if as_map(c).get("name")]
     years = scope.get("fiscal_years") or []
     reports = scope.get("reports") or []
     basis = scope.get("basis")
     if not name and not names:
         return "Scope: all Reports FDI holds."
-    covered = _list(years) or sorted({str(r.get("fiscal_year")) for r in _list(reports)
+    covered = as_list(years) or sorted({str(r.get("fiscal_year")) for r in as_list(reports)
                                       if isinstance(r, Mapping) and r.get("fiscal_year")},
                                      reverse=True)
     parts = [f"Companies: {', '.join(names)}" if len(names) > 1 else f"Company: {name}"]

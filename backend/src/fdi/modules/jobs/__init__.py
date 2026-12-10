@@ -57,7 +57,6 @@ if TYPE_CHECKING:
     from fdi.modules.jobs.service import (
         JOB_HANDLERS,
         JobHandlerRegistry,
-        JobKind,
         JobRef,
         JobRejected,
         JobRuntime,
@@ -102,7 +101,6 @@ _EXPORTS: dict[str, str] = {
     "api_job_view": "fdi.modules.jobs.schemas",
     "JOB_HANDLERS": "fdi.modules.jobs.service",
     "JobHandlerRegistry": "fdi.modules.jobs.service",
-    "JobKind": "fdi.modules.jobs.service",
     "JobRef": "fdi.modules.jobs.service",
     "JobRejected": "fdi.modules.jobs.service",
     "JobRuntime": "fdi.modules.jobs.service",
@@ -138,7 +136,6 @@ __all__ = [
     "JobAccepted",
     "JobDispatcherDep",
     "JobHandlerRegistry",
-    "JobKind",
     "JobRef",
     "JobRejected",
     "JobRepository",

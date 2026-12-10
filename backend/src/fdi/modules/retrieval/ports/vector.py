@@ -3,8 +3,8 @@
 and `count() -> int` (RT-9: whole-collection row count, backing `GET
 /analytics`'s `chunk_count` now that the Postgres `chunk` table is gone).
 
-`MilvusVectorStore` (platform, does I/O) structurally satisfies this without
-importing it -- `platform` may not import `pipeline`. `FakeVectorStore` lives
+`MilvusVectorStore` (`retrieval.infrastructure.milvus`, does I/O) structurally
+satisfies this without importing it. `FakeVectorStore` lives
 here for tests: no live Milvus call anywhere in the suite."""
 
 import math
@@ -109,7 +109,7 @@ class FakeVectorStore:
     ) -> list[dict[str, object]]:
         """Deterministic term-overlap stand-in for Milvus BM25. NOT BM25 -- no
         IDF, no length normalisation -- but monotone in the count of query
-        terms present, which is the only property the pipeline layer asserts.
+        terms present, which is the only property the services assert.
         Zero-overlap items are omitted entirely, matching BM25's behaviour of
         never returning a document that shares no term with the query."""
         terms = _tokenize(query)

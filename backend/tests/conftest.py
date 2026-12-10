@@ -11,7 +11,7 @@ from collections.abc import Iterator
 import pytest
 import structlog
 
-from fdi.platform.config import get_settings
+from fdi.core.config import get_settings
 
 # The fault-injection harness's `scenario` fixture and report (#15 / S10).
 pytest_plugins = ["tests.harness.plugin"]

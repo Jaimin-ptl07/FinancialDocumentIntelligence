@@ -23,10 +23,10 @@ from fdi.modules.agents.tools.registry import (
     REPORTING,
     RESEARCH,
     VERIFICATION,
+    Args,
     RegisteredTool,
     ToolEnv,
     ToolRegistry,
-    _Args,
     research_registry,
 )
 from fdi.modules.research.tools.specialists import agent_registry
@@ -174,7 +174,7 @@ def test_a_consequential_write_without_an_approval_is_refused_not_made() -> None
         raise AssertionError("ran without an Approval")
 
     reg = ToolRegistry(allow_writes=True)
-    reg.register(RegisteredTool("wire_money", "x", _Args, WriteClass.CONSEQUENTIAL_WRITE,
+    reg.register(RegisteredTool("wire_money", "x", Args, WriteClass.CONSEQUENTIAL_WRITE,
                                 frozenset({RESEARCH}), run))
     result = _call(reg, RESEARCH, "wire_money", {})
     assert "needs the Invitee's Approval" in str(result.get("error")) and not made

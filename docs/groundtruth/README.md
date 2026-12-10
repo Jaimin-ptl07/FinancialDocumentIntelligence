@@ -114,7 +114,7 @@ one would create truth that does not exist and then measure against it.
 }
 ```
 
-`fdi.core.scoring.parse_groundtruth` reads this shape. Generate the skeleton with
+`fdi.modules.evaluation.domain.scoring.parse_groundtruth` reads this shape. Generate the skeleton with
 `scripts/gt_template.py` so keying is *checking numbers*, not typing 402 tags.
 
 ## The two rules that make the numbers mean anything

@@ -57,6 +57,7 @@ import structlog
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.core.config import Settings
 from fdi.modules.agents.domain.runtime import RunStatus
 from fdi.modules.agents.models import (
     AgentEventRow,
@@ -66,7 +67,6 @@ from fdi.modules.agents.models import (
 )
 from fdi.modules.agents.repositories.ops import AgentOpsRepository
 from fdi.modules.usage import SpendCap
-from fdi.platform.config import Settings
 
 log = structlog.get_logger(__name__)
 

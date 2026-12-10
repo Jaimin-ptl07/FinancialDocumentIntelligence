@@ -271,7 +271,7 @@ async def test_an_invitees_correction_becomes_the_fact(
                                           groups=[], field_count=2)
         # The user first, in its own flush: the unit of work orders INSERTs of
         # mappers no relationship() links by "module.Class", and extraction's
-        # models now sort before identity's (Task 13).
+        # models now sort before identity's (R13.1).
         s.add(user)
         await s.flush()
         s.add_all([schema, version])

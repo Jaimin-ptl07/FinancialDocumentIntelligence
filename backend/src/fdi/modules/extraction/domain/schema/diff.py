@@ -1,5 +1,5 @@
 """What changed between two versions of a schema (`diff_fields`).
-Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations
@@ -7,12 +7,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from fdi.modules.extraction.domain.schema.definitions import (
-    FieldDefinition,
-)
-from fdi.modules.extraction.domain.schema.parsing import (
-    field_to_mapping,
-)
+from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
+from fdi.modules.extraction.domain.schema.parsing import field_to_mapping
 
 # --------------------------------------------------------------------------
 # Version diff

@@ -37,14 +37,14 @@ from sentry_sdk.transport import Transport
 
 from fdi.api.errors import install_error_handlers
 from fdi.api.middleware import CorrelationIdMiddleware
+from fdi.core.config import Settings
+from fdi.core.logging import is_valid_correlation_id
 from fdi.observability.sentry import (
     CORRELATION_TAG,
     init_sentry,
     tag_celery_correlation_ids,
     tag_correlation_id,
 )
-from fdi.platform.config import Settings
-from fdi.platform.obs.logging import is_valid_correlation_id
 from tests.conftest import TEST_SIGNING_SECRET
 
 # RFC 2606: the .invalid TLD can never resolve, so a wiring test that gets a
@@ -381,7 +381,7 @@ def test_create_app_activates_sentry_when_dsn_set(
 ) -> None:
     _set_required_env(monkeypatch)
     monkeypatch.setenv("FDI_SENTRY_DSN", _DUMMY_DSN)
-    from fdi.api.app import create_app
+    from fdi.main import create_app
 
     create_app()
     client = sentry_sdk.get_client()
@@ -396,7 +396,7 @@ def test_create_app_without_dsn_stays_inactive(
     runs at import time under pytest collection, where Settings cannot be
     built -- it must fall back to "off", never raise."""
     _set_required_env(monkeypatch)
-    from fdi.api.app import create_app
+    from fdi.main import create_app
 
     create_app()
     assert sentry_sdk.get_client().dsn is None
@@ -430,7 +430,7 @@ def test_the_api_process_keeps_its_own_instrumentation(
     failure mode this pins out at the composition level)."""
     _set_required_env(monkeypatch)
     monkeypatch.setenv("FDI_SENTRY_DSN", _DUMMY_DSN)
-    from fdi.api.app import create_app
+    from fdi.main import create_app
     from fdi.workers.app import create_celery_app
 
     create_app()

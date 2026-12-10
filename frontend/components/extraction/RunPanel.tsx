@@ -206,7 +206,7 @@ export function RunPanel({
   );
 }
 
-/** Why a value will be read (`fdi.core.extraction_plan`): anything but
+/** Why a value will be read (`fdi.modules.extraction.domain.plan`): anything but
  *  "missing" means a value exists and is stale. */
 const REASON: Record<string, string> = {
   missing: "never read before",

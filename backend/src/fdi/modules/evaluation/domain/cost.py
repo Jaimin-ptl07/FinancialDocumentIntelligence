@@ -31,7 +31,7 @@ total when judged items have no judge history to price them by.
 An item whose usage could not be read is counted in `items_without_usage`
 and left out of the spend -- never priced as free without saying so.
 
-Pure (`fdi.core` law): no I/O, no clock, deterministic.
+Pure (`domain` law): no I/O, no clock, deterministic.
 """
 
 from __future__ import annotations

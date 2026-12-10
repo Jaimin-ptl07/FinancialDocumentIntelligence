@@ -1,6 +1,6 @@
 """The FDI standard schema: how the v4.3 document becomes version 1 of the
 standard schema (`compile_standard_schema`), with Field ids derived from its
-tags (`standard_field_id`). Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+tags (`standard_field_id`). Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations
@@ -22,9 +22,9 @@ from fdi.modules.extraction.domain.schema.definitions import (
     SchemaInputError,
 )
 from fdi.modules.extraction.domain.schema.parsing import (
-    _derivation,
     field_from_mapping,
     field_to_mapping,
+    parse_derivation,
 )
 
 # --------------------------------------------------------------------------
@@ -172,7 +172,7 @@ def _standard_field(node: Mapping[str, object], *, name: str, tag: str | None, p
     raw_derivation = node.get("derivation")
     if isinstance(raw_derivation, Mapping):
         parsed_errors: list[str] = []
-        parsed = _derivation({"derivation": raw_derivation}, "derivation", parsed_errors)
+        parsed = parse_derivation({"derivation": raw_derivation}, "derivation", parsed_errors)
         if origin == "derived":
             derivation = parsed
         elif parsed is not None:

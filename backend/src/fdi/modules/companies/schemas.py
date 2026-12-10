@@ -40,7 +40,7 @@ class CandidatesOut(BaseModel):
 
 
 class ReportOut(BaseModel):
-    # Pinned (Task 11): FastAPI names a schema whose class name is taken twice
+    # Pinned (R11.4): FastAPI names a schema whose class name is taken twice
     # (research has a ReportOut too) by its module -- the frontend's generated
     # types use `fdi__api__v1__companies__ReportOut`, so the name it had before
     # the move stays.
@@ -81,7 +81,7 @@ class ReportOut(BaseModel):
 class ReportListOut(BaseModel):
     """Newest Fiscal year first."""
 
-    # Pinned (Task 11): FastAPI names a schema whose class name is taken twice
+    # Pinned (R11.4): FastAPI names a schema whose class name is taken twice
     # (research has a ReportListOut too) by its module -- the frontend's generated
     # types use `fdi__api__v1__companies__ReportListOut`, so the name it had before
     # the move stays.

@@ -1,6 +1,6 @@
 """Extraction's request-scoped dependencies (ruling R3.7): the extractor
-client and the extraction schema's path, both set in lifespan. Moved out
-of `fdi.api.deps`."""
+client and the extraction schema's path, both set in lifespan
+(`fdi.lifespan`)."""
 
 from typing import Annotated
 

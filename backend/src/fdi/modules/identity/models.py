@@ -15,7 +15,7 @@ class AppUser(Base):
     accounts exist only because an admin CLI created them, and roles are the
     product path ADR-0002 deliberately defers.
 
-    `password_hash` is an argon2id string (fdi.platform.security); it is
+    `password_hash` is an argon2id string (fdi.core.security); it is
     never the password, and no view ever serialises this row."""
 
     __tablename__ = "app_user"

@@ -29,7 +29,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from fdi.api.errors import install_error_handlers
-from fdi.platform.obs.logging import configure_logging
+from fdi.core.logging import configure_logging
 
 
 def _build_app() -> FastAPI:
@@ -50,7 +50,7 @@ def _serve(app: FastAPI, sock: socket.socket) -> tuple[uvicorn.Server, threading
     pytest's capture see the same stdout.
 
     Note what is NOT passed: `log_config`. Leaving it at uvicorn's default is
-    the entire point -- that default is what `CMD ["uvicorn", "fdi.api.app:app",
+    the entire point -- that default is what `CMD ["uvicorn", "fdi.main:app",
     ...]` gets, and it is the thing that used to break us. Passing
     `log_config=None` here would make the test agree with itself: it would
     disable the hijacking that `_HIJACKED_LOGGERS` exists to undo, and pass

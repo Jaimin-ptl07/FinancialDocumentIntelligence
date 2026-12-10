@@ -11,7 +11,7 @@ weighted average share count 361,80,87,518, and `contested` reported a spread of
 3.6 BILLION. Both claimants are perfectly valid numbers, so no amount of
 arbitration tuning can separate them -- only knowing that one is a COUNT can.
 
-Pure (`fdi.core` law): no I/O, deterministic, total.
+Pure (`domain` law): no I/O, deterministic, total.
 """
 
 from __future__ import annotations

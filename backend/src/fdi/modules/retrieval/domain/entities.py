@@ -10,7 +10,7 @@ per-document fdi.modules.retrieval.services.tables.concept_lookup results, prese
 lookup's None ("no structure artifact yet") vs [] ("structure present,
 concept not found") distinction per version rather than collapsing both to an
 empty row list (decision 3). Reads inputs as plain Mapping/list -- no import
-of fdi.modules.documents.domain.ontology or any fdi.pipeline module.
+of fdi.modules.documents.domain.ontology or any service module.
 """
 
 from collections.abc import Mapping
@@ -25,9 +25,9 @@ def _int_or_none(value: object) -> int | None:
 def _version_sort_key(entry: Mapping[str, object]) -> tuple[int, int, str]:
     """Version ascending, None-version last, doc_id tie-break -- the SAME
     ordering consolidate_entity uses internally. Duplicated (not imported):
-    consolidate_entity's sort_key is a local closure; reaching into fdi.core.
-    crossdoc's private internals from a sibling module is worse than these
-    five lines."""
+    consolidate_entity's sort_key is a local closure; reaching into
+    fdi.modules.companies.domain.crossdoc's private internals from another
+    module is worse than these five lines."""
     doc_id = entry.get("doc_id")
     doc_id_s = doc_id if isinstance(doc_id, str) else ""
     v = _int_or_none(entry.get("version"))

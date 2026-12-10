@@ -31,6 +31,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents import (
     AgentBudgetDep,
@@ -44,9 +45,7 @@ from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
-from fdi.modules.research.models import (
-    ResearchReportRow,
-)
+from fdi.modules.research.models import ResearchReportRow
 from fdi.modules.research.presenters import (
     analytics_out,
     comparison_out,
@@ -63,6 +62,7 @@ from fdi.modules.research.schemas import (
     ExportOut,
     FindingListOut,
     FindingOut,
+    Id,
     MessageIn,
     PostedOut,
     ReportAccepted,
@@ -75,7 +75,6 @@ from fdi.modules.research.schemas import (
     SessionOut,
     SessionPatch,
     SnapshotListOut,
-    _Id,
 )
 from fdi.modules.research.services.conversations import ConversationService, Posted
 from fdi.modules.research.services.reports import (
@@ -88,7 +87,6 @@ from fdi.modules.research.services.sessions import ResearchService
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.modules.retrieval import EmbedderDep, RetrievalService, VectorStoreDep
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.platform.config import get_settings
 
 router = APIRouter(tags=["research"])
 
@@ -133,7 +131,7 @@ async def create_session(body: SessionIn, session: SessionDep, user_id: CurrentU
 
 @router.get("/research", response_model=SessionListOut)
 async def list_sessions(session: SessionDep, user_id: CurrentUserDep,
-                        company_id: _Id | None = None,
+                        company_id: Id | None = None,
                         limit: Annotated[int, Query(ge=1, le=200)] = 50) -> SessionListOut:
     rows = await ResearchService(session).list_for(user_id, company_id=company_id,
                                                    limit=limit)
@@ -378,7 +376,7 @@ async def generate_report(
 
 @router.get("/research-reports", response_model=ReportListOut)
 async def list_reports(session: SessionDep, user_id: CurrentUserDep,
-                       research_session_id: _Id | None = None,
+                       research_session_id: Id | None = None,
                        limit: Annotated[int, Query(ge=1, le=200)] = 50) -> ReportListOut:
     rows = await ResearchRepository(session).reports_for_user(
         user_id, session_id=research_session_id, limit=limit)

@@ -2,9 +2,9 @@
 status and staleness, artifact and source-file reads, and the costing routes
 (per Report, per API job, corpus-wide).
 
-Its routes were interleaved with other modules' routes in the single
-`fdi.api.routes` router, so they are split into several routers that
-`fdi.api.app` includes at their original positions (the route table records
+Its routes are interleaved with other modules' routes in the app's route
+table, so they are split into several routers that
+`fdi.api.router.include_routers` includes at their original positions (the route table records
 registration order):
 
 - `ping_router`: POST /ping-job, before jobs' GET /jobs.
@@ -36,6 +36,7 @@ from fastapi import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
@@ -82,7 +83,6 @@ from fdi.modules.jobs import (
 )
 from fdi.modules.usage import UsagePrices
 from fdi.observability.correlation import CorrelationIdDep
-from fdi.platform.config import Settings, get_settings
 from fdi.shared.llm.pricing import ocr_cost_inr
 
 log = structlog.get_logger(__name__)

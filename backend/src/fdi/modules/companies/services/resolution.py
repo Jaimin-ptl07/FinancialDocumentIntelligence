@@ -9,9 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies.services.registry import CompanyRegistry
-from fdi.modules.companies.services.reports import (
-    ReportLink,
-)
+from fdi.modules.companies.services.reports import ReportLink
 from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
     REGISTRY,

@@ -147,7 +147,7 @@ def test_the_seeded_pin_keeps_the_engine_key_and_a_new_one_moves_it() -> None:
     from fdi.modules.extraction.domain.extractor import EXTRACT_UNIT_PROMPT
     from fdi.modules.extraction.services.extractor.orchestrator import engine_versions
     from fdi.modules.extraction.services.extractor.prompting import FakeExtractorClient
-    from fdi.modules.llmops.services.registry.resolver import PinnedVersions
+    from fdi.modules.llmops.services.resolver import PinnedVersions
     from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
     class Client(FakeExtractorClient):

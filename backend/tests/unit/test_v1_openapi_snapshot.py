@@ -4,13 +4,13 @@ change, or this fails.
 
 Regenerate with (from backend/):
 
-    python -m fdi.api.v1.openapi > ../frontend/lib/api/v1-openapi.json
+    python -m fdi.api.openapi > ../frontend/lib/api/v1-openapi.json
     cd ../frontend && pnpm run gen:api
 """
 
 from pathlib import Path
 
-from fdi.api.v1.openapi import render
+from fdi.api.openapi import render
 
 SNAPSHOT = Path(__file__).resolve().parents[3] / "frontend" / "lib" / "api" / "v1-openapi.json"
 
@@ -20,7 +20,7 @@ def test_the_frontend_openapi_snapshot_is_current() -> None:
     committed = SNAPSHOT.read_text(encoding="utf-8").replace("\r\n", "\n")
     assert committed == render(), (
         "frontend/lib/api/v1-openapi.json is stale: run "
-        "`python -m fdi.api.v1.openapi > ../frontend/lib/api/v1-openapi.json` "
+        "`python -m fdi.api.openapi > ../frontend/lib/api/v1-openapi.json` "
         "from backend/, then `pnpm run gen:api` in frontend/")
 
 

@@ -24,7 +24,6 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-
     # Report-erase hooks (R3.4): the types another module registers with.
     from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
 
@@ -45,7 +44,7 @@ if TYPE_CHECKING:
     from fdi.modules.companies.services.crossdoc import resolve_entities
     from fdi.modules.companies.services.filings import ERASE_HOOKS
     from fdi.modules.companies.services.registry import CompanyCurationError, CompanyRegistry
-    from fdi.modules.companies.services.resolution import backfill_companies, resolve_and_commit
+    from fdi.modules.companies.services.resolution import resolve_and_commit
 
     # Stages: the issuer stage's name (the worker resolves a Report once it completes).
     from fdi.modules.companies.stages.issuer import ISSUER_STAGE
@@ -65,7 +64,6 @@ _EXPORTS: dict[str, str] = {
     "ERASE_HOOKS": "fdi.modules.companies.services.filings",
     "CompanyCurationError": "fdi.modules.companies.services.registry",
     "CompanyRegistry": "fdi.modules.companies.services.registry",
-    "backfill_companies": "fdi.modules.companies.services.resolution",
     "resolve_and_commit": "fdi.modules.companies.services.resolution",
     "ISSUER_STAGE": "fdi.modules.companies.stages.issuer",
 }
@@ -104,7 +102,6 @@ __all__ = [
     "ERASE_HOOKS",
     "CompanyCurationError",
     "CompanyRegistry",
-    "backfill_companies",
     "resolve_and_commit",
     "resolve_entities",
     # stages

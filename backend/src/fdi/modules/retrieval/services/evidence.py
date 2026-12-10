@@ -4,7 +4,7 @@ targets, paths, channels) and validates before any I/O, the package it returns
 (Evidence, Report outcomes, path outcomes, the Fiscal-year grouping), and the
 JSON bodies the API serves them as.
 
-Cut out of `fdi.modules.retrieval.services.unified` (restructure Task 14); the
+Cut out of `fdi.modules.retrieval.services.unified`; the
 bodies are verbatim.
 """
 
@@ -53,7 +53,7 @@ Channel = Literal["dense", "bm25"]
 
 # The most Evidence one hybrid request returns. The pre-S4 routes took any k;
 # `legacy_search` clamps to this rather than refuse.
-_MAX_K = 200
+MAX_K = 200
 
 
 class Scope(BaseModel):
@@ -140,7 +140,7 @@ class RetrievalRequest(BaseModel):
     scope: Scope = Field(default_factory=Scope)
     paths: tuple[RetrievalPath, ...] = ()
     targets: tuple[StructuralTarget, ...] = Field(default=(), max_length=20)
-    k: int = Field(default=10, ge=1, le=_MAX_K)
+    k: int = Field(default=10, ge=1, le=MAX_K)
     expand: bool = True
     channels: tuple[Channel, ...] = ("dense", "bm25")
 

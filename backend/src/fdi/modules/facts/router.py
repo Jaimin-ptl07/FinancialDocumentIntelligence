@@ -32,11 +32,11 @@ from fdi.modules.facts.domain.financial_facts import FinancialFact, Observation
 from fdi.modules.facts.domain.projection import line_item_evidence_id
 from fdi.modules.facts.models import FinancialValidationRow
 from fdi.modules.facts.schemas import (
-    _FY,
-    _ID,
-    _MAX_CONCEPTS,
-    _MAX_YEARS,
-    _TAG,
+    FY,
+    ID,
+    MAX_CONCEPTS,
+    MAX_YEARS,
+    TAG,
     BasisIn,
     CalculateIn,
     CalculationOut,
@@ -146,13 +146,13 @@ def _unique(values: Sequence[str]) -> list[str]:
     return list(dict.fromkeys(values))
 
 
-CompanyId = Annotated[str, Path(pattern=_ID)]
+CompanyId = Annotated[str, Path(pattern=ID)]
 ConceptsQ = Annotated[
-    list[ConceptTag], Query(alias="concept", min_length=1, max_length=_MAX_CONCEPTS)]
+    list[ConceptTag], Query(alias="concept", min_length=1, max_length=MAX_CONCEPTS)]
 YearsQ = Annotated[
-    list[FiscalYear], Query(alias="fiscal_year", min_length=1, max_length=_MAX_YEARS)]
+    list[FiscalYear], Query(alias="fiscal_year", min_length=1, max_length=MAX_YEARS)]
 OptionalYearsQ = Annotated[
-    list[FiscalYear] | None, Query(alias="fiscal_year", max_length=_MAX_YEARS)]
+    list[FiscalYear] | None, Query(alias="fiscal_year", max_length=MAX_YEARS)]
 BasisQ = Annotated[BasisIn, Query()]
 
 
@@ -174,8 +174,8 @@ async def financial_facts(
 )
 async def financial_fact(
     company_id: CompanyId,
-    concept: Annotated[str, Path(pattern=_TAG)],
-    fiscal_year: Annotated[str, Path(pattern=_FY)],
+    concept: Annotated[str, Path(pattern=TAG)],
+    fiscal_year: Annotated[str, Path(pattern=FY)],
     session: SessionDep, store: StoreDep, basis: BasisQ = BasisIn.CONSOLIDATED,
 ) -> FactOut:
     """One fact with every Observation behind it. 404 with the gap's reason

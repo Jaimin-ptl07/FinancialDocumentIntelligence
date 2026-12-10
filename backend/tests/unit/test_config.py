@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from fdi.platform.config import Settings
+from fdi.core.config import Settings
 from tests.conftest import TEST_SIGNING_SECRET
 
 REQUIRED = {
@@ -135,7 +135,7 @@ def test_extraction_schema_path_default(
 ) -> None:
     """The default must resolve to the committed schema file regardless of
     cwd -- it is computed from this package's own on-disk location
-    (backend/src/fdi/platform/config.py), not left bare-relative (which only
+    (backend/src/fdi/core/config.py), not left bare-relative (which only
     ever resolved from a repo-root cwd, neither of the project's two real
     execution contexts: `uv run --directory backend` or the Docker image's
     `WORKDIR /app`). Proven here by chdir-ing somewhere else first."""
@@ -237,14 +237,14 @@ def test_schema_path_default_resolves_to_a_file_that_exists() -> None:
     an unreadable seed makes `load_schema` return `({}, "seed")` -- a 200 from
     GET /schema with zero modules, and an extraction that finds nothing.
     """
-    from fdi.platform.config import _default_schema_path
+    from fdi.core.config import _default_schema_path
 
     assert _default_schema_path().is_file()
 
 
 def test_schema_path_falls_back_when_the_repo_layout_is_absent(tmp_path) -> None:
     """The image's layout: repo-root arithmetic misses, the WORKDIR copy hits."""
-    from fdi.platform.config import _SCHEMA_RELPATH, _first_existing
+    from fdi.core.config import _SCHEMA_RELPATH, _first_existing
 
     missing = tmp_path / "venv" / "lib" / _SCHEMA_RELPATH
     present = tmp_path / "app" / _SCHEMA_RELPATH
@@ -258,7 +258,7 @@ def test_schema_path_reports_the_primary_candidate_when_nothing_exists(
     tmp_path,
 ) -> None:
     """No candidate resolving must not crash Settings construction."""
-    from fdi.platform.config import _first_existing
+    from fdi.core.config import _first_existing
 
     first = tmp_path / "a.json"
     assert _first_existing(first, tmp_path / "b.json") == first

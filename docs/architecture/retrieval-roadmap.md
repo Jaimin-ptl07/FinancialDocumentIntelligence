@@ -2,6 +2,8 @@
 
 > **2026-12-05:** the structure graph moved from Neo4j to Postgres (`graph_node`/`graph_edge`, ADR-0026, #133). Neo4j mentions below are history.
 
+> **2026-12-09:** the backend was restructured into a modular monolith (ADR-0027): `fdi.core`, `fdi.pipeline`, `fdi.platform`, `fdi.api.routes` and the other pre-restructure paths below are history. [modular-monolith-path-map.md](modular-monolith-path-map.md) gives each file's current home, and [modular-monolith.md](modular-monolith.md) is the guide to the current layout.
+
 - **Status:** ✅ **COMPLETE 2026-07-18 (RT-1…RT-8 all done).** The **second half** of the system: retrieval tools over the artifacts,
   vectors, graph, tables, and cross-document entities the ingestion layer (SP-1…SP-18, complete)
   produced. **User-selected shape:** (1) each tool is BOTH an HTTP retrieval endpoint AND an

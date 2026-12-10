@@ -28,7 +28,7 @@ grouping by Fiscal year, the matched/no_match/not_processed Report status, and
 the ONE function that builds a vector-store filter expression -- from resolved
 ids and closed vocabularies only, re-validated here as defence in depth.
 
-Pure (`fdi.core` law): no I/O, deterministic. Total except
+Pure (`domain` law): no I/O, deterministic. Total except
 `scope_filter_expression`, which raises on an unsafe value ON PURPOSE: its
 inputs are produced by code, never read from a document, so an unsafe one is a
 programming error that must not become a filter that silently widens.

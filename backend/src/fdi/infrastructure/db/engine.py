@@ -7,8 +7,8 @@ asyncio.run() coroutine and dispose it in `finally`; FastAPI builds one in
 lifespan. Both own it for exactly as long as their event loop lives.
 
 `SessionDep` / `SessionFactoryDep` open requests off the factory lifespan
-put on `app.state` (moved here from `fdi.api.deps`, ruling R3.7: every
-module's routers need them, so they sit below the modules).
+put on `app.state` (ruling R3.7: every module's routers need them, so they
+sit below the modules).
 """
 
 from collections.abc import AsyncIterator

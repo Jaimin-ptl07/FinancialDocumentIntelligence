@@ -25,8 +25,7 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
-from fdi.modules.agents import EXTRACTION, Gate, RegisteredTool, ToolEnv, ToolResult
-from fdi.modules.agents import Args as _Args
+from fdi.modules.agents import EXTRACTION, Args, Gate, RegisteredTool, ToolEnv, ToolResult
 from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.extraction import (
     EngineDeps,
@@ -110,7 +109,7 @@ def _needs_review(rows: Sequence[Mapping[str, object]]) -> list[dict[str, object
 # --------------------------------------------------------------------------
 
 
-class _NoArgs(_Args):
+class _NoArgs(Args):
     pass
 
 
@@ -122,7 +121,7 @@ async def _list_schemas(args: BaseModel, env: ToolEnv) -> ToolResult:
         "field_count": s.field_count} for s in schemas]})
 
 
-class GetSchemaArgs(_Args):
+class GetSchemaArgs(Args):
     schema_id: _Id
     version: int | None = Field(default=None, ge=1)
 
@@ -135,7 +134,7 @@ async def _get_schema(args: BaseModel, env: ToolEnv) -> ToolResult:
                        "fields": _fields(view)})
 
 
-class AddFieldArgs(_Args):
+class AddFieldArgs(Args):
     schema_id: _Id = Field(description="the schema to add to; when it is not yours, your "
                                        "own copy of it is made first")
     field_name: Annotated[str, StringConstraints(min_length=2, max_length=120)] = Field(
@@ -199,7 +198,7 @@ async def _add_field(args: BaseModel, env: ToolEnv) -> ToolResult:
     return ToolResult(detail | {"created": True})
 
 
-class PlanArgs(_Args):
+class PlanArgs(Args):
     schema_id: _Id
     report_ids: list[_Id] = Field(min_length=1, max_length=10)
     field_ids: list[_Id] | None = Field(

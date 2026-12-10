@@ -20,8 +20,8 @@ Rows are locked FOR UPDATE SKIP LOCKED while being published, so the fast
 path and any number of relays never publish the same row concurrently.
 
 The stale sweep runs one sweeper per topic (R3.2), registered at boot by the
-composition root in a fixed order: the agent-run sweep (`fdi.pipeline.
-agent_runs`) before the API-job sweep (`sweep_stale_jobs`, below). This
+composition root in a fixed order: the agent-run sweep (`fdi.modules.agents.
+runtime`) before the API-job sweep (`sweep_stale_jobs`, below). This
 module names no module that owns a topic.
 """
 
@@ -53,7 +53,7 @@ class MessageSender(Protocol):
 @dataclass(frozen=True)
 class OutboxPublisher:
     """Topic -> the task that consumes it. Built at the composition root
-    (the API lifespan, the relay CLI); `pipeline` never names a task."""
+    (the API lifespan, the relay CLI); a module never names a task."""
 
     agent_run: MessageSender
     api_job: MessageSender

@@ -1,7 +1,6 @@
 """The AgentClient seam: complete(messages, tools, *, meta) -> AgentResponse.
 AzureOpenAIAgentClient (fdi.modules.agents.infrastructure.azure_agent, does I/O) structurally
-satisfies
-this without importing it -- platform may not import pipeline. FakeAgentClient
+satisfies this without importing it: the adapter never names the port. FakeAgentClient
 lives here for tests: no live Azure OpenAI call anywhere in the default suite.
 complete() is SYNCHRONOUS, matching SemanticClient.classify /
 EmbeddingClient.embed -- the established convention for external-API client

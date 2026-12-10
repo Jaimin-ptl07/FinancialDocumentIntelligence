@@ -1,8 +1,8 @@
 """AzureOpenAIAgentClient -- AgentClient backed by Azure OpenAI (GPT).
-Lives in platform (does I/O), not pipeline: the AgentClient protocol and
-FakeAgentClient live in fdi.modules.agents.ports. This module structurally
-satisfies that protocol without importing it -- platform may not import
-pipeline per the layered architecture contract. AzureOpenAI is imported at
+Lives in agents' `infrastructure/` (does I/O): the AgentClient protocol and
+FakeAgentClient live in fdi.modules.agents.ports, and this adapter satisfies
+that protocol structurally (rule 2: `infrastructure` sits beside `ports`, below
+the services). AzureOpenAI is imported at
 module level so tests can monkeypatch
 fdi.modules.agents.infrastructure.azure_agent.AzureOpenAI -- no
 live Azure OpenAI call in the default suite. Reuses the SAME FDI_GPT_*
@@ -15,6 +15,7 @@ import time
 
 from openai import AzureOpenAI
 
+from fdi.core.config import Settings
 from fdi.infrastructure.llm.model_policy import (
     ChatRequest,
     ModelCallPolicy,
@@ -23,12 +24,11 @@ from fdi.infrastructure.llm.model_policy import (
     effective_model,
 )
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
-from fdi.platform.config import Settings
 from fdi.shared.llm.call import CallMeta
 
 
 class AzureOpenAIAgentClient:
-    """AgentClient backed by Azure OpenAI. Lives in platform (does I/O)."""
+    """AgentClient backed by Azure OpenAI (does I/O)."""
 
     def __init__(
         self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,

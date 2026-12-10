@@ -1,17 +1,16 @@
 """The prompt and model registry's request-scoped dependencies (ruling
 R3.7): the process's registry, the usage ledger its test call writes
-through (R21.1), and the model client that test call probes. Moved out of
-`fdi.api.deps`.
+through (R21.1), and the model client that test call probes.
 
-Also the registry routes' shared request glue (moved out of the router in
-Task 9, so evaluation's draft-eval routes reach it through llmops' public
-API): the `{kind}` path parameter, a draft's lookup by name, and how the
-gate's refusals map to HTTP."""
+Also the registry routes' shared request glue (kept out of the router, so
+evaluation's draft-eval routes reach it through llmops' public API): the `{kind}`
+path parameter, a draft's lookup by name, and how the gate's refusals map to HTTP."""
 
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Request, status
 
+from fdi.core.config import Settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.ports import ModelProbe, UsageLedger, UsageLedgerFactory
@@ -21,9 +20,8 @@ from fdi.modules.llmops.repository import (
     LlmRegistryRepository,
 )
 from fdi.modules.llmops.schemas import Kind
-from fdi.modules.llmops.services.registry.gate import PROD_REFUSAL, GateRefused, NotAdmin
-from fdi.modules.llmops.services.registry.resolver import LlmRegistry
-from fdi.platform.config import Settings
+from fdi.modules.llmops.services.gate import PROD_REFUSAL, GateRefused, NotAdmin
+from fdi.modules.llmops.services.resolver import LlmRegistry
 
 KindPath = Annotated[Kind, Path(description="`prompt` or `model`")]
 # What a registry route catches and maps to HTTP (`registry_refused`).

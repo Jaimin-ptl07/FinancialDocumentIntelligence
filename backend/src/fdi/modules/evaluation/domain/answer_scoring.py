@@ -104,7 +104,7 @@ for it: a correct refusal is the whole task, and requiring a citation that
 cannot exist would make the kind uncompletable. An endpoint that failed is
 still `failed`, never a correct refusal.
 
-Pure (`fdi.core` law): no I/O, no LLM, deterministic.
+Pure (`domain` law): no I/O, no LLM, deterministic.
 """
 
 from __future__ import annotations

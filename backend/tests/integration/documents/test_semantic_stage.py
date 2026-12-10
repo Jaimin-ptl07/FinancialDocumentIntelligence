@@ -494,10 +494,10 @@ async def _seeded_registry(session_factory):  # type: ignore[no-untyped-def]
     over it (every pin reads what is live now)."""
     from sqlalchemy import delete
 
+    from fdi.core.config import get_settings
     from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
-    from fdi.modules.llmops.services.registry.resolver import LlmRegistry, fallback_versions
-    from fdi.modules.llmops.services.registry.seed import seed_registry
-    from fdi.platform.config import get_settings
+    from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+    from fdi.modules.llmops.services.seed import seed_registry
     from fdi.workers.composition import ALL_PROMPTS
 
     async with session_factory() as s:

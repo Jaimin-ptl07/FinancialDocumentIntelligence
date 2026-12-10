@@ -209,7 +209,7 @@ async def test_chunks_stage_produces_records(session_factory, store) -> None:
 
 
 async def test_chunks_is_successor_of_all_five_deps() -> None:
-    import fdi.pipeline.stages  # noqa: F401 - registers built-ins
+    import fdi.workers.composition  # noqa: F401 - registers every module's stages
     from fdi.modules.documents import REGISTRY
     from fdi.modules.documents import DagResolver as _DagResolver
 

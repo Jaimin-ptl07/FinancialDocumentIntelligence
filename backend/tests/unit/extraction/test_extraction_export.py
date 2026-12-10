@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from fdi.modules.extraction.domain.schema.parsing import field_from_mapping, group_from_mapping
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schema_values import DraftView, draft_snapshot, snapshot_view
-from fdi.modules.extraction.services.values import FieldColumn, ReportRow, ResultTable, ValueView
+from fdi.modules.extraction.services.views import FieldColumn, ReportRow, ResultTable, ValueView
 
 
 def _value(field_id: str, value: object) -> ValueView:

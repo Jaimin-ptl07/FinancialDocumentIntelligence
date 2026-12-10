@@ -2,9 +2,34 @@
 
 Python backend for the Financial Document Intelligence ingestion platform (`fdi`).
 
-This is the SP-1 "walking skeleton": it wires the integration seams (API, queue,
-workers, database, object storage, cache) without doing real document processing.
-Source lives under `src/fdi`; tests live under `tests/` (`unit`, `integration`, `e2e`).
+Source lives under `src/fdi`; tests live under `tests/` (`unit`, `integration`,
+`contract`, `e2e`).
+
+## Architecture
+
+The backend is a modular monolith packaged by business module (ADR-0027). Read
+[`docs/architecture/modular-monolith.md`](../docs/architecture/modular-monolith.md)
+for the tree, the import rules, where each capability lives, and the agentic
+research flow traced file by file.
+
+```
+src/fdi/
+├── main.py, lifespan.py   the FastAPI app and its composition root
+├── cli/                   console-script roots
+├── api/                   route registration (router.py) and app-level routers
+├── workers/               Celery app, tasks and process-wide registries
+├── modules/               identity, audit, llmops, usage, jobs, documents,
+│                          companies, facts, retrieval, extraction, agents,
+│                          research, evaluation (each: domain/, service(s),
+│                          repository, models, schemas, router(s), ...)
+├── infrastructure/        shared adapters: db, storage, broker, llm, ocr, embeddings
+├── observability/         tracing, sentry, langfuse, correlation
+├── core/                  config, logging, security
+└── shared/                tiny pure kernel
+```
+
+Modules import each other only downward in a fixed order and only through
+`fdi.modules.<m>` or `fdi.modules.<m>.domain`; `lint-imports` enforces it.
 
 ## Setup
 
@@ -19,8 +44,12 @@ Run from the repo root:
 ```powershell
 uv run --directory backend ruff check .
 uv run --directory backend mypy --strict src
+uv run --directory backend lint-imports --config .importlinter
 uv run --directory backend pytest -q
 ```
+
+Run `lint-imports` with stdout going to the console: on Windows it exits 1
+under a cp1252 redirect even when every contract is kept.
 
 `pytest -q` runs the whole suite — including the `e2e` round-trip tests, which
 silently **skip** unless the stack is up (`docker compose --profile core up -d`).

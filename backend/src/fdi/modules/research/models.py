@@ -1,8 +1,7 @@
 """Research's ORM models: Research sessions with their Findings, Evidence
 snapshots and saved Metric and comparison results, Research reports (S8,
 ADR-0013), and the idempotency record of every write an agent tool makes
-(`agent_write`, design §13.3). Cut out of `fdi.platform.db.models`; timestamps
-are server-side."""
+(`agent_write`, design §13.3). Timestamps are server-side."""
 
 from datetime import datetime
 

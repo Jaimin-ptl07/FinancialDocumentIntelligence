@@ -1,6 +1,6 @@
 """The supervisor's structured model output (the `understand` node's
-`Understanding`) and the small readers of model output its nodes share. Cut out of
-the graph module when Task 17 split it; bodies verbatim."""
+`Understanding`) and the small readers of model output its nodes share. Split out of
+the graph module (`graph.py`)."""
 
 import re
 from collections.abc import Sequence
@@ -8,9 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from fdi.modules.agents.domain.plan import (
-    Intent,
-)
+from fdi.modules.agents.domain.plan import Intent
 from fdi.modules.agents.domain.responses import fence_report_data, tool_message_content
 from fdi.modules.companies.domain.issuer import fiscal_year_period
 from fdi.modules.research.domain.report import ReportKind
@@ -33,7 +31,7 @@ class Understanding(_Lenient):
     reason: str = ""
 
 
-def _fiscal_years(values: Sequence[object]) -> list[str]:
+def fiscal_years(values: Sequence[object]) -> list[str]:
     out: list[str] = []
     for v in values:
         if isinstance(v, str):
@@ -44,12 +42,12 @@ def _fiscal_years(values: Sequence[object]) -> list[str]:
     return out[:10]
 
 
-def _data_tool_message(result: object) -> str:
+def data_tool_message(result: object) -> str:
     """A tool result as the model sees it: bounded, inside a data block."""
     return fence_report_data(tool_message_content(result))
 
 
-def _report_kind(value: object) -> ReportKind:
+def report_kind(value: object) -> ReportKind:
     try:
         return ReportKind(str(value))
     except ValueError:

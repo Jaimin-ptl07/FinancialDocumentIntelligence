@@ -3,7 +3,7 @@
  *  Pure: the same events always make the same timeline, so a reload that
  *  replays the stream from the start, or a reconnect that resumes it, draws
  *  exactly what was there before. Payloads are flat scalars by the backend's
- *  own rule (`fdi.core.agent_runtime.event`) -- never model reasoning, and
+ *  own rule (`fdi.modules.agents.domain.runtime.event`) -- never model reasoning, and
  *  tool arguments and results only as bounded structural summaries
  *  (ADR-0021) -- so nothing here can show private reasoning.
  *

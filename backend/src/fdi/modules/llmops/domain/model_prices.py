@@ -8,7 +8,7 @@ https://azure.microsoft.com/en-us/pricing/details/azure-openai/. The API
 lists gpt-4o-mini only at Data Zone rates (0.165 / 0.66); Data Zone is a flat
 1.1x of Global, so the Global figures here are 0.15 / 0.60.
 
-Pure (`fdi.core` law): no I/O.
+Pure (`domain` law): no I/O.
 """
 
 from __future__ import annotations

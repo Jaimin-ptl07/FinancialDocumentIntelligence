@@ -1,5 +1,5 @@
 """Jobs' Pydantic models: the 202 a queued request answers with, and a job's
-status (cut out of `fdi.api.schemas`)."""
+status."""
 
 from pydantic import BaseModel
 

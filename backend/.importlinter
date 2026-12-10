@@ -1,126 +1,11 @@
-# The layered purity contract -- the single most important structural rule in
-# this project. All twelve pipeline phases' algorithms live in `core`, and their
-# purity (no I/O, no config, no clock, no RNG) is what makes them testable
-# offline against frozen fixtures, deterministic across re-runs, and safely
-# re-runnable -- which incremental reprocessing depends on.
+# The modular monolith's import contracts: spec rules 1-5
+# (docs/superpowers/specs/2026-12-08-backend-modular-monolith-design.md).
 #
 # WARNING: this file is parsed with stdlib configparser, which does NOT strip
 # trailing inline comments. Writing `api | workers  # siblings` would make
 # "# siblings" part of the parsed layer name and silently corrupt the contract.
 # Every comment MUST be on its own standalone line.
-
-[importlinter]
-root_package = fdi
-# Needed by the core-no-langgraph contract below (it forbids EXTERNAL
-# packages); it only adds third-party packages to the graph, it does not
-# loosen any fdi-internal contract.
-include_external_packages = True
-
-[importlinter:contract:fdi-layers]
-name = FDI layered architecture
-type = layers
-containers =
-    fdi
-# Ordered high to low: a layer may import the layers below it, never above.
 #
-# `|` means INDEPENDENT SIBLINGS: api and workers may NOT import each other.
-# `:` would mean the opposite -- that they may. The separator that reads like
-# "or" is the strict one.
-layers =
-    api | workers
-    pipeline
-    platform
-    core
-# Mandatory, not decorative. A layers contract only constrains the modules it
-# LISTS. Without this, the day someone adds `fdi.utils`, `core` could import it
-# and CI would stay green -- a gate that looks enforced but leaks. `exhaustive`
-# forces every child of `fdi` to be either a declared layer or an explicit
-# `exhaustive_ignores` entry. It requires `containers`.
-exhaustive = true
-# Modular-monolith restructure (in progress): the new top-level packages are
-# outside this contract until the old trees are gone. Each module task removes
-# nothing here; Task 19 deletes this contract and switches on the staged
-# `fdi-entrypoints` contract at the end of this file instead.
-exhaustive_ignores =
-    modules
-    shared
-    infrastructure
-    observability
-    cli
-# ONE edge, named in full on both sides. Not a general `api -> workers` amnesty.
-#
-# `api/app.py` is the composition root: it is the only module allowed to know
-# both that `JobDispatcher` exists and which task goes in it. Routes take a
-# JobDispatcher and never name the task. Without this line the wiring itself is
-# the violation; with it -- and ONLY with this exact pair of module names -- the
-# wiring is legal and everything else is not.
-#
-# Both sides are spelled out in full, and that is the whole safety property.
-# Wildcards are what would make this theatre, and this is MEASURED, not a style
-# preference: with `fdi.api.* -> fdi.workers.*` here instead, routes.py importing
-# the task reports "Contracts: 1 kept, 0 broken" -- a green build with the exact
-# violation Task 17 exists to remove sitting in the tree. With the narrow pair
-# below, the same experiment reports
-#   fdi.api.routes -> fdi.workers.tasks (l.103)
-# and exits 1. Re-run that experiment before ever widening this line; a passing
-# build is not evidence the exemption is still narrow.
-#
-# The reverse (`fdi.workers.tasks -> fdi.api.deps`) is likewise still BROKEN, and
-# `exhaustive` still flags a new undeclared `fdi.utils`. Both re-checked with this
-# line in place.
-#
-# This entry is also self-cleaning: import-linter's default
-# `unmatched_ignore_imports_alerting = error` fails the run if the named import
-# stops existing, so a stale exemption cannot outlive the wiring it excuses.
-# Verified by deleting the lifespan import:
-#   "No matches for ignored import fdi.api.app -> fdi.workers.tasks." -> exit 1
-ignore_imports =
-    fdi.api.app -> fdi.workers.tasks
-
-# S6 (ADR-0008): the agent runtime is LangGraph, and it stays out of `core`.
-# Budget arithmetic, Run event payloads and write classes are pure
-# (`fdi.modules.agents.domain.runtime`); graphs and nodes live in `pipeline`, the
-# checkpointer in `platform`. A `core` that imported langgraph would make the
-# domain rules depend on a framework's release cadence.
-[importlinter:contract:core-no-langgraph]
-name = core does not import LangGraph
-type = forbidden
-source_modules =
-    fdi.core
-forbidden_modules =
-    langgraph
-    langchain_core
-
-# S10 (ADR-0015): tracing and monitoring are I/O; `core` stays pure. Spans and
-# correlation attributes are opened in `pipeline` / `platform`
-# (`fdi.observability.tracing`), never in a domain rule.
-[importlinter:contract:core-no-observability]
-name = core does not import tracing or monitoring
-type = forbidden
-source_modules =
-    fdi.core
-forbidden_modules =
-    opentelemetry
-    sentry_sdk
-
-# Registry R5 (Task 5.1b): the Postgres LISTEN connection is platform I/O
-# (`fdi.infrastructure.db.listener`); `pipeline` reaches the database through
-# platform, never through the asyncpg driver itself (indirect, via
-# platform, is the point: allowed).
-[importlinter:contract:pipeline-no-asyncpg]
-name = pipeline does not import asyncpg
-type = forbidden
-source_modules =
-    fdi.pipeline
-forbidden_modules =
-    asyncpg
-allow_indirect_imports = True
-
-# ===========================================================================
-# STAGED CONTRACTS for the modular-monolith restructure (spec rules 1-5).
-# Commented out until their packages are populated: each module task uncomments
-# its own entries (module-move recipe step 8). Every line, including each
-# commented one, stands alone -- configparser does not strip inline comments.
 # `|` = independent siblings (may NOT import each other); `:` = siblings that
 # may import each other; `(x)` = optional layer (a module may omit it).
 #
@@ -128,57 +13,82 @@ allow_indirect_imports = True
 # lowest first:
 #   identity -> audit -> llmops -> usage -> jobs -> documents -> companies
 #   -> facts -> retrieval -> extraction -> agents -> research -> evaluation
-# ===========================================================================
 
-# --- Rule 1 (R3.7): entrypoint layers. Switched on in Task 19, replacing
-# fdi-layers. Real edges, all downward: the CLIs import modules and
-# fdi.workers.tasks (to enqueue); fdi.main imports fdi.api.* and fdi.lifespan;
-# the composition root names fdi.workers.tasks; infrastructure imports
-# observability (artifact_store, model_policy, vectorstore -> tracing);
-# observability imports only core. `fdi.main`/`fdi.lifespan` exist from Task 19;
-# `core` is then the new app plumbing (config, logging, exceptions, security).
+[importlinter]
+root_package = fdi
+# Needed by the purity contract (rule 3), which forbids EXTERNAL packages; it only
+# adds third-party packages to the graph, it does not loosen any fdi-internal
+# contract.
+include_external_packages = True
+
+# --- Rule 1 (R3.7): entrypoint layers. The console-script roots import modules
+# and fdi.workers.tasks (to enqueue); fdi.main imports fdi.api and fdi.lifespan;
+# the lifespan (the API's composition root) names fdi.workers.tasks; the worker
+# imports modules; infrastructure imports observability; `core` (config,
+# logging, security) and the shared kernel sit at the bottom.
+[importlinter:contract:fdi-entrypoints]
+name = FDI entrypoints above modules above infrastructure
+type = layers
+containers =
+    fdi
+layers =
+    cli
+    main : lifespan
+    api | workers
+    modules
+    infrastructure
+    observability
+    core | shared
+# Mandatory, not decorative. A layers contract only constrains the modules it
+# LISTS. Without this, the day someone adds `fdi.utils`, `core` could import it
+# and CI would stay green. `exhaustive` forces every child of `fdi` to be a
+# declared layer; there are no `exhaustive_ignores`.
+exhaustive = true
+# The `main : lifespan` layer sits above `workers`, so the API's composition root
+# naming `fdi.workers.tasks` needs no exemption here; `fdi-composition-root-workers`
+# (below) holds the record of that one edge and forbids every other.
 #
-# [importlinter:contract:fdi-entrypoints]
-# name = FDI entrypoints above modules above infrastructure
-# type = layers
-# containers =
-#     fdi
-# layers =
-#     cli
-#     main : lifespan
-#     api | workers
-#     modules
-#     infrastructure
-#     observability
-#     core | shared
-# exhaustive = true
-#
+# The models registry (spec: infrastructure/db/models_registry.py) exists to import
+# every module's ORM `models` so `Base.metadata` is complete for Alembic, the app and
+# the worker (string relationships resolve only when every model module is loaded).
+# It imports `models` and nothing else of any module; each module's models contract
+# names it as an allowed importer. Named in full on the importing side (R19.3(b)).
+ignore_imports =
+    fdi.infrastructure.db.models_registry -> fdi.modules.*.models
+
 # The composition root may name ONE worker module, the task shims, and nothing
-# else of `workers` (the narrow successor of today's fdi.api.app ->
-# fdi.workers.tasks exemption). Task 19 names the side that holds the import
-# (main or lifespan) in full; unmatched_ignore_imports_alerting keeps it honest.
-#
-# [importlinter:contract:fdi-composition-root-workers]
-# name = Only the composition root names the worker tasks
-# type = forbidden
-# source_modules =
-#     fdi.main
-#     fdi.lifespan
-# forbidden_modules =
-#     fdi.workers
-# ignore_imports =
-#     fdi.lifespan -> fdi.workers.tasks
+# else of `workers` (R19.3(a)). `fdi.lifespan` is the API's composition root
+# (`fdi.main` imports it): the only module allowed to know both that
+# `StageDispatcher` exists and which task goes in it; routes take a dispatcher
+# and never name the task. A router importing the task fails `api | workers`
+# independence in `fdi-entrypoints`; anything else in `fdi.main`/`fdi.lifespan`
+# naming a worker module fails here. The ignore is ONE edge, named in full on
+# both sides: never widen it to a wildcard. It is self-cleaning: import-linter's
+# default `unmatched_ignore_imports_alerting = error` fails the run if the named
+# import stops existing, so the exemption cannot outlive the wiring it excuses.
+[importlinter:contract:fdi-composition-root-workers]
+name = Only the composition root names the worker tasks
+type = forbidden
+source_modules =
+    fdi.main
+    fdi.lifespan
+forbidden_modules =
+    fdi.workers
+ignore_imports =
+    fdi.lifespan -> fdi.workers.tasks
 
-# --- Rule 2: layers inside every module (top first). Derived from the measured
-# intra-module edges of the final map: routers -> dependencies -> services;
-# research graphs -> supervisor -> services : tools (mutual: research_reports
-# <-> the specialist registry); agents runtime <-> prompts (mutual until R3.3);
-# documents pipeline -> services (run -> intake.document_key) while stages ->
-# pipeline and companies services -> stages, so the application tier is one
-# `:` layer; agents infrastructure -> repositories (notify -> EVENT_CHANNEL);
-# repositories -> models; ports/models/schemas -> domain. A module task adds
-# its module to `containers` when it switches the contract on, and tightens a
-# `:` to `|` where its own imports allow.
+# --- Rule 2: layers inside every module (top first); a module's console-script
+# commands (`cli`, R19.1) sit beside its routers. Derived from the measured
+# intra-module edges: routers -> dependencies -> services; research graphs ->
+# supervisor -> services : tools (mutual: research's report tools <-> the
+# specialist registry); agents runtime <-> prompts; documents pipeline ->
+# services (run -> intake.document_key) while stages -> pipeline and companies
+# services -> stages, so the application tier is one `:` layer (jobs' top-level
+# submission, limits, outbox, leases and dispatch files belong to it);
+# agents infrastructure -> repositories (notify -> EVENT_CHANNEL); repositories
+# -> models; ports/models/schemas -> domain. Every module is listed in
+# `containers`; a new module is added there. A layer name no module has yet is
+# not listed: add it when a module first needs it.
 #
 [importlinter:contract:fdi-module-layers]
 name = Inside a module: routers over services over adapters over domain
@@ -198,24 +108,23 @@ containers =
     fdi.modules.research
     fdi.modules.evaluation
 layers =
-    (routers) | (router) | (tasks)
-# R11.5 (Task 17): presenters (response mappers, refusal helpers) sit beside the
+    (routers) | (router) | (cli)
+# R11.5: presenters (response mappers, refusal helpers) sit beside the
 # request dependencies, above the services whose values they map.
     (dependencies) : (presenters)
     (graphs)
     (supervisor)
-    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
+    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch)
     (repository) : (repositories) : (infrastructure)
-# Task 18: evaluation's built-in eval candidates are pure (they import only its
+# evaluation's built-in eval candidates are pure (they import only its
 # domain types), below the runner that registers them.
     (ports) : (models) : (schemas) : (erase) : (candidates)
     (domain)
 
-# --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
-# core-no-observability). Task 5 switches it on for fdi.shared; each module task
-# adds `fdi.modules.<m>.domain` to source_modules. Task 19 adds the new
-# `fdi.core.config` to forbidden_modules once it exists (until then the config
-# module is fdi.platform.config).
+# --- Rule 3: domain purity (replaces and generalises the old core-no-langgraph /
+# core-no-observability contracts): every module's `domain` and the shared kernel
+# import no framework, no I/O client, no infrastructure or observability, and not
+# the Settings (`fdi.core.config`).
 [importlinter:contract:fdi-domain-purity]
 name = Domain and shared kernel are pure
 type = forbidden
@@ -231,7 +140,7 @@ source_modules =
     fdi.modules.agents.domain
     fdi.modules.research.domain
     fdi.modules.evaluation.domain
-# A module task adds `fdi.modules.<m>.domain` here.
+# A new module with a `domain` package adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
     fastapi
@@ -244,51 +153,15 @@ forbidden_modules =
     pymilvus
     opentelemetry
     sentry_sdk
+    asyncpg
     fdi.infrastructure
     fdi.observability
-    fdi.platform.config
+    fdi.core.config
 
-# --- Rule 1, the part that can be expressed already: infrastructure sits above
-# observability, which sits above the shared kernel. Not exhaustive: the rest of
-# the tree is still in fdi-layers until Task 19 replaces both with
-# fdi-entrypoints.
-[importlinter:contract:fdi-infrastructure-layers]
-name = Infrastructure above observability above the shared kernel
-type = layers
-containers =
-    fdi
-layers =
-    infrastructure
-    observability
-    shared
-
-# Transitional (Task 5): code that left fdi.platform is no longer covered by the
-# old fdi-layers contract, so its downward-only direction is pinned here.
-# Task 19's fdi-entrypoints contract replaces both of these.
-[importlinter:contract:transitional-core-below-infrastructure]
-name = core does not import infrastructure or observability
-type = forbidden
-source_modules =
-    fdi.core
-forbidden_modules =
-    fdi.infrastructure
-    fdi.observability
-
-[importlinter:contract:transitional-infrastructure-below-application]
-name = infrastructure, observability and shared do not import pipeline, api or workers
-type = forbidden
-source_modules =
-    fdi.infrastructure
-    fdi.observability
-    fdi.shared
-forbidden_modules =
-    fdi.pipeline
-    fdi.api
-    fdi.workers
-
-# --- Rule 4: module dependency order (measured; top first). Each module task
-# adds its module. Option 1 (owner): a module's repository/repositories may
-# import another module's models for read-only joins -- and only those.
+# --- Rule 4: module dependency order (measured; top first). A new module is
+# added at its place in the order. Option 1 (owner): a module's
+# repository/repositories may import another module's models for read-only
+# joins -- and only those.
 #
 [importlinter:contract:fdi-module-order]
 name = Modules depend only downward in the measured order
@@ -317,27 +190,33 @@ unmatched_ignore_imports_alerting = none
 # --- Rule 5: public API only. A module's PUBLIC surface is exactly its
 # `__init__` (fdi.modules.<m>) and its `domain` package. EVERY other child is
 # protected: service/services, repository/repositories, models, schemas,
-# dependencies, tasks, ports, stages, infrastructure, router/routers, and the
-# module-specific sub-packages and files (pipeline, runtime, tools, prompts,
-# supervisor, graphs, submission, limits, outbox, leases, dispatch,
-# route_events, ...). Two contracts per module, shown for identity (list the
-# children the module actually has). Allowed importers: the module itself and
-# the entrypoints that compose it; for `models` also every module's
-# repository/repositories (Option 1, read-only joins) and the models registry.
+# dependencies, presenters, ports, stages, infrastructure, router/routers, cli,
+# and the module-specific sub-packages and files (pipeline, runtime, tools,
+# prompts, supervisor, graphs, submission, limits, outbox, leases, dispatch,
+# erase, candidates, ...).
 #
-# Each module task appends its own pair below, copying this one and keeping only the
-# children the module has (identity has no domain package, so none is listed).
-# Task 19 adds fdi.main and fdi.lifespan to every allowed_importers once they exist.
+# Every module has a pair of contracts, listing only the children it actually has
+# (identity has no domain package, so none is listed):
+#   fdi-public-api-<m>: allowed importers are the module itself and the
+#     entrypoints that compose it (fdi.main, fdi.lifespan, fdi.api, fdi.workers,
+#     fdi.cli).
+#   fdi-public-api-<m>-models: allowed importers are the module itself, every
+#     module's repository/repositories (Option 1, read-only joins) and the models
+#     registry -- no entrypoint -- plus the named row-type-use files (R11.1).
+# A new module adds its own pair.
 [importlinter:contract:fdi-public-api-identity]
 name = identity is reached only through its __init__ and domain
 type = protected
 protected_modules =
-    fdi.modules.identity.routers
+    fdi.modules.identity.router
     fdi.modules.identity.dependencies
     fdi.modules.identity.repository
     fdi.modules.identity.schemas
+    fdi.modules.identity.cli
 allowed_importers =
     fdi.modules.identity
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -352,9 +231,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
-    fdi.cli
 
 [importlinter:contract:fdi-public-api-audit]
 name = audit is reached only through its __init__ and domain
@@ -363,8 +239,11 @@ protected_modules =
     fdi.modules.audit.router
     fdi.modules.audit.dependencies
     fdi.modules.audit.repositories
+    fdi.modules.audit.cli
 allowed_importers =
     fdi.modules.audit
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -379,8 +258,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-llmops]
 name = llmops is reached only through its __init__ and domain
@@ -391,8 +268,11 @@ protected_modules =
     fdi.modules.llmops.services
     fdi.modules.llmops.repository
     fdi.modules.llmops.ports
+    fdi.modules.llmops.schemas
 allowed_importers =
     fdi.modules.llmops
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -407,9 +287,7 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
-# Row-type use (R11.1, Task 18): the eval job (evaluation's `llm_eval`) reads and
+# Row-type use (R11.1): the eval job (evaluation's `llm_eval`) reads and
 # writes `llm_eval_run` only through llmops' public LlmEvalRunRepository (R10.1); these
 # files annotate with the rows it returns and read their attributes -- they never
 # query, construct or mutate one. Named per file, never a wildcard.
@@ -430,6 +308,8 @@ protected_modules =
     fdi.modules.usage.infrastructure
 allowed_importers =
     fdi.modules.usage
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -444,8 +324,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -463,6 +341,8 @@ protected_modules =
     fdi.modules.jobs.schemas
 allowed_importers =
     fdi.modules.jobs
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -477,8 +357,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-documents]
 name = documents is reached only through its __init__ and domain
@@ -495,14 +373,11 @@ protected_modules =
     fdi.modules.documents.schemas
 allowed_importers =
     fdi.modules.documents
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 19 deletes this entry (the stage collector imports documents' stages package to
-# register them; fdi.workers.composition collects every module's stages from Task 19).
-    fdi.pipeline.stages
 
 [importlinter:contract:fdi-public-api-documents-models]
 name = documents' ORM models are read only by repositories
@@ -514,19 +389,18 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 # Row-type use (R11.1): these companies files annotate with the Document rows that
 # documents' public repositories return -- they never query, construct or mutate them
 # (mutation goes through DocumentRepository, R10.1). Named per file, never a wildcard.
-# A later DTO pass may replace them (pathmap.toml [decouple]).
+# A later DTO pass may replace them (docs/architecture/modular-monolith-path-map.md,
+# "Hand-edit decouplings"; ADR-0027 follow-ups).
 # row-type use (R11.1): Document; no queries
     fdi.modules.companies.services.registry
 # row-type use (R11.1): Document; no queries
     fdi.modules.companies.services.filings
 # row-type use (R11.1): Document; no queries
     fdi.modules.companies.routers.companies
-# Row-type use (R11.1, Task 14): retrieval's graph queries and Retrieval service annotate
+# Row-type use (R11.1): retrieval's graph queries and Retrieval service annotate
 # with the Document rows documents' public repositories (RegistryRepository,
 # DocumentRepository) and companies' CompanyRegistry.report_documents return, and read
 # their attributes; they never query, construct or mutate them.
@@ -534,14 +408,11 @@ allowed_importers =
     fdi.modules.retrieval.services.graphquery
 # row-type use (R11.1): Document; no queries
     fdi.modules.retrieval.services.unified
-# Row-type use (R11.1, Task 13): the extract/factsheet jobs' submit-time check
+# Row-type use (R11.1): the extract/factsheet jobs' submit-time check
 # (`indexed_document`) returns the latest Document row DocumentRepository.list_by_doc_key
 # gave it, annotated as such; it never queries, constructs or mutates one.
 # row-type use (R11.1): Document; no queries
     fdi.modules.extraction.services.extractor.orchestrator
-# Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
-# read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
-    fdi.cli.facts
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain
@@ -555,16 +426,14 @@ protected_modules =
     fdi.modules.companies.repositories
     fdi.modules.companies.schemas
     fdi.modules.companies.erase
+    fdi.modules.companies.cli
 allowed_importers =
     fdi.modules.companies
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 19 deletes this entry (the stage collector imports companies' stages package to
-# register them; fdi.workers.composition collects every module's stages from Task 19).
-    fdi.pipeline.stages
 
 [importlinter:contract:fdi-public-api-companies-models]
 name = companies' ORM models are read only by repositories
@@ -576,8 +445,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-facts]
 name = facts is reached only through its __init__ and domain
@@ -590,14 +457,11 @@ protected_modules =
     fdi.modules.facts.schemas
 allowed_importers =
     fdi.modules.facts
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 19 deletes this entry (the stage collector imports facts' stages package to
-# register them; fdi.workers.composition collects every module's stages from Task 19).
-    fdi.pipeline.stages
 
 [importlinter:contract:fdi-public-api-facts-models]
 name = facts' ORM models are read only by repositories
@@ -609,11 +473,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
-# Entrypoint (R3.7): `fdi-facts rebuild` drops facts' own projection tables (covered by
-# fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
-    fdi.cli.facts
 
 [importlinter:contract:fdi-public-api-retrieval]
 name = retrieval is reached only through its __init__ and domain
@@ -626,16 +485,14 @@ protected_modules =
     fdi.modules.retrieval.infrastructure
     fdi.modules.retrieval.ports
     fdi.modules.retrieval.schemas
+    fdi.modules.retrieval.cli
 allowed_importers =
     fdi.modules.retrieval
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 19 deletes this entry (the stage collector imports retrieval's stages package to
-# register them; fdi.workers.composition collects every module's stages from Task 19).
-    fdi.pipeline.stages
 
 [importlinter:contract:fdi-public-api-retrieval-models]
 name = retrieval's ORM models are read only by repositories
@@ -647,8 +504,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-extraction]
 name = extraction is reached only through its __init__ and domain
@@ -660,8 +515,11 @@ protected_modules =
     fdi.modules.extraction.repository
     fdi.modules.extraction.infrastructure
     fdi.modules.extraction.schemas
+    fdi.modules.extraction.cli
 allowed_importers =
     fdi.modules.extraction
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -676,8 +534,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-agents]
 name = agents is reached only through its __init__ and domain
@@ -694,6 +550,8 @@ protected_modules =
     fdi.modules.agents.schemas
 allowed_importers =
     fdi.modules.agents
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -708,21 +566,19 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
-# Row-type use (R11.1, Task 17): research annotates with the rows agents' public API
+# Row-type use (R11.1): research annotates with the rows agents' public API
 # returns -- the run a graph's `initial_state` is given, the tool calls
 # `RunContext.invocations()` gives back, the Conversations and messages
 # `ConversationRepository` / `ConversationService` return -- and reads their
 # attributes; it never queries or mutates them. Named per file, never a wildcard.
-# The three graphs also BUILD an AgentToolInvocationRow, only as the argument of
-# agents' public `RunContext.record_tool_call(row, *events)`, which writes it
-# (agents' API takes the row itself; R10.1: agents does the write).
-# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+# R17.1: the three graphs also BUILD an AgentToolInvocationRow, only as the
+# argument of agents' public `RunContext.record_tool_call(row, *events)`, which
+# writes it (agents' API takes the row itself; R10.1: agents does the write).
+# row-type use (R11.1) + construction (R17.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
     fdi.modules.research.graphs
-# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+# row-type use (R11.1) + construction (R17.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
     fdi.modules.research.supervisor.graph
-# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+# row-type use (R11.1) + construction (R17.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
     fdi.modules.research.services.reports
 # row-type use (R11.1): AgentToolInvocationRow; no queries
     fdi.modules.research.services.sessions
@@ -732,7 +588,7 @@ allowed_importers =
     fdi.modules.research.routers.conversations
 # row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
     fdi.modules.research.presenters
-# Row-type use (R11.1, Task 18): the eval job's s1 annotates with the Agent runs
+# Row-type use (R11.1): the eval job's s1 annotates with the Agent runs
 # agents' public AgentRunRepository returns and reads their attributes; it never
 # queries, constructs or mutates one (its SELECTs live in evaluation's
 # repositories.llm_eval_reads: Option 1). Named per file, never a wildcard.
@@ -753,6 +609,8 @@ protected_modules =
     fdi.modules.research.schemas
 allowed_importers =
     fdi.modules.research
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -767,8 +625,6 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
 [importlinter:contract:fdi-public-api-evaluation]
 name = evaluation is reached only through its __init__ and domain
@@ -783,6 +639,8 @@ protected_modules =
     fdi.modules.evaluation.schemas
 allowed_importers =
     fdi.modules.evaluation
+    fdi.main
+    fdi.lifespan
     fdi.api
     fdi.workers
     fdi.cli
@@ -797,10 +655,8 @@ allowed_importers =
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry
-    fdi.api
-    fdi.workers
 
-# R10.1 (Task 10 fix round 1): documents writes usage's ledger only through usage's
+# R10.1: documents writes usage's ledger only through usage's
 # public repository (UsageRepository.record_ocr_usage / delete_for_document). Its one
 # remaining reader of usage's models is the stage-run registry's costing reads, an
 # Option-1 read join; anything else in documents naming them fails here.
@@ -814,4 +670,39 @@ forbidden_modules =
 ignore_imports =
     fdi.modules.documents.repositories.registry -> fdi.modules.usage.models
 # Indirect paths (documents -> fdi.modules.usage -> its own models) are usage's business.
+allow_indirect_imports = True
+
+# Successor of the pre-restructure `pipeline-no-asyncpg` (R19.3(f), RF.1): asyncpg is
+# a driver detail. Only adapters -- `fdi.infrastructure.db.listener` and a module's
+# own `infrastructure/` (agents' run-event NOTIFY wake-ups) -- may import it, never a
+# module's application tier. Domains are covered by `fdi-domain-purity`.
+# Wildcards match one level: `fdi.modules.*.services` is each module's services
+# package and everything under it.
+[importlinter:contract:fdi-application-tier-no-asyncpg]
+name = A module's application tier does not import asyncpg
+type = forbidden
+source_modules =
+    fdi.modules.*.routers
+    fdi.modules.*.router
+    fdi.modules.*.cli
+    fdi.modules.*.dependencies
+    fdi.modules.*.presenters
+    fdi.modules.*.graphs
+    fdi.modules.*.supervisor
+    fdi.modules.*.services
+    fdi.modules.*.service
+    fdi.modules.*.pipeline
+    fdi.modules.*.stages
+    fdi.modules.*.runtime
+    fdi.modules.*.tools
+    fdi.modules.*.prompts
+    fdi.modules.*.submission
+    fdi.modules.*.limits
+    fdi.modules.*.outbox
+    fdi.modules.*.leases
+    fdi.modules.*.dispatch
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+forbidden_modules =
+    asyncpg
 allow_indirect_imports = True

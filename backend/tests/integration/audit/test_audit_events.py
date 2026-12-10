@@ -514,8 +514,8 @@ async def test_the_backfill_stops_at_the_first_live_event(session_factory) -> No
 
 async def test_admin_cli_grants_and_revokes(invitee, session_factory, monkeypatch,
                                             postgres_url) -> None:
-    from fdi.cli import admin as admin_cli
-    from fdi.platform.config import get_settings
+    from fdi.core.config import get_settings
+    from fdi.modules.identity import cli as admin_cli
     from tests.integration.conftest import _SETTINGS_STUBS
 
     monkeypatch.setenv("FDI_DATABASE_URL", postgres_url)

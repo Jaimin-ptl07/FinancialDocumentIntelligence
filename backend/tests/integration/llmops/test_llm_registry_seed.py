@@ -8,12 +8,12 @@ import pytest
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.registry.seed import SeedReport, seed_registry
-from fdi.platform.config import get_settings
+from fdi.modules.llmops.services.seed import SeedReport, seed_registry
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.workers.composition import ALL_PROMPTS
 

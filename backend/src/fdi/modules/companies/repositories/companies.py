@@ -35,8 +35,9 @@ class CompanySummaryRow(TypedDict):
 
 class CompanyRepository:
     """Company registry persistence (ADR-0003). The caller owns the
-    transaction. `fdi.modules.companies.services.registry.CompanyRegistry` is the only
-    caller: everything else goes through it, never these tables."""
+    transaction. `fdi.modules.companies.services.registry.CompanyRegistry` is the main
+    caller; other modules reach it only through companies' public API (`get`,
+    `lock_for_update`, `latest_documents`), never these tables."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._s = session

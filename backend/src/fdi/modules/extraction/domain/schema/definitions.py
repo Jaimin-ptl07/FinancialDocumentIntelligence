@@ -1,7 +1,7 @@
 """What an Extraction schema is made of: the allowed data types, origins,
 basis preferences and limits, the standard schema's uuid5 namespace, the
 `Derivation`, `GroupDefinition` and `FieldDefinition` records and
-`SchemaInputError`. Cut out of `fdi.modules.extraction.domain.schema` (Task 13 fix round 1);
+`SchemaInputError`. Cut out of `fdi.modules.extraction.domain.schema`;
 bodies verbatim."""
 
 from __future__ import annotations
@@ -33,11 +33,11 @@ STATEMENT_LABELS: Final = {
 
 MAX_FIELDS: Final = 2000
 MAX_GROUPS: Final = 200
-_MAX_NAME: Final = 200
-_MAX_TEXT: Final = 4000
-_MAX_LIST: Final = 50
-_TAG_RE: Final = re.compile(r"^[A-Za-z0-9_./-]{1,64}$")
-_GROUP_KEY_RE: Final = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+MAX_NAME: Final = 200
+MAX_TEXT: Final = 4000
+MAX_LIST: Final = 50
+TAG_RE: Final = re.compile(r"^[A-Za-z0-9_./-]{1,64}$")
+GROUP_KEY_RE: Final = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 
 # uuid5 namespace for the FDI standard schema's Field ids. NEVER change it:
 # every cached read of a standard Field is keyed by the id derived from it.

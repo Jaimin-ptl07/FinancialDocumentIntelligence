@@ -1,19 +1,19 @@
 """The auth gate (ADR-0002): the access-token check every protected route
 sits behind, the caller's id it yields, and the admin check.
 
-Cut out of `fdi.modules.identity.routers.auth` (whose /auth/* session routes stay there) and
-`fdi.api.deps` (ruling R3.7/R3.11): every router needs `CurrentUserDep`, so
-it belongs to identity's public API, below every other module.
+The /auth/* session routes are `fdi.modules.identity.router`'s (ruling
+R3.7/R3.11): every router needs `CurrentUserDep`, so it belongs to identity's
+public API, below every other module.
 """
 
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
 
+from fdi.core.config import get_settings
+from fdi.core.security import BEARER_SCHEME, InvalidTokenError, verify_access_token
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.identity.models import AppUser
-from fdi.platform.config import get_settings
-from fdi.platform.security import BEARER_SCHEME, InvalidTokenError, verify_access_token
 
 
 def require_access_token(request: Request) -> str:

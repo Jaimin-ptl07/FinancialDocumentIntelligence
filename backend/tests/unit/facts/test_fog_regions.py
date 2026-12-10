@@ -1,6 +1,6 @@
 """A basis may own MORE THAN ONE page region, and the FOG must survive it.
 
-`core/basis.py` collapses only CONSECUTIVE same-basis anchors, so a filing that
+`documents/domain/basis.py` collapses only CONSECUTIVE same-basis anchors, so a filing that
 prints [standalone statements, consolidated statements, standalone annexure]
 yields `[standalone, consolidated, standalone]`. Every consumer used to assume
 basis was a unique key, which produced duplicate node ids, duplicate CONTAINS
@@ -49,7 +49,7 @@ def _note_table(page: int, offset: int, label: str) -> dict[str, object]:
 
 
 # standalone 10-50, consolidated 51-90, standalone 91-120 -- the shape
-# `core/basis.py` explicitly does NOT collapse.
+# `documents/domain/basis.py` explicitly does NOT collapse.
 _BASIS = {
     "default_basis": "unknown",
     "regions": [

@@ -1,8 +1,8 @@
 """The agent runtime's pure rules (S6, ADR-0008): Agent run statuses, execution
 budgets, tool write classes and Run event payloads. No I/O, no clock (callers
-pass `now`), no LangGraph -- `.importlinter` forbids `core` importing it.
+pass `now`), no LangGraph -- `.importlinter` forbids a `domain` importing it.
 
-The runtime in `fdi.pipeline.agent_runtime` asks these functions three things
+The runtime in `fdi.modules.agents.runtime` asks these functions three things
 between every graph step: may the run take another step (`budget_stop`), what
 does the Invitee see happen (`event`), and does this tool need an Approval
 (`WriteClass`). Keeping them here makes the rules testable without a graph,

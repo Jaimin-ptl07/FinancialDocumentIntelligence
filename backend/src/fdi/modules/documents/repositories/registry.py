@@ -10,6 +10,7 @@ import sqlalchemy
 from sqlalchemy import Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.run_facts import RunFacts
 from fdi.modules.documents.models import Document, StageRun
 from fdi.modules.usage import (
     CALL_FAILED,
@@ -19,7 +20,6 @@ from fdi.modules.usage import (
     usage_cost_usd,
 )
 from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
-from fdi.shared.facts import RunFacts
 from fdi.shared.llm.call import CallMeta
 from fdi.shared.llm.pricing import LlmCallUsage
 

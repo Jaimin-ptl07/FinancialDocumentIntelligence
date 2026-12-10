@@ -2,8 +2,7 @@
 schema's key and name, the errors `SchemaService` raises, the views of
 schemas, versions and drafts (`SchemaSummary` .. `DraftView`), the helpers
 that build them, and a draft frozen for a draft run (`draft_snapshot`,
-`snapshot_view`, #87). Cut out of `fdi.modules.extraction.services.schemas`
-(Task 13 fix round 1); bodies verbatim."""
+`snapshot_view`, #87). Split out of `fdi.modules.extraction.services.schemas`."""
 
 from __future__ import annotations
 
@@ -173,15 +172,15 @@ def is_editable_by(schema: ExtractionSchema, user_id: str) -> bool:
     return schema.owner_user_id is not None and schema.owner_user_id == user_id
 
 
-def _fields_from_rows(rows: Sequence[ExtractionField]) -> tuple[FieldDefinition, ...]:
+def fields_from_rows(rows: Sequence[ExtractionField]) -> tuple[FieldDefinition, ...]:
     return tuple(field_from_mapping(r.definition, field_id=r.field_id) for r in rows)
 
 
-def _groups_from(raw: Sequence[Mapping[str, object]]) -> tuple[GroupDefinition, ...]:
+def groups_from(raw: Sequence[Mapping[str, object]]) -> tuple[GroupDefinition, ...]:
     return tuple(group_from_mapping(g) for g in raw)
 
 
-def _summary(v: ExtractionSchemaVersion) -> VersionSummary:
+def version_summary(v: ExtractionSchemaVersion) -> VersionSummary:
     return VersionSummary(
         version=v.version, definition_hash=v.definition_hash, field_count=v.field_count,
         notes=v.notes, published_by=v.published_by, published_at=v.published_at,
@@ -189,14 +188,14 @@ def _summary(v: ExtractionSchemaVersion) -> VersionSummary:
     )
 
 
-def _threshold(value: object) -> float:
+def valid_threshold(value: object) -> float:
     if (isinstance(value, int | float) and not isinstance(value, bool)
             and 0.0 <= float(value) <= 1.0):
         return float(value)
     raise SchemaInputError(['"review_threshold" must be a number from 0 to 1'])
 
 
-def _default_for(f: FieldDefinition) -> str:
+def default_for(f: FieldDefinition) -> str:
     return default_instructions(f.name, f.description, f.statement)
 
 
@@ -243,7 +242,7 @@ def snapshot_view(schema_id: str, snapshot: Mapping[str, object], at: datetime) 
         f = field_from_mapping(definition, field_id=str(definition.get("field_id")))
         fields.append(f)
         hashes[f.field_id] = str(e.get("definition_hash"))
-    groups = _groups_from(
+    groups = groups_from(
         [g for g in raw_groups if isinstance(g, Mapping)] if isinstance(raw_groups, list) else []
     )
     threshold = snapshot.get("review_threshold")

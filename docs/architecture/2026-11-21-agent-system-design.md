@@ -1,5 +1,7 @@
 # **Financial Document Intelligence Agent — Detailed System Design**
 
+> **2026-12-09:** the backend was restructured into a modular monolith (ADR-0027): `fdi.core`, `fdi.pipeline`, `fdi.platform`, `fdi.api.routes` and the other pre-restructure paths below are history. [modular-monolith-path-map.md](modular-monolith-path-map.md) gives each file's current home, and [modular-monolith.md](modular-monolith.md) is the guide to the current layout.
+
 Architecture decisions finalized
 
 We will design this as a **multi-agent, company-centric Financial Document Intelligence Platform**, powered by LangGraph, while preserving your existing document processing and financial intelligence infrastructure.

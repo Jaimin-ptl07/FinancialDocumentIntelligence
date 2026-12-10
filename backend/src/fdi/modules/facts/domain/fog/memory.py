@@ -21,8 +21,8 @@ WHAT IT BUYS
 
 Lookup order is memory -> lexical -> semantic, cheapest and most certain first.
 
-Pure (`fdi.core` law): this module holds the DECISIONS -- what to trust, when to
-auto-accept, what to promote. Storage is the platform layer's job; `MemoryStore`
+Pure (`domain` law): this module holds the DECISIONS -- what to trust, when to
+auto-accept, what to promote. Storage is an adapter's job; `MemoryStore`
 is the seam, and `InMemoryStore` implements it for tests.
 """
 
@@ -89,7 +89,7 @@ class MemoryEntry:
 
 @runtime_checkable
 class MemoryStore(Protocol):
-    """Persistence seam. The platform layer supplies the Postgres-backed one."""
+    """Persistence seam. An adapter supplies the Postgres-backed one."""
 
     def get(self, key: MemoryKey) -> MemoryEntry | None: ...
     def put(self, entry: MemoryEntry) -> None: ...

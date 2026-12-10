@@ -4,7 +4,7 @@
  *  changed shape ten times across backend phases 2-6, and every change should
  *  break one focused test file rather than a component tree.
  *
- *  TOTAL, mirroring `fdi.core`'s own law: every reader takes `unknown` and
+ *  TOTAL, mirroring the backend `domain`'s own law: every reader takes `unknown` and
  *  degrades a missing or malformed body to an empty result. A panel that
  *  renders nothing is recoverable; a page that throws is not. */
 
@@ -19,7 +19,7 @@ export type FogFact = {
   /** The match score behind `method`. Carried because METHOD ALONE CANNOT
    *  RANK the evidence: `lexical_match` returns "name" for both an exact hit
    *  (1.0) and a token-overlap guess (<= 0.9), and only the score separates
-   *  them. Without it a UI mirroring `core/fog_reason.py::_tier` has to treat
+   *  them. Without it a UI mirroring `facts/domain/fog/reason.py::_tier` has to treat
    *  every bare lexical match as the weakest evidence, which mis-ranks every
    *  exact one. 0 when no proof record exists. */
   score: number;
