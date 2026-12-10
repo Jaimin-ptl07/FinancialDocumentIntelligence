@@ -10,7 +10,7 @@ rollback, `gate_status`) decides; a route maps its refusals to HTTP --
 `DraftConflict` 409 with the reason as the detail -- and commits.
 
 The draft's eval routes (`POST /{kind}/{name}/draft/eval` and its
-`/estimate`) live in `fdi.api.v1.llm_registry_eval` (R3.3: the eval runs
+`/estimate`) live in `fdi.modules.evaluation.routers.registry_eval` (R3.3: the eval runs
 the stages, the supervisor and the scoring, so it sits above the registry).
 `fdi.api.v1` includes this module's `router`, then that eval router, then
 `gate_router`: the order the routes were always registered in.

@@ -34,7 +34,7 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from fdi.core.scoring import (
+from fdi.modules.evaluation.domain.scoring import (
     GroundTruth,
     Score,
     facts_from_fog,

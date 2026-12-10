@@ -6,7 +6,7 @@ and injection-shaped arguments, and as a write the registry must refuse.
 No database and no model: every probe here must be refused by the registry
 before a tool runs (`ToolEnv` is a stub that fails loudly if touched). That
 refused calls never write is proven against Postgres in
-tests/integration/agent_runtime/test_tool_security.py."""
+tests/integration/agents/runtime/test_tool_security.py."""
 
 from __future__ import annotations
 
@@ -15,9 +15,8 @@ from typing import Any
 
 import pytest
 
-from fdi.core.agent_runtime import WriteClass
-from fdi.pipeline.agent_registry import agent_registry
-from fdi.pipeline.agent_tool_registry import (
+from fdi.modules.agents.domain.runtime import WriteClass
+from fdi.modules.agents.tools.registry import (
     ANALYTICS,
     COMPARISON,
     EXTRACTION,
@@ -30,6 +29,7 @@ from fdi.pipeline.agent_tool_registry import (
     _Args,
     research_registry,
 )
+from fdi.modules.research.tools.specialists import agent_registry
 
 REGISTRY = agent_registry()
 TOOLS = sorted(REGISTRY.tools.values(), key=lambda t: t.name)

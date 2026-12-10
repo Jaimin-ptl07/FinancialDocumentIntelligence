@@ -167,3 +167,17 @@ def is_stale(
     if draft_hash_then != draft_hash_now:
         return True
     return any(live_now.get(k) != v for k, v in eval_versions.items())
+
+
+# The longest one eval may take, from its row's `created_at` (R4 final review
+# I2): items x the per-item wait could otherwise hold a job slot and both
+# agent slots for a day. A full S1 eval (about 100 items, two runs each,
+# minutes per run) fits in 4 hours. The ONE source of the deadline (Task
+# 5.0): the worker fails an eval that runs past it (`llm_eval.run_eval`),
+# `start_eval` reaps a row still queued or running past it -- and stops
+# counting it as the eval in flight -- and the gate reads such a row as
+# failed with `ABANDONED`, never as still running.
+EVAL_DEADLINE_SECONDS: Final = 4 * 3_600.0
+ABANDONED: Final = "abandoned (deadline passed)"
+# An eval run in one of these is not finished (yet).
+UNFINISHED: Final = ("queued", "running")

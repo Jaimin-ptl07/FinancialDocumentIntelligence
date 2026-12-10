@@ -47,7 +47,7 @@ gold evidence has its question sent to hybrid retrieval (`POST /retrieve`,
 top `RETRIEVAL_K`, scoped to the item's Report when it names exactly one --
 the route filters by a single `doc_key`, so a multi-Report item searches the
 whole corpus), and the report gives Recall@5, Recall@10 and MRR by
-(`doc_key`, page), defined in `fdi.core.retrieval_scoring`. No /ask, no
+(`doc_key`, page), defined in `fdi.modules.evaluation.domain.retrieval_scoring`. No /ask, no
 model call; the query embedding is local BGE, so nothing is billed and
 neither `--limit` nor `--yes` is required (`--limit N` still caps it to the
 first N scorable items). Items without gold evidence are skipped and
@@ -60,7 +60,7 @@ LLM JUDGE. `run --judge` (answers mode only; off by default) also asks an
 Azure OpenAI judge whether each answered item's `required_claims` (the
 research kind) are supported, from the evidence that answer cited -- the
 results of the tool calls in its /ask trace -- and nothing else
-(`fdi.core.judge`). The judge's verdicts go in their own report columns
+(`fdi.modules.evaluation.domain.judge`). The judge's verdicts go in their own report columns
 (`judge` in report.json, "LLM judge" in report.md); every deterministic
 column is exactly what it would be without the flag. An item whose /ask
 failed is not sent to the judge: its claims are unsupported. The judge
@@ -99,21 +99,21 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.core.answer_scoring import (
+from fdi.modules.evaluation.domain.answer_scoring import (
     EndpointAnswer,
     EvalReport,
     KindSummary,
     score_run,
 )
-from fdi.core.ask_result import answer_from_ask_result
-from fdi.core.benchmark import (
+from fdi.modules.evaluation.domain.ask_result import answer_from_ask_result
+from fdi.modules.evaluation.domain.benchmark import (
     Benchmark,
     BenchmarkError,
     BenchmarkItem,
     combine_benchmarks,
     fact_lookup_benchmark,
 )
-from fdi.core.eval_cost import (
+from fdi.modules.evaluation.domain.cost import (
     CostSummary,
     ItemCost,
     ItemUsage,
@@ -123,7 +123,7 @@ from fdi.core.eval_cost import (
     estimate_spend,
     summarise_cost,
 )
-from fdi.core.judge import (
+from fdi.modules.evaluation.domain.judge import (
     JUDGE_PROMPT,
     ItemJudgement,
     JudgeReport,
@@ -136,8 +136,8 @@ from fdi.core.judge import (
 )
 from fdi.shared.llm.call import CallMeta, Operation
 from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
-from fdi.core.report_diff import ReportDiff, diff_reports
-from fdi.core.retrieval_scoring import (
+from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
+from fdi.modules.evaluation.domain.retrieval_scoring import (
     RetrievalHit,
     RetrievalReport,
     RetrievalSummary,
@@ -145,8 +145,8 @@ from fdi.core.retrieval_scoring import (
     scorable,
     score_retrieval,
 )
-from fdi.pipeline.agent import AgentClient
-from fdi.platform.agent import AzureOpenAIAgentClient
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.platform.config import Settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.documents import RegistryRepository

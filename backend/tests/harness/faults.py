@@ -22,8 +22,8 @@ from collections.abc import Callable, Sequence
 import httpx
 import openai
 
-from fdi.core.agent import AgentResponse
 from fdi.infrastructure.llm.model_policy import ChatReply, ChatRequest, ModelCallPolicy
+from fdi.modules.agents.domain.responses import AgentResponse
 
 _REQ = httpx.Request("POST", "https://fake.openai.azure.com/openai/deployments/x/chat")
 

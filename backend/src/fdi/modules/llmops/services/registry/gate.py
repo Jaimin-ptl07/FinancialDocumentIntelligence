@@ -11,21 +11,20 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import ColumnElement, Interval, func, literal, select
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.audit import record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.identity import is_admin
-from fdi.modules.llmops.domain.gate import EVAL_FOR, is_stale, prompts_of
+from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_FOR, UNFINISHED, is_stale, prompts_of
 from fdi.modules.llmops.domain.model_config import validate_model_config
 from fdi.modules.llmops.models import LlmEvalRun, ModelConfigRow, PromptVersionRow
-from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind
+from fdi.modules.llmops.repository import LlmRegistryRepository, RegistryKind, eval_past_deadline
 from fdi.modules.llmops.services.registry.resolver import notify
 from fdi.modules.llmops.services.registry.rules import (
     draft_fingerprint,
@@ -68,26 +67,6 @@ ONE_LIVE_INDEXES: Final = frozenset(
 # The ONE prod refusal (spec sec 5.8): the gate functions and the drafting
 # and eval routes all answer with it.
 PROD_REFUSAL: Final = "drafting is done on local; promote with registry-export/import"
-# The longest one eval may take, from its row's `created_at` (R4 final review
-# I2): items x the per-item wait could otherwise hold a job slot and both
-# agent slots for a day. A full S1 eval (about 100 items, two runs each,
-# minutes per run) fits in 4 hours. The ONE source of the deadline (Task
-# 5.0): the worker fails an eval that runs past it (`llm_eval.run_eval`),
-# `start_eval` reaps a row still queued or running past it -- and stops
-# counting it as the eval in flight -- and the gate reads such a row as
-# failed with `ABANDONED`, never as still running.
-EVAL_DEADLINE_SECONDS: Final = 4 * 3_600.0
-ABANDONED: Final = "abandoned (deadline passed)"
-# An eval run in one of these is not finished (yet).
-UNFINISHED: Final = ("queued", "running")
-
-
-def eval_past_deadline() -> ColumnElement[bool]:
-    """SQL: the `llm_eval_run` row was created more than
-    `EVAL_DEADLINE_SECONDS` ago (by the database clock)."""
-    return LlmEvalRun.created_at <= func.now() - literal(
-        timedelta(seconds=EVAL_DEADLINE_SECONDS), Interval)
-
 
 def _refuse_in_prod(settings: Settings | None) -> None:
     """Spec sec 5.8: prod takes rollbacks and promotions only; approving or

@@ -3,7 +3,8 @@
 fdi.platform or any other fdi.core producer (fdi.modules.retrieval.domain.chunks/tables/
 agent) -- the field-extraction schema and every candidate are read/built as
 plain Mappings/dataclasses this module owns, the same "reads inputs as
-plain Mappings" posture fdi.modules.retrieval.domain.chunks.build_chunks and fdi.core.agent's
+plain Mappings" posture fdi.modules.retrieval.domain.chunks.build_chunks and
+fdi.modules.agents.domain.responses's
 extract_citations already establish.
 
 parse_field_specs flattens the schema's THREE-level v3.1 nesting --

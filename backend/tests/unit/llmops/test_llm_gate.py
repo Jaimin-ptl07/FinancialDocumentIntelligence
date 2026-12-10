@@ -132,7 +132,7 @@ def test_eval_subsets() -> None:
 
 
 def test_s1_subsets_are_real_benchmark_kinds() -> None:
-    from fdi.core.benchmark import KINDS
+    from fdi.modules.evaluation.domain.benchmark import KINDS
 
     for plan in EVAL_FOR.values():
         if plan is not None and plan.kind == "s1":

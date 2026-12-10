@@ -1,8 +1,8 @@
 """Run-quality scores (O5, fdi.modules.llmops.domain.run_quality): each score for hand-built
 outcomes, and the names and types Langfuse's score configs expect."""
 
+from fdi.modules.agents.infrastructure.langfuse_api import SCORE_CONFIGS
 from fdi.modules.llmops.domain.run_quality import TaskFacts, as_record, scores
-from fdi.platform.obs.langfuse_api import SCORE_CONFIGS
 
 
 def _by_name(result: dict[str, object], tasks: list[TaskFacts] | None = None,

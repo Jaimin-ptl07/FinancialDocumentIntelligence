@@ -7,13 +7,13 @@ from collections.abc import Iterator
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
-from fdi.core.agent import TOOL_RESULT_MAX_CHARS
-from fdi.core.claims import Check, CheckResult, Claim, ClaimKind, ClaimStatus
+from fdi.modules.agents.domain.claims import Check, CheckResult, Claim, ClaimKind, ClaimStatus
+from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS
+from fdi.modules.agents.tools.registry import tool_provenance
 from fdi.modules.facts.domain.evidence import Evidence, EvidenceKind, ReportMeta
+from fdi.modules.research.supervisor.verification import verification_attributes
 from fdi.modules.retrieval.services.evidence import top_pages
 from fdi.observability import tracing
-from fdi.pipeline.agent_tool_registry import tool_provenance
-from fdi.pipeline.verification import verification_attributes
 
 
 @pytest.fixture

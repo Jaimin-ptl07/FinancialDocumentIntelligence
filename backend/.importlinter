@@ -79,7 +79,7 @@ ignore_imports =
 
 # S6 (ADR-0008): the agent runtime is LangGraph, and it stays out of `core`.
 # Budget arithmetic, Run event payloads and write classes are pure
-# (`fdi.core.agent_runtime`); graphs and nodes live in `pipeline`, the
+# (`fdi.modules.agents.domain.runtime`); graphs and nodes live in `pipeline`, the
 # checkpointer in `platform`. A `core` that imported langgraph would make the
 # domain rules depend on a framework's release cadence.
 [importlinter:contract:core-no-langgraph]
@@ -194,14 +194,21 @@ containers =
     fdi.modules.facts
     fdi.modules.retrieval
     fdi.modules.extraction
+    fdi.modules.agents
+    fdi.modules.research
+    fdi.modules.evaluation
 layers =
     (routers) | (router) | (tasks)
-    (dependencies)
+# R11.5 (Task 17): presenters (response mappers, refusal helpers) sit beside the
+# request dependencies, above the services whose values they map.
+    (dependencies) : (presenters)
     (graphs)
     (supervisor)
     (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch) : (route_events)
     (repository) : (repositories) : (infrastructure)
-    (ports) : (models) : (schemas) : (erase)
+# Task 18: evaluation's built-in eval candidates are pure (they import only its
+# domain types), below the runner that registers them.
+    (ports) : (models) : (schemas) : (erase) : (candidates)
     (domain)
 
 # --- Rule 3: domain purity (replaces and generalises core-no-langgraph /
@@ -221,6 +228,9 @@ source_modules =
     fdi.modules.facts.domain
     fdi.modules.retrieval.domain
     fdi.modules.extraction.domain
+    fdi.modules.agents.domain
+    fdi.modules.research.domain
+    fdi.modules.evaluation.domain
 # A module task adds `fdi.modules.<m>.domain` here.
 forbidden_modules =
     sqlalchemy
@@ -344,13 +354,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry.
-    fdi.pipeline.llm_eval
-# Task 16 (agents) deletes this entry when it moves fdi.platform.db.agent_repository (extraction's
-# repository left fdi.platform.db in Task 13; it reads AppUser as fdi.modules.*.repository).
-    fdi.platform.db
     fdi.cli
 
 [importlinter:contract:fdi-public-api-audit]
@@ -406,12 +409,14 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 18 (evaluation) deletes this entry (the eval job writes llm_eval_run).
-    fdi.pipeline.llm_eval
-# Task 16 (agents) deletes this entry (agent_ops lists pending code drafts).
-    fdi.pipeline.agent_ops
+# Row-type use (R11.1, Task 18): the eval job (evaluation's `llm_eval`) reads and
+# writes `llm_eval_run` only through llmops' public LlmEvalRunRepository (R10.1); these
+# files annotate with the rows it returns and read their attributes -- they never
+# query, construct or mutate one. Named per file, never a wildcard.
+# row-type use (R11.1): LlmEvalRun; no queries
+    fdi.modules.evaluation.services.llm_eval.common
+# row-type use (R11.1): LlmEvalRun; no queries
+    fdi.modules.evaluation.services.llm_eval.finish
 
 [importlinter:contract:fdi-public-api-usage]
 name = usage is reached only through its __init__
@@ -441,12 +446,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (agent_ops sums the ledger for the spend alert).
-    fdi.pipeline.agent_ops
-# Task 18 (evaluation) deletes this entry (llm_eval reads the ledger for its judge costs).
-    fdi.pipeline.llm_eval
 
 [importlinter:contract:fdi-public-api-jobs]
 name = jobs is reached only through its __init__
@@ -480,12 +479,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (agent_ops counts unsent outbox rows).
-    fdi.pipeline.agent_ops
-# Task 18 (evaluation) deletes this entry (llm_eval reads its child jobs).
-    fdi.pipeline.llm_eval
 
 [importlinter:contract:fdi-public-api-documents]
 name = documents is reached only through its __init__ and domain
@@ -549,10 +542,6 @@ allowed_importers =
 # Entrypoint (R3.7): `fdi-facts backfill` lists the Reports filed under a Company, a
 # read (covered by fdi.workers while it was workers/facts_cli). Named, not all of fdi.cli.
     fdi.cli.facts
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 17 (research) deletes this entry (the supervisor reads the Reports in scope).
-    fdi.pipeline.supervisor
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain
@@ -560,6 +549,7 @@ type = protected
 protected_modules =
     fdi.modules.companies.routers
     fdi.modules.companies.dependencies
+    fdi.modules.companies.presenters
     fdi.modules.companies.services
     fdi.modules.companies.stages
     fdi.modules.companies.repositories
@@ -588,12 +578,6 @@ allowed_importers =
     fdi.infrastructure.db.models_registry
     fdi.api
     fdi.workers
-# Transitional (module-task-context): legacy code not yet moved. Each entry is deleted
-# by the task that moves its importer; none remain after Task 19.
-# Task 16 (agents) deletes this entry (a conversation checks its Company exists).
-    fdi.pipeline.conversations
-# Task 17 (research) deletes this entry (a research session checks its Company exists).
-    fdi.pipeline.research
 
 [importlinter:contract:fdi-public-api-facts]
 name = facts is reached only through its __init__ and domain
@@ -689,6 +673,127 @@ protected_modules =
     fdi.modules.extraction.models
 allowed_importers =
     fdi.modules.extraction
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+
+[importlinter:contract:fdi-public-api-agents]
+name = agents is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.agents.routers
+    fdi.modules.agents.dependencies
+    fdi.modules.agents.runtime
+    fdi.modules.agents.tools
+    fdi.modules.agents.prompts
+    fdi.modules.agents.repositories
+    fdi.modules.agents.infrastructure
+    fdi.modules.agents.ports
+    fdi.modules.agents.schemas
+allowed_importers =
+    fdi.modules.agents
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-agents-models]
+name = agents' ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.agents.models
+allowed_importers =
+    fdi.modules.agents
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+# Row-type use (R11.1, Task 17): research annotates with the rows agents' public API
+# returns -- the run a graph's `initial_state` is given, the tool calls
+# `RunContext.invocations()` gives back, the Conversations and messages
+# `ConversationRepository` / `ConversationService` return -- and reads their
+# attributes; it never queries or mutates them. Named per file, never a wildcard.
+# The three graphs also BUILD an AgentToolInvocationRow, only as the argument of
+# agents' public `RunContext.record_tool_call(row, *events)`, which writes it
+# (agents' API takes the row itself; R10.1: agents does the write).
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.graphs
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.supervisor.graph
+# row-type use (R11.1): AgentRunRow, AgentToolInvocationRow (record_tool_call argument); no queries
+    fdi.modules.research.services.reports
+# row-type use (R11.1): AgentToolInvocationRow; no queries
+    fdi.modules.research.services.sessions
+# row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
+    fdi.modules.research.services.conversations
+# row-type use (R11.1): ConversationRow; no queries
+    fdi.modules.research.routers.conversations
+# row-type use (R11.1): ConversationRow, ConversationMessageRow; no queries
+    fdi.modules.research.presenters
+# Row-type use (R11.1, Task 18): the eval job's s1 annotates with the Agent runs
+# agents' public AgentRunRepository returns and reads their attributes; it never
+# queries, constructs or mutates one (its SELECTs live in evaluation's
+# repositories.llm_eval_reads: Option 1). Named per file, never a wildcard.
+# row-type use (R11.1): AgentRunRow; no queries
+    fdi.modules.evaluation.services.llm_eval.s1
+
+[importlinter:contract:fdi-public-api-research]
+name = research is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.research.routers
+    fdi.modules.research.presenters
+    fdi.modules.research.graphs
+    fdi.modules.research.supervisor
+    fdi.modules.research.services
+    fdi.modules.research.tools
+    fdi.modules.research.repository
+    fdi.modules.research.schemas
+allowed_importers =
+    fdi.modules.research
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-research-models]
+name = research's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.research.models
+allowed_importers =
+    fdi.modules.research
+    fdi.modules.*.repository
+    fdi.modules.*.repositories
+    fdi.infrastructure.db.models_registry
+    fdi.api
+    fdi.workers
+
+[importlinter:contract:fdi-public-api-evaluation]
+name = evaluation is reached only through its __init__ and domain
+type = protected
+protected_modules =
+    fdi.modules.evaluation.routers
+    fdi.modules.evaluation.dependencies
+    fdi.modules.evaluation.presenters
+    fdi.modules.evaluation.services
+    fdi.modules.evaluation.repositories
+    fdi.modules.evaluation.candidates
+    fdi.modules.evaluation.schemas
+allowed_importers =
+    fdi.modules.evaluation
+    fdi.api
+    fdi.workers
+    fdi.cli
+
+[importlinter:contract:fdi-public-api-evaluation-models]
+name = evaluation's ORM models are read only by repositories
+type = protected
+protected_modules =
+    fdi.modules.evaluation.models
+allowed_importers =
+    fdi.modules.evaluation
     fdi.modules.*.repository
     fdi.modules.*.repositories
     fdi.infrastructure.db.models_registry

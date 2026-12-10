@@ -24,12 +24,13 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    # HTTP glue research's /api/v1/reports shares (R11.3): a refused change as an
-    # HTTP error, and the registry's values mapped to the response bodies.
-    from fdi.modules.companies.dependencies import change_out, refused, report_out
 
     # Report-erase hooks (R3.4): the types another module registers with.
     from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
+
+    # Presenters research's /api/v1/reports shares (R11.3, R11.5): a refused change as
+    # an HTTP error, and the registry's values mapped to the response bodies.
+    from fdi.modules.companies.presenters import change_out, refused, report_out
 
     # Repositories: Company registry persistence.
     from fdi.modules.companies.repositories.companies import CompanyRepository
@@ -50,13 +51,13 @@ if TYPE_CHECKING:
     from fdi.modules.companies.stages.issuer import ISSUER_STAGE
 
 _EXPORTS: dict[str, str] = {
-    "change_out": "fdi.modules.companies.dependencies",
-    "refused": "fdi.modules.companies.dependencies",
-    "report_out": "fdi.modules.companies.dependencies",
     "EraseContext": "fdi.modules.companies.erase",
     "ReportEraseHook": "fdi.modules.companies.erase",
     "ReportEraseHooks": "fdi.modules.companies.erase",
     "CompanyRepository": "fdi.modules.companies.repositories.companies",
+    "change_out": "fdi.modules.companies.presenters",
+    "refused": "fdi.modules.companies.presenters",
+    "report_out": "fdi.modules.companies.presenters",
     "ChangeListOut": "fdi.modules.companies.schemas",
     "ReportListOut": "fdi.modules.companies.schemas",
     "ReportOut": "fdi.modules.companies.schemas",
@@ -85,14 +86,14 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
-    # dependencies (HTTP glue)
-    "change_out",
-    "refused",
-    "report_out",
     # erase hooks
     "EraseContext",
     "ReportEraseHook",
     "ReportEraseHooks",
+    # presenters (HTTP glue)
+    "change_out",
+    "refused",
+    "report_out",
     # repositories
     "CompanyRepository",
     # schemas

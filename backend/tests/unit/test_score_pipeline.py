@@ -13,7 +13,7 @@ from score_pipeline import (  # noqa: E402
     report,
 )
 
-from fdi.core.scoring import GroundTruth, score_document  # noqa: E402
+from fdi.modules.evaluation.domain.scoring import GroundTruth, score_document  # noqa: E402
 
 _RECORD = {
     "schema_version": 1,

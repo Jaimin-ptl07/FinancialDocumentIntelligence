@@ -58,8 +58,8 @@ def test_boot_registers_agent_run_sweeper() -> None:
     sweep: a cancelled run fails its job first, so the job sweep that follows
     no longer sees it running -- today's order inside one transaction."""
     import fdi.workers.composition  # noqa: F401 -- boot: registers the sweepers
+    from fdi.modules.agents.runtime.runs import sweep_stale_runs
     from fdi.modules.jobs import STALE_SWEEPERS, TOPIC_AGENT_RUN, TOPIC_API_JOB, sweep_stale_jobs
-    from fdi.pipeline.agent_runs import sweep_stale_runs
 
     assert STALE_SWEEPERS.topics() == (TOPIC_AGENT_RUN, TOPIC_API_JOB)
     assert STALE_SWEEPERS.get(TOPIC_AGENT_RUN) is sweep_stale_runs
@@ -74,5 +74,5 @@ def test_outbox_imports_no_agent_module() -> None:
 
     tree = ast.parse(Path(str(outbox.__file__)).read_text(encoding="utf-8"))
     imported = {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert "fdi.core.agent_runtime" not in imported
-    assert "fdi.pipeline.agent_runs" not in imported
+    assert "fdi.modules.agents.domain.runtime" not in imported
+    assert "fdi.modules.agents.runtime.runs" not in imported

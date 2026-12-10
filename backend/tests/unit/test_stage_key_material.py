@@ -177,8 +177,8 @@ def test_an_outage_fallback_never_writes_under_the_seed_key(cls, code, op):
     """The resolver's outage fallback serves the CODE text, which may not be
     what the seed row holds (prod drift, a pending code draft): it is keyed
     off-seed. A runtime with no registry at all keeps today's key."""
+    from fdi.modules.agents.runtime.specs import code_versions
     from fdi.modules.llmops.services.registry.resolver import degraded_versions, fallback_versions
-    from fdi.pipeline.agent_runs import code_versions
     from fdi.platform.config import Settings
     from fdi.workers.composition import ALL_PROMPTS
 

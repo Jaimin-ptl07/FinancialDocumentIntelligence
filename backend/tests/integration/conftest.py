@@ -266,7 +266,7 @@ def job_services(session_factory, store, **overrides):
     """`JobServices` for playing the worker eagerly (T5): every client off
     unless a test passes the fake its route was served. Importing the
     composition root also registers every job kind's handler (R3.2)."""
-    from fdi.pipeline.evaluation import CANDIDATES
+    from fdi.modules.evaluation.services.runner import CANDIDATES
     from fdi.workers.composition import JobServices
 
     fields = {
@@ -504,7 +504,7 @@ _AUDIT_MAY_SKIP = frozenset({"report.uploaded"})
 # Starting a registry eval first reaps any eval left queued or running past
 # its deadline (its worker is gone): each reaped run is recorded as
 # `llm_registry.eval_finished` in the same transaction, before the request's
-# own `llm_registry.eval_started` (`fdi.pipeline.llm_eval.start_eval`).
+# own `llm_registry.eval_started` (`fdi.modules.evaluation.services.llm_eval.start_eval`).
 _AUDIT_MAY_ALSO_WRITE: dict[str, frozenset[str]] = {
     "llm_registry.eval_started": frozenset({"llm_registry.eval_finished"}),
 }

@@ -2,7 +2,7 @@
 `/api/v1/companies` (`fdi.modules.companies.routers.companies`) and
 `/api/v1/reports` (research's) -- and the cross-document entity views of `POST
 /entities/resolve`. The mappers from the registry's values to these bodies are
-in `fdi.modules.companies.dependencies` (schemas sit below services)."""
+in `fdi.modules.companies.presenters` (schemas sit below services)."""
 
 from datetime import date, datetime
 

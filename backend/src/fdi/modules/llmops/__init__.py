@@ -15,14 +15,15 @@ from fdi.modules.llmops.dependencies import (
     refuse_drafting_in_prod,
     registry_refused,
 )
-from fdi.modules.llmops.repository import LlmRegistryRepository
+from fdi.modules.llmops.domain.gate import ABANDONED, EVAL_DEADLINE_SECONDS, UNFINISHED
+from fdi.modules.llmops.repository import (
+    LlmEvalRunRepository,
+    LlmRegistryRepository,
+    eval_past_deadline,
+)
 from fdi.modules.llmops.services.registry.gate import (
-    ABANDONED,
-    EVAL_DEADLINE_SECONDS,
-    UNFINISHED,
     GateRefused,
     NotAdmin,
-    eval_past_deadline,
 )
 from fdi.modules.llmops.services.registry.promotion import (
     PromotionRefused,
@@ -58,6 +59,7 @@ __all__ = [
     "KindPath",
     "LlmRegistry",
     "LlmRegistryDep",
+    "LlmEvalRunRepository",
     "LlmRegistryRepository",
     "NotAdmin",
     "Overrides",

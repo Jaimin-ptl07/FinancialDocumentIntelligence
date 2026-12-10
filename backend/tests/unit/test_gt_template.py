@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 
 from gt_template import build_template  # noqa: E402
 
-from fdi.core.scoring import parse_groundtruth  # noqa: E402
+from fdi.modules.evaluation.domain.scoring import parse_groundtruth  # noqa: E402
 
 _SCHEMA = {
     "modules": [

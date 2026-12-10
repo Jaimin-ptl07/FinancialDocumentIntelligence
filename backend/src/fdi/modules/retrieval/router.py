@@ -21,8 +21,8 @@ composition root includes where `fdi.api.routes` registered them:
 `search_router` (`/search`, `/retrieve/vector`) right after documents' `router`,
 then companies' `POST /entities/resolve`, then `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`),
-then `fdi.api.routes.router` (`/ask` .. `/schema/validate`). The route table
-keeps its order."""
+then research's `/ask` (Task 17) and extraction's `/extract/document` ..
+`/schema/validate`. The route table keeps its order."""
 
 from collections.abc import Mapping
 from typing import cast

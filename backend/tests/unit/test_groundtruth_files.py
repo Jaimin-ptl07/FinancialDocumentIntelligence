@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from fdi.core.scoring import parse_groundtruth
+from fdi.modules.evaluation.domain.scoring import parse_groundtruth
 
 _GT_DIR = Path(__file__).resolve().parents[3] / "docs" / "groundtruth"
 

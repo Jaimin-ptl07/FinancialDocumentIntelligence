@@ -345,7 +345,7 @@ async def test_export_as_csv_and_json(make_client, invitee) -> None:
 async def test_one_event_links_its_agent_run_without_copying_its_events(
     make_client, invitee, session_factory
 ) -> None:
-    from fdi.platform.db.models import AgentRunRow
+    from fdi.modules.agents.models import AgentRunRow
 
     user_id = await _user_id(session_factory, invitee)
     run_id = str(uuid.uuid4())
@@ -413,7 +413,7 @@ async def test_free_text_search_over_summary_and_action(
 
 async def test_events_about_one_agent_run(make_client, invitee, another_invitee,
                                           session_factory) -> None:
-    from fdi.platform.db.models import AgentApprovalRow, AgentRunRow
+    from fdi.modules.agents.models import AgentApprovalRow, AgentRunRow
 
     user_id = await _user_id(session_factory, invitee)
     run_id, approval_id = str(uuid.uuid4()), str(uuid.uuid4())
@@ -465,9 +465,9 @@ async def test_events_about_one_agent_run(make_client, invitee, another_invitee,
 
 
 async def test_the_backfill_copies_history_once(make_client, invitee, session_factory) -> None:
+    from fdi.modules.agents.models import ConversationRow
     from fdi.modules.audit.repositories.log import backfill_audit_events, backfill_id
     from fdi.modules.companies.models import Company, CompanyChange
-    from fdi.platform.db.models import ConversationRow
 
     user_id = await _user_id(session_factory, invitee)
     company_id, change_id, conversation_id = (str(uuid.uuid4()) for _ in range(3))

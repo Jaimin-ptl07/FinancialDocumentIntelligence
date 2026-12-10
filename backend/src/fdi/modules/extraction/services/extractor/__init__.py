@@ -25,7 +25,7 @@ extract_document groups fields into Retrieval Units (group_fields_by_unit)
 and runs one retrieval + one LLM call per unit, then restores the caller's
 field order -- NOT one call per field, the pre-batching behaviour.
 ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
-mirroring fdi.pipeline.agent.AgentClient.complete exactly.
+mirroring fdi.modules.agents.ports.AgentClient.complete exactly.
 AzureOpenAIExtractorClient (fdi.modules.extraction.infrastructure.azure_extractor, does
 I/O) structurally
 satisfies this protocol without importing it -- platform may not import

@@ -9,7 +9,7 @@ operation, prompt version and run step in plain SQL, and a change in a
 prompt's text is visible as a change of `prompt_hash` even before anyone
 bumps its version.
 
-`Prompt` lives here, not in `fdi.pipeline.agent_prompts`, because some
+`Prompt` lives here, not in `fdi.modules.agents.prompts`, because some
 prompts are `core`'s own (the extraction, FOG-mapping, semantic and judge
 system prompts): they need a hash too, and `core` cannot import upward.
 The agent prompts module re-exports it.

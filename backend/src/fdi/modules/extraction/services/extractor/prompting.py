@@ -33,7 +33,7 @@ class ExtractorClient(Protocol):
 
 class FakeExtractorClient:
     """Replays scripted {value, source, confidence}-shaped dicts, one per
-    call, in order -- mirrors fdi.pipeline.agent.FakeAgentClient exactly
+    call, in order -- mirrors fdi.modules.agents.ports.FakeAgentClient exactly
     (same AssertionError-on-overcall posture, a loud test-diagnosable
     failure rather than a confusing IndexError deep inside extract_field).
     Constructor is unchanged (still `list[Mapping[str, object]]`) -- each

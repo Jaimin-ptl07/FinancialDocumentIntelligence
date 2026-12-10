@@ -13,8 +13,13 @@ from typing import Any
 import httpx
 import pytest
 
-from fdi.core.answer_scoring import Citation, EndpointAnswer, EvalReport, score_run
-from fdi.core.benchmark import (
+from fdi.modules.evaluation.domain.answer_scoring import (
+    Citation,
+    EndpointAnswer,
+    EvalReport,
+    score_run,
+)
+from fdi.modules.evaluation.domain.benchmark import (
     ISSUER_DOC_KEYS,
     Benchmark,
     BenchmarkItem,
@@ -22,8 +27,8 @@ from fdi.core.benchmark import (
     Gold,
     GoldValue,
 )
-from fdi.core.eval_cost import ItemCost, ItemUsage, summarise_cost
-from fdi.core.judge import parse_judgement
+from fdi.modules.evaluation.domain.cost import ItemCost, ItemUsage, summarise_cost
+from fdi.modules.evaluation.domain.judge import parse_judgement
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 

@@ -19,10 +19,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.dependencies import (
-    EraseServicesDep,
-    _company_out,
+from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.presenters import (
     change_out,
+    company_out,
     refused,
     report_out,
 )
@@ -177,7 +177,7 @@ async def create_company(
         details=details,
     )
     await session.commit()
-    return _company_out(company)
+    return company_out(company)
 
 
 @router.patch("/{company_id}", response_model=CompanyOut)
@@ -202,7 +202,7 @@ async def update_company(
         details=body.model_dump(exclude_unset=True),
     )
     await session.commit()
-    return _company_out(company)
+    return company_out(company)
 
 
 @router.get("/{company_id}/identifiers", response_model=IdentifierListOut)
@@ -294,7 +294,7 @@ async def get_company(company_id: str, session: SessionDep, store: StoreDep) -> 
     company = await CompanyRegistry(session, store).get_company(company_id)
     if company is None:
         raise HTTPException(status_code=404, detail=f"company {company_id} not found")
-    return _company_out(company)
+    return company_out(company)
 
 
 @router.get("/{company_id}/reports", response_model=ReportListOut)
