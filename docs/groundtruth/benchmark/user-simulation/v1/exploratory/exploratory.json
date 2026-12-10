@@ -1,0 +1,110 @@
+{
+  "version": "v1",
+  "category": "exploratory",
+  "_source": "Gold values, evidence pages and judge claims copied from docs/groundtruth/benchmark/v0/research.json (the S1 items named in `reuses`), hand-keyed from the Report PDFs' own text. The 1,388 crore exceptional item is the face figure that S1 item's question states.",
+  "scenarios": [
+    {
+      "scenario_id": "US-EXP-001",
+      "version": "v1",
+      "category": "exploratory",
+      "complexity": "L3",
+      "persona": "research_analyst",
+      "description": "Open-ended 'what's in it?' -- needs the other income NOTE, not the statement face.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "TCS's other income looks sizeable for FY2025-26. What's actually in it?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "composition", "description": "the components of other income",
+             "gold": {"scored_as": "research", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 3854.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": 2059.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 211}],
+                               "required_claims": ["Interest income is the largest component of other income."]}},
+             "required_claims": [
+               {"claim_id": "interest_named", "text": "Names interest income as a component", "any_of": ["interest income"]},
+               {"claim_id": "interest_largest", "text": "Interest income is the largest component of other income."},
+               {"claim_id": "fvoci_largest", "text": "Interest on financial assets carried at fair value through OCI is the largest component of interest income."},
+               {"claim_id": "fx_loss", "text": "Net foreign exchange was a loss in FY2025-26, against a gain in FY2024-25."}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "other_income", "notes"],
+      "reuses": ["research:TCS-FY2025-26-consolidated:other_income_note"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-EXP-002",
+      "version": "v1",
+      "category": "exploratory",
+      "complexity": "L3",
+      "persona": "auditor",
+      "description": "A 'why' question answerable only from the income taxes note's rate reconciliation.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Why was TCS's FY2025-26 consolidated tax expense lower than what the statutory tax rate would imply?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "reconciliation", "description": "the statutory-to-actual tax reconciliation",
+             "gold": {"scored_as": "research", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 25.17, "unit": "percent", "tolerance": 0.005},
+                                          {"value": 16481.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": 1878.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 221}],
+                               "required_claims": ["Tax pertaining to prior years reduced the reported tax expense below the expected amount."]}},
+             "required_claims": [
+               {"claim_id": "prior_years_named", "text": "Names tax pertaining to prior years", "any_of": ["prior years", "prior year", "earlier years", "previous years"]},
+               {"claim_id": "statutory_basis", "text": "Expected income tax expense is computed at the Indian statutory income tax rate."},
+               {"claim_id": "prior_years_reduced", "text": "Tax pertaining to prior years reduced the reported tax expense below the expected amount."},
+               {"claim_id": "different_rates", "text": "Tax on income at different rates increased the tax expense."}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "tax", "notes", "why"],
+      "reuses": ["research:TCS-FY2025-26-consolidated:tax_rate_reconciliation"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-EXP-003",
+      "version": "v1",
+      "category": "exploratory",
+      "complexity": "L3",
+      "persona": "investor",
+      "description": "The user does not know the term 'exceptional item'; the system must find the restructuring charge and its note.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Did TCS book any one-off charges in FY2025-26? What were they about?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "one_off", "description": "the exceptional re-structuring charge and its nature",
+             "gold": {"scored_as": "research", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 237}],
+                               "required_claims": ["The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible."]}},
+             "required_claims": [
+               {"claim_id": "restructuring_named", "text": "Identifies the re-structuring expenses", "any_of": ["restructuring", "re-structuring", "re structuring"]},
+               {"claim_id": "amount", "text": "States the exceptional charge of 1,388 crore", "any_of": ["1,388", "1388"]},
+               {"claim_id": "nature", "text": "The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible."}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "exceptional_items", "notes", "lay_terms"],
+      "reuses": ["research:TCS-FY2025-26-consolidated:restructuring_exceptional_item"],
+      "review": {"status": "reviewed", "note": "the S1 item's 1,268 crore 'utilized' value is not asked here, so it is not gold"}
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "dataset": "user-simulation",
+  "version": "v1",
+  "track": "curated",
+  "description": "Layer 7 curated scenarios: realistic user conversations about the ingested TCS, RIL and REMC Reports, run through the Conversations API. Human-reviewed; eligible for run-to-run regression comparison. Gold figures come only from docs/groundtruth/ (directly or via the S1 v0 items each scenario names in `reuses`).",
+  "ground_truth": "docs/groundtruth/",
+  "corpus": ["tcs-2025-26", "tcs-2024-25", "ril-2025-26", "rites-2024-25"],
+  "files": [
+    {"path": "factual/factual.json", "category": "factual", "scenarios": 5},
+    {"path": "analytical/analytical.json", "category": "analytical", "scenarios": 4},
+    {"path": "comparative/comparative.json", "category": "comparative", "scenarios": 3},
+    {"path": "exploratory/exploratory.json", "category": "exploratory", "scenarios": 3},
+    {"path": "multi_intent/multi_intent.json", "category": "multi_intent", "scenarios": 3},
+    {"path": "multi_turn/multi_turn.json", "category": "multi_turn", "scenarios": 4},
+    {"path": "ambiguous/ambiguous.json", "category": "ambiguous", "scenarios": 2},
+    {"path": "unanswerable/unanswerable.json", "category": "unanswerable", "scenarios": 2},
+    {"path": "research/research.json", "category": "research", "scenarios": 2},
+    {"path": "adversarial/adversarial.json", "category": "adversarial", "scenarios": 2}
+  ],
+  "scenario_count": 30
+}

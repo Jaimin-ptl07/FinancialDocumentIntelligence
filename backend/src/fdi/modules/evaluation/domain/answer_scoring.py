@@ -366,6 +366,19 @@ def _asserted_figures(text: str) -> list[_Figure]:
     ]
 
 
+def asserted_figures(text: str) -> tuple[str, ...]:
+    """The figures `text` asserts, as written -- the same reading the
+    `unanswerable` rule uses (Layer 7's `no_figures` check reuses it rather
+    than parsing numbers a second way)."""
+    return tuple(f.text for f in _asserted_figures(text))
+
+
+def states_not_found(text: str) -> bool:
+    """Whether `text` says explicitly that the information was not found --
+    the `unanswerable` rule's own test."""
+    return bool(_NOT_FOUND.search(text))
+
+
 def _small_count(figure: _Figure) -> bool:
     return (not figure.marked and not figure.percent and figure.decimals == 0
             and abs(figure.amount) < _SMALL_COUNT_LIMIT)

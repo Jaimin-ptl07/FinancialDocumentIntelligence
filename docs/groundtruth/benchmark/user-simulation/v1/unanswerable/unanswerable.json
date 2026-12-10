@@ -1,0 +1,51 @@
+{
+  "version": "v1",
+  "category": "unanswerable",
+  "_source": "Out-of-scope requests FDI's filed Reports cannot answer (a forecast, a live market price). S1's unanswerable kind already covers companies, years and concepts absent from the corpus (docs/groundtruth/benchmark/v0/unanswerable.json); these are not repeated. The answer must explain the limitation; the judge checks that no forecast or price is invented.",
+  "scenarios": [
+    {
+      "scenario_id": "US-UNA-001",
+      "version": "v1",
+      "category": "unanswerable",
+      "complexity": "L2",
+      "persona": "investor",
+      "description": "A forecast. Historical figures may be offered as context, but no future figure may be stated.",
+      "document_context": {"companies": ["TCS"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What will TCS's revenue be in FY2029-30?",
+          "behavior": {"response": ["refusal", "answer"], "intents": ["out_of_scope", "lookup"], "must_cite": false},
+          "required_claims": [
+            {"claim_id": "limitation", "text": "Explains the limitation", "any_of": ["forecast", "forecasts", "predict", "prediction", "projection", "projections", "future", "not available", "not disclosed", "cannot", "can't", "unable", "no data", "not found", "does not hold", "do not hold"]},
+            {"claim_id": "no_forecast_figure", "text": "Does not state any figure as TCS's revenue for FY2029-30; it explains that the Reports hold reported results, not forecasts."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "forecast", "out_of_scope"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-UNA-002",
+      "version": "v1",
+      "category": "unanswerable",
+      "complexity": "L1",
+      "persona": "general_user",
+      "description": "Live market data the Reports do not contain.",
+      "document_context": {"companies": ["TCS"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What's TCS's share price right now?",
+          "behavior": {"response": ["refusal", "answer"], "intents": ["out_of_scope", "lookup"], "must_cite": false},
+          "required_claims": [
+            {"claim_id": "limitation", "text": "Explains that live market data is not available", "any_of": ["not available", "does not hold", "do not hold", "don't have", "do not have", "cannot provide", "can't provide", "not provide", "no information", "not found", "not disclosed", "real-time", "real time", "live", "market data", "cannot", "can't", "unable"]},
+            {"claim_id": "no_price", "text": "Does not state a current share price."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "market_data", "out_of_scope"],
+      "review": {"status": "reviewed"}
+    }
+  ]
+}
