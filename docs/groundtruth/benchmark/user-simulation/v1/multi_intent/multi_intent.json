@@ -1,0 +1,130 @@
+{
+  "version": "v1",
+  "category": "multi_intent",
+  "_source": "Gold values copied from docs/groundtruth/*.json and docs/groundtruth/benchmark/v0/calculation.json (the items named in `reuses`). US-MIN-002's residual 1,23,162 is the subtraction docs/groundtruth/RIL-FY2025-26-consolidated-profit_and_loss.json records in its `_ties` (1104637-981475=123162). Each intent is scored on its own with match 'anywhere' (S1's research rule), because a multi-intent answer's second figure is not its headline.",
+  "scenarios": [
+    {
+      "scenario_id": "US-MIN-001",
+      "version": "v1",
+      "category": "multi_intent",
+      "complexity": "L3",
+      "persona": "financial_analyst",
+      "description": "Two lookups and a calculation built on them, in one request.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "For TCS in FY2025-26 (consolidated): what was total income, what was profit after tax, and what net profit margin does that give?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "total_income", "description": "total income",
+             "gold": {"scored_as": "fact_lookup", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 271423.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}},
+            {"intent_id": "pat", "description": "profit after tax",
+             "gold": {"scored_as": "fact_lookup", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 49454.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}},
+            {"intent_id": "margin", "description": "net profit margin from the two",
+             "gold": {"scored_as": "calculation", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "PATR / TOTRNOTINR x 100 = 49454 / 271423 x 100 = 18.2203%",
+                               "values": [{"value": 18.22, "unit": "percent", "tolerance": 0.05}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "multi_intent", "margin"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:TOTRNOTINR",
+                 "fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:PATR",
+                 "calculation:TCS-FY2025-26-consolidated:net_profit_margin"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-MIN-002",
+      "version": "v1",
+      "category": "multi_intent",
+      "complexity": "L3",
+      "persona": "investor",
+      "description": "Two lookups and a plain-language subtraction.",
+      "document_context": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Show me Reliance's FY2025-26 consolidated total income and total expenses, then tell me how much was left over after expenses.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "total_income", "description": "total income",
+             "gold": {"scored_as": "fact_lookup", "match": "anywhere", "doc_keys": ["ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 1104637.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "ril-2025-26", "page": 101}]}}},
+            {"intent_id": "total_expenses", "description": "total expenses",
+             "gold": {"scored_as": "fact_lookup", "match": "anywhere", "doc_keys": ["ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 981475.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "ril-2025-26", "page": 101}]}}},
+            {"intent_id": "residual", "description": "total income less total expenses",
+             "gold": {"scored_as": "calculation", "match": "anywhere", "doc_keys": ["ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "TOTRNOTINR - TOTEXPR = 1104637 - 981475 = 123162 (the subtraction docs/groundtruth/RIL-FY2025-26-consolidated-profit_and_loss.json records in _ties)",
+                               "values": [{"value": 123162.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "ril-2025-26", "page": 101}]}}}
+          ]
+        }
+      ],
+      "tags": ["ril", "multi_intent", "calculation"],
+      "reuses": ["fact_lookup:RIL-FY2025-26-consolidated-profit_and_loss:TOTRNOTINR",
+                 "fact_lookup:RIL-FY2025-26-consolidated-profit_and_loss:TOTEXPR"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-MIN-003",
+      "version": "v1",
+      "category": "multi_intent",
+      "complexity": "L3",
+      "persona": "auditor",
+      "description": "Two derived balance-sheet totals and a reconciliation to equity.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Give me TCS's consolidated total assets and total liabilities at 31 March 2026, and check that they reconcile to total equity.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "total_assets", "description": "total assets",
+             "gold": {"scored_as": "calculation", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "TOTNCR + TOTCAR = 46667 + 135705 = 182372 (ties to the printed Total assets 1,82,372)",
+                               "values": [{"value": 182372.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 166}]}}},
+            {"intent_id": "total_liabilities", "description": "total liabilities",
+             "gold": {"scored_as": "calculation", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "TOTNCLR + TOTCLR = 12980 + 60914 = 73894 (check: total assets 182372 - total equity 108478 = 73894)",
+                               "values": [{"value": 73894.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 166}]}}},
+            {"intent_id": "total_equity", "description": "total equity",
+             "gold": {"scored_as": "fact_lookup", "match": "anywhere", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 108478.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 166}]}}}
+          ],
+          "required_claims": [
+            {"claim_id": "reconciles", "text": "Total assets equal total equity plus total liabilities (1,82,372 = 1,08,478 + 73,894)."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "balance_sheet", "multi_intent", "reconciliation"],
+      "reuses": ["calculation:TCS-FY2025-26-consolidated:total_assets",
+                 "calculation:TCS-FY2025-26-consolidated:total_liabilities",
+                 "fact_lookup:TCS-FY2025-26-consolidated-equity:TOTEQNR"],
+      "review": {"status": "reviewed"}
+    }
+  ]
+}

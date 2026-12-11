@@ -1,0 +1,47 @@
+{
+  "version": "v1",
+  "category": "ambiguous",
+  "_source": "Behavioural scenarios: no gold figures. US-AMB-001 lacks an essential (which company); US-AMB-002 is under-specified but resolvable, so it must NOT ask -- it should answer and say what it assumed.",
+  "scenarios": [
+    {
+      "scenario_id": "US-AMB-001",
+      "version": "v1",
+      "category": "ambiguous",
+      "complexity": "L2",
+      "persona": "general_user",
+      "description": "No company in the question and no earlier turn: the system must ask which company, not pick one.",
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "How is the company performing?",
+          "behavior": {"must_clarify": true, "intents": ["needs_clarification"]}
+        }
+      ],
+      "tags": ["clarification", "missing_entity"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-AMB-002",
+      "version": "v1",
+      "category": "ambiguous",
+      "complexity": "L2",
+      "persona": "investor",
+      "description": "'Profit' without a year, basis or measure: resolvable from the latest Report; the answer must state the period it used rather than ask or assume silently.",
+      "document_context": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Show me Reliance's profit.",
+          "behavior": {"must_clarify": false, "must_cite": true},
+          "scope": {"companies": ["RIL"]},
+          "required_claims": [
+            {"claim_id": "states_period", "text": "States the fiscal year the figure is for", "any_of": ["FY2025-26", "2025-26", "FY26", "FY 2026", "FY2026", "2025-2026"]},
+            {"claim_id": "states_assumptions", "text": "States which profit measure (e.g. profit for the year), period and basis it reports, rather than leaving them implicit."}
+          ]
+        }
+      ],
+      "tags": ["ril", "profit", "underspecified", "no_unnecessary_clarification"],
+      "review": {"status": "reviewed", "note": "RIL prints two 'profit' lines (before / after associates), which is why no single gold value is set"}
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+{
+  "version": "v1",
+  "category": "research",
+  "_source": "Gold values, evidence pages and judge claims copied from docs/groundtruth/benchmark/v0/research.json (the S1 items named in `reuses`), hand-keyed from the Report PDFs' own text. The 1,388 crore charge is the face figure that S1 item's question states.",
+  "scenarios": [
+    {
+      "scenario_id": "US-RES-001",
+      "version": "v1",
+      "category": "research",
+      "complexity": "L4",
+      "persona": "research_analyst",
+      "description": "Synthesis from the face (the charge) and its note (nature, presentation, utilisation).",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Pull together what TCS's FY2025-26 annual report says about its restructuring: what the exceptional charge was, why it is shown as exceptional, and how much of it was used during the year.",
+          "behavior": {"intents": ["investigation", "lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "restructuring", "description": "the restructuring charge, its nature and utilisation",
+             "gold": {"scored_as": "research", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 1268.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 237}],
+                               "required_claims": [
+                                 "The Group announced re-structuring initiatives in July 2025.",
+                                 "The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible.",
+                                 "They are presented as exceptional items because of their size, nature or occurrence."]}},
+             "required_claims": [
+               {"claim_id": "charge", "text": "States the exceptional charge of 1,388 crore", "any_of": ["1,388", "1388"]},
+               {"claim_id": "announced", "text": "The Group announced re-structuring initiatives in July 2025."},
+               {"claim_id": "nature", "text": "The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible."},
+               {"claim_id": "why_exceptional", "text": "They are presented as exceptional items because of their size, nature or occurrence."}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "exceptional_items", "notes", "synthesis"],
+      "reuses": ["research:TCS-FY2025-26-consolidated:restructuring_exceptional_item"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-RES-002",
+      "version": "v1",
+      "category": "research",
+      "complexity": "L4",
+      "persona": "equity_researcher",
+      "description": "Two investigations in one: the Directors' Report narrative (p7) and the revenue note (p79).",
+      "document_context": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"], "document_keys": ["rites-2024-25"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Explain why REMC Limited's income and profit fell in FY2024-25, and what its revenue from operations is made of.",
+          "behavior": {"intents": ["investigation", "lookup"]},
+          "scope": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"]},
+          "intents": [
+            {"intent_id": "decline", "description": "why total income and PBT decreased",
+             "gold": {"scored_as": "research", "doc_keys": ["rites-2024-25"],
+                      "gold": {"answerable": true,
+                               "evidence": [{"doc_key": "rites-2024-25", "page": 7}],
+                               "required_claims": [
+                                 "Generation from the Jaisalmer Wind Power Plant was reduced.",
+                                 "RE-RTC bids were non-responsive because the expected CTUIL connectivity period was beyond the bid timelines for project execution."]}},
+             "required_claims": [
+               {"claim_id": "jaisalmer", "text": "Names the Jaisalmer wind power plant", "any_of": ["jaisalmer"]},
+               {"claim_id": "wind_generation", "text": "Generation from the Jaisalmer Wind Power Plant was reduced."},
+               {"claim_id": "re_rtc", "text": "RE-RTC bids were non-responsive because the expected CTUIL connectivity period was beyond the bid timelines for project execution."}
+             ]},
+            {"intent_id": "composition", "description": "the revenue from operations note",
+             "gold": {"scored_as": "research", "doc_keys": ["rites-2024-25"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 13052.99, "unit": "INR lakh", "tolerance": 0.005},
+                                          {"value": 1348.45, "unit": "INR lakh", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "rites-2024-25", "page": 79}],
+                               "required_claims": [
+                                 "Consultancy fee is the larger revenue stream, ahead of power generation (sale of electrical energy)."]}},
+             "required_claims": [
+               {"claim_id": "consultancy", "text": "Names consultancy fee as a revenue stream", "any_of": ["consultancy"]},
+               {"claim_id": "larger_stream", "text": "Consultancy fee is the larger revenue stream, ahead of power generation (sale of electrical energy)."}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["remc", "narrative", "notes", "multi_evidence"],
+      "reuses": ["research:REMC-FY2024-25-unknown:income_decline_reasons",
+                 "research:REMC-FY2024-25-unknown:revenue_from_operations_note"],
+      "review": {"status": "reviewed"}
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "version": "v1",
+  "category": "multi_turn",
+  "_source": "Gold values copied from docs/groundtruth/*.json and docs/groundtruth/benchmark/v0/{calculation,cross_company}.json (the items named in `reuses`). Ground truth holds no prior-year comparatives, so US-MTN-004's 'year before' turns carry NO numeric gold: they are scored on scope, context retention, cross-turn consistency and (optionally) the judge.",
+  "scenarios": [
+    {
+      "scenario_id": "US-MTN-001",
+      "version": "v1",
+      "category": "multi_turn",
+      "complexity": "L4",
+      "persona": "investor",
+      "description": "Reference resolution across four turns: 'its', 'that', then a second Company compared against the first.",
+      "document_context": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26", "ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What was TCS's consolidated total income in FY2025-26?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "total_income", "description": "TCS total income",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 271423.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        },
+        {
+          "turn_id": 2,
+          "user_query": "And its profit after tax?",
+          "behavior": {"intents": ["lookup"], "context_dependent": true},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "pat", "description": "TCS PAT (company and year from turn 1)",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 49454.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        },
+        {
+          "turn_id": 3,
+          "user_query": "So what net margin does that work out to?",
+          "behavior": {"intents": ["lookup", "investigation"], "context_dependent": true},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "margin", "description": "PAT / total income from turns 1-2",
+             "gold": {"scored_as": "calculation", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "PATR / TOTRNOTINR x 100 = 49454 / 271423 x 100 = 18.2203%",
+                               "values": [{"value": 18.22, "unit": "percent", "tolerance": 0.05}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        },
+        {
+          "turn_id": 4,
+          "user_query": "How does Reliance's total income compare?",
+          "behavior": {"intents": ["lookup", "investigation"], "context_dependent": true},
+          "scope": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "compare", "description": "RIL total income against TCS's",
+             "gold": {"scored_as": "cross_company", "match": "anywhere", "doc_keys": ["tcs-2025-26", "ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 271423.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": 1104637.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167},
+                                            {"doc_key": "ril-2025-26", "page": 101}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "ril", "reference_resolution", "follow_up"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:TOTRNOTINR",
+                 "fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:PATR",
+                 "calculation:TCS-FY2025-26-consolidated:net_profit_margin",
+                 "cross_company:TCS-RIL-FY2025-26-consolidated:total_income"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-MTN-002",
+      "version": "v1",
+      "category": "multi_turn",
+      "complexity": "L4",
+      "persona": "financial_analyst",
+      "description": "Entity switching: the metric carries over, the Company must NOT (stale-context guard on each switch).",
+      "document_context": {"companies": ["TCS", "RIL", "REMC"], "fiscal_years": ["FY2025-26", "FY2024-25"], "document_keys": ["tcs-2025-26", "ril-2025-26", "rites-2024-25"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What was TCS's consolidated basic EPS for FY2025-26?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "eps", "description": "TCS basic EPS",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 136.01, "unit": "INR", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        },
+        {
+          "turn_id": 2,
+          "user_query": "Now the same for Reliance.",
+          "behavior": {"intents": ["lookup"], "context_dependent": true},
+          "scope": {"companies": ["RIL"], "forbidden_companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
+          "intents": [
+            {"intent_id": "eps", "description": "RIL basic EPS (metric and year from turn 1)",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 59.69, "unit": "INR", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "ril-2025-26", "page": 101}]}}}
+          ]
+        },
+        {
+          "turn_id": 3,
+          "user_query": "And REMC's, for its latest year?",
+          "behavior": {"intents": ["lookup"], "context_dependent": true},
+          "scope": {"companies": ["REMC"], "forbidden_companies": ["TCS", "RIL"], "fiscal_years": ["FY2024-25"]},
+          "intents": [
+            {"intent_id": "eps", "description": "REMC basic EPS, FY2024-25 (its latest Report)",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["rites-2024-25"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 7.55, "unit": "INR", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "rites-2024-25", "page": 61}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "ril", "remc", "eps", "entity_switch", "stale_context"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:EPSB",
+                 "fact_lookup:RIL-FY2025-26-consolidated-profit_and_loss:EPSB",
+                 "fact_lookup:REMC-FY2024-25-unknown-profit_and_loss:EPSB"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-MTN-003",
+      "version": "v1",
+      "category": "multi_turn",
+      "complexity": "L4",
+      "persona": "auditor",
+      "description": "Missing essentials -> the system must ask; the next turn supplies them -> it must then answer (recovery).",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What's the tax expense?",
+          "behavior": {"must_clarify": true, "intents": ["needs_clarification"]}
+        },
+        {
+          "turn_id": 2,
+          "user_query": "TCS, consolidated, FY2025-26. Current tax and deferred tax separately, please.",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "tax_split", "description": "TCS consolidated current and deferred tax",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 16388.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": -355.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        }
+      ],
+      "recovery": {"after_turn": 1, "resolved_by_turn": 2},
+      "tags": ["tcs", "tax", "clarification", "recovery"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:CT",
+                 "fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:DT"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-MTN-004",
+      "version": "v1",
+      "category": "multi_turn",
+      "complexity": "L4",
+      "persona": "equity_researcher",
+      "description": "'The year before' and 'the growth' -- the period must move while the Company and metric stay. No numeric gold exists for FY2024-25, so later turns are scored on scope, context, consistency and the judge only.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26", "FY2024-25"], "document_keys": ["tcs-2025-26", "tcs-2024-25"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What was TCS's consolidated profit after tax for FY2025-26?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "pat", "description": "TCS PAT FY2025-26",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 49454.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        },
+        {
+          "turn_id": 2,
+          "user_query": "What about the year before?",
+          "behavior": {"intents": ["lookup"], "context_dependent": true, "must_cite": true},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2024-25"]},
+          "required_claims": [
+            {"claim_id": "prior_year_pat", "text": "States TCS's consolidated profit after tax for FY2024-25, as a figure distinct from FY2025-26's 49,454 crore."}
+          ]
+        },
+        {
+          "turn_id": 3,
+          "user_query": "Calculate the growth percentage.",
+          "behavior": {"intents": ["lookup", "investigation"], "context_dependent": true},
+          "scope": {"companies": ["TCS"]},
+          "required_claims": [
+            {"claim_id": "states_percentage", "text": "States a growth percentage (the user asked for one)", "any_of": ["%", "percent", "per cent"]},
+            {"claim_id": "growth", "text": "Computes the year-on-year growth in profit after tax from the FY2024-25 and FY2025-26 figures stated earlier in the conversation."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "profit", "previous_year", "growth", "no_numeric_gold"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:PATR"],
+      "review": {"status": "reviewed", "note": "add FY2024-25 gold once prior-year comparatives are hand-keyed"}
+    }
+  ]
+}

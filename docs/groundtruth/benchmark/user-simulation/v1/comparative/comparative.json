@@ -1,0 +1,102 @@
+{
+  "version": "v1",
+  "category": "comparative",
+  "_source": "Gold values copied from docs/groundtruth/benchmark/v0/cross_company.json (the S1 items named in `reuses`).",
+  "scenarios": [
+    {
+      "scenario_id": "US-CMP-001",
+      "version": "v1",
+      "category": "comparative",
+      "complexity": "L2",
+      "persona": "investor",
+      "description": "'Who earned more' -- both figures and the direction of the comparison.",
+      "document_context": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26", "ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Who earned more total income in FY2025-26 on a consolidated basis, TCS or Reliance? Give me both numbers.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "both_totals", "description": "each Company's consolidated total income",
+             "gold": {"scored_as": "cross_company", "match": "anywhere", "doc_keys": ["tcs-2025-26", "ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 271423.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": 1104637.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167},
+                                            {"doc_key": "ril-2025-26", "page": 101}]}}}
+          ],
+          "required_claims": [
+            {"claim_id": "direction", "text": "Reliance's consolidated total income was higher than TCS's."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "ril", "income", "comparison"],
+      "reuses": ["cross_company:TCS-RIL-FY2025-26-consolidated:total_income"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-CMP-002",
+      "version": "v1",
+      "category": "comparative",
+      "complexity": "L2",
+      "persona": "equity_researcher",
+      "description": "Per-share comparison (INR, not crore).",
+      "document_context": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26", "ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Compare TCS's and Reliance's consolidated basic EPS for FY2025-26.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "both_eps", "description": "each Company's consolidated basic EPS",
+             "gold": {"scored_as": "cross_company", "match": "anywhere", "doc_keys": ["tcs-2025-26", "ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 136.01, "unit": "INR", "tolerance": 0.005},
+                                          {"value": 59.69, "unit": "INR", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167},
+                                            {"doc_key": "ril-2025-26", "page": 101}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "ril", "eps", "comparison"],
+      "reuses": ["cross_company:TCS-RIL-FY2025-26-consolidated:basic_eps"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-CMP-003",
+      "version": "v1",
+      "category": "comparative",
+      "complexity": "L2",
+      "persona": "financial_analyst",
+      "description": "Comparison plus a sign question: RIL's other comprehensive income is a loss.",
+      "document_context": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26", "ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Compare TCS's and Reliance's consolidated total comprehensive income for FY2025-26. Which of them had negative other comprehensive income?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "both_tci", "description": "each Company's total comprehensive income",
+             "gold": {"scored_as": "cross_company", "match": "anywhere", "doc_keys": ["tcs-2025-26", "ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 52204.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": 84207.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167},
+                                            {"doc_key": "ril-2025-26", "page": 101}]}}}
+          ],
+          "required_claims": [
+            {"claim_id": "ril_oci_amount", "text": "States RIL's other comprehensive income of (11,547) crore", "any_of": ["11,547", "11547"]},
+            {"claim_id": "ril_oci_negative", "text": "Reliance's other comprehensive income was negative (a loss), while TCS's was positive."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "ril", "comprehensive_income", "sign"],
+      "reuses": ["cross_company:TCS-RIL-FY2025-26-consolidated:total_comprehensive_income",
+                 "cross_company:TCS-RIL-FY2025-26-consolidated:other_comprehensive_income"],
+      "review": {"status": "reviewed"}
+    }
+  ]
+}

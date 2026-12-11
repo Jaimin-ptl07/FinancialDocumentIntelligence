@@ -1,0 +1,138 @@
+{
+  "version": "v1",
+  "category": "analytical",
+  "_source": "Gold values and formulas copied from docs/groundtruth/benchmark/v0/calculation.json (the S1 items named in `reuses`), which were hand-derived from docs/groundtruth/*.json. Input-fact claims are the printed face values the formula uses.",
+  "scenarios": [
+    {
+      "scenario_id": "US-ANA-001",
+      "version": "v1",
+      "category": "analytical",
+      "complexity": "L2",
+      "persona": "financial_analyst",
+      "description": "Net profit margin; both inputs and the result are checked.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Work out TCS's consolidated net profit margin for FY2025-26 as profit after tax over total income.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "margin", "description": "net profit margin = PAT / total income",
+             "gold": {"scored_as": "calculation", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "PATR / TOTRNOTINR x 100 = 49454 / 271423 x 100 = 18.2203%",
+                               "values": [{"value": 18.22, "unit": "percent", "tolerance": 0.05}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}},
+             "required_claims": [
+               {"claim_id": "input_pat", "text": "States profit after tax of 49,454 crore", "any_of": ["49,454", "49454"]},
+               {"claim_id": "input_total_income", "text": "States total income of 2,71,423 crore", "any_of": ["2,71,423", "271,423", "271423"]}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "margin", "calculation"],
+      "reuses": ["calculation:TCS-FY2025-26-consolidated:net_profit_margin"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-ANA-002",
+      "version": "v1",
+      "category": "analytical",
+      "complexity": "L2",
+      "persona": "auditor",
+      "description": "Effective tax rate recomputed from the face; deferred tax is a credit.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Recompute TCS's consolidated effective tax rate for FY2025-26 from the face of the P&L: total tax expense over profit before tax.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "etr", "description": "effective tax rate = (CT + DT) / PBT",
+             "gold": {"scored_as": "calculation", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "(CT + DT) / PBTR x 100 = (16388 + (-355)) / 65487 x 100 = 16033 / 65487 x 100 = 24.4827%",
+                               "values": [{"value": 24.48, "unit": "percent", "tolerance": 0.05}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}},
+             "required_claims": [
+               {"claim_id": "input_pbt", "text": "States profit before tax of 65,487 crore", "any_of": ["65,487", "65487"]},
+               {"claim_id": "input_tax", "text": "States total tax expense of 16,033 crore", "any_of": ["16,033", "16033"]}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["tcs", "tax", "calculation"],
+      "reuses": ["calculation:TCS-FY2025-26-consolidated:effective_tax_rate"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-ANA-003",
+      "version": "v1",
+      "category": "analytical",
+      "complexity": "L2",
+      "persona": "investor",
+      "description": "A judgement question ('comfortably liquid?') that needs a ratio; the period is given as a balance-sheet date.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Is TCS comfortably liquid? Give me its consolidated current ratio at 31 March 2026.",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "current_ratio", "description": "current assets / current liabilities",
+             "gold": {"scored_as": "calculation", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "formula": "TOTCAR / TOTCLR = 135705 / 60914 = 2.2278",
+                               "values": [{"value": 2.228, "unit": "ratio", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 166}]}},
+             "required_claims": [
+               {"claim_id": "input_current_assets", "text": "States total current assets of 1,35,705 crore", "any_of": ["1,35,705", "135,705", "135705"]},
+               {"claim_id": "input_current_liabilities", "text": "States total current liabilities of 60,914 crore", "any_of": ["60,914", "60914"]}
+             ]}
+          ],
+          "required_claims": [
+            {"claim_id": "interpretation", "text": "Interprets a current ratio above 2 as comfortable short-term liquidity, without claiming more than the ratio shows."}
+          ]
+        }
+      ],
+      "tags": ["tcs", "liquidity", "ratio", "interpretation"],
+      "reuses": ["calculation:TCS-FY2025-26-consolidated:current_ratio"],
+      "review": {"status": "reviewed"}
+    },
+    {
+      "scenario_id": "US-ANA-004",
+      "version": "v1",
+      "category": "analytical",
+      "complexity": "L2",
+      "persona": "business_executive",
+      "description": "Executive phrasing of a net margin, in INR lakh.",
+      "document_context": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"], "document_keys": ["rites-2024-25"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What share of REMC's FY2024-25 total income ended up as profit after tax?",
+          "behavior": {"intents": ["lookup", "investigation"]},
+          "scope": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"]},
+          "intents": [
+            {"intent_id": "margin", "description": "PAT / total income",
+             "gold": {"scored_as": "calculation", "doc_keys": ["rites-2024-25"],
+                      "gold": {"answerable": true,
+                               "formula": "PATR / TOTRNOTINR x 100 = 7931.09 / 14046.91 x 100 = 56.4615% (both INR lakh)",
+                               "values": [{"value": 56.46, "unit": "percent", "tolerance": 0.05}],
+                               "evidence": [{"doc_key": "rites-2024-25", "page": 61}]}},
+             "required_claims": [
+               {"claim_id": "input_pat", "text": "States profit after tax of 7,931.09 lakh", "any_of": ["7,931.09", "7931.09"]},
+               {"claim_id": "input_total_income", "text": "States total income of 14,046.91 lakh", "any_of": ["14,046.91", "14046.91"]}
+             ]}
+          ]
+        }
+      ],
+      "tags": ["remc", "margin", "calculation", "lakh"],
+      "reuses": ["calculation:REMC-FY2024-25:net_profit_margin"],
+      "review": {"status": "reviewed"}
+    }
+  ]
+}

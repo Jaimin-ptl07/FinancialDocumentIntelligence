@@ -1,0 +1,144 @@
+{
+  "version": "v1",
+  "category": "factual",
+  "_source": "Gold values copied from docs/groundtruth/*.json (via the S1 items named in `reuses`); never from pipeline or agent output. Written 2026-12; 'last financial year' means FY2025-26 (April 2025 - March 2026) at that date.",
+  "scenarios": [
+    {
+      "scenario_id": "US-FAC-001",
+      "version": "v1",
+      "category": "factual",
+      "complexity": "L1",
+      "persona": "investor",
+      "description": "Plain conversational lookup of TCS consolidated total income.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "How much total income did TCS make in FY2025-26 on a consolidated basis?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "total_income", "description": "TCS consolidated total income FY2025-26",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 271423.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "income", "lookup"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:TOTRNOTINR"],
+      "review": {"status": "reviewed", "note": "gold = TCS consolidated P&L p167 TOTRNOTINR"}
+    },
+    {
+      "scenario_id": "US-FAC-002",
+      "version": "v1",
+      "category": "factual",
+      "complexity": "L1",
+      "persona": "general_user",
+      "description": "Casual phrasing, full company name and a relative period ('last financial year') the system must resolve to FY2025-26.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "how much profit did tata consultancy services make last financial year after tax? consolidated numbers pls",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "pat", "description": "TCS consolidated profit after tax FY2025-26",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 49454.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 167}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "profit", "relative_period", "informal"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-consolidated-profit_and_loss:PATR"],
+      "review": {"status": "reviewed", "note": "re-review when FY2026-27 Reports are ingested: 'last financial year' moves"}
+    },
+    {
+      "scenario_id": "US-FAC-003",
+      "version": "v1",
+      "category": "factual",
+      "complexity": "L1",
+      "persona": "auditor",
+      "description": "Two related facts on the standalone basis; the deferred tax is a credit printed in brackets.",
+      "document_context": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "document_keys": ["tcs-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "Per TCS's standalone statement of profit and loss for FY2025-26, what were current tax and deferred tax?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "standalone"},
+          "intents": [
+            {"intent_id": "tax_split", "description": "TCS standalone current tax and deferred tax FY2025-26",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["tcs-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 14178.0, "unit": "INR crore", "tolerance": 0.5},
+                                          {"value": -468.0, "unit": "INR crore", "tolerance": 0.5}],
+                               "evidence": [{"doc_key": "tcs-2025-26", "page": 253}]}}}
+          ]
+        }
+      ],
+      "tags": ["tcs", "tax", "standalone", "basis"],
+      "reuses": ["fact_lookup:TCS-FY2025-26-standalone-profit_and_loss:CT",
+                 "fact_lookup:TCS-FY2025-26-standalone-profit_and_loss:DT"],
+      "review": {"status": "reviewed", "note": "gold = TCS standalone P&L p253 CT / DT"}
+    },
+    {
+      "scenario_id": "US-FAC-004",
+      "version": "v1",
+      "category": "factual",
+      "complexity": "L1",
+      "persona": "equity_researcher",
+      "description": "Terse analyst shorthand: ticker-style name and 'FY26'.",
+      "document_context": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "document_keys": ["ril-2025-26"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "RIL consolidated basic EPS FY26?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
+          "intents": [
+            {"intent_id": "eps", "description": "RIL consolidated basic EPS FY2025-26",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["ril-2025-26"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 59.69, "unit": "INR", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "ril-2025-26", "page": 101}]}}}
+          ]
+        }
+      ],
+      "tags": ["ril", "eps", "shorthand"],
+      "reuses": ["fact_lookup:RIL-FY2025-26-consolidated-profit_and_loss:EPSB"],
+      "review": {"status": "reviewed", "note": "gold = RIL consolidated P&L p101 EPSB"}
+    },
+    {
+      "scenario_id": "US-FAC-005",
+      "version": "v1",
+      "category": "factual",
+      "complexity": "L1",
+      "persona": "financial_analyst",
+      "description": "Lookup on the smaller issuer, whose statements are in INR lakh.",
+      "document_context": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"], "document_keys": ["rites-2024-25"]},
+      "conversation": [
+        {
+          "turn_id": 1,
+          "user_query": "What profit before tax did REMC Limited report for FY2024-25?",
+          "behavior": {"intents": ["lookup"]},
+          "scope": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"]},
+          "intents": [
+            {"intent_id": "pbt", "description": "REMC profit before tax FY2024-25",
+             "gold": {"scored_as": "fact_lookup", "doc_keys": ["rites-2024-25"],
+                      "gold": {"answerable": true,
+                               "values": [{"value": 10162.5, "unit": "INR lakh", "tolerance": 0.005}],
+                               "evidence": [{"doc_key": "rites-2024-25", "page": 61}]}}}
+          ]
+        }
+      ],
+      "tags": ["remc", "profit", "lakh"],
+      "reuses": ["fact_lookup:REMC-FY2024-25-unknown-profit_and_loss:PBTR"],
+      "review": {"status": "reviewed", "note": "gold = REMC P&L p61 PBTR (INR lakh)"}
+    }
+  ]
+}
