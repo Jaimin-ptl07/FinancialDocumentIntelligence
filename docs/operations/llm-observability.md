@@ -28,18 +28,19 @@ Langfuse runs as its **own compose project, `fdi-obs`**, with its own Postgres, 
 
 3. Copy the printed `FDI_LANGFUSE_HOST`, `FDI_LANGFUSE_PUBLIC_KEY` and `FDI_LANGFUSE_SECRET_KEY` into the application's `.env` at the repo root.
 
-4. Start or restart the app with the overlay. The overlay joins `api`, `worker`, `agent-worker` and `outbox-relay` to the `fdi-obs-net` network:
+4. Start or restart the app with the overlay. The overlay joins `api`, `worker`, `agent-worker` and `outbox-relay` to the `fdi-obs-net` network. Run from the repo root. `--env-file .env` is required: with `-f docker/compose.yml` the project directory is `docker/`, so the root `.env` is not found otherwise:
 
    ```sh
-   docker compose -f docker/compose.yml -f docker/compose.override.yml \
-                  -f docker/compose.obs.yml up -d
+   docker compose -f docker/compose.yml -f docker/compose.obs.yml --env-file .env up -d
    ```
+
+   If you keep a local, git-ignored `docker/compose.override.yml` (host-port remaps), add `-f docker/compose.override.yml` right after `docker/compose.yml`, here and in every command below. On a laptop add `-f docker/compose.laptop.yml` before `compose.obs.yml` (see [laptop-stack.md](laptop-stack.md)). The `fdi-obs` stack itself needs no `--env-file`: its project directory is `observability/`, where its `.env` lives.
 
 5. Run the one-time setup. It is idempotent, so run it again after any model or price change goes live (see [Changing prompts and models](#changing-prompts-and-models)):
 
    ```sh
-   docker compose -f docker/compose.yml -f docker/compose.override.yml \
-                  -f docker/compose.obs.yml exec api fdi-agent setup-langfuse
+   docker compose -f docker/compose.yml -f docker/compose.obs.yml --env-file .env \
+                  exec api fdi-agent setup-langfuse
    ```
 
    It checks that Langfuse is reachable and accepts the keys, then:
@@ -153,7 +154,7 @@ fdi-agent purge-langfuse                  # delete them
 Run it daily, for example from cron beside the stack:
 
 ```sh
-docker compose -f docker/compose.yml -f docker/compose.obs.yml exec -T api fdi-agent purge-langfuse
+docker compose -f docker/compose.yml -f docker/compose.obs.yml --env-file .env exec -T api fdi-agent purge-langfuse
 ```
 
 ## Upgrading Langfuse
@@ -212,7 +213,7 @@ Prompt texts and the model each kind of call uses (each `Operation`) live in FDI
 The screen is **Prompts & models** (`/prompts`). Only an admin sees it (`fdi-admin grant-admin --email <you>`), and every route under `/api/v1/admin/llm-registry` returns 403 to anyone else.
 
 Commands below use `dc`:
-- **On local:** `docker compose -f docker/compose.yml -f docker/compose.override.yml`, plus `-f docker/compose.obs.yml` when `fdi-obs` is up.
+- **On local:** `docker compose -f docker/compose.yml --env-file .env`, plus `-f docker/compose.override.yml` if you keep a local port-remap file and `-f docker/compose.obs.yml` when `fdi-obs` is up.
 - **On prod:** the `dc` defined in the [deploy-day runbook](deploy-day-runbook.md).
 
 ### Deploying the registry

@@ -14,3 +14,9 @@ These checks are required before a deploy that changes anything under `backend/s
 5. **Load test**, when the change could shift agent latency or worker usage. This runs live; see ADR-0016 for the decision rule.
    `scripts/agent_load_test.py --endpoint ... --runs 6 --pdf <report> --target-p95-run-seconds <from S1>`
 6. **After deploy**: `dc exec api fdi-agent health` exits 0, and a Sentry trace of one `/ask` shows the run's spans under the request.
+
+`dc` above is shorthand for the deployment's Compose command, run from the repo root. Locally that is `docker compose -f docker/compose.yml --env-file .env` (add `-f docker/compose.override.yml` if you keep a local port-remap file); on the production host it is the `dc` the deploy-day runbook defines (`sudo docker compose -f docker/compose.prod.yml --env-file .env --profile graph`, run from `/opt/fdi`). For example, locally in bash:
+
+```sh
+dc() { docker compose -f docker/compose.yml --env-file .env "$@"; }
+```

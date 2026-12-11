@@ -125,6 +125,6 @@ markers = [
     "integration: needs Docker containers",
     "e2e: needs the compose stack running",
     "azure: needs live Azure credentials (Document Intelligence and/or OpenAI)",
-    "milvus: needs a live Milvus instance (FDI_MILVUS_URI, e.g. docker compose --profile vector up)",
+    "milvus: needs a live Milvus instance (set FDI_MILVUS_URI; Milvus starts with the default compose stack, no profile needed)",
     "bge: loads the real BAAI/bge-small-en-v1.5 model via fastembed (no live service/credentials, but a ~130 MB one-time download and real CPU inference; set FDI_RUN_BGE_TEST=1 to opt in)",
 ]

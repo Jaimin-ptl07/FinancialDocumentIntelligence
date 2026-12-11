@@ -51,10 +51,11 @@ ceilings in `docker/compose.prod.yml` add up to:
 |---|---|---|---|
 | worker | 3 G | postgres | 1 G |
 | milvus | 3 G | minio, rabbitmq, frontend | 512 M each |
-| api (BGE in-process) | 2 G | redis, etcd, edge | 256 M each |
-| | | **total** | **≈ 11.3 G** |
+| api (BGE in-process) | 2 G | redis, etcd, edge, outbox-relay | 256 M each |
+| agent-worker | 2 G | **total** | **≈ 13.5 G** |
 
-Plus the OS and Docker itself ⇒ **16 GB RAM is the floor** for the full stack. Budget is
+These are ceilings, not steady usage. Plus the OS and Docker itself ⇒ **16 GB RAM
+is the floor** for the full stack. Budget is
 **≤ $30/month**.
 
 | Option | RAM | Approx. monthly | Verdict |
@@ -293,19 +294,16 @@ again and it re-dispatches every one of them.
         "select stage_name, status, count(*), max(updated_at) from stage_run group by 1, 2 order by 1, 2"'
       dc exec api fdi-mirror check                # back to "0 missing"
       ```
-      Look at the `index` and `graph_load` rows: a `failed` group whose `max` is after the replay
+      Look at the `index` rows: a `failed` group whose `max` is after the replay
       means a rebuild failed — `select doc_id, error from stage_run where status = 'failed' order by
       updated_at desc limit 5` (in `psql`) says why.
-- [ ] Set up the graph schema (#59) and confirm it: `dc exec api fdi-graph setup` should print
-      `graph_node_id constraint: present` and exit 0. It gives every graph node the shared
-      `GraphNode` label and makes `GraphNode.id` unique — the index graph_load's edge writes seek
-      through. The first graph_load does this on its own; running it here makes it visible. It
-      is idempotent and safe on a graph loaded before #59.
-      If it prints `DUPLICATED <doc_id>` lines and exits 1, those Reports were loaded by two
-      concurrent graph_load runs before #59 and hold every node twice (a plain index stands in
-      for the constraint meanwhile, so loads stay fast). `dc exec api fdi-graph repair --dry-run`,
-      then `dc exec api fdi-graph repair` reloads each from its stored `graph` artifact (no
-      Azure); once those graph_load runs finish, run `fdi-graph setup` again.
+- [ ] Nothing to set up for the structure graph: its `graph_node` / `graph_edge` rows came with
+      the dump, and `migrate` owns their schema (ADR-0026). To confirm, check that
+      `GET /api/documents/<doc_id>/graph/structure` returns sections for a mirrored Report (§8
+      shows how to get a token). If a Report's graph is missing, reload it from its stored
+      `graph` artifact (no Azure): `dc exec worker fdi-graph backfill --dry-run`, then
+      `dc exec worker fdi-graph backfill` (`--force` also re-runs Reports that already have a
+      `graph_load` receipt).
 - [ ] Remove the bundle from the VM once 5c and 5d pass: `sudo rm -rf mirror fdi-mirror.tgz`.
 
 ---
@@ -343,7 +341,7 @@ The dump carried over the dev box's accounts.
       ```
 - [ ] Nothing but the edge is reachable from outside (run from your laptop, not the VM):
       ```bash
-      for p in 5432 6379 5672 9000 9001 7474 7687 19530 8000 3000; do
+      for p in 5432 6379 5672 15672 9000 9001 2379 19530 8000 3000; do
         nc -z -w 3 VM_IP $p && echo "OPEN $p  <-- wrong"; done; echo done
       ```
 
@@ -355,22 +353,27 @@ Proves the deployed pipeline end to end on the new host — real Azure calls, re
 Milvus and the Postgres structure graph — rather than only serving mirrored results.
 
 - [ ] Log in at `https://DOMAIN` with your operator account.
-- [ ] Upload the Public filing chosen in §0 (Ingest page). Watch its stages progress until every
-      stage — including `ocr`, `semantic`, `embedding`, `index` and `graph_load` — shows done.
+- [ ] Upload the Public filing chosen in §0: **Companies** → open (or create) its Company →
+      **Add filing**. Processing starts on its own. Watch its stages progress until every
+      stage — including `ocr`, `semantic`, `embedding`, `index`, `graph_load` and `fog_reason` —
+      shows done.
       A failed stage shows its error; the correlation id it carries finds the same failure in
       `dc logs worker` and (if configured) in Sentry.
 - [ ] Open the document: the PDF preview loads, and an artifact/provenance view loads (these are
       the presigned URLs travelling through the edge to MinIO — ADR-0001 amendment).
 - [ ] On the new document's report view, click **Read figures** (the extraction job): the job goes queued → running →
       succeeded and fields fill in with page citations.
-- [ ] Ask the corpus a question through the API (the UI has no Ask page; this is `POST /ask`,
-      which retrieves over Milvus and the structure graph — so an answer citing a **mirrored**
-      filing proves 5d rebuilt the vector tier). On any machine with `curl` and `python3`:
+- [ ] Ask the corpus a question through the API (`POST /ask`, which retrieves over Milvus and the
+      structure graph — so an answer citing a **mirrored** filing proves 5d rebuilt the vector
+      tier; the **Research** chat in the UI is the same check by hand). On any machine with
+      `curl` and `python3`:
       ```bash
       D=https://DOMAIN; read -rp 'email: ' EM; read -rsp 'password: ' PW; echo
-      T=$(curl -fsS "$D/api/auth/login" -H 'content-type: application/json'         -d "{\"email\":\"$EM\",\"password\":\"$PW\"}" |
+      T=$(curl -fsS "$D/api/auth/login" -H 'content-type: application/json' \
+            -d "{\"email\":\"$EM\",\"password\":\"$PW\"}" |
         python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
-      J=$(curl -fsS "$D/api/ask" -H "authorization: Bearer $T" -H 'content-type: application/json'         -d '{"question":"What was <mirrored company> total revenue in <year>?"}' |
+      J=$(curl -fsS "$D/api/ask" -H "authorization: Bearer $T" -H 'content-type: application/json' \
+            -d '{"question":"What was <mirrored company> total revenue in <year>?"}' |
         python3 -c 'import json,sys; print(json.load(sys.stdin)["job_id"])')
       curl -fsS "$D/api/jobs/$J" -H "authorization: Bearer $T"          # repeat until "succeeded"
       curl -fsS "$D/api/jobs/$J/result" -H "authorization: Bearer $T"   # answer + citations
@@ -412,7 +415,8 @@ Run it as an **Invitee** would, in a private browser window, after everything ab
 
 - [ ] **Login** — `https://DOMAIN` redirects to the login page; a wrong password is refused; the
       Invitee credentials get in.
-- [ ] **Upload** — upload a small Public filing PDF; it appears in the document list.
+- [ ] **Upload** — add a small Public filing PDF to a Company (**Add filing**); it appears in
+      that Company's Filings.
 - [ ] **Job completes** — its pipeline stages reach done; **Read figures** on its report view moves
       queued → running → succeeded.
 - [ ] **Preview loads** — the PDF preview and an artifact view open without errors.

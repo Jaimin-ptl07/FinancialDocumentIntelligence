@@ -1,12 +1,28 @@
 # The FDI Pipeline, End to End — Annual Report PDF → Extracted Facts
 
-> **2026-12-09:** the backend was restructured into a modular monolith (ADR-0027): `fdi.core`, `fdi.pipeline`, `fdi.platform`, `fdi.api.routes` and the other pre-restructure paths below are history. [modular-monolith-path-map.md](modular-monolith-path-map.md) gives each file's current home, and [modular-monolith.md](modular-monolith.md) is the guide to the current layout.
-
-**Written:** 2026-08-03 · **Branch:** `fix/document-level-basis-scoping`
+**Written:** 2026-08-03 (branch `fix/document-level-basis-scoping`) · **Updated:** 2026-12-12
+(file paths, stage list, services, layering and run commands brought up to date
+with `main` after the modular-monolith restructure, ADR-0027)
 **Scope:** what actually *runs* today, step by step, from a PDF upload to a
 field-extraction record. Everything below was read out of the code, not the
 specs; where a spec describes something not yet wired, it is called out in
 [§12](#12-what-is-live-vs-what-is-designed-but-not-wired).
+
+> **Paths.** Code paths below are relative to `backend/src/fdi/`, and `modules/`
+> means `backend/src/fdi/modules/`. The backend is a modular monolith
+> (ADR-0027): the pre-restructure packages `fdi.core` (pure domain),
+> `fdi.pipeline`, `fdi.platform` and the single `fdi/api/routes.py` no longer
+> exist. If an older doc or commit names one of those paths,
+> [modular-monolith-path-map.md](modular-monolith-path-map.md) gives its current
+> home; [modular-monolith.md](modular-monolith.md) is the guide to the layout.
+>
+> **What this document does not cover.** It follows a PDF through ingestion and
+> the schema-document extraction engine. The Financial Object Graph and the
+> Financial facts projection (§7.6 lists their stages), the `/api/v1` Extraction
+> runs (which call the same engine, §9), hybrid retrieval as the research agent
+> uses it, and the agents themselves are described in
+> [modular-monolith.md](modular-monolith.md) §6 (the agentic research trace) and
+> in the ADRs.
 
 ---
 
@@ -16,31 +32,39 @@ The system is two distinct machines joined by an object store and a Postgres
 registry:
 
 ```
-                          ┌─────────────────────────────────────────────┐
-  PDF ──POST /documents──▶│ INTAKE  checksum · dedup · version · store   │
+  PDF ──POST /api/v1/companies/{id}/reports──┐  (dispatches ocr itself)
+  PDF ──POST /documents (legacy)─────────────┤  (then POST /documents/{id}/ocr)
+                          ┌──────────────────▼──────────────────────────┐
+                          │ INTAKE  checksum · dedup · version · store   │
                           └───────────────────┬─────────────────────────┘
-                                              │ POST /documents/{id}/ocr
                                               ▼
-   ╔══════════════════════ ASYNC INGESTION DAG (Celery, 17 stages) ═════════════╗
-   ║  ocr → normalize → ast → {graph → provenance → basis} → chunks            ║
-   ║        structure ↗            semantic ↗                → embedding→index ║
-   ║  (+ side branches: linking, ontology, quality, knowledge, graph_load)     ║
-   ╚═══════════════════════════════════════════╤═══════════════════════════════╝
+   ╔═══════════ ASYNC INGESTION DAG (Celery, 22 stages + test stage `ping`) ═══════════╗
+   ║  ocr → normalize → ast → {graph → provenance → basis} → chunks → embedding → index ║
+   ║        structure ↗            semantic ↗                                          ║
+   ║  facts branch: basis → {statement_index, note_index} → fog_objects                ║
+   ║                → fog_mapping → fog_reason   (then: project Financial facts)        ║
+   ║  side branches: linking, ontology → quality → knowledge, graph_load, issuer        ║
+   ╚═══════════════════════════════════════════╤═══════════════════════════════════════╝
                                                │ artifacts in MinIO,
-                                               │ run rows in Postgres
+                                               │ run rows + graph + facts in Postgres,
+                                               │ chunks in Milvus
                                                ▼
                           ┌─────────────────────────────────────────────┐
-   answer ◀─POST /extract/document─┤ SYNCHRONOUS EXTRACTION              │
-                          │ schema → units → retrieval → LLM → records  │
+   job ◀─POST /extract/document─┤ EXTRACTION JOB (Celery, kind `extract`) │
+   (GET /jobs/{id}/result)      │ schema → units → retrieval → LLM → records │
                           └─────────────────────────────────────────────┘
 ```
 
 **Half 1 (ingestion)** is a content-addressed, cached, fan-out DAG driven by
 Celery. It is *document-shaped*: it knows nothing about the field schema.
 
-**Half 2 (extraction)** is a single synchronous HTTP request. It is
-*schema-shaped*: it reads the field-extraction schema, groups fields into
-Retrieval Units, and runs one retrieval + one LLM call per unit.
+**Half 2 (extraction)** is a queued job (`POST /extract/document` answers 202
+with a `job_id`; a Celery worker runs it and the result is read from
+`GET /jobs/{job_id}/result`). It is *schema-shaped*: it reads the
+field-extraction schema, groups fields into Retrieval Units, and runs one
+retrieval + one LLM call per unit. The `/api/v1/extractions` runs (stored
+Extraction schemas, ADR-0004/0023) call the same engine
+(`modules/extraction/services/extractor/orchestrator.py::extract_fields`).
 
 The seam between them is deliberate. Ingestion is expensive and cached
 forever; extraction is cheap to re-run against a new schema.
@@ -53,34 +77,52 @@ forever; extraction is cheap to re-run against a new schema.
 
 | Service | Image | Role |
 |---|---|---|
-| `postgres` | postgres:18.4 | Document registry, `stage_run` rows, usage events |
-| `minio` | MinIO | Artifact store — source PDFs, every stage artifact, extraction records, the editable schema |
+| `postgres` | postgres:18.4 | Document registry, `stage_run` rows, usage events, structure graph (`graph_node`/`graph_edge`, ADR-0026), Financial facts, jobs, agent runs, audit log |
+| `minio` | MinIO (digest-pinned GHCR mirror, ADR-0001) | Artifact store — source PDFs, every stage artifact, extraction records, the editable schema |
 | `rabbitmq` | 4.3.2 | Celery broker |
-| `redis` | 8.8.0 | Celery result backend |
-| `milvus` (+`etcd`) | v2.6.20 | Vector + BM25 index over chunks |
+| `redis` | 8.8.0 | Celery result backend, rate-limit counters |
+| `milvus` (+`etcd`) | v2.6.20 | Vector + BM25 index over chunks; starts with the default stack (no profile) |
+| `migrate` | backend image | one-shot: `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`, runs to completion first |
 | `api` | backend image | FastAPI, port 8000 |
-| `worker` | backend image | Celery prefork worker |
-| `migrate` | backend image | `alembic upgrade head`, runs to completion first |
-| `frontend` | Next.js | profile `ui`, port 3000 |
+| `worker` | backend image | Celery prefork worker, queue `celery` (stages, jobs) |
+| `agent-worker` | backend image | Celery prefork worker, queue `fdi.agent` (agent runs) |
+| `outbox-relay` | backend image | `fdi-agent relay`: publishes the transactional outbox (ADR-0010) |
+| `frontend` | Next.js | profile `ui` (the only profile in `compose.yml`), port 3000 |
 
 External (not in Compose): **Azure Document Intelligence** (OCR) and **Azure
-OpenAI** (`gpt-4.1` deployment, used for both section classification and field
-extraction). Embeddings are **local** — BGE-small via fastembed, 384-dim, CPU.
+OpenAI** (used for section classification, FOG mapping, field extraction and
+the agents; the live model per operation comes from the prompt/model registry,
+ADR-0025). Embeddings are **local** — BGE-small via fastembed, 384-dim, CPU.
 
 ### 1.2 Package layering (enforced by import-linter)
 
 ```
-fdi.core      pure algorithms — no I/O, no config, no clock/RNG, never raises
-fdi.pipeline  orchestration — may import core + platform
-fdi.platform  I/O adapters — Azure, MinIO, Postgres, Milvus, fastembed
-fdi.api       FastAPI routes      ─┐ siblings; neither may import the other
-fdi.workers   Celery tasks        ─┘ (one exemption: api/app.py → workers.tasks)
+fdi/main.py, lifespan.py, api/, workers/, cli/   entrypoints (composition)
+fdi/modules/<module>/                            13 business modules, in a fixed order:
+    identity → audit → llmops → usage → jobs → documents → companies
+    → facts → retrieval → extraction → agents → research → evaluation
+    (each: domain/ pure · services · repository · models · schemas · router)
+fdi/infrastructure/, observability/              shared adapters (db, MinIO, broker,
+                                                 Azure OCR, BGE, LLM policy, tracing)
+fdi/core/                                        app plumbing: config, logging, security
+fdi/shared/                                      tiny pure kernel (hashing, numbers, ...)
 ```
+
+A module may import only lower modules, and from outside only through their
+public `__init__.py` (and `domain`); the one exception is that a module's
+repository may read another module's `models` for read-only joins.
+`domain/` and `shared/` stay pure (no I/O, config, clock or RNG).
+The contracts live in `backend/.importlinter` and are checked by
+`lint-imports --config .importlinter` (run from `backend/`) locally and in CI.
+The HTTP surface is assembled by `fdi/api/router.py::include_routers`, which
+includes every module's router(s) in a fixed registration order; the
+ingestion stages are registered by `fdi/workers/composition.py`. See
+[modular-monolith.md](modular-monolith.md) §3 for every rule.
 
 Two conventions run through the whole codebase and explain a lot of the code
 you will read:
 
-* **`fdi.core` functions are total.** They never raise on any input shape.
+* **`domain/` functions are total.** They never raise on any input shape.
   Malformed input degrades field-by-field (`page → None`, `basis → "unknown"`).
 * **"Decision 10 — never raise."** Every I/O step in extraction is individually
   guarded, so one unit's failure degrades *that unit's* fields to well-formed
@@ -91,7 +133,7 @@ you will read:
 ## 2. The stage framework (before any actual stage)
 
 Every ingestion step implements one three-line protocol
-([`pipeline/stage.py`](../../backend/src/fdi/pipeline/stage.py)):
+([`modules/documents/pipeline/stage.py`](../../backend/src/fdi/modules/documents/pipeline/stage.py)):
 
 ```python
 class Stage(Protocol):
@@ -105,7 +147,7 @@ A stage is a **near-pure async transform**. It may read upstream artifacts
 (`ctx.read("ocr")`), read the source PDF (`ctx.read_source()`), and use injected
 services (`ctx.services["ocr"]`). It owns no persistence, no hashing, no
 scheduling — all of that is
-[`pipeline/run.py::run_stage`](../../backend/src/fdi/pipeline/run.py).
+[`modules/documents/pipeline/run.py::run_stage`](../../backend/src/fdi/modules/documents/pipeline/run.py).
 
 ### 2.1 What `run_stage` does, in order
 
@@ -163,15 +205,21 @@ Five rules, each closing a measured failure:
 
 ---
 
-## 3. Step 1 — Intake (`POST /documents`)
+## 3. Step 1 — Intake (`POST /documents`, or upload into a Company)
 
-**Route:** [`api/routes.py:347`](../../backend/src/fdi/api/routes.py#L347) →
-[`pipeline/intake.py`](../../backend/src/fdi/pipeline/intake.py)
+**Route:** [`modules/documents/router.py`](../../backend/src/fdi/modules/documents/router.py)
+(`intake_router`, `upload_document`) →
+[`modules/documents/services/intake.py`](../../backend/src/fdi/modules/documents/services/intake.py)
+
+The UI uploads through `POST /api/v1/companies/{company_id}/reports`
+([`modules/companies/routers/companies.py`](../../backend/src/fdi/modules/companies/routers/companies.py)),
+which wraps the same intake, files the Report under the Company (ADR-0020) and
+dispatches `ocr` itself. The legacy `POST /documents` below does not.
 
 ```
 multipart file + optional doc_key
   ├─ reject non-application/pdf → 415
-  ├─ reject > FDI_MAX_UPLOAD_MB (100 MB) → 413
+  ├─ reject > FDI_MAX_UPLOAD_MB (default 50 MB) → 413
   ├─ checksum = sha256(bytes)
   ├─ dedup: existing row with same checksum? → return it, no re-store
   ├─ store bytes at  documents/{checksum}.pdf   (content-addressed)
@@ -188,8 +236,9 @@ documents by `doc_key` and always takes the **latest** version.
 read and collide on `UNIQUE(checksum)`. The loser catches `IntegrityError`,
 re-reads, and returns the winner's row rather than failing the request.
 
-**Intake does not start the pipeline.** You must explicitly
-`POST /documents/{doc_id}/ocr`. Everything downstream chains itself from there.
+**`POST /documents` does not start the pipeline.** After it you must
+explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
+from there. (The Company upload dispatches `ocr` for you.)
 
 ---
 
@@ -228,11 +277,11 @@ Two jobs:
 
 1. **Drop chrome.** Paragraphs whose canonical role is `HEADER`, `FOOTER`, or
    `PAGE_NUMBER` are removed.
-2. **Stitch cross-page tables** (`core/structure.py::merge_cross_page_tables`) —
+2. **Stitch cross-page tables** (`modules/documents/domain/structure.py::merge_cross_page_tables`) —
    Microsoft's vertical-merge heuristic. A structural guard on column headers
    blocks the known false-merge shape (the "Note 2 Fixed Assets" case). Merged
    tables carry forward `caption`/`footnotes` and record `source_indices`.
-3. **Canonicalize every grid** (`core/table_grid.py::canonicalize_table`):
+3. **Canonicalize every grid** (`modules/documents/domain/table_grid.py::canonicalize_table`):
    expand spanning cells into a full rectangle, and resolve nested/multi-row
    column headers into ONE joined-path convention.
 
@@ -294,7 +343,12 @@ The same module also carries the **read side** used at extraction time:
 * `resolve_field_regions(keywords, …)` — **cell-precise** geometry, split into
   `{current: [...], prior: [...]}` when the field's keywords match a table row.
 
-### 6.3 `basis` (v1) — deps `(ast, provenance)`
+### 6.3 `basis` (v2) — deps `(ast, provenance)`
+
+(v2, #57: SA 700 auditor's-report, notes and LODR captions anchor too. A
+Report may caption its statements plain "Balance Sheet" and name the basis
+only in those captions; RIL FY2025-26 did, and under v1 its standalone
+statements went unanchored and the whole Report read as consolidated.)
 
 **The problem it solves:** an Indian company with subsidiaries files **two
 near-duplicate statement sets** — Standalone (parent only) and Consolidated
@@ -303,7 +357,7 @@ a balance sheet that does not balance. Measured on RIL FY2025-26: total
 non-current assets read from p58 and total current liabilities from p100 — two
 different statement sets, out by 998,799.
 
-**Algorithm** (`core/basis.py::detect_basis_regions`):
+**Algorithm** (`modules/documents/domain/basis.py::detect_basis_regions`):
 
 1. Walk `ast["sections"]` in order. Classify each heading against
    regulator-mandated, company-invariant SA-700 / Schedule III captions:
@@ -330,7 +384,7 @@ Read helpers used downstream: `page_basis(artifact, page)`,
 
 ## 7. Steps 9–11 — Semantics and the retrieval index
 
-### 7.1 `semantic` (v1) — deps `(ast,)` — **LLM**
+### 7.1 `semantic` (v2) — deps `(ast,)` — **LLM**
 
 One Azure OpenAI call **per AST section**, classifying it into
 `BALANCE_SHEET | INCOME_STATEMENT | CASH_FLOW | NOTES | MDNA | AUDITORS_REPORT |
@@ -341,6 +395,13 @@ ordinary annual-report paragraphs (POSH / safety-incident / geopolitical-risk
 prose are common false positives) with a 400. Failing the whole stage — and so
 every downstream stage — over one flagged paragraph on a 1000-section filing is
 disproportionate, so a failure degrades *that section* to `OTHER` and logs.
+
+That degradation is bounded (#58, v2): the stage tolerates at most
+`max(1, 5% of sections)` failed calls and never a run where every call failed.
+Past that it raises, no artifact is stored and the run is marked failed, so an
+outage cannot cache an all-`OTHER` artifact forever. Within tolerance the
+artifact records `failed_sections`. The prompt and model come from the
+prompt/model registry (operation `semantic.classify`, ADR-0025).
 
 Cached on `ast`'s output hash: a second run is a store cache hit that does not
 call Azure again, and therefore does not bill again.
@@ -379,7 +440,8 @@ Three design decisions embedded there, each measured:
   accuracy 156 → 173/188** and, as a side effect, fixed most of what had been
   diagnosed as "L3 wrong-row/sign" extraction errors — they were a retrieval bug.
 * **`basis=` is baked into the card text** via `page_basis`, so no Milvus schema
-  migration was needed to make basis searchable.
+  migration was needed to make basis searchable. (Since S4, `index` v4 also
+  writes `basis` as a filterable Milvus scalar, §7.4.)
 
 Finally a **global exact-text dedup** keeps the first occurrence; ids are never
 renumbered, so gaps in `s{i}` are expected and contractual.
@@ -394,17 +456,25 @@ of weights even when embedding nothing.
 Content-addressed on `chunks`' output hash: a re-run against the same chunks is
 a cache hit that does not call the client (proven with a call-counting fake).
 
-### 7.4 `index` (v3) — deps `(embedding, chunks)` — **terminal stage**
+### 7.4 `index` (v4) — deps `(embedding, chunks, basis)` — **terminal stage**
 
-Upserts into Milvus, one row per chunk, id `{doc_id}:{chunk_id}`.
+Upserts into Milvus, one row per chunk, id `{doc_id}:{chunk_id}`, into the
+collection named by `FDI_MILVUS_COLLECTION` (default `fdi_chunks_v3`).
 
-Collection schema v2 carries **both** channels:
+Collection schema v3 carries **both** channels:
 
 | Field | Purpose |
 |---|---|
 | dense `vector` (384) | BGE similarity |
 | sparse vector via **BM25 `Function`** over an analyzed `text` field | keyword |
 | scalars: `text`, `doc_id`, `chunk_id`, `heading`, `section_type`, `page` | filter + citation |
+| scalars (v4, S4): `basis` (the basis region of the chunk's page, `unknown` outside every region), `kind` (`passage` for `s{i}`, `table` for `t{i}`) | basis/kind filters (ADR-0005) |
+
+Company and Fiscal year are **not** written to Milvus: they can be corrected,
+so they resolve to `doc_id`s in Postgres at query time. A new collection is
+filled with `fdi-retrieval reindex`; an empty Milvus on a host whose receipts
+already exist (a mirror, the laptop overlay) is refilled with
+`fdi-mirror replay`.
 
 Two constraints worth knowing: the BM25 Function and the analyzer **must** be
 declared at collection creation (Milvus cannot add either to a live collection —
@@ -423,19 +493,47 @@ reportable outcome, not a KeyError.**
 `index` reaching `done` is the definition of "this document is ready", and
 `POST /extract/document` returns **409** until it does.
 
-### 7.5 Side branches (built, but nothing downstream reads them)
+### 7.5 Side branches (not read by the extraction engine)
+
+| Stage | v | Deps | Output | Read by |
+|---|---|---|---|---|
+| `linking` | 1 | `ocr` | figures with captions, footnotes | nothing |
+| `ontology` | 2 | `ast, structure` | heading→CanonicalConcept mappings + concept values off table grids | `quality`, `knowledge` |
+| `quality` | 3 | `ast, structure, ontology` | AST defects, table shape defects, BS/PL/CF reconciliation checks | `knowledge` |
+| `knowledge` | 2 | `semantic, ontology, quality` | one consolidated per-document record | cross-document entity routes (`modules/retrieval/services/entities.py`, `modules/companies/services/crossdoc.py`) |
+| `graph_load` | 3 | `graph` | Replaces the Report's rows in Postgres `graph_node`/`graph_edge` (ADR-0026; v3 moved it off Neo4j); ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) | `/documents/{id}/graph/*`, `POST /graph/neighbors` and the agents' structure tools, through the `GraphStore` port (`modules/retrieval/infrastructure/postgres_graph.py`) |
+| `issuer` | 3 | `ast, provenance` | the CIN the Report prints, used to file it under its Company (ADR-0003, ADR-0020) | the Company registry; a trigger for the facts projection |
+
+The design doc §6.3 proposed removing `linking`, `graph_load`, and the
+`ontology → quality → knowledge` loop from the default DAG. **This has not been
+done** — they still run, and all but `linking` now have readers.
+
+### 7.6 The facts branch (Financial Object Graph)
+
+These stages turn the statements into the Financial Object Graph (FOG) that the
+Financial facts projection reads (ADR-0006/0007). They live in
+`modules/facts/stages/`.
 
 | Stage | v | Deps | Output |
 |---|---|---|---|
-| `linking` | 1 | `ocr` | figures with captions, footnotes |
-| `ontology` | 2 | `ast, structure` | heading→CanonicalConcept mappings + concept values off table grids |
-| `quality` | 3 | `ast, structure, ontology` | AST defects, table shape defects, BS/PL/CF reconciliation checks |
-| `knowledge` | 2 | `semantic, ontology, quality` | one consolidated per-document record |
-| `graph_load` | 3 | `graph` | Replaces the Report's rows in Postgres `graph_node`/`graph_edge` (ADR-0026; v3 moved it off Neo4j); ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) |
+| `statement_index` | 4 | `basis, ocr, structure` | the statement face pages per basis, found by table content |
+| `note_index` | 3 | `basis, ocr, structure` | per basis: each note ref → its character-offset window, title and the tables inside it (`build_note_index`; the extraction engine still builds its own note map in memory, §9.6) |
+| `fog_objects` | 6 | `note_index, ocr, statement_index, structure` | deterministic FOG objects (lines, values, note links) |
+| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage) |
+| `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
-The design doc §6.3 proposes removing `linking`, `graph_load`, and the
-`ontology → quality → knowledge` loop from the default DAG (verified by grep:
-nothing reads them). **This has not been done** — they still run.
+When `issuer` or `fog_reason` finishes, the stage task
+(`workers/tasks.py`, `FACT_PROJECTION_TRIGGERS`) projects the Report's
+Observations and Financial facts into Postgres; the projection needs both, so
+the first to finish records why it could not project yet and the second
+projects. Re-projection outside the DAG: the `fdi.project_facts` task or the
+`fdi-facts` CLI.
+
+### 7.7 The test stage
+
+`ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
+stage used by `POST /ping-job` to exercise the stage machinery end to end. It
+is not part of a Report's ingestion.
 
 ---
 
@@ -448,7 +546,7 @@ MinIO   documents/{checksum}.pdf
         artifacts/{doc_id}/ocr/v5/{hash}.json
         artifacts/{doc_id}/structure/v4/{hash}.json
         …one per stage…
-        artifacts/{doc_id}/index/v3/{hash}.json
+        artifacts/{doc_id}/index/v4/{hash}.json
         schema/field-extraction-schema.json          (only if PUT /schema was used)
         extractions/{doc_id}/v2/{schema_hash}.json   (written by extraction)
 
@@ -458,8 +556,11 @@ Postgres  document row (id, checksum, doc_key, version, filename, byte_size)
           ocr_usage_event / llm_usage_event rows
           graph_node / graph_edge: the structure graph, namespaced ids
             (ON DELETE CASCADE from document, ADR-0026)
+          the Report's Company link (from `issuer`) and, once `fog_reason`
+            and `issuer` are done, its Observations and Financial facts
 
-Milvus    fdi_chunks_v2: one row per chunk, dense + BM25 sparse
+Milvus    fdi_chunks_v3 (FDI_MILVUS_COLLECTION): one row per chunk,
+          dense + BM25 sparse + basis/kind scalars
 ```
 
 Inspect any of it: `GET /documents/{doc_id}/stages`,
@@ -469,19 +570,24 @@ Inspect any of it: `GET /documents/{doc_id}/stages`,
 
 ## 9. Extraction — `POST /extract/document`
 
-**Route:** [`api/routes.py:1040`](../../backend/src/fdi/api/routes.py#L1040)
-**Engine:** [`pipeline/extractor.py`](../../backend/src/fdi/pipeline/extractor.py)
-+ [`core/extractor.py`](../../backend/src/fdi/core/extractor.py)
+**Route:** [`modules/extraction/routers/schema_document.py`](../../backend/src/fdi/modules/extraction/routers/schema_document.py)
+**Engine:** [`modules/extraction/services/extractor/`](../../backend/src/fdi/modules/extraction/services/extractor/)
+(`orchestrator.py`, `batching.py`, `prompting.py`)
++ [`modules/extraction/domain/extractor.py`](../../backend/src/fdi/modules/extraction/domain/extractor.py)
 
-Request: `{doc_key, module?, force?}`. This runs **synchronously** — it is not a
-Celery stage, has no `stage_run` row, and can take minutes.
+Request: `{doc_key, module?, force?}`. The route checks the preconditions below
+synchronously (503/404/409), then queues a **job** of kind `extract` and answers
+**202** `{job_id, correlation_id, status}`. A Celery worker (`fdi.run_job`, queue
+`celery`) runs the extraction — it is not a stage, has no `stage_run` row, and
+can take minutes. Poll `GET /jobs/{job_id}`; the records are at
+`GET /jobs/{job_id}/result`.
 
 ### 9.1 Preconditions
 
 1. `doc_key` → all versions → take the **latest**. 404 if none.
 2. `latest_run(doc.id, "index").status == "done"`, else **409**. Without this
    check every unit's search legitimately returns nothing and extraction would
-   emit 200 OK with a well-formed null for every field — indistinguishable from
+   succeed with a well-formed null for every field — indistinguishable from
    "this company reports nothing".
 3. `extractor_client` configured (`FDI_GPT_ENDPOINT`/`FDI_GPT_KEY`), else 503.
 
@@ -571,7 +677,7 @@ schedule from the word "Land" — the label is generic and the schedule sits ~30
 pages away. Measured on TCS: ~50 taxonomy leaves were null purely because
 retrieval never reached the note.
 
-`_note_map_for(ctx, basis_artifact, preference)`:
+`note_map_for(ctx, basis_artifact, preference)` (in `batching.py`):
 
 1. Read the `ocr` artifact (paragraphs + tables).
 2. `basis_bounds(basis, preference)` → the page span of that basis region.
@@ -606,23 +712,34 @@ Result: `NoteMap{by_ref, by_label, unresolved}` with `pages_for_label(label) →
 
 ### 9.7 Per unit: retrieve
 
-For each `UnitSpec` (`extract_unit`):
+For each `UnitSpec` (`extract_unit` → `read_unit`):
 
 ```
-top_k = max(20, min(60, n_fields*2 + 10))        # adaptive: big units get a bigger pool
-pool  = hybrid_search(query=unit.retrieval_query, k=top_k*2,
-                      filters={doc_key, version})
+top_k = unit_top_k(n_fields) = max(20, min(60, n_fields*2 + 10))   # big units get a bigger pool
+pool  = _pool_checked(query=unit.retrieval_query, k=top_k*2, basis=effective_basis)
 ```
 
-**`hybrid_search`** ([`pipeline/retrieval.py`](../../backend/src/fdi/pipeline/retrieval.py))
-runs two channels over the same query and filters, each over-fetched 3×:
+Since S4 the pool comes through the **Retrieval service**
+([`modules/retrieval/services/unified.py`](../../backend/src/fdi/modules/retrieval/services/unified.py),
+`RetrievalService.retrieve`), the same hybrid path, scope enforcement and basis
+filtering the research agent uses: a `RetrievalRequest` scoped to this
+`doc_id` and the effective basis, path `hybrid`. With a basis preference the
+pool arrives basis-correct from Milvus (the `basis` scalar); if the preferred
+basis has **no** candidates at all, the engine asks again unfiltered — an
+explicit engine decision, never a silent widening inside the service. A
+degraded retrieval is an error for the unit, not "nothing found".
+
+The hybrid path calls **`hybrid_search`**
+([`modules/retrieval/services/search.py`](../../backend/src/fdi/modules/retrieval/services/search.py)),
+which runs two channels over the same query and filters, each over-fetched 3×:
 
 * **BM25** — `query` passed as **raw text**; Milvus tokenizes and scores
   server-side against the analyzed `text` field. (This replaced a Postgres
   `plainto_tsquery` channel that ANDed every lexeme and therefore returned
   **zero** hits for any sentence-shaped query.)
-* **Dense** — embed the query with BGE, search Milvus, over-fetch 5× when a
-  `section_type` filter is set (the store has no filter parameter for it).
+* **Dense** — embed the query with BGE and search Milvus. Every scope filter
+  (`doc_id`s, `basis`, `kind`, `section_type`) is applied in the store as a
+  Milvus filter expression (`_scope_filter`), for both channels.
 
 Then **Reciprocal Rank Fusion**: `score = Σ 1/(60 + rank)` over both lists,
 identified by `{doc_id}:{chunk_id}`, ties broken deterministically by that
@@ -747,7 +864,7 @@ simply had nothing to disclose. Coverage can now separate **absent** from
 * `build_extraction_record` → `extractions/{doc_id}/v2/{schema_hash}.json`.
   A failed write is logged and the result is still returned: losing the durable
   copy is a degradation, not a reason to discard 200 fields already paid for.
-* `await session.commit()` in the route — `record_llm_usage` only flushes.
+* `await ctx.session.commit()` in the job (`orchestrator.py`) — `record_llm_usage` only flushes.
 
 ### 9.12 The one non-obvious failure mode, recorded in the code
 
@@ -761,8 +878,10 @@ and the rest empty. Costing is bookkeeping; it must never take extraction down.
 
 ## 10. The audit layer — `POST /factsheet/document`
 
-Runs the same extraction over the **whole** schema, then layers pure engines
-(`core/factsheet.py::document_factsheet`):
+Queued like `/extract/document` (job kind `factsheet`; 202 with a `job_id`,
+result at `GET /jobs/{job_id}/result`). The job runs the same extraction over
+the **whole** schema, then layers pure engines
+(`modules/facts/domain/factsheet.py::document_factsheet`):
 
 1. **Derivation** — compute `do not tag` subtotals from extracted values via each
    subtotal's own formula, resolved to sibling tags by `sr_no`, run to a
@@ -782,88 +901,123 @@ Runs the same extraction over the **whole** schema, then layers pure engines
 5. **Coverage** — against the fixed taxonomy tag list: found / derived /
    genuinely absent. The completeness assertion an auditor tests, inverted into
    something machine-checkable.
-6. **`?format=xbrl`** → an XBRL instance document (`application/xml`);
-   otherwise the JSON bundle plus `calculation_arcs`.
+6. **`?format=xbrl`** (fixed at submit) → the job result is an XBRL instance
+   document (`application/xml`); otherwise the JSON bundle plus
+   `calculation_arcs`.
 
 ---
 
 ## 11. Running it end to end
 
-```bash
-# 0. stack
-docker compose -f docker/compose.yml up -d          # add --profile ui for the frontend
+Every route except `POST /auth/*`, `GET /health` and `GET /ready` needs a
+Bearer access token (ADR-0002), and there is no self-signup: create a user with
+`fdi-admin` first. The access token lasts about 15 minutes; log in again when a
+call returns 401.
 
-# 1. ingest
-curl -s -X POST localhost:8000/documents \
+```bash
+# 0. stack (from the repo root; --env-file .env is required with -f docker/compose.yml)
+dc() { docker compose -f docker/compose.yml --env-file .env "$@"; }
+dc up -d                       # add --profile ui for the frontend on :3000
+dc exec api fdi-admin create-user --email you@example.com   # prints the password once
+
+# 1. log in
+T=$(curl -s -X POST localhost:8000/auth/login -H 'content-type: application/json' \
+      -d '{"email":"you@example.com","password":"<printed password>"}' |
+    python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+AUTH="authorization: Bearer $T"
+
+# 2. ingest (legacy route; the UI uses POST /api/v1/companies/{id}/reports,
+#    which also starts the DAG)
+curl -s -X POST localhost:8000/documents -H "$AUTH" \
      -F file=@TCS-annual-report-FY2025-26.pdf \
      -F doc_key=TCS-FY2025-26
 # -> {"id": "<doc_id>", "doc_key": "...", "version": 1, ...}
 
-# 2. start the DAG (everything else chains itself)
-curl -s -X POST localhost:8000/documents/<doc_id>/ocr
+# 3. start the DAG (everything else chains itself)
+curl -s -X POST localhost:8000/documents/<doc_id>/ocr -H "$AUTH"
 
-# 3. watch
-curl -s localhost:8000/documents/<doc_id>/stages
+# 4. watch
+curl -s localhost:8000/documents/<doc_id>/stages -H "$AUTH"
 #    wait for  index: done
 
-# 4. extract
-curl -s -X POST localhost:8000/extract/document \
+# 5. extract (queued: 202 with a job_id)
+curl -s -X POST localhost:8000/extract/document -H "$AUTH" \
      -H 'content-type: application/json' \
      -d '{"doc_key":"TCS-FY2025-26"}'
+curl -s localhost:8000/jobs/<job_id> -H "$AUTH"          # until "succeeded"
+curl -s localhost:8000/jobs/<job_id>/result -H "$AUTH"   # the records
 
-# optional: audit bundle / XBRL
-curl -s -X POST 'localhost:8000/factsheet/document' -d '{"doc_key":"TCS-FY2025-26"}'
-curl -s -X POST 'localhost:8000/factsheet/document?format=xbrl' -d '{"doc_key":"..."}'
+# optional: audit bundle / XBRL (also jobs; read the result the same way)
+curl -s -X POST 'localhost:8000/factsheet/document' -H "$AUTH" \
+     -H 'content-type: application/json' -d '{"doc_key":"TCS-FY2025-26"}'
+curl -s -X POST 'localhost:8000/factsheet/document?format=xbrl' -H "$AUTH" \
+     -H 'content-type: application/json' -d '{"doc_key":"..."}'
 
 # cost
-curl -s localhost:8000/documents/<doc_id>/cost
+curl -s localhost:8000/documents/<doc_id>/cost -H "$AUTH"
 ```
+
+If you keep a local `docker/compose.override.yml` that remaps host ports, add
+it as an extra `-f` and use the remapped API port instead of 8000.
 
 Swap the schema without a redeploy: `PUT /schema` (validated by
 `validate_extraction_schema` — the gate exists to reject a schema that parses to
-**zero** fields, which would turn extraction into a silent 200-OK no-op),
+**zero** fields, which would turn extraction into a silent no-op),
 then `POST /extract/document` with `force: true`.
 
 **Rough cost/time for one ~300-page report:** OCR is one Azure DI call billed per
 page; `semantic` is one LLM call per AST section (the dominant LLM cost, cached
-forever); embedding ~210 s on CPU; extraction is one LLM call per Retrieval Unit
-(17 units on v3.2, 4 on v4.2).
+forever); `fog_mapping` calls Azure OpenAI only for lines that mapping memory
+and lexical matching cannot map; embedding ~210 s on CPU; extraction is one LLM
+call per Retrieval Unit (17 units on v3.2, 4 on v4.2).
 
 ---
 
 ## 12. What is live vs what is designed but not wired
 
 **Live and exercised end to end:**
-all 17 DAG stages · hybrid (BM25 + dense) retrieval · basis regions ·
-document-level basis resolution · table cards + markdown rendering ·
-note-map construction and note-follow injection · content-anchored face-page
-detection (`core/statements.py` via `_face_pages`) · unit-batched extraction ·
-geometry attachment · extraction caching · costing · the factsheet/XBRL layer.
+all 22 ingestion stages (§4–§7; plus the test stage `ping`) · hybrid
+(BM25 + dense) retrieval through the Retrieval service · basis regions and the
+`basis` Milvus scalar · document-level basis resolution · table cards +
+markdown rendering · note-map construction and note-follow injection ·
+content-anchored face-page detection
+(`modules/facts/domain/fog/statements.py` via `_face_pages`) · unit-batched
+extraction as a queued job · geometry attachment · extraction caching ·
+costing · the factsheet/XBRL layer · the cached note and statement indexes
+(`note_index`, `statement_index`, §7.6) · the FOG stages and the Financial
+facts projection (§7.6), which use the push-model mapper, mapping memory and
+bounded candidate sets (`modules/facts/domain/fog/mapping.py`, `memory.py`,
+`concepts.py`) and partial-sum composition (`fog/compose.py`).
 
-**In `fdi.core`, unit-tested, but NOT reachable from any route or stage yet:**
+**In `modules/facts/domain/`, unit-tested, but NOT reachable from any route or stage yet:**
 
 | Module | What it does | Status |
 |---|---|---|
-| `core/note_plan.py` | `plan_from_face` → `build_note_prompt` → `read_note_reply`: decide which notes to open (by reference, or by title when the face cites none) and what to ask each | imported only by tests |
-| `core/compose.py` | Partial-sum composition with `coverage`/`complete`/`missing`, and reported-wins checks | imported only by tests |
-| `core/numbers.py` | Deterministic `parse_amount` (the comma-bug fix) | used by `core/statements.py`; the extraction prompt still asks the model for numbers |
-| `core/mapping.py`, `core/memory.py`, `core/concepts.py` | push-model label→concept mapper, mapping memory, bounded candidate sets | `concepts` used by `mapping`/`memory`/`note_plan`; none wired to a route |
-| `NoteIndexStage`, `FaceIndexStage` (design §6.4) | cache the note/face index as inspectable artifacts | not implemented — both are rebuilt in memory per extraction request |
+| `fog/note_plan.py` | `plan_from_face` → `build_note_prompt` → `read_note_reply`: decide which notes to open (by reference, or by title when the face cites none) and what to ask each | imported only by tests |
+| `shared/numbers.py` | Deterministic `parse_amount` (the comma-bug fix) | used by the FOG, the facts projection and answer scoring; the `/extract/document` prompt still asks the model for numbers (with the Indian digit-grouping rule, §9.9) |
+
+The extraction engine still rebuilds its note map and face pages in memory per
+request (§9.6); it does not read the `note_index`/`statement_index` artifacts.
 
 **Schema state.** The v4.3 per-statement files
 (`field-extraction-schema.v4_3-{pl,assets,liabilities,equity,cashflow}.json`)
 are the note-driven design's target shape. They carry no `extraction_prompt` and
 no unit `retrieval_query`, so **`parse_field_specs` cannot consume them** — they
-are not runnable through today's `/extract/document`. `core/schema.py::
-validate_composition` is the machine-checked gate on them (`derivation.inputs ==
-child concept tags`, one formula per concept, no duplicate tags).
+are not runnable through today's `/extract/document`.
+`modules/documents/domain/schema.py::validate_composition` is the
+machine-checked gate on them (`derivation.inputs == child concept tags`, one
+formula per concept, no duplicate tags). The merged
+`field-extraction-schema.v4_3.json` is what `fdi-schemas import-standard` (also
+run at API start) imports as the read-only system schema of the `/api/v1`
+Extraction runs, and the source of the 578 Concepts of the facts layer.
 
 **Known open issues:**
 
-* `FDI_MILVUS_URI` is not set in `.env` and `Settings.milvus_uri` defaults to
-  `None` → `index` returns `{skipped: "vector_store not configured"}` and
-  extraction retrieval finds nothing. Set it (`http://milvus:19530`) for any
-  real run. Same for `FDI_EXTRACTION_SCHEMA_PATH` if you want a non-default seed.
+* `Settings.milvus_uri` defaults to `None`; `.env.example` sets
+  `FDI_MILVUS_URI=http://milvus:19530`, and compose passes it through. If it
+  is unset, `index` returns `{skipped: "vector_store not configured"}` and
+  extraction retrieval finds nothing. Set `FDI_EXTRACTION_SCHEMA_PATH` if you
+  want a non-default seed.
 * The structure graph's only agent reader, `document_structure`, was called 0 times in the 5 recorded runs (2026-12-05).
 * Duplicate taxonomy tag `WCL` (working-capital loans at sr 1.2, Buyers Credit at
   sr 1.3) — whichever loads second is unreachable. Needs a taxonomy decision.
@@ -893,24 +1047,30 @@ child concept tags`, one formula per concept, no duplicate tags).
 
 | Concern | File |
 |---|---|
-| Stage contract | [`pipeline/stage.py`](../../backend/src/fdi/pipeline/stage.py) |
-| Caching, hashing, persistence, billing | [`pipeline/run.py`](../../backend/src/fdi/pipeline/run.py) |
-| DAG topology / staleness | [`pipeline/resolver.py`](../../backend/src/fdi/pipeline/resolver.py) |
-| Celery task rules | [`workers/tasks.py`](../../backend/src/fdi/workers/tasks.py) |
-| Intake | [`pipeline/intake.py`](../../backend/src/fdi/pipeline/intake.py) |
-| Stage bodies | [`pipeline/stages/`](../../backend/src/fdi/pipeline/stages/) |
-| Chunking / RRF fusion | [`core/retrieval.py`](../../backend/src/fdi/core/retrieval.py) |
-| Search channels | [`pipeline/retrieval.py`](../../backend/src/fdi/pipeline/retrieval.py) |
-| Basis regions | [`core/basis.py`](../../backend/src/fdi/core/basis.py) |
-| Note index | [`core/notes.py`](../../backend/src/fdi/core/notes.py) |
-| Face detection / parsing | [`core/statements.py`](../../backend/src/fdi/core/statements.py) |
-| Number parsing | [`core/numbers.py`](../../backend/src/fdi/core/numbers.py) |
-| Table grid / markdown | [`core/table_grid.py`](../../backend/src/fdi/core/table_grid.py), [`core/table_render.py`](../../backend/src/fdi/core/table_render.py) |
-| Prompts, rerank, assemble | [`core/extractor.py`](../../backend/src/fdi/core/extractor.py) |
-| Extraction orchestration | [`pipeline/extractor.py`](../../backend/src/fdi/pipeline/extractor.py) |
-| Schema validation | [`core/schema.py`](../../backend/src/fdi/core/schema.py) |
-| Audit layer | [`core/factsheet.py`](../../backend/src/fdi/core/factsheet.py) |
-| HTTP surface | [`api/routes.py`](../../backend/src/fdi/api/routes.py) |
+| Stage contract | [`modules/documents/pipeline/stage.py`](../../backend/src/fdi/modules/documents/pipeline/stage.py) |
+| Caching, hashing, persistence, billing | [`modules/documents/pipeline/run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py) |
+| DAG topology / staleness | [`modules/documents/pipeline/resolver.py`](../../backend/src/fdi/modules/documents/pipeline/resolver.py) |
+| Stage registration (all modules) | [`workers/composition.py`](../../backend/src/fdi/workers/composition.py) |
+| Celery task rules, fact-projection trigger | [`workers/tasks.py`](../../backend/src/fdi/workers/tasks.py) |
+| Intake | [`modules/documents/services/intake.py`](../../backend/src/fdi/modules/documents/services/intake.py), [`modules/companies/routers/companies.py`](../../backend/src/fdi/modules/companies/routers/companies.py) (upload into a Company) |
+| Stage bodies | [`modules/documents/stages/`](../../backend/src/fdi/modules/documents/stages/), [`modules/retrieval/stages/`](../../backend/src/fdi/modules/retrieval/stages/), [`modules/facts/stages/`](../../backend/src/fdi/modules/facts/stages/), [`modules/companies/stages/`](../../backend/src/fdi/modules/companies/stages/) |
+| Chunking / RRF fusion | [`modules/retrieval/domain/chunks.py`](../../backend/src/fdi/modules/retrieval/domain/chunks.py) |
+| Search channels | [`modules/retrieval/services/search.py`](../../backend/src/fdi/modules/retrieval/services/search.py) |
+| Retrieval service (paths, scope, Evidence) | [`modules/retrieval/services/unified.py`](../../backend/src/fdi/modules/retrieval/services/unified.py) |
+| Milvus adapter | [`modules/retrieval/infrastructure/milvus.py`](../../backend/src/fdi/modules/retrieval/infrastructure/milvus.py) |
+| Structure graph (Postgres) | [`modules/retrieval/infrastructure/postgres_graph.py`](../../backend/src/fdi/modules/retrieval/infrastructure/postgres_graph.py) |
+| Basis regions | [`modules/documents/domain/basis.py`](../../backend/src/fdi/modules/documents/domain/basis.py) |
+| Note index | [`modules/facts/domain/fog/notes.py`](../../backend/src/fdi/modules/facts/domain/fog/notes.py) |
+| Face detection / parsing | [`modules/facts/domain/fog/statements.py`](../../backend/src/fdi/modules/facts/domain/fog/statements.py) |
+| Number parsing | [`shared/numbers.py`](../../backend/src/fdi/shared/numbers.py) |
+| Table grid / markdown | [`modules/documents/domain/table_grid.py`](../../backend/src/fdi/modules/documents/domain/table_grid.py), [`modules/documents/domain/table_render.py`](../../backend/src/fdi/modules/documents/domain/table_render.py) |
+| Prompts, rerank, assemble | [`modules/extraction/domain/extractor.py`](../../backend/src/fdi/modules/extraction/domain/extractor.py) |
+| Extraction orchestration | [`modules/extraction/services/extractor/`](../../backend/src/fdi/modules/extraction/services/extractor/) (`orchestrator.py`, `batching.py`, `prompting.py`) |
+| Schema validation | [`modules/documents/domain/schema.py`](../../backend/src/fdi/modules/documents/domain/schema.py) |
+| Audit layer (factsheet) | [`modules/facts/domain/factsheet.py`](../../backend/src/fdi/modules/facts/domain/factsheet.py) |
+| FOG build / mapping / reasoning | [`modules/facts/domain/fog/`](../../backend/src/fdi/modules/facts/domain/fog/) |
+| HTTP surface (route order) | [`api/router.py`](../../backend/src/fdi/api/router.py); each module's `router.py` or `routers/` |
+| Layering rules | [`backend/.importlinter`](../../backend/.importlinter), [modular-monolith.md](modular-monolith.md) |
 
 **Related design docs:**
 [note-driven extraction](../superpowers/specs/2026-08-01-note-driven-extraction-design.md) ·
