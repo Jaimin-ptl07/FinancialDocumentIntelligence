@@ -52,6 +52,27 @@ async def _alerts(session_factory, thresholds: AlertThresholds):  # type: ignore
         return {a.kind: a for a in await check_alerts(s, thresholds, PRICES)}
 
 
+async def _alerts_over_only(session_factory, thresholds: AlertThresholds,  # type: ignore[no-untyped-def]
+                            run_ids: list[str]):
+    """`check_alerts` as if `run_ids` were the only Agent runs that finished
+    in the error-rate window (#110).
+
+    The error rate is fleet-wide: it counts every run in the shared test
+    database that finished in the window, so runs other test files leave
+    behind (test_failure_matrix.py's completed ones) dilute it. In ONE
+    transaction this moves every other run's finish out of the window, checks,
+    then rolls back -- nothing it changes outlives the check.
+    """
+    async with session_factory() as s:
+        await s.execute(text(
+            "UPDATE agent_run SET finished_at = finished_at - make_interval(days => 1) - "
+            "make_interval(mins => :w) WHERE finished_at >= now() - make_interval(mins => :w) "
+            "AND NOT (id = ANY(:ids))"), {"w": thresholds.error_window_minutes, "ids": run_ids})
+        alerts = {a.kind: a for a in await check_alerts(s, thresholds, PRICES)}
+        await s.rollback()
+        return alerts
+
+
 async def test_a_running_run_with_no_recent_event_is_stuck(session_factory, user_id) -> None:
     run_id = await submit_run(session_factory, user_id, "stuck?")
     await _sql(session_factory, "UPDATE agent_run SET status = 'running', started_at = now() "
@@ -73,14 +94,16 @@ async def test_an_outbox_backlog_and_a_failing_fleet_and_high_spend_alert(
                "INSERT INTO outbox_event (id, topic, payload, created_at, attempts, available_at)"
                " VALUES (:id, 'agent_run', '{}'::jsonb, now() - interval '1 hour', 0, now())",
                id=str(uuid.uuid4()))
+    runs = []
     for status in ("failed", "failed", "completed"):
         rid = await submit_run(session_factory, user_id, "x")
         await _sql(session_factory, "UPDATE agent_run SET status = :s, finished_at = now() "
                    "WHERE id = :id", s=status, id=rid)
+        runs.append(rid)
     await seed_spend(session_factory, user_id, input_tokens=0, output_tokens=1_000_000)
-    alerts = await _alerts(session_factory, AlertThresholds(
+    alerts = await _alerts_over_only(session_factory, AlertThresholds(
         lease_seconds=60, outbox_backlog=10**9, outbox_age_seconds=600, error_rate=0.5,
-        error_rate_min_runs=3, daily_spend_inr=900.0))
+        error_rate_min_runs=3, daily_spend_inr=900.0), runs)
     assert alerts[OUTBOX_BACKLOG].details["oldest_age_seconds"] >= 3600
     assert alerts[ERROR_RATE].value >= 0.5
     assert alerts[DAILY_SPEND].value >= 950.0
