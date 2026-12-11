@@ -16,6 +16,7 @@ An Invitee's question is answered by one supervisor graph (`fdi.pipeline.supervi
   - **One match:** scopes the run, and its Reports are listed for the agents.
   - **Several:** becomes a clarifying question naming them.
   - **None:** a plain "FDI holds no Reports for ...".
+  - **None, but the name nearly spells one (a typo, #136):** "Did you mean ...?", naming every near miss. A near miss is only ever asked back, never scoped to. With no near miss either, the "no Reports" refusal records the name in the run's scope (`unknown_company`), so it is labelled apart from an out-of-scope question.
   - **No name given:** a Conversation's own Company is used.
 - **Research is iterative and bounded.** One iteration of every ready task is one checkpointed superstep: a model call, then that call's tool calls.
   - At most `max_parallel_tasks` run at once, and a dependent task waits for its dependencies.

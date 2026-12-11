@@ -437,6 +437,8 @@ async def _resolve_company(args: BaseModel, env: ToolEnv) -> ToolResult:
                      "bases": list(r.bases_present), "status": r.processing_status}
                     for r in res.reports],
         "candidates": [{"company_id": c.id, "name": c.name} for c in res.candidates][:10],
+        # Near misses of a misspelled name: ask the Invitee, never pick one.
+        "did_you_mean": [{"company_id": c.id, "name": c.name} for c in res.suggestions][:5],
     })
 
 

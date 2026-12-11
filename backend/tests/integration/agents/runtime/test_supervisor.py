@@ -225,6 +225,44 @@ async def test_an_ambiguous_company_gets_a_clarifying_question_not_a_guess(
     assert agent.roles() == ["understand"]  # nothing researched
 
 
+async def test_a_misspelled_company_gets_did_you_mean_not_a_refusal(
+    session_factory, make_runtime, user_id
+) -> None:
+    """#136: "reliane industries" was answered "FDI holds no Reports for a
+    company called ..." though FDI held Reliance Industries'. A near miss is
+    asked back, never scoped to silently."""
+    tag = uuid.uuid4().hex[:6]
+    letters = tag.translate(str.maketrans("0123456789", "ghijklmnop"))  # a word, not a code
+    name = f"Reliance{letters} Industries Limited"
+    async with session_factory() as s:
+        s.add(Company(id=str(uuid.uuid4()), cin=f"L{tag.upper()}".ljust(21, "0")[:21],
+                      name=name))
+        await s.commit()
+    typo = f"reliane{letters} industries"
+    agent = RoleAgent({"understand": [reply({"intent": "lookup", "company_names": [typo]})]})
+    run_id = await _submit(session_factory, user_id, f"Standalone revenue of {typo}?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "clarification"
+    assert f"Did you mean {name}?" in result["answer"]
+    assert agent.roles() == ["understand"]  # nothing researched, nothing guessed
+
+
+async def test_an_unknown_company_is_no_reports_not_out_of_scope(
+    session_factory, make_runtime, user_id
+) -> None:
+    """A name FDI holds nothing like is still refused -- as "no Reports for
+    that Company", which the scope records, not as an out-of-scope question."""
+    unknown = f"Zebra{uuid.uuid4().hex[:6]} Unicorn Holdings"
+    agent = RoleAgent({"understand": [reply({"intent": "lookup", "company_names": [unknown]})]})
+    run_id = await _submit(session_factory, user_id, f"Revenue of {unknown}?")
+    await _runtime(make_runtime, agent).execute(run_id, 1)
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "refusal"
+    assert f"FDI holds no Reports for a company called \"{unknown}\"" in result["answer"]
+    assert result["scope"] == {"unknown_company": unknown}
+
+
 async def test_out_of_scope_is_said_plainly(session_factory, make_runtime, user_id) -> None:
     agent = RoleAgent({"understand": [reply({"intent": "out_of_scope"})]})
     run_id = await _submit(session_factory, user_id, "What's the weather in Pune?")

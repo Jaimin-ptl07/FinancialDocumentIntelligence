@@ -97,12 +97,15 @@ class CompanyResolution:
     Reports are then listed as `CompanyRegistry.company_reports` lists them
     (by Fiscal year). Otherwise `company` is None and `candidates` are the
     Companies the caller must choose between (every exact match, or, with
-    none, what a search finds)."""
+    none, what a search finds). With no candidate either, `suggestions` are
+    the Companies whose name the query nearly spells -- a likely typo, to be
+    asked back ("Did you mean ...?") and never taken (#136)."""
 
     query: str
     company: "CompanyView | None"
     reports: "list[ReportView]" = field(default_factory=list)
     candidates: "list[CompanyView]" = field(default_factory=list)
+    suggestions: "list[CompanyView]" = field(default_factory=list)
 
 
 @dataclass(frozen=True)

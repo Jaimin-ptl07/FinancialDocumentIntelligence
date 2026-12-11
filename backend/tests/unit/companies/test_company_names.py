@@ -12,6 +12,7 @@ from fdi.modules.companies.domain.names import (
     is_same_name,
     matches_initialism,
     matches_query,
+    misspelling_distance,
     normalize_cin,
     normalize_identifier,
 )
@@ -164,3 +165,61 @@ def test_an_abbreviation_matches_the_initials_of_a_name(query: str, name: str) -
 )
 def test_other_queries_do_not_match_by_initials(query: str, name: str) -> None:
     assert not matches_initialism(query, name)
+
+
+# --- a misspelled name (#136) ------------------------------------------------
+#
+# "reliane industries" got "FDI holds no Reports for a company called ..."
+# though FDI holds Reliance Industries Limited's. A near miss is only ever
+# offered back ("Did you mean ...?"), never resolved to, and only when no
+# exact, whole-word or initials match exists -- but it must still never
+# connect two genuinely different Companies.
+
+
+@pytest.mark.parametrize(
+    ("query", "name", "distance"),
+    [
+        ("reliane industries", "Reliance Industries Limited", 1),  # a dropped letter
+        ("Relaince Industries", "Reliance Industries Limited", 1),  # swapped letters
+        ("Tata Consultency Services", "Tata Consultancy Services Limited", 1),
+        ("Relance Industries Ltd", "Reliance Industries Limited", 1),  # legal form kept
+        ("Relaince", "Reliance Industries Limited", 1),  # the name's first word alone
+        ("Infosis", "Infosys Limited", 1),
+        ("Relaince Industres", "Reliance Industries Limited", 2),  # two words, one slip each
+        ("State Bank of Inda", "State Bank of India", 1),
+    ],
+)
+def test_a_misspelled_name_is_a_near_miss(query: str, name: str, distance: int) -> None:
+    assert misspelling_distance(query, name) == distance
+
+
+@pytest.mark.parametrize(
+    ("query", "name"),
+    [
+        # Genuinely different Companies that share a word.
+        ("Reliance Power", "Reliance Industries Limited"),
+        ("Bajaj Finserv", "Bajaj Finance Limited"),
+        ("HDFC Life", "HDFC Bank Limited"),
+        ("Tata Motors", "Tata Steel Limited"),
+        ("Indian Bank", "Indian Oil Corporation Limited"),
+        ("Infosys", "Wipro Limited"),
+        # A short word must be spelled exactly: one slip in three letters is
+        # another word.
+        ("tat", "Tata Steel Limited"),
+        ("ITC", "IDC Limited"),
+        # Codes are exact: 500326 is not "nearly" 500325.
+        ("500326", "500325"),
+        ("L17110MH1973PLC019787", "L17110MH1973PLC019786"),
+        # Only the start of a name: a misspelled generic word ("Industres")
+        # would otherwise be near every "... Industries".
+        ("Consultency Services", "Tata Consultancy Services Limited"),
+        ("Industres", "Reliance Industries Limited"),
+        # Too many slips, or more words than the name has.
+        ("Rlaince Indstres", "Reliance Industries Limited"),
+        ("Reliance Industries Group", "Reliance Industries Limited"),
+        ("", "Reliance Industries Limited"),
+        ("Reliance", ""),
+    ],
+)
+def test_a_different_name_is_not_a_near_miss(query: str, name: str) -> None:
+    assert misspelling_distance(query, name) is None

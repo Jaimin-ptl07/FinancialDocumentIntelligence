@@ -54,6 +54,7 @@ from fdi.modules.companies.domain.names import (
     is_same_name,
     matches_initialism,
     matches_query,
+    misspelling_distance,
     normalize_cin,
     normalize_identifier,
 )
@@ -591,7 +592,9 @@ class CompanyRegistry:
         `doc_key`. Exact names only, spelling aside: "Reliance" alone is a
         search, not a resolution -- and so is an abbreviation ("TCS"), which
         `search` answers with every Company whose initials it is. The Reports
-        are `company_reports`' own, so its ordering is the only one there is."""
+        are `company_reports`' own, so its ordering is the only one there is.
+        A name nothing matches may still be a typo: its `near_misses` are the
+        resolution's `suggestions`."""
         exact = [
             company for company, names in await self._names()
             if any(is_same_name(query, n) for n in names)
@@ -603,7 +606,22 @@ class CompanyRegistry:
                 reports=await self.company_reports(company.id), candidates=[company],
             )
         candidates = [_company_view(c) for c in exact] if exact else await self.search(query)
-        return CompanyResolution(query=query, company=None, candidates=candidates)
+        suggestions = [] if candidates else await self.near_misses(query)
+        return CompanyResolution(query=query, company=None, candidates=candidates,
+                                 suggestions=suggestions)
+
+    async def near_misses(self, query: str) -> list[CompanyView]:
+        """Companies whose name or alias `query` nearly spells ("reliane
+        industries"), nearest first, by name within a distance -- what to ask
+        back as "Did you mean ...?" when nothing matches. Never a match (#136)."""
+        hits: list[tuple[int, Company]] = []
+        for company, names in await self._names():
+            distances = [d for d in (misspelling_distance(query, n) for n in names)
+                         if d is not None]
+            if distances:
+                hits.append((min(distances), company))
+        hits.sort(key=lambda hit: hit[0])  # stable: name order within each distance
+        return [_company_view(company) for _, company in hits]
 
     async def list_companies(self) -> list[CompanyView]:
         return [_company_view(c) for c in await self._companies.all()]
