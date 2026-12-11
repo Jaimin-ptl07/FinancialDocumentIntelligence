@@ -224,6 +224,23 @@ describe("ResearchChat", () => {
     await waitFor(() => expect(posted).toEqual([{ message: "Reliance Industries" }]));
   });
 
+  it("labels a Company FDI holds no Reports for apart from an out-of-scope question (#136)", async () => {
+    handlers([
+      message({ message_id: "m1", text: "Revenue of Zebra?", run_id: "r1", run_status: "completed" }),
+      message({ message_id: "m2", seq: 2, role: "assistant", kind: "refusal", run_id: "r1",
+        text: 'FDI holds no Reports for a company called "Zebra".', scope: { unknown_company: "Zebra" } }),
+      message({ message_id: "m3", seq: 3, text: "Weather in Pune?", run_id: "r2", run_status: "completed" }),
+      message({ message_id: "m4", seq: 4, role: "assistant", kind: "refusal", run_id: "r2",
+        text: "FDI answers questions from the filed Reports it holds; this question is not one the Reports can answer." }),
+    ]);
+    renderWithQuery(<ResearchChat conversationId="cv1" />);
+    const noReports = await screen.findByText(/no Reports for a company called "Zebra"/);
+    expect(noReports.parentElement).toHaveTextContent("No Reports for this company");
+    expect(noReports.parentElement).not.toHaveTextContent("Out of scope");
+    const outOfScope = await screen.findByText(/not one the Reports can answer/);
+    expect(outOfScope.parentElement).toHaveTextContent("Out of scope");
+  });
+
   it("re-scopes the Conversation from the composer", async () => {
     const patched: unknown[] = [];
     handlers([]);

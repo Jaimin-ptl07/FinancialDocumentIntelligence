@@ -127,6 +127,7 @@ from fdi.modules.research.supervisor.output import (
     report_kind,
 )
 from fdi.modules.research.supervisor.scope import (
+    no_reports,
     outside_scope,
     scope_line,
     scoped,
@@ -399,8 +400,14 @@ class SupervisorGraph:
                     return {"outcome": {"kind": "clarification", "text": (
                         f"Which company do you mean by \"{name}\": {listed}?")}}
                 if not options:
-                    return {"outcome": {"kind": "refusal", "text": (
-                        f"FDI holds no Reports for a company called \"{name}\".")}}
+                    near = [c.name for c in res.suggestions
+                            if not pinned_views or c.id in in_scope]
+                    if near:
+                        return {"outcome": {"kind": "clarification",
+                                            "text": no_reports(name, near)}}
+                    # Not out of scope: FDI holds nothing by that name (#136).
+                    return {"outcome": {"kind": "refusal", "text": no_reports(name, [])},
+                            "scope": {"unknown_company": name}}
                 company_id, company_name = options[0]
                 if all(x["company_id"] != company_id for x in companies):
                     companies.append(await entry(company_id, company_name))

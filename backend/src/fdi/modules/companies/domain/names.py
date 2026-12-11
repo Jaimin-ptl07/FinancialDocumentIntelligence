@@ -8,6 +8,8 @@ resolves through these functions, so every spelling rule lives here:
   LIMITED" have one key;
 * a search query matches a run of whole words of a name, alias or
   identifier, in order -- "RIL" finds the alias "RIL", never "April";
+* a misspelled name ("reliane industries") is a near miss of the name it
+  nearly spells -- offered back as "did you mean", never matched (#136);
 * a typed identifier (NSE symbol, BSE code, ISIN, alias) has one canonical
   form, or is malformed and rejected (None).
 
@@ -111,6 +113,65 @@ def matches_initialism(query: str, name: str) -> bool:
     and never a word of the name: those are `matches_query`'s."""
     wanted = _abbreviation(query)
     return wanted is not None and wanted in initialisms(name)
+
+
+# A misspelled name (#136). How many slips a word may carry grows with its
+# length -- none below four letters, where one slip makes another word
+# ("ITC"/"IDC"); one up to seven; two from eight -- and a query carries at
+# most two in all. A word holding a digit is a code and is never misspelled.
+_MAX_SLIPS = 2
+
+
+def _slips_allowed(a: str, b: str) -> int:
+    shorter = min(len(a), len(b))
+    if not (a.isalpha() and b.isalpha()) or shorter < 4:
+        return 0
+    return 1 if shorter < 8 else 2
+
+
+def _edit_distance(a: str, b: str) -> int:
+    """Insertions, deletions, substitutions and swaps of neighbouring letters
+    (optimal string alignment) that turn `a` into `b`."""
+    prev2: list[int] = []
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i] + [0] * len(b)
+        for j in range(1, len(b) + 1):
+            cost = 0 if a[i - 1] == b[j - 1] else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                cur[j] = min(cur[j], prev2[j - 2] + 1)
+        prev2, prev = prev, cur
+    return prev[len(b)]
+
+
+def _without_legal_form(words: list[str]) -> list[str]:
+    while words and words[-1] in _LEGAL_FORMS:
+        words = words[:-1]
+    return words
+
+
+def misspelling_distance(query: str, name: str) -> int | None:
+    """How many slips of the keyboard `query` is from the start of `name` --
+    "reliane industries" is 1 from "Reliance Industries Limited" -- or None
+    when it is not a near miss at all. The query must spell the name's
+    leading words, in order (a trailing legal form on either side aside),
+    each within its slips and all within `_MAX_SLIPS`: a misspelled generic
+    word ("Industres") alone is near nothing. Only ever a suggestion to offer
+    back, never a match: "Bajaj Finserv" is not near "Bajaj Finance"."""
+    wanted = _without_legal_form(_words(query))
+    words = _without_legal_form(_words(name))
+    if not wanted or len(wanted) > len(words):
+        return None
+    total = 0
+    for typed, word in zip(wanted, words, strict=False):
+        if typed == word:
+            continue
+        slips = _edit_distance(typed, word)
+        if slips > _slips_allowed(typed, word):
+            return None
+        total += slips
+    return total if total <= _MAX_SLIPS else None
 
 
 def normalize_cin(value: str) -> str | None:

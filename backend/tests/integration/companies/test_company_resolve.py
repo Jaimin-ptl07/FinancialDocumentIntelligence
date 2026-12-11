@@ -185,3 +185,62 @@ async def test_a_whole_word_match_ranks_before_an_abbreviation(session_factory, 
         searched = await CompanyRegistry(s, store).search(word)
 
     assert [c.id for c in searched] == [word_id, initials_id]
+
+
+def misspelt(name: str) -> str:
+    """`name` with its first word's third and fourth letters swapped --
+    "Reliance" -> "Relaince"."""
+    first, rest = name.split(" ", 1)
+    return f"{first[:2]}{first[3]}{first[2]}{first[4:]} {rest}"
+
+
+async def test_a_misspelled_name_is_suggested_never_resolved(session_factory, store) -> None:
+    """#136: "reliane industries" was refused outright. A near miss is offered
+    back as a suggestion -- not a candidate, which a caller may take."""
+    name = unique_name()
+    _, company_id = await file_report(session_factory, store,
+                                      lines=annual_report(name, fresh_cin(), 2026))
+
+    async with session_factory() as s:
+        resolution = await CompanyRegistry(s, store).resolve_company(misspelt(name).lower())
+
+    assert resolution.company is None and resolution.candidates == []
+    assert [c.id for c in resolution.suggestions] == [company_id]
+
+
+async def test_every_company_a_misspelling_is_near_is_suggested(
+    session_factory, store, invitee_id
+) -> None:
+    stem = "".join(random.choices(string.ascii_lowercase, k=8)).capitalize()
+    async with session_factory() as s:
+        registry = CompanyRegistry(s, store)
+        a = await registry.create_company(name=f"{stem}a Industries Limited",
+                                          cin=fresh_cin(), invitee_id=invitee_id)
+        b = await registry.create_company(name=f"{stem}e Industries Limited",
+                                          cin=fresh_cin(), invitee_id=invitee_id)
+        await s.commit()
+
+    async with session_factory() as s:
+        resolution = await CompanyRegistry(s, store).resolve_company(f"{stem}o Industries")
+
+    assert resolution.company is None and resolution.candidates == []
+    assert {c.id for c in resolution.suggestions} == {a.id, b.id}
+
+
+async def test_a_match_leaves_no_room_for_suggestions(session_factory, store, invitee_id) -> None:
+    """Fuzzy matching is a fallback: a name that matches by whole words gets
+    candidates, and the near misses of it are not mixed in."""
+    stem = "".join(random.choices(string.ascii_lowercase, k=8)).capitalize()
+    async with session_factory() as s:
+        registry = CompanyRegistry(s, store)
+        exact = await registry.create_company(name=f"{stem} Holdings Limited",
+                                              cin=fresh_cin(), invitee_id=invitee_id)
+        await registry.create_company(name=f"{stem}s Holdings Limited",
+                                      cin=fresh_cin(), invitee_id=invitee_id)
+        await s.commit()
+
+    async with session_factory() as s:
+        resolution = await CompanyRegistry(s, store).resolve_company(f"{stem} Holdings")
+
+    assert [c.id for c in resolution.candidates] == [exact.id]
+    assert resolution.suggestions == []

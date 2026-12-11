@@ -89,6 +89,14 @@ export function AssistantMessage({
   );
 }
 
+/** Why a reply holds no answer. A refusal is out of scope unless its scope
+ *  names a Company FDI holds no Reports for (#136): that is not a question
+ *  the Reports can't answer, but a Company FDI has none of. */
+function unansweredLabel(message: Message): string {
+  if (message.kind !== "refusal") return "Not answered";
+  return typeof message.scope?.unknown_company === "string" ? "No Reports for this company" : "Out of scope";
+}
+
 function StoredReply({
   message,
   activeEvidence,
@@ -138,7 +146,7 @@ function StoredReply({
   if (message.kind !== "answer") {
     return (
       <>
-        <div className="eyebrow">{message.kind === "refusal" ? "Out of scope" : "Not answered"}</div>
+        <div className="eyebrow">{unansweredLabel(message)}</div>
         <p className="chat-text chat-muted">{message.text}</p>
         {actions?.onRetry ? (
           <div className="chat-actions">

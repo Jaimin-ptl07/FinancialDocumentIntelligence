@@ -19,6 +19,18 @@ from fdi.modules.research.supervisor.state import (
 )
 
 
+def no_reports(name: str, near: list[str]) -> str:
+    """The answer to a Company name nothing matches: "Did you mean ...?" when
+    it nearly spells one (#136) -- never a guess at which -- else that FDI
+    holds no Reports for it."""
+    text = f"FDI holds no Reports for a company called \"{name}\"."
+    if len(near) == 1:
+        return f"{text} Did you mean {near[0]}?"
+    if near:
+        return f"{text} Did you mean one of: {', '.join(near[:5])}?"
+    return text
+
+
 def single_company(state: SupervisorState) -> str | None:
     """The run's Company when its scope holds exactly one (a tool's default)."""
     scope = state.get("scope") or {}
