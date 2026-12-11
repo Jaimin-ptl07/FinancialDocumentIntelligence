@@ -51,6 +51,7 @@ from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.extraction import ExtractorClient
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
+from fdi.modules.facts.domain.calculation import CATALOGUE
 from fdi.modules.facts.domain.concept_search import search_concepts
 from fdi.modules.facts.domain.evidence import (
     Evidence,
@@ -60,6 +61,7 @@ from fdi.modules.facts.domain.evidence import (
     fact_ref,
 )
 from fdi.modules.facts.domain.financial_facts import Column, Concept, FinancialFact
+from fdi.modules.facts.domain.metric_search import search_metrics
 from fdi.modules.facts.domain.projection import line_item_evidence_id
 from fdi.modules.retrieval import (
     EmbeddingClient,
@@ -625,6 +627,23 @@ async def _get_financial_fact(args: BaseModel, env: ToolEnv) -> ToolResult:
     return ToolResult({"fact": body}, (str(body["evidence_id"]),))
 
 
+def unknown_metric(name: str) -> ToolResult | None:
+    """The error a Metric-taking tool returns for a name not in the catalogue --
+    with the Metrics it most likely meant and every name it could use -- or
+    None for a known name. Not every role may call list_metrics (Verification
+    may not), so the catalogue's names travel with the error."""
+    if name in CATALOGUE:
+        return None
+    return ToolResult({
+        "error": f"unknown metric {name!r}: not in FDI's Metric catalogue. Use one of "
+                 "did_you_mean, or a name from available. A single reported line item "
+                 "is a Concept (get_financial_fact), not a Metric.",
+        "did_you_mean": [{"metric": m.name, "label": m.label, "formula": m.formula}
+                         for m in search_metrics(name, limit=3)],
+        "available": sorted(CATALOGUE),
+    })
+
+
 class CalculateMetricArgs(Args):
     metric: _Tag
     fiscal_years: list[_FY] = Field(min_length=1, max_length=10)
@@ -637,6 +656,8 @@ async def _calculate_metric(args: BaseModel, env: ToolEnv) -> ToolResult:
     company = a.company_id or env.company_id
     if company is None:
         return ToolResult({"error": "no Company: resolve_company first, or pass company_id"})
+    if (refused := unknown_metric(a.metric)) is not None:
+        return refused
     try:
         results = await env.facts().calculate(metric=a.metric, company_id=company,
                                               fiscal_years=a.fiscal_years, basis=a.basis)
