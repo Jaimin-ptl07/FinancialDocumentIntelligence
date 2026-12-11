@@ -46,6 +46,7 @@ class FinancialProjection(Base):
     """What one Report version's projection was made from, and what it saw."""
 
     __tablename__ = "financial_projection"
+    __table_args__ = (Index("ix_financial_projection_company", "company_id"),)
 
     doc_id: Mapped[str] = mapped_column(
         ForeignKey("document.id", ondelete="CASCADE"), primary_key=True

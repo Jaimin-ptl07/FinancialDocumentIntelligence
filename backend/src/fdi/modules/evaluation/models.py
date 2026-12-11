@@ -37,10 +37,10 @@ class EvalRun(Base):
 
 class EvalCaseResult(Base):
     __tablename__ = "eval_case_result"
+    # Named as migration 0004 created it (not `index=True`'s default name).
+    __table_args__ = (Index("ix_eval_case_result_run", "eval_run_id"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    eval_run_id: Mapped[str] = mapped_column(
-        ForeignKey("eval_run.id"), index=True, nullable=False
-    )
+    eval_run_id: Mapped[str] = mapped_column(ForeignKey("eval_run.id"), nullable=False)
     case_id: Mapped[str] = mapped_column(String(128), nullable=False)
     score: Mapped[float] = mapped_column(Float(), nullable=False)

@@ -21,6 +21,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, aliased, mapped_column
@@ -97,6 +98,10 @@ class ExtractionField(Base):
     __table_args__ = (
         UniqueConstraint("version_id", "field_id", name="uq_extraction_field_identity"),
         UniqueConstraint("version_id", "position", name="uq_extraction_field_position"),
+        Index(
+            "uq_extraction_field_tag", "version_id", "tag",
+            unique=True, postgresql_where=text("tag IS NOT NULL"),
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
@@ -204,6 +209,14 @@ class FieldRead(Base):
     Never updated, except to be marked superseded by a forced re-read."""
 
     __tablename__ = "field_read"
+    __table_args__ = (
+        # The live cache: at most one un-superseded read per key (migration 0019).
+        Index(
+            "uq_field_read_live_key", "doc_id", "field_id", "cache_key",
+            unique=True, postgresql_where=text("superseded_at IS NULL"),
+        ),
+        Index("ix_field_read_doc_field_created", "doc_id", "field_id", "created_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     doc_id: Mapped[str] = mapped_column(
@@ -237,6 +250,7 @@ class ValueReview(Base):
     """An Invitee's accept or correct of one read: beside it, never over it."""
 
     __tablename__ = "value_review"
+    __table_args__ = (Index("ix_value_review_read_created", "read_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     read_id: Mapped[str] = mapped_column(

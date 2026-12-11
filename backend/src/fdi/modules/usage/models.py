@@ -87,6 +87,8 @@ class LlmUsageEvent(Base):
         CheckConstraint("status IN ('ok','failed')", name="ck_llm_usage_event_status"),
         Index("ix_llm_usage_event_trace", "trace_id"),
         Index("ix_llm_usage_event_run_operation", "agent_run_id", "operation"),
+        # What the daily spend cap sums (migration 0026).
+        Index("ix_llm_usage_event_user_created", "user_id", "created_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)

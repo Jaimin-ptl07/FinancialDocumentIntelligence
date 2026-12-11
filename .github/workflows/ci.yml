@@ -19,6 +19,22 @@ jobs:
       # Pulls the private, digest-pinned MinIO mirror (ADR-0001) that the
       # integration tests run; upstream's Docker Hub repository is deleted.
       packages: read
+    # Only for the migration-drift step below. Integration tests do NOT use
+    # it: testcontainers starts its own Postgres on a random port.
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_USER: fdi
+          POSTGRES_PASSWORD: fdi
+          POSTGRES_DB: fdi_drift
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fdi -d fdi_drift"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
     steps:
       - uses: actions/checkout@v4
 
@@ -42,6 +58,24 @@ jobs:
 
       - name: Unit tests
         run: uv run --directory backend pytest tests/unit -q
+
+      # ORM models and the migration chain must agree (#149): migrate an empty
+      # Postgres to head, then `alembic check` fails on any autogenerate diff.
+      # alembic/env.py builds Settings at import, so every required FDI_ var
+      # must exist; only FDI_DATABASE_URL is ever connected to.
+      - name: Migration drift
+        working-directory: backend
+        env:
+          FDI_DATABASE_URL: postgresql+asyncpg://fdi:fdi@localhost:5432/fdi_drift
+          FDI_BROKER_URL: amqp://guest:guest@localhost:5672/%2F
+          FDI_RESULT_BACKEND: redis://localhost:6379/0
+          FDI_S3_ENDPOINT: localhost:9000
+          FDI_S3_ACCESS_KEY: stub
+          FDI_S3_SECRET_KEY: stub
+          FDI_AUTH_SECRET: ci-drift-check-not-a-real-signing-secret
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
 
       # The MinIO mirror is a private GHCR package; the job's own token reads
       # it (the package must grant this repository Actions access).

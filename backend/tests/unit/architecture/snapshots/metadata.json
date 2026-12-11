@@ -2983,7 +2983,7 @@
       ],
       "indexes": [
         [
-          "ix_eval_case_result_eval_run_id",
+          "ix_eval_case_result_run",
           [
             "eval_case_result.eval_run_id"
           ],
@@ -3395,7 +3395,17 @@
           ]
         ]
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "uq_extraction_field_tag",
+          [
+            "extraction_field.version_id",
+            "extraction_field.tag"
+          ],
+          true,
+          "{\"postgresql_where\": \"tag IS NOT NULL\"}"
+        ]
+      ]
     },
     "extraction_run": {
       "columns": [
@@ -4523,7 +4533,28 @@
           ]
         ]
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "ix_field_read_doc_field_created",
+          [
+            "field_read.doc_id",
+            "field_read.field_id",
+            "field_read.created_at"
+          ],
+          false,
+          "{}"
+        ],
+        [
+          "uq_field_read_live_key",
+          [
+            "field_read.doc_id",
+            "field_read.field_id",
+            "field_read.cache_key"
+          ],
+          true,
+          "{\"postgresql_where\": \"superseded_at IS NULL\"}"
+        ]
+      ]
     },
     "financial_fact": {
       "columns": [
@@ -5259,7 +5290,16 @@
           ]
         ]
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "ix_financial_projection_company",
+          [
+            "financial_projection.company_id"
+          ],
+          false,
+          "{}"
+        ]
+      ]
     },
     "financial_validation": {
       "columns": [
@@ -6773,6 +6813,15 @@
           ],
           false,
           "{}"
+        ],
+        [
+          "ix_llm_usage_event_user_created",
+          [
+            "llm_usage_event.user_id",
+            "llm_usage_event.created_at"
+          ],
+          false,
+          "{}"
         ]
       ]
     },
@@ -7092,13 +7141,6 @@
           [
             "id"
           ]
-        ],
-        [
-          "UniqueConstraint",
-          null,
-          [
-            "token_hash"
-          ]
         ]
       ],
       "indexes": [
@@ -7108,6 +7150,14 @@
             "refresh_token.user_id"
           ],
           false,
+          "{}"
+        ],
+        [
+          "uq_refresh_token_hash",
+          [
+            "refresh_token.token_hash"
+          ],
+          true,
           "{}"
         ]
       ]
@@ -8080,7 +8130,17 @@
           ]
         ]
       ],
-      "indexes": []
+      "indexes": [
+        [
+          "ix_value_review_read_created",
+          [
+            "value_review.read_id",
+            "value_review.created_at"
+          ],
+          false,
+          "{}"
+        ]
+      ]
     },
     "workspace": {
       "columns": [
