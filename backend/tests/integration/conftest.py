@@ -132,11 +132,10 @@ _STUB_DATABASE_URL = "postgresql+asyncpg://stub:stub@127.0.0.1:1/stub"
 def stub_fdi_env(_isolate_fdi_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The six required FDI_ vars, for tests that IMPORT a module reading Settings.
 
-    `fdi.workers.app` ends in a module-level `app = create_celery_app()`, which
-    calls `get_settings()`. So `import fdi.workers.tasks` -- which must do
-    `from fdi.workers.app import app` to reach the decorator -- reads the
-    environment at IMPORT time. Celery requires that module-level app, so this is
-    structural, not a smell to fix in tasks.py. Measured with the prefix cleared:
+    `fdi.workers.app`'s module-level app reads `get_settings()` the first time
+    its conf is read (#150) -- and binding a task (touching `run_stage_task.run`,
+    `.app`, `.delay`) reads it. Importing `fdi.workers.tasks` alone no longer
+    does. Measured with the prefix cleared:
 
         ValidationError: 6 validation errors for Settings
         database_url  Field required ...

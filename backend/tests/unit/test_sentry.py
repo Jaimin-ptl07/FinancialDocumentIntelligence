@@ -163,8 +163,8 @@ def test_reinit_keeps_the_first_callers_integrations(
     sentry_off: None, transport: _CaptureTransport
 ) -> None:
     """One process, two entry points: the API boots create_app (FastAPI +
-    Starlette integrations), then its lifespan imports fdi.workers.tasks,
-    whose module body runs create_celery_app (CeleryIntegration).
+    Starlette integrations), then its lifespan imports fdi.workers.tasks and
+    reads the Celery app's conf, which configures it (CeleryIntegration).
     sentry_sdk.init REPLACES the client, so the second call would silently
     strip StarletteIntegration -- starlette.py's patched __call__ then skips
     SentryAsgiMiddleware entirely and the API half of this feature is dead in
@@ -405,14 +405,16 @@ def test_create_app_without_dsn_stays_inactive(
 def test_create_celery_app_activates_sentry_when_dsn_set(
     monkeypatch: pytest.MonkeyPatch, sentry_off: None
 ) -> None:
-    # Env BEFORE the import: fdi.workers.app's module body builds a Celery app
-    # -- and therefore Settings -- at import time, so a lazily-imported module
-    # must find the environment already in shape.
+    # Sentry starts when the app CONFIGURES -- the first read of its conf,
+    # which a worker does at boot before it runs anything (#150) -- not when
+    # the app object is built.
     _set_required_env(monkeypatch)
     monkeypatch.setenv("FDI_SENTRY_DSN", _DUMMY_DSN)
     from fdi.workers.app import create_celery_app
 
-    create_celery_app()
+    app = create_celery_app()
+    assert sentry_sdk.get_client().dsn is None  # building it read no Settings
+    assert app.conf.broker_url  # first conf read: the worker's boot
     client = sentry_sdk.get_client()
     assert client.dsn == _DUMMY_DSN
     assert client.get_integration(CeleryIntegration) is not None
@@ -422,10 +424,10 @@ def test_the_api_process_keeps_its_own_instrumentation(
     monkeypatch: pytest.MonkeyPatch, sentry_off: None
 ) -> None:
     """The full composition, as it runs in a monitored deployment: create_app
-    at import, then the lifespan's `from fdi.workers.tasks import ...` firing
-    fdi.workers.app's module body (create_celery_app). The module body runs
-    once per process, so the test calls create_celery_app directly -- what
-    that body executes. The API's Starlette instrumentation must survive the
+    at import, then the lifespan's `from fdi.workers.tasks import ...` and its
+    broker re-assertion configuring fdi.workers.app's app on its first conf
+    read. That happens once per process, so the test builds and configures an
+    app directly. The API's Starlette instrumentation must survive the
     encounter (see test_reinit_keeps_the_first_callers_integrations for the
     failure mode this pins out at the composition level)."""
     _set_required_env(monkeypatch)
@@ -434,7 +436,7 @@ def test_the_api_process_keeps_its_own_instrumentation(
     from fdi.workers.app import create_celery_app
 
     create_app()
-    create_celery_app()
+    assert create_celery_app().conf.broker_url
     assert sentry_sdk.get_client().get_integration(StarletteIntegration) is not None
 
 

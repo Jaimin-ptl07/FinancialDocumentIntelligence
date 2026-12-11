@@ -158,3 +158,23 @@ def test_worker_concurrency_honours_the_env_var(monkeypatch: pytest.MonkeyPatch)
     from fdi.workers.app import create_celery_app
 
     assert create_celery_app().conf.worker_concurrency == 7
+
+
+def test_building_the_app_reads_no_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#150: Settings are read when the app CONFIGURES (its first conf read --
+    the worker's boot, a publish), not when it is built. `fdi.workers.app`
+    builds its app at import, so an eager read made every importer of
+    `fdi.workers.tasks` -- the `fdi-agent` CLI's pure helpers included --
+    fail with a ValidationError in a process without the FDI_ environment."""
+    from pydantic import ValidationError
+
+    from fdi.core.config import get_settings
+    from fdi.workers.app import create_celery_app
+
+    for key in REQUIRED_ENV:
+        monkeypatch.delenv(key)
+    get_settings.cache_clear()
+
+    app = create_celery_app()  # no ValidationError: nothing read yet
+    with pytest.raises(ValidationError):
+        _ = app.conf.broker_url

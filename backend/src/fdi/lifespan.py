@@ -163,10 +163,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Re-assert the broker from THIS process's Settings, rather than inheriting
     # whatever was in os.environ the first time fdi.workers.app was imported.
     #
-    # workers/app.py runs `app = create_celery_app()` in its module body, so its
-    # broker_url is frozen at first import, anywhere in the process, forever --
-    # measured: a later os.environ change plus get_settings.cache_clear() does NOT
-    # move it. In production that is invisible (env is set before uvicorn starts).
+    # workers/app.py builds one module-level app, which reads Settings the first
+    # time anything in the process reads its conf (#150), so its broker_url is
+    # frozen at that first read, forever -- measured: a later os.environ change
+    # plus get_settings.cache_clear() does NOT move it. In production that is
+    # invisible (env is set before uvicorn starts).
     # Under test it made the suite depend on FILESYSTEM SORT ORDER: it passed only
     # because `tests/integration` collects before `tests/unit`, so the Celery app
     # happened to be built with the container's broker first. Forcing the reverse

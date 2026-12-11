@@ -35,6 +35,45 @@ DEFAULT_QUEUE: Final = "celery"
 
 
 def create_celery_app() -> Celery:
+    """The Celery app, with its Settings-dependent configuration DEFERRED.
+
+    Building the app reads no environment. Everything that needs Settings --
+    the broker, the result backend, concurrency, time limits, Sentry and
+    tracing -- runs in `_configure`, which Celery calls the first time
+    anything reads `app.conf` (worker boot, a publish, binding a task). So
+    `import fdi.workers.app` -- and `fdi.workers.tasks`, which every CLI that
+    publishes imports -- works in a process without the FDI_
+    environment, rather than failing with a Settings ValidationError at import
+    (#150). Production is unchanged: the worker reads its conf at boot, before
+    it forks or runs a task, so Sentry and tracing are still up first.
+    """
+    app = Celery("fdi")
+    # A plain callable, NOT `app.on_configure.connect(...)`: Celery calls a
+    # non-Signal `on_configure` directly (its pre-4.0 form, still supported in
+    # Celery._load_config), so a bad environment RAISES. A Signal receiver's
+    # exception is only logged by Signal.send -- the worker would then boot on
+    # Celery's defaults (broker amqp://localhost, prefetch 4, acks early).
+    app.on_configure = lambda: _configure(app)
+    # Lazy, NOT force=True. force=True discovers immediately, which imports
+    # fdi.workers.tasks from inside this module's own body -- while `app` below is
+    # still an unbound name. tasks.py does `from fdi.workers.app import app` to
+    # reach the decorator, so that is a circular import, and it is fatal:
+    #
+    #   ImportError: cannot import name 'app' from partially initialized module
+    #   'fdi.workers.app' (most likely due to a circular import)
+    #
+    # Nothing catches it -- Celery's find_related_module (loaders/base.py:271)
+    # excepts ModuleNotFoundError, and a circular import raises its parent class,
+    # plain ImportError. `import fdi.workers.app` then fails outright and
+    # `celery -A fdi.workers.app` cannot boot. Deferring is the whole reason
+    # `force` defaults to False: discovery runs on the `import_modules` signal at
+    # worker boot, when `app` exists. Pinned by test_task_discovery_is_deferred.
+    app.autodiscover_tasks(["fdi.workers"])
+    return app
+
+
+def _configure(app: Celery) -> None:
+    """The app's `on_configure` hook: everything that needs Settings."""
     settings = get_settings()
     # Worker-side error monitoring before anything can fail: the Celery
     # integration wraps the task tracer, and the prerun tagging is what carries
@@ -53,54 +92,40 @@ def create_celery_app() -> Celery:
 
         signals.worker_process_init.connect(
             lambda **_: instrument_libraries(celery=True), weak=False)
-    app = Celery("fdi")
-    app.conf.update(
-        broker_url=settings.broker_url,
-        result_backend=settings.result_backend,
+    # A config SOURCE, not `app.conf.update(...)`: this runs inside Celery's
+    # own _load_config, where touching `conf` would re-enter it. Celery reads
+    # the source right after this hook returns.
+    app.config_from_object({
+        "broker_url": settings.broker_url,
+        "result_backend": settings.result_backend,
         # Single source of truth for concurrency. The compose worker command
         # deliberately carries NO --concurrency flag: a CLI flag silently wins over
         # config, which would make FDI_WORKER_CONCURRENCY look configurable while
         # doing nothing.
-        worker_concurrency=settings.worker_concurrency,
-        task_acks_late=True,
-        task_reject_on_worker_lost=True,
-        worker_prefetch_multiplier=1,
-        worker_max_tasks_per_child=50,
-        broker_connection_retry_on_startup=True,
-        task_serializer="json",
-        result_serializer="json",
-        accept_content=["json"],
-        timezone="UTC",
-        enable_utc=True,
-        task_track_started=True,
-        task_default_queue=DEFAULT_QUEUE,
+        "worker_concurrency": settings.worker_concurrency,
+        "task_acks_late": True,
+        "task_reject_on_worker_lost": True,
+        "worker_prefetch_multiplier": 1,
+        "worker_max_tasks_per_child": 50,
+        "broker_connection_retry_on_startup": True,
+        "task_serializer": "json",
+        "result_serializer": "json",
+        "accept_content": ["json"],
+        "timezone": "UTC",
+        "enable_utc": True,
+        "task_track_started": True,
+        "task_default_queue": DEFAULT_QUEUE,
         # Routing is publisher-side: whoever sends `fdi.run_agent` (the API's
         # outbox fast path, the relay) reads this and puts it on AGENT_QUEUE.
-        task_routes={"fdi.run_agent": {"queue": AGENT_QUEUE}},
+        "task_routes": {"fdi.run_agent": {"queue": AGENT_QUEUE}},
         # A backstop above every run's wall-clock budget, which ends a run
         # cleanly first. The soft limit raises inside the task -- the run is
         # then marked failed with its checkpoint kept, so it can be resumed.
-        task_annotations={"fdi.run_agent": {
+        "task_annotations": {"fdi.run_agent": {
             "soft_time_limit": settings.agent_soft_time_limit_seconds,
             "time_limit": settings.agent_time_limit_seconds,
         }},
-    )
-    # Lazy, NOT force=True. force=True discovers immediately, which imports
-    # fdi.workers.tasks from inside this module's own body -- while `app` below is
-    # still an unbound name. tasks.py does `from fdi.workers.app import app` to
-    # reach the decorator, so that is a circular import, and it is fatal:
-    #
-    #   ImportError: cannot import name 'app' from partially initialized module
-    #   'fdi.workers.app' (most likely due to a circular import)
-    #
-    # Nothing catches it -- Celery's find_related_module (loaders/base.py:271)
-    # excepts ModuleNotFoundError, and a circular import raises its parent class,
-    # plain ImportError. `import fdi.workers.app` then fails outright and
-    # `celery -A fdi.workers.app` cannot boot. Deferring is the whole reason
-    # `force` defaults to False: discovery runs on the `import_modules` signal at
-    # worker boot, when `app` exists. Pinned by test_task_discovery_is_deferred.
-    app.autodiscover_tasks(["fdi.workers"])
-    return app
+    })
 
 
 app = create_celery_app()

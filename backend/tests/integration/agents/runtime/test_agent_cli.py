@@ -21,8 +21,8 @@ def relay_env(monkeypatch, postgres_url, amqp_url, redis_url, minio_endpoint, _c
     }.items():
         monkeypatch.setenv(key, value)
     get_settings.cache_clear()
-    # Imported only now: fdi.workers.app builds Settings at import (see
-    # tests/integration/conftest.py::stub_fdi_env for why).
+    # Imported only now, after the env: the relay publishes through
+    # fdi.workers.app, which reads Settings on its first conf read.
     from fdi.cli.agent import amain
 
     yield amain
