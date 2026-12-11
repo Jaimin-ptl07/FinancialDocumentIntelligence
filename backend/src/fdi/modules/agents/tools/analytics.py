@@ -27,6 +27,7 @@ from fdi.modules.agents.tools.registry import (
     dec,
     fact_evidence_id,
     unknown_concept,
+    unknown_metric,
 )
 from fdi.modules.facts import FinancialFactsError
 from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult
@@ -129,6 +130,8 @@ async def _compare(args: BaseModel, env: ToolEnv) -> ToolResult:
                                         "company_id for every subject"})
         subjects.append(Subject(company, given.fiscal_year, given.basis))
     if a.concept is not None and (refused := await unknown_concept(env, a.concept)) is not None:
+        return refused
+    if a.metric is not None and (refused := unknown_metric(a.metric)) is not None:
         return refused
     mode = Mode(a.mode)
     try:
