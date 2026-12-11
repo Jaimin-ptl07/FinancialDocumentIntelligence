@@ -26,6 +26,7 @@ from fdi.modules.agents.tools.registry import (
     ToolResult,
     dec,
     fact_evidence_id,
+    unknown_concept,
 )
 from fdi.modules.facts import FinancialFactsError
 from fdi.modules.facts.domain.calculation import CATALOGUE, MetricResult
@@ -65,7 +66,8 @@ class SubjectArgs(Args):
 
 class CompareArgs(Args):
     mode: Literal["historical", "peer"]
-    concept: _Tag | None = Field(default=None, description="a taxonomy tag, e.g. RFOGRS")
+    concept: _Tag | None = Field(
+        default=None, description="an exact taxonomy tag, e.g. RFOGRS (see find_concepts)")
     metric: _Tag | None = Field(default=None, description="a Metric from list_metrics")
     subjects: list[SubjectArgs] = Field(min_length=2, max_length=10)
 
@@ -126,6 +128,8 @@ async def _compare(args: BaseModel, env: ToolEnv) -> ToolResult:
             return ToolResult({"error": "no Company: resolve_company first, or pass "
                                         "company_id for every subject"})
         subjects.append(Subject(company, given.fiscal_year, given.basis))
+    if a.concept is not None and (refused := await unknown_concept(env, a.concept)) is not None:
+        return refused
     mode = Mode(a.mode)
     try:
         ordered = order_subjects(mode, subjects)

@@ -58,6 +58,7 @@ def _samples(acme: Acme, schema_id: str) -> dict[str, dict[str, object]]:
         "get_table_details": {"evidence_id": acme.other_income_line},
         "get_note_references": {"evidence_id": acme.other_income_line},
         "inspect_evidence": {"evidence_id": acme.fact("RFOGRS")},
+        "find_concepts": {"query": "revenue from operations"},
         "get_financial_fact": {"concept": "RFOGRS", "fiscal_year": "FY2025-26",
                                "company_id": acme.company_id},
         "calculate_metric": {"metric": "revenue_growth", "fiscal_years": fy,

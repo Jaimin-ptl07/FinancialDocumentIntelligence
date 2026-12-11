@@ -59,7 +59,7 @@ async def test_every_research_tool_is_read_only_and_named_as_the_design_names_it
     assert names == {
         "resolve_company", "search_company_documents", "search_document_sections",
         "search_financial_tables", "get_document_page", "get_table_details",
-        "get_note_references", "inspect_evidence", "get_financial_fact",
+        "get_note_references", "inspect_evidence", "find_concepts", "get_financial_fact",
         "compare_concept_across_reports"}
     assert {t.write_class for t in reg.tools.values()} == {WriteClass.READ_ONLY}
     assert {t.name for t in reg.for_specialist(VERIFICATION)} < names | {"calculate_metric"}
@@ -81,10 +81,11 @@ def test_each_specialist_has_exactly_its_role_s_tools() -> None:
         "list_extraction_schemas", "get_extraction_schema", "add_extraction_field",
         "plan_extraction", "run_extraction", "get_extracted_values"}
     assert _names(ANALYTICS) == {
-        "list_metrics", "calculate_metric", "get_financial_fact",
+        "list_metrics", "calculate_metric", "find_concepts", "get_financial_fact",
         "compare_concept_across_reports", "get_table_details", "inspect_evidence"}
     assert _names(COMPARISON) == {
-        "compare", "list_metrics", "get_financial_fact", "compare_concept_across_reports",
+        "compare", "list_metrics", "find_concepts", "get_financial_fact",
+        "compare_concept_across_reports",
         "resolve_company", "search_company_documents", "search_financial_tables",
         "get_table_details", "inspect_evidence"}
     assert _names(REPORTING) == {"read_research_session", "save_research_report"}
