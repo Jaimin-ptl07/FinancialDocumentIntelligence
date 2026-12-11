@@ -2,7 +2,17 @@
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, Text, UniqueConstraint, false, func, true
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    false,
+    func,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from fdi.infrastructure.db.base import Base
@@ -46,12 +56,14 @@ class RefreshToken(Base):
     several concurrent sessions (laptop + phone), each dying independently."""
 
     __tablename__ = "refresh_token"
+    # A unique INDEX, as migration 0010 created it -- not a unique constraint.
+    __table_args__ = (Index("uq_refresh_token_hash", "token_hash", unique=True),)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[str] = mapped_column(
         ForeignKey("app_user.id"), index=True, nullable=False
     )
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
