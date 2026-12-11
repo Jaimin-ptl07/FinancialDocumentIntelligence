@@ -26,6 +26,7 @@ retrieval logic of their own:
     get_table_details             S4 inspect (table / cell)
     get_note_references           S4 retrieve (structural: references / note)
     inspect_evidence              S4 inspect (any Evidence id)
+    find_concepts                 S5 FinancialFactService.find_concepts
     get_financial_fact            S5 FinancialFactService.fact
     calculate_metric              S5 FinancialFactService.calculate
     compare_concept_across_reports S5 FinancialFactService.history
@@ -50,6 +51,7 @@ from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.extraction import ExtractorClient
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
+from fdi.modules.facts.domain.concept_search import search_concepts
 from fdi.modules.facts.domain.evidence import (
     Evidence,
     EvidenceKind,
@@ -57,7 +59,7 @@ from fdi.modules.facts.domain.evidence import (
     evidence_body,
     fact_ref,
 )
-from fdi.modules.facts.domain.financial_facts import Column, FinancialFact
+from fdi.modules.facts.domain.financial_facts import Column, Concept, FinancialFact
 from fdi.modules.facts.domain.projection import line_item_evidence_id
 from fdi.modules.retrieval import (
     EmbeddingClient,
@@ -564,6 +566,39 @@ async def _get_note_references(args: BaseModel, env: ToolEnv) -> ToolResult:
     return _evidence_result(pkg.evidence)
 
 
+class FindConceptsArgs(Args):
+    query: _Query = Field(description="what the line is called, e.g. 'total income', "
+                                      "'basic EPS', 'finance costs'")
+    limit: int = Field(default=8, ge=1, le=20)
+
+
+def concept_body(c: Concept) -> dict[str, object]:
+    return {"concept": c.tag, "name": c.name, "statement": c.statement}
+
+
+async def _find_concepts(args: BaseModel, env: ToolEnv) -> ToolResult:
+    a = FindConceptsArgs.model_validate(args)
+    found = await env.facts().find_concepts(a.query, limit=a.limit)
+    return ToolResult({"concepts": [concept_body(c) for c in found]})
+
+
+async def unknown_concept(env: ToolEnv, tag: str) -> ToolResult | None:
+    """The error a Concept-taking tool returns for a tag that is not in the
+    taxonomy -- with the Concepts it most likely meant -- or None for a known
+    tag. An unknown tag must never come back as a gap: a gap says the Report
+    does not disclose the line, and the agent would conclude so. With no
+    Concept seeded at all there is nothing to check against: None."""
+    concepts = await env.facts().concepts()
+    if not concepts or tag in concepts:
+        return None
+    return ToolResult({
+        "error": f"unknown concept {tag!r}: not a taxonomy tag. Use one of did_you_mean, "
+                 "or find_concepts to look the tag up by name. A ratio, margin or growth "
+                 "rate is a Metric (calculate_metric), not a Concept.",
+        "did_you_mean": [concept_body(c) for c in search_concepts(tag, concepts, limit=5)],
+    })
+
+
 class GetFinancialFactArgs(Args):
     concept: _Tag
     fiscal_year: _FY
@@ -576,6 +611,8 @@ async def _get_financial_fact(args: BaseModel, env: ToolEnv) -> ToolResult:
     company = a.company_id or env.company_id
     if company is None:
         return ToolResult({"error": "no Company: resolve_company first, or pass company_id"})
+    if (refused := await unknown_concept(env, a.concept)) is not None:
+        return refused
     fact, gap, _checks = await env.facts().fact(company_id=company, concept=a.concept,
                                                 fiscal_year=a.fiscal_year, basis=a.basis)
     if fact is None:
@@ -626,6 +663,8 @@ async def _compare_concept(args: BaseModel, env: ToolEnv) -> ToolResult:
     company = a.company_id or env.company_id
     if company is None:
         return ToolResult({"error": "no Company: resolve_company first, or pass company_id"})
+    if (refused := await unknown_concept(env, a.concept)) is not None:
+        return refused
     result = await env.facts().history(company_id=company, concepts=[a.concept], basis=a.basis,
                                        fiscal_years=a.fiscal_years or None)
     facts = [fact_body(f) for f in result.facts]
@@ -680,16 +719,24 @@ def research_registry() -> ToolRegistry:
          GetNoteReferencesArgs, _get_note_references, _RESEARCH_ONLY),
         ("inspect_evidence", "Any Evidence id with its full context.",
          InspectEvidenceArgs, _inspect_evidence, _INSPECT),
+        ("find_concepts",
+         "Look up taxonomy Concepts by what the line is called ('total income', 'basic EPS', "
+         "'finance costs'): each Concept's tag, name and statement, best match first. Call "
+         "it before get_financial_fact or compare_concept_across_reports whenever you are "
+         "not certain of the tag: tags are opaque codes and cannot be guessed.",
+         FindConceptsArgs, _find_concepts, _FACTS),
         ("get_financial_fact",
-         "FDI's stored value for one Concept (taxonomy tag, e.g. RFOGRS revenue, PATR profit "
-         "after tax) in one Fiscal year and basis, with the Evidence it comes from.",
+         "FDI's stored value for one Concept in one Fiscal year and basis, with the Evidence "
+         "it comes from. `concept` is an exact taxonomy tag (e.g. RFOGRS gross revenue from "
+         "operations, PATR profit after tax); find any other tag with find_concepts.",
          GetFinancialFactArgs, _get_financial_fact, _FACTS),
         ("calculate_metric",
          "Compute a Metric (e.g. net_profit_margin, revenue_growth, operating_margin, "
          "current_ratio) exactly, from FDI's Financial facts. Never do arithmetic yourself.",
          CalculateMetricArgs, _calculate_metric, _METRICS),
         ("compare_concept_across_reports",
-         "One Concept across every Fiscal year the Company's Reports cover, oldest first.",
+         "One Concept (an exact taxonomy tag; see find_concepts) across every Fiscal year "
+         "the Company's Reports cover, oldest first.",
          CompareConceptArgs, _compare_concept, _HISTORY),
     )
     for name, description, args, run, allowed in specs:

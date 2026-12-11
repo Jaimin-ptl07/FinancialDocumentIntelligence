@@ -45,6 +45,7 @@ from fdi.modules.facts.domain.calculation import (
     calculate,
     comparability,
 )
+from fdi.modules.facts.domain.concept_search import search_concepts
 from fdi.modules.facts.domain.financial_facts import (
     Column,
     Concept,
@@ -254,6 +255,11 @@ class FinancialFactService:
         return {
             r.tag: Concept(r.tag, r.name, r.statement, PeriodKind(r.period_kind)) for r in rows
         }
+
+    async def find_concepts(self, query: str, *, limit: int = 8) -> list[Concept]:
+        """The Concepts `query` most likely names, best first: an analyst's
+        words ("total income", "basic EPS") or a tag that does not exist."""
+        return search_concepts(query, await self.concepts(), limit=limit)
 
     # -- projection ---------------------------------------------------------------
 
