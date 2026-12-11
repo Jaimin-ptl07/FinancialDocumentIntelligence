@@ -111,3 +111,68 @@ def test_memory_keeps_recent_messages_and_only_verified_claims() -> None:
     assert [c["text"] for c in memory.verified_claims] == ["Revenue 2,67,021"]
     assert memory.verified_claims[0]["evidence_ids"] == ["d:f"]
     assert assemble_memory([("user", "x" * 5_000, [])]).messages[0].text == "x" * 2_000
+
+
+# --- gaps (#140) -------------------------------------------------------------
+
+
+def test_no_verified_claim_with_gaps_states_the_gaps_and_what_fdi_holds() -> None:
+    from fdi.modules.agents.domain.answer_policy import AnswerGap, Holding, render_answer
+
+    text = render_answer(
+        [], lead="Scope -- Company: Reliance Industries Limited.",
+        gaps=[AnswerGap(company="Reliance Industries Limited",
+                        concept="Revenue from operations", fiscal_year="FY2023-24",
+                        basis="standalone", reason="no_report")],
+        holdings=[Holding(company="Reliance Industries Limited", fiscal_years=(
+            ("FY2024-25", ("consolidated", "standalone")),
+            ("FY2025-26", ("consolidated",))))])
+    assert "could not verify" not in text
+    assert ("No standalone Revenue from operations for Reliance Industries Limited in "
+            "FY2023-24") in text
+    assert "no Report" in text
+    assert "FY2024-25 (consolidated, standalone)" in text
+    assert "FY2025-26 (consolidated)" in text
+    # Plain facts, never figures: fiscal-year labels are not figures.
+    assert unverified_figures(text, []) == []
+
+
+@pytest.mark.parametrize(("reason", "says"), [
+    ("no_report", "holds no Report"),
+    ("not_processed", "not processed yet"),
+    ("missed", "could not read"),
+    ("not_found", "no such line"),
+])
+def test_each_gap_reason_is_said_plainly(reason: str, says: str) -> None:
+    from fdi.modules.agents.domain.answer_policy import AnswerGap, render_answer
+
+    text = render_answer([], gaps=[AnswerGap(company="ACME", concept="Profit after tax",
+                                             fiscal_year="FY2024", basis="consolidated",
+                                             reason=reason)])
+    assert "No consolidated Profit after tax for ACME in FY2024" in text and says in text
+    assert unverified_figures(text, []) == []
+
+
+def test_fiscal_year_labels_are_not_figures_but_amounts_still_are() -> None:
+    assert unverified_figures("FDI holds FY2024-25, FY2025-26, FY2024 and 2023-24.", []) == []
+    assert unverified_figures("FDI holds FY2024-25; revenue was 1,234.", []) == [
+        Decimal("1234")]
+
+
+def test_verified_claims_render_as_before_even_with_gaps() -> None:
+    from fdi.modules.agents.domain.answer_policy import AnswerGap, render_answer
+
+    gap = AnswerGap(company="ACME", concept="Revenue from operations",
+                    fiscal_year="FY2023-24", basis="standalone", reason="no_report")
+    text = render_answer([_c("2,67,021")], gaps=[gap])
+    assert text == "- figure 2,67,021 [1]"
+
+
+def test_holdings_are_stated_even_for_a_company_with_no_reports() -> None:
+    from fdi.modules.agents.domain.answer_policy import AnswerGap, Holding, render_answer
+
+    text = render_answer([], gaps=[AnswerGap(company="ACME", concept="Revenue",
+                                             fiscal_year="FY2023-24", basis="consolidated",
+                                             reason="no_report")],
+                         holdings=[Holding(company="ACME", fiscal_years=())])
+    assert "FDI holds no Reports of ACME." in text

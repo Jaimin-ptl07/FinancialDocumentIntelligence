@@ -31,6 +31,8 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
   more research round when the budget allows.
 * `synthesize` writes the answer from verified Claims only, and the answer
   policy (`fdi.modules.agents.domain.answer_policy`) rejects any unverified figure in it.
+  With no verified Claim it states the gaps the fact tools reported and what
+  FDI holds for the Company (`supervisor.gaps`, #140).
 * `record` saves the run's Findings, Evidence snapshots and Metric /
   comparison results into its Research session -- idempotent by key.
 * `report` writes the Research report a reporting task asked for, from the
@@ -77,7 +79,14 @@ from fdi.modules.agents import (
     as_data,
     traced_node,
 )
-from fdi.modules.agents.domain.answer_policy import enforce, not_verified_section, render_answer
+from fdi.modules.agents.domain.answer_policy import (
+    AnswerGap,
+    Holding,
+    enforce,
+    not_verified_section,
+    render_answer,
+    unverified_figures,
+)
 from fdi.modules.agents.domain.claims import (
     Claim,
     ClaimKind,
@@ -120,6 +129,7 @@ from fdi.modules.research.domain.findings import TaskOutput, assemble_findings
 from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.research.services.reports import ReportWriter
 from fdi.modules.research.services.sessions import ResearchService
+from fdi.modules.research.supervisor.gaps import answer_gaps, run_gaps
 from fdi.modules.research.supervisor.output import (
     Understanding,
     data_tool_message,
@@ -953,17 +963,26 @@ class SupervisorGraph:
                 text = resp.content or ""
             else:
                 stop_reason = stop_reason or stop.value
+        # Figures the Invitee wrote, and those in the scope line (a Company
+        # name may carry digits), are not claims FDI makes.
+        allowed = [*figures_in(state["question"]), *figures_in(lead)]
+        # Nothing verified: the answer states the gaps the fact tools
+        # reported and what FDI holds (#140) -- absence, never a value.
+        gaps, holdings = await self._gaps(ctx, state) if not verified else ([], [])
         # The guardrail's verdict on the model's prose (O2): one
         # `answer.policy` span.
         with tracing.span("answer.policy") as policy_span:
             offending = 0
             if text is None:
-                policy_text, replaced = render_answer(verified, lead=lead), False
+                policy_text = render_answer(verified, lead=lead, gaps=gaps, holdings=holdings)
+                replaced = False
+                if gaps and unverified_figures(policy_text, verified, allowed):
+                    # A name carrying digits: the policy admits no figure,
+                    # so the gaps are not stated.
+                    gaps = []
+                    policy_text = render_answer(verified, lead=lead)
             else:
-                # Figures the Invitee wrote, and those in the scope line (a
-                # Company name may carry digits), are not claims FDI makes.
-                outcome = enforce(text, verified, lead=lead,
-                                  allowed=[*figures_in(state["question"]), *figures_in(lead)])
+                outcome = enforce(text, verified, lead=lead, allowed=allowed)
                 policy_text, replaced = outcome.text, outcome.replaced
                 offending = len(outcome.offending)
                 if replaced:
@@ -984,6 +1003,18 @@ class SupervisorGraph:
             "claims": [claim_body(c) for c in claims],
             "not_verified": not_verified_section(claims), "citations": citations,
         }, "stop_reason": stop_reason}
+
+    async def _gaps(self, ctx: RunContext, state: SupervisorState
+                    ) -> tuple[list[AnswerGap], list[Holding]]:
+        """The gaps the run's fact-tool calls reported, named, and what FDI
+        holds for their Companies (#140)."""
+        reported = run_gaps(await ctx.invocations(), state)
+        if not reported:
+            return [], []
+        async with ctx.session() as s:
+            concepts = await FinancialFactService(session=s, store=ctx.deps.store).concepts()
+            await s.rollback()
+        return answer_gaps(reported, state, {tag: c.name for tag, c in concepts.items()})
 
     async def _stream_answer(self, ctx: RunContext, state: SupervisorState, kind: str,
                              text: str) -> None:

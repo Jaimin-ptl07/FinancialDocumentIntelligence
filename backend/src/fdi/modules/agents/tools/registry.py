@@ -619,7 +619,8 @@ async def _get_financial_fact(args: BaseModel, env: ToolEnv) -> ToolResult:
                                                 fiscal_year=a.fiscal_year, basis=a.basis)
     if fact is None:
         return ToolResult({"fact": None, "gap": None if gap is None else {
-            "concept": gap.concept, "fiscal_year": gap.fiscal_year, "reason": gap.reason.value}})
+            "concept": gap.concept, "fiscal_year": gap.fiscal_year, "basis": gap.basis,
+            "reason": gap.reason.value}})
     body = fact_body(fact)
     return ToolResult({"fact": body}, (str(body["evidence_id"]),))
 
@@ -674,6 +675,51 @@ async def _compare_concept(args: BaseModel, env: ToolEnv) -> ToolResult:
         "facts": facts,
         "gaps": [{"fiscal_year": g.fiscal_year, "reason": g.reason.value} for g in result.gaps],
     }, tuple(str(f["evidence_id"]) for f in facts))
+
+
+@dataclass(frozen=True)
+class ReportedGap:
+    """A Financial fact a fact tool reported absent (#140): for which Company
+    (None: the run's), Concept tag, Fiscal year and basis, and why (a facts
+    `GapReason` value)."""
+
+    company_id: str | None
+    concept: str
+    fiscal_year: str
+    basis: str
+    reason: str
+
+
+def reported_gaps(tool: str, arguments: Mapping[str, object],
+                  result: Mapping[str, object]) -> list[ReportedGap]:
+    """The gaps one recorded call of a fact tool reported, read from its
+    arguments and result as `_get_financial_fact` / `_compare_concept` shape
+    them. Any other tool, a refused or failed call, or a fact: none."""
+    if not isinstance(result, Mapping) or result.get("error") is not None:
+        return []
+    company = arguments.get("company_id")
+    company_id = company if isinstance(company, str) else None
+    basis = str(arguments.get("basis") or "consolidated")
+    if tool == "get_financial_fact":
+        raw = [result.get("gap")] if result.get("fact") is None else []
+    elif tool == "compare_concept_across_reports":
+        gaps = result.get("gaps")
+        raw = list(gaps) if isinstance(gaps, list) else []
+    else:
+        return []
+    out: list[ReportedGap] = []
+    for g in raw:
+        if not isinstance(g, Mapping):
+            continue
+        concept = g.get("concept") or arguments.get("concept")
+        fiscal_year, reason = g.get("fiscal_year"), g.get("reason")
+        if not (isinstance(concept, str) and isinstance(fiscal_year, str)
+                and isinstance(reason, str)):
+            continue
+        out.append(ReportedGap(company_id=company_id, concept=concept,
+                               fiscal_year=fiscal_year,
+                               basis=str(g.get("basis") or basis), reason=reason))
+    return out
 
 
 _BOTH: Final = frozenset({RESEARCH, VERIFICATION})

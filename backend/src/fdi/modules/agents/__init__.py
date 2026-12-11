@@ -77,11 +77,13 @@ if TYPE_CHECKING:
         Args,
         Gate,
         RegisteredTool,
+        ReportedGap,
         ToolEnv,
         ToolOutcome,
         ToolRegistry,
         ToolResult,
         consequential_reason,
+        reported_gaps,
         research_registry,
     )
 
@@ -125,6 +127,8 @@ _EXPORTS: dict[str, str] = {
     "ToolResult": "fdi.modules.agents.tools.registry",
     "consequential_reason": "fdi.modules.agents.tools.registry",
     "research_registry": "fdi.modules.agents.tools.registry",
+    "ReportedGap": "fdi.modules.agents.tools.registry",
+    "reported_gaps": "fdi.modules.agents.tools.registry",
     "Args": "fdi.modules.agents.tools.registry",
 }
 
@@ -178,12 +182,14 @@ __all__ = [
     "Args",
     "Gate",
     "RegisteredTool",
+    "ReportedGap",
     "ToolEnv",
     "ToolOutcome",
     "ToolRegistry",
     "ToolResult",
     "analytics_tools",
     "consequential_reason",
+    "reported_gaps",
     "research_registry",
     # repositories
     "AgentRunRepository",
