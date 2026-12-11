@@ -37,7 +37,7 @@ Every statement an answer makes is a **Claim** tied to the Evidence it rests on.
   - The writer is given verified Claims only, numbered, and must cite them as `[n]`.
   - Its text is then checked: every figure in it must be a verified Claim's value, at the precision the text prints it. Citation markers, fiscal-year labels, years, and figures in the question or the scope line are not figures FDI claims.
   - A violation discards the text and renders the verified Claims deterministically. `policy_replaced` records that it happened.
-  - No verified Claim yields "FDI could not verify an answer...", never a guess.
+  - No verified Claim yields "FDI could not verify an answer...", never a guess. When the fact tools reported gaps, it states them instead -- each missing Concept, Fiscal year and basis with why (no Report, not processed, missed, not found) -- and the Fiscal years and bases FDI holds for the Company (#140). That states absence, never a value, and passes the same figure check.
 - **Insufficient evidence gets one more look, not a loop.**
   - When key figure Claims fail verification, or research found nothing, the supervisor adds one research task that names the failures and their reasons, within the dispatch budget. New Claims are verified the same way.
   - Budget exhaustion answers from whatever is verified, with the run `completed_partial` and the reason.

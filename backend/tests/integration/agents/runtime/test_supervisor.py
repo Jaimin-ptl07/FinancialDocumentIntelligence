@@ -10,6 +10,8 @@ import pytest
 from sqlalchemy import text as sa_text
 
 from fdi.modules.agents import prompts as prompts
+from fdi.modules.agents.domain.answer_policy import unverified_figures
+from fdi.modules.agents.domain.claims import figures_in
 from fdi.modules.agents.domain.runtime import Budget
 from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
@@ -316,3 +318,47 @@ async def test_every_model_call_says_what_it_is(session_factory, make_runtime, u
     assert sorted(r.step for r in research) == [0, 0, 1, 1]
     assert {(r.operation, r.prompt_name, r.prompt_version) for r in rows} == {
         (op.value, p.name, p.version) for op, p in expected.values()}
+
+
+async def test_nothing_verified_states_the_gaps_the_fact_tools_reported_and_what_fdi_holds(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """#140: both fact calls returned a gap and nothing verified. The answer
+    says what is absent -- as plain facts, never a figure -- and which Fiscal
+    years and bases FDI does hold for the Company, instead of the bare
+    "could not verify"."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2023-24"], "basis": "standalone"})],
+        "research": [
+            call("get_financial_fact", concept="RFOGRS", fiscal_year="FY2023-24",
+                 basis="standalone"),
+            reply({"summary": "FDI holds no such fact", "claims": []}),
+            # The one extra round verification adds when research found nothing.
+            call("get_financial_fact", call_id="c2", concept="PATR", fiscal_year="FY2023-24",
+                 basis="standalone"),
+            reply({"summary": "still nothing", "claims": []}),
+        ],
+    })
+    run_id = await _submit(session_factory, user_id,
+                           "What was ACME's standalone revenue in FY2023-24?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+
+    assert "synthesize" not in agent.roles()  # nothing verified: no writer
+    async with session_factory() as s:
+        names = dict((await s.execute(sa_text(
+            "SELECT tag, name FROM concept WHERE tag IN ('RFOGRS', 'PATR')"))).all())
+    result = (await run_row(session_factory, run_id)).result
+    answer = result["answer"]
+    assert result["kind"] == "answer" and result["claims"] == []
+    assert not result["policy_replaced"]
+    assert "could not verify" not in answer
+    assert f"No standalone {names['RFOGRS']} for {acme.name} in FY2023-24" in answer
+    assert f"No standalone {names['PATR']} for {acme.name} in FY2023-24" in answer
+    # Absence only: no figure beyond those the scope line prints (the
+    # fixture's Company name carries digits).
+    lead = answer.split("\n\n", 1)[0]
+    assert unverified_figures(answer, [], allowed=figures_in(lead)) == []
+    # What FDI holds for the Company: both Reports' Fiscal years (the
+    # fixture's Reports record no bases, so none is listed).
+    assert f"FDI holds FY2024-25 and FY2025-26 for {acme.name}." in answer

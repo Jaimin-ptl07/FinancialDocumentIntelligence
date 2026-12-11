@@ -8,12 +8,18 @@ states any other figure is discarded and replaced with a deterministic
 rendering of the verified Claims -- a fluent but unverified number never
 reaches the Invitee. Unverified Claims are listed separately, labelled, with
 the reason they did not verify.
+
+When nothing verified, the deterministic answer states the gaps the fact tools
+reported -- what FDI does not hold, and why -- and the Fiscal years and bases
+it does hold for the Company (#140). Those state absence, never a value: they
+carry no figure, and fiscal-year labels are not figures.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Final
 
 from fdi.modules.agents.domain.claims import (
     Claim,
@@ -61,13 +67,68 @@ class PolicyOutcome:
     offending: tuple[str, ...] = ()
 
 
-def render_answer(verified: Sequence[Claim], *, lead: str = "") -> str:
+@dataclass(frozen=True)
+class AnswerGap:
+    """A Financial fact a fact tool reported absent, named as the Invitee reads
+    it: the Company's and Concept's names, the Fiscal year, the basis, and why
+    (a facts `GapReason` value: no_report, not_processed, missed, not_found)."""
+
+    company: str
+    concept: str
+    fiscal_year: str
+    basis: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Holding:
+    """The Fiscal years FDI holds a Report for, for one Company, each with the
+    bases its statements cover, oldest first."""
+
+    company: str
+    fiscal_years: tuple[tuple[str, tuple[str, ...]], ...]
+
+
+_WHY: Final[Mapping[str, str]] = {
+    "no_report": "FDI holds no Report for that year",
+    "not_processed": "the Report for that year is not processed yet",
+    "missed": "FDI could not read it from the Report",
+    "not_found": "the Report shows no such line; it may not be disclosed",
+}
+
+
+def gap_sentence(gap: AnswerGap) -> str:
+    """One gap as a plain statement of absence."""
+    basis = f"{gap.basis} " if gap.basis else ""
+    said = f"No {basis}{gap.concept} for {gap.company} in {gap.fiscal_year}"
+    why = _WHY.get(gap.reason)
+    return f"{said}: {why}." if why else f"{said}."
+
+
+def holding_sentence(holding: Holding) -> str:
+    """What FDI holds for one Company: its Fiscal years, each with its bases."""
+    if not holding.fiscal_years:
+        return f"FDI holds no Reports of {holding.company}."
+    years = [f"{fy} ({', '.join(bases)})" if bases else fy
+             for fy, bases in holding.fiscal_years]
+    listed = years[0] if len(years) == 1 else ", ".join(years[:-1]) + " and " + years[-1]
+    return f"FDI holds {listed} for {holding.company}."
+
+
+def render_answer(verified: Sequence[Claim], *, lead: str = "",
+                  gaps: Sequence[AnswerGap] = (),
+                  holdings: Sequence[Holding] = ()) -> str:
     """The deterministic answer: the verified Claims, one per line, each with
     its citation markers. Used when the model's answer broke the policy, or
-    when no model may write one."""
+    when no model may write one. With no verified Claim it states the gaps the
+    fact tools reported and what FDI holds (#140) -- absence, never a value --
+    or, with no gap reported, that FDI could not verify an answer."""
     if not verified:
-        return (lead + "\n\n" if lead else "") + (
-            "FDI could not verify an answer to this question from the Reports.")
+        head = lead + "\n\n" if lead else ""
+        if gaps:
+            lines = [gap_sentence(g) for g in gaps] + [holding_sentence(h) for h in holdings]
+            return head + "\n".join(lines)
+        return head + "FDI could not verify an answer to this question from the Reports."
     lines = [lead] if lead else []
     for i, c in enumerate(verified, 1):
         lines.append(f"- {c.text} [{i}]")
