@@ -167,7 +167,7 @@ def health_report(alerts: Sequence[Alert]) -> tuple[list[str], int]:
 
 async def _relay(settings: Settings, *, once: bool) -> None:
     # Say which broker this process publishes to, rather than inheriting the
-    # one fdi.workers.app froze at first import (see fdi.main's lifespan).
+    # one fdi.workers.app froze at its first conf read (see fdi.lifespan).
     run_agent_task.app.conf.broker_url = settings.broker_url
     run_agent_task.app.conf.result_backend = settings.result_backend
     publisher = OutboxPublisher(agent_run=run_agent_task, api_job=run_job_task)

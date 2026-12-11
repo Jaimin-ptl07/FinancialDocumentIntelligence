@@ -51,12 +51,12 @@ def init_sentry(
     Idempotent per process, FIRST CALLER WINS: sentry_sdk.init replaces the
     client wholesale, and the API process runs BOTH entry points -- create_app
     installs the FastAPI/Starlette integrations at import, then its lifespan
-    imports fdi.workers.tasks, whose module body runs create_celery_app. An
+    reads the Celery app's conf, which configures it (CeleryIntegration). An
     unguarded second init would strip the first's integrations and transport
     (sentry's auto-detection often restores the former, which is exactly why
     the bug would be invisible until it mattered). Whichever entry point boots
     first owns the process; each one runs alone in production (uvicorn boots
-    create_app; `celery -A fdi.workers.app` boots create_celery_app), so this
+    create_app; `celery -A fdi.workers.app` configures the Celery app), so this
     guard costs nothing there and exists for the one process that runs both.
 
     A DSN that fails to parse degrades to "off" with a log line rather than
