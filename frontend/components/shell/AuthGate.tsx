@@ -21,7 +21,9 @@ import { Spine } from "./Spine";
  *  /login renders bare: no shell, no session check, nothing to loop on. */
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  if (pathname === "/login") return <>{children}</>;
+  // /design-system is the development-only reference: it needs no session
+  // and no shell (and answers 404 in a production build).
+  if (pathname === "/login" || pathname === "/design-system") return <>{children}</>;
   return <GatedShell pathname={pathname}>{children}</GatedShell>;
 }
 

@@ -1,122 +1,106 @@
 @import "tailwindcss";
 
 /* ===========================================================================
-   MONOCHROME LEDGER v2  (ADR-0017, #82)
+   QUIET PRECISION  (ADR-0028; supersedes the palette and type of ADR-0017)
    ---------------------------------------------------------------------------
-   Visual language: infrastructure-grade monochrome (pure black / pure white /
-   warm off-white), applied over this product's own motif: the
-   CROSS-REFERENCE. In a printed annual report every figure on the balance
-   sheet carries a superscript pointing to a note elsewhere in the book. That
-   superscript is what this product automates. It is the motif.
+   Neutral, slightly warm surfaces; one accent; colour only where it carries
+   meaning.
 
-   RULE ONE: --tether means PROVENANCE ONLY. It appears only where the
-   interface asserts "this figure came from there" -- never a button, never a
-   link, never a focus ring, never a generic accent. It is ink, carried by
-   underline + weight, not by hue.
+   RULE ONE: the accent means "you can act on this" -- the primary button,
+   links, the focus ring, the selected item. Nothing else.
 
-   RULE TWO (v2): hue is spent only on STATE, and never alone. The four
-   states an analyst must notice -- running, awaiting approval, failed,
-   verified -- each have a token triple (fg / bg / line) and are always drawn
-   with a glyph and a word as well (components/ui/StatusMark). Running and
-   verified stay ink; only the two states that ask the analyst to act
-   (awaiting approval, failed) carry a hue.
+   RULE TWO: every other hue is a meaning -- positive, negative, warning,
+   verified, unverified -- and is never drawn alone: a glyph and a word go
+   with it (components/ui/StatusPill), so it survives greyscale, colour
+   blindness and a screen reader.
+
+   RULE THREE: no pure black and no pure white, in either theme.
 
    Token layers, in order below:
-     1. Surfaces & elevation   --paper/--leaf/--leaf-2/--raised, --elev-*, --scrim
-     2. Ink & lines            --ink*, --rule*, --line-strong, --focus
-     3. Marks                  --tether, --tick, --flag (+ washes)
-     4. State                  --state-{running,awaiting,failed,verified}-*
-     5. Type                   --font-*, --text-*, --leading-*, --weight-*
-     6. Space & structure      --sp-*, --radius*, --rail-*, --chrome-h, --z-*
+     1. Surfaces        --bg, --surface-1/2/3, --scrim
+     2. Borders         --border-subtle, --border-strong
+     3. Text            --text-primary/secondary/tertiary
+     4. Accent          --accent, --accent-hover, --accent-subtle, --accent-fg, --focus
+     5. Meaning         --positive, --negative, --warning, --verified, --unverified
+                        (each with -subtle; all but positive with -border)
+     6. Type            --font-sans, --font-mono, --text-xs..2xl
+     7. Space, radius, elevation, motion, structure
 
    Every text/background pair is checked for WCAG AA contrast in both themes
-   by frontend/test/contrast.test.ts, which reads this file.
+   by frontend/test/contrast.test.ts, which reads this file. Components use
+   the Tailwind utilities mapped in the @theme block; the names under
+   "Legacy aliases" exist only until the last screen moves off them.
    =========================================================================== */
 
+[data-theme-scope="light"],
 :root {
   color-scheme: light;
 
-  /* --- 1. Surfaces: paper laid on a desk -------------------------------- */
-  --paper: #f5f5f4; /* app background (surface 0) */
-  --leaf: #ffffff; /* the sheet itself (surface 1) */
-  --leaf-2: #f0f0ef; /* inset rows, hover, table stripes (surface 2) */
-  --raised: #ffffff; /* floating: dialogs, drawers, menus, toasts (surface 3) */
-  --surface-0: var(--paper);
-  --surface-1: var(--leaf);
-  --surface-2: var(--leaf-2);
-  --surface-3: var(--raised);
-  --scrim: rgb(0 0 0 / 0.32);
+  /* --- 1. Surfaces -------------------------------------------------------- */
+  --bg: #f6f5f2; /* the app background */
+  --surface-1: #fcfbf9; /* cards, tables, the sidebar */
+  --surface-2: #f0eeea; /* hover, inset rows, wells */
+  --surface-3: #fefdfb; /* floating: dialogs, sheets, menus, toasts */
+  --scrim: rgb(29 28 26 / 0.36);
 
-  /* Elevation: flat by default. A sheet is separated by a 1px rule first;
-     shadow is reserved for genuinely floating surfaces. */
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
-  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.05);
-  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.08), 0 12px 32px rgb(0 0 0 / 0.08);
-  --elev-0: none;
-  --elev-1: var(--shadow-sm); /* sheets */
-  --elev-2: var(--shadow-md); /* menus, toasts */
-  --elev-3: var(--shadow-lg); /* dialogs, drawers */
+  /* --- 2. Borders --------------------------------------------------------- */
+  --border-subtle: #e4e1db; /* dividers, card edges */
+  --border-strong: #8b867e; /* control boundaries (>= 3:1) */
 
-  /* --- 2. Ink & lines ---------------------------------------------------- */
-  --ink: #000000;
-  --ink-soft: #52524f; /* labels, captions, secondary */
-  --ink-faint: #6b6b67; /* placeholders, hints -- still AA on every surface */
-  --rule: #dcdcda; /* ledger ruling, decorative borders */
-  --rule-soft: #eaeae8; /* interior dividers that must not shout */
-  --line-strong: #8a8a86; /* control boundaries: inputs, selects (>= 3:1) */
-  --focus: #000000; /* the focus ring -- ink, NOT the tether */
+  /* --- 3. Text ------------------------------------------------------------ */
+  --text-primary: #1d1c1a;
+  --text-secondary: #55514b;
+  --text-tertiary: #6c6861; /* still AA on every surface */
 
-  /* --- 3. The ledger's marks --------------------------------------------- */
-  --tether: #000000; /* PROVENANCE ONLY */
-  --tick: #000000; /* verified -- weight + glyph, not hue */
-  --flag: #000000; /* needs review -- dotted underline, not hue */
-  --tether-wash: color-mix(in srgb, var(--tether) 6%, transparent);
-  --tick-wash: color-mix(in srgb, var(--tick) 5%, transparent);
-  --flag-wash: color-mix(in srgb, var(--flag) 8%, transparent);
+  /* --- 4. Accent: interaction only --------------------------------------- */
+  --accent: #3a53d0;
+  --accent-hover: #2f45b5;
+  --accent-subtle: #e9ecfb;
+  --accent-fg: #fcfbf9; /* text on an accent fill */
+  --focus: #3a53d0;
 
-  /* The PdfCanvas ring marks a region on the RENDERED PAGE, which is always
-     a light scan, so it must NOT flip in dark mode. */
-  --pdf-mark: #000000;
-  --pdf-mark-wash: color-mix(in srgb, var(--pdf-mark) 6%, transparent);
+  /* --- 5. Meaning --------------------------------------------------------- */
+  --positive: #17744a;
+  --positive-subtle: #e3f2ea;
+  --negative: #b4322c;
+  --negative-subtle: #fbeae8;
+  --negative-border: #cf5f58;
+  --warning: #855600;
+  --warning-subtle: #fbf0d9;
+  --warning-border: #b07a1c;
+  --verified: #0c6b63;
+  --verified-subtle: #e0f1ee;
+  --verified-border: #2f8f85;
+  --unverified: #96500f;
+  --unverified-subtle: #fbeedd;
+  --unverified-border: #bd7a2e;
 
-  /* --- 4. State: fg (text, glyph) / bg (wash) / line (rule, ring) ------- */
-  --state-running-fg: #3d3d3a;
-  --state-running-bg: #eeeeec;
-  --state-running-line: #8a8a86;
-  --state-awaiting-fg: #7a4a00;
-  --state-awaiting-bg: #fdf3e1;
-  --state-awaiting-line: #b7791f;
-  --state-failed-fg: #a1121a;
-  --state-failed-bg: #fdecec;
-  --state-failed-line: #c53030;
-  --state-verified-fg: #000000;
-  --state-verified-bg: #eeeeec;
-  --state-verified-line: #000000;
+  /* The region ring on a rendered PDF page, which is always a light scan,
+     so it must NOT flip in dark mode. */
+  --pdf-mark: #3a53d0;
+  --pdf-mark-wash: color-mix(in srgb, var(--pdf-mark) 12%, transparent);
 
-  /* --- 5. Type: three roles, three families ------------------------------ */
-  --font-display: var(--font-archivo), system-ui, sans-serif;
-  --font-body: var(--font-public-sans), system-ui, sans-serif;
-  --font-data: var(--font-plex-mono), ui-monospace, monospace;
+  /* --- 6. Type ------------------------------------------------------------ */
+  --font-sans: var(--font-inter), system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), ui-monospace, monospace;
 
-  --text-2xs: 0.6875rem; /* 11 -- reference marks, eyebrows */
-  --text-xs: 0.75rem; /* 12 -- captions, ids */
-  --text-sm: 0.8125rem; /* 13 -- table data, labels, controls */
-  --text-base: 0.9375rem; /* 15 -- body */
-  --text-md: 1.125rem; /* 18 -- section headings */
-  --text-lg: 1.5rem; /* 24 -- card titles */
-  --text-xl: 2.125rem; /* 34 -- page titles */
-  --text-2xl: 3.25rem; /* 52 -- display */
+  --text-xs: 0.75rem; /* 12 -- captions, pills, table headers */
+  --text-sm: 0.8125rem; /* 13 -- table data, controls, secondary */
+  --text-base: 0.875rem; /* 14 -- body */
+  --text-md: 1rem; /* 16 -- section headings */
+  --text-lg: 1.25rem; /* 20 -- card and panel titles */
+  --text-xl: 1.5rem; /* 24 -- page titles */
+  --text-2xl: 2rem; /* 32 -- headline figures */
 
-  --leading-tight: 1.15;
+  --leading-tight: 1.2;
   --leading-snug: 1.35;
-  --leading-normal: 1.55;
+  --leading-normal: 1.5;
 
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-semibold: 600;
-  --weight-bold: 700;
 
-  /* --- 6. Space: 4px base ------------------------------------------------ */
+  /* --- 7. Space: 4px grid ------------------------------------------------- */
   --sp-0: 0;
   --sp-1: 0.25rem;
   --sp-2: 0.5rem;
@@ -129,20 +113,28 @@
   --sp-12: 3rem;
   --sp-16: 4rem;
 
-  /* --- Structure ---------------------------------------------------------- */
-  --rail-w: 232px; /* expanded navigation rail */
-  --rail-w-collapsed: 56px; /* glyphs only */
-  --spine-w: var(--rail-w); /* v1 name */
-  --chrome-h: 2.75rem; /* the shell's breadcrumb bar */
-  --drawer-w: 440px;
-  /* A page body below a PageHeader: the viewport less the shell's bar and
-     the header (~129px). Multi-panel screens size themselves with it. */
-  --page-body-h: calc(100vh - var(--chrome-h) - 129px);
+  /* Radius: controls, cards, floating surfaces. */
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 10px;
 
-  --radius: 3px; /* near-zero: 0-4px, not 6-10px */
-  --radius-sm: 2px;
-  --radius-lg: 6px;
-  --hairline: 1px solid var(--rule);
+  /* Elevation: a border first; shadow only under floating surfaces. */
+  --shadow-sm: 0 1px 2px rgb(29 28 26 / 0.05);
+  --shadow-md: 0 1px 2px rgb(29 28 26 / 0.06), 0 6px 16px rgb(29 28 26 / 0.08);
+  --shadow-lg: 0 2px 6px rgb(29 28 26 / 0.08), 0 16px 40px rgb(29 28 26 / 0.12);
+
+  /* Motion: answers an action, never decorates. */
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+  --dur-slow: 200ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Structure */
+  --rail-w: 240px;
+  --rail-w-collapsed: 56px;
+  --chrome-h: 3rem;
+  --drawer-w: 440px;
+  --page-body-h: calc(100vh - var(--chrome-h) - 129px);
 
   --z-rail: 20;
   --z-drawer: 40;
@@ -151,105 +143,245 @@
   --z-toast: 70;
 }
 
-/* The same desk at night: a true inversion, not a blue-black tint. The OS
-   preference applies unless the theme toggle chose light; the toggle's dark
-   choice repeats the identical set below (contrast.test.ts asserts the two
-   blocks stay identical). */
+/* Declared on a theme scope as well as the root: a custom property that
+   refers to another is resolved where it is declared, so a scope that only
+   re-declared the tokens above would inherit the root theme's aliases. */
+:root,
+[data-theme-scope] {
+  /* --- Legacy aliases (Monochrome Ledger names) ---------------------------
+     Screens not yet moved onto the new primitives still read these. They
+     resolve to the tokens above, so both themes follow. Removed in the
+     cleanup phase. */
+  --paper: var(--bg);
+  --leaf: var(--surface-1);
+  --leaf-2: var(--surface-2);
+  --raised: var(--surface-3);
+  --surface-0: var(--bg);
+  --ink: var(--text-primary);
+  --ink-soft: var(--text-secondary);
+  --ink-faint: var(--text-tertiary);
+  --rule: var(--border-subtle);
+  --rule-soft: var(--border-subtle);
+  --line-strong: var(--border-strong);
+  --tether: var(--accent);
+  --tick: var(--verified);
+  --flag: var(--unverified);
+  --tether-wash: var(--accent-subtle);
+  --tick-wash: var(--verified-subtle);
+  --flag-wash: var(--unverified-subtle);
+  --state-running-fg: var(--text-secondary);
+  --state-running-bg: var(--surface-2);
+  --state-running-line: var(--border-strong);
+  --state-awaiting-fg: var(--warning);
+  --state-awaiting-bg: var(--warning-subtle);
+  --state-awaiting-line: var(--warning-border);
+  --state-failed-fg: var(--negative);
+  --state-failed-bg: var(--negative-subtle);
+  --state-failed-line: var(--negative-border);
+  --state-verified-fg: var(--verified);
+  --state-verified-bg: var(--verified-subtle);
+  --state-verified-line: var(--verified-border);
+  --font-display: var(--font-sans);
+  --font-body: var(--font-sans);
+  --font-data: var(--font-sans);
+  --text-2xs: var(--text-xs);
+  --weight-bold: var(--weight-semibold);
+  --spine-w: var(--rail-w);
+  --hairline: 1px solid var(--border-subtle);
+  --elev-0: none;
+  --elev-1: none;
+  --elev-2: var(--shadow-md);
+  --elev-3: var(--shadow-lg);
+}
+
+/* Dark: the same hierarchy on warm charcoal. The OS preference applies
+   unless the theme toggle chose light; the toggle's dark choice repeats the
+   identical set below (contrast.test.ts asserts the two blocks match). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #000000;
-    --leaf: #111110;
-    --leaf-2: #1a1a19;
-    --raised: #1a1a19;
-    --scrim: rgb(0 0 0 / 0.6);
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
-    --shadow-md: 0 1px 3px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.4);
-    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.55), 0 12px 32px rgb(0 0 0 / 0.5);
-    --ink: #ffffff;
-    --ink-soft: #a3a39e;
-    --ink-faint: #8a8a86;
-    --rule: #2e2e2c;
-    --rule-soft: #232322;
-    --line-strong: #6b6b67;
-    --focus: #ffffff;
-    --tether: #ffffff;
-    --tick: #ffffff;
-    --flag: #ffffff;
-    --state-running-fg: #c9c9c4;
-    --state-running-bg: #1f1f1d;
-    --state-running-line: #6b6b67;
-    --state-awaiting-fg: #f5c26b;
-    --state-awaiting-bg: #2a2010;
-    --state-awaiting-line: #b7791f;
-    --state-failed-fg: #ff8a8a;
-    --state-failed-bg: #2c1213;
-    --state-failed-line: #e05252;
-    --state-verified-fg: #ffffff;
-    --state-verified-bg: #1f1f1d;
-    --state-verified-line: #ffffff;
+    --bg: #141311;
+    --surface-1: #1a1917;
+    --surface-2: #22211e;
+    --surface-3: #292825;
+    --scrim: rgb(8 8 7 / 0.62);
+    --border-subtle: #33312d;
+    --border-strong: #7d7870;
+    --text-primary: #eceae5;
+    --text-secondary: #b2aea6;
+    --text-tertiary: #98948c;
+    --accent: #8a9cf6;
+    --accent-hover: #a0aff8;
+    --accent-subtle: #232845;
+    --accent-fg: #13141c;
+    --focus: #8a9cf6;
+    --positive: #5cc590;
+    --positive-subtle: #15291f;
+    --negative: #f08a82;
+    --negative-subtle: #33191a;
+    --negative-border: #d4625a;
+    --warning: #e5b453;
+    --warning-subtle: #2e2410;
+    --warning-border: #b58a2c;
+    --verified: #5cc8ba;
+    --verified-subtle: #132a27;
+    --verified-border: #3e9c90;
+    --unverified: #e8a35c;
+    --unverified-subtle: #30200f;
+    --unverified-border: #bd7a2e;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-md: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 16px rgb(0 0 0 / 0.36);
+    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.45), 0 16px 40px rgb(0 0 0 / 0.5);
   }
 }
 
+[data-theme-scope="dark"],
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #000000;
-  --leaf: #111110;
-  --leaf-2: #1a1a19;
-  --raised: #1a1a19;
-  --scrim: rgb(0 0 0 / 0.6);
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.5);
-  --shadow-md: 0 1px 3px rgb(0 0 0 / 0.5), 0 4px 12px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.55), 0 12px 32px rgb(0 0 0 / 0.5);
-  --ink: #ffffff;
-  --ink-soft: #a3a39e;
-  --ink-faint: #8a8a86;
-  --rule: #2e2e2c;
-  --rule-soft: #232322;
-  --line-strong: #6b6b67;
-  --focus: #ffffff;
-  --tether: #ffffff;
-  --tick: #ffffff;
-  --flag: #ffffff;
-  --state-running-fg: #c9c9c4;
-  --state-running-bg: #1f1f1d;
-  --state-running-line: #6b6b67;
-  --state-awaiting-fg: #f5c26b;
-  --state-awaiting-bg: #2a2010;
-  --state-awaiting-line: #b7791f;
-  --state-failed-fg: #ff8a8a;
-  --state-failed-bg: #2c1213;
-  --state-failed-line: #e05252;
-  --state-verified-fg: #ffffff;
-  --state-verified-bg: #1f1f1d;
-  --state-verified-line: #ffffff;
+  --bg: #141311;
+  --surface-1: #1a1917;
+  --surface-2: #22211e;
+  --surface-3: #292825;
+  --scrim: rgb(8 8 7 / 0.62);
+  --border-subtle: #33312d;
+  --border-strong: #7d7870;
+  --text-primary: #eceae5;
+  --text-secondary: #b2aea6;
+  --text-tertiary: #98948c;
+  --accent: #8a9cf6;
+  --accent-hover: #a0aff8;
+  --accent-subtle: #232845;
+  --accent-fg: #13141c;
+  --focus: #8a9cf6;
+  --positive: #5cc590;
+  --positive-subtle: #15291f;
+  --negative: #f08a82;
+  --negative-subtle: #33191a;
+  --negative-border: #d4625a;
+  --warning: #e5b453;
+  --warning-subtle: #2e2410;
+  --warning-border: #b58a2c;
+  --verified: #5cc8ba;
+  --verified-subtle: #132a27;
+  --verified-border: #3e9c90;
+  --unverified: #e8a35c;
+  --unverified-subtle: #30200f;
+  --unverified-border: #bd7a2e;
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-md: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 16px rgb(0 0 0 / 0.36);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.45), 0 16px 40px rgb(0 0 0 / 0.5);
 }
 
+/* Tailwind reads ONLY these: its stock palette, type scale, radii and
+   shadows are switched off, so a utility can only ever name a token. */
 @theme inline {
-  --color-ink: var(--ink);
-  --color-ink-soft: var(--ink-soft);
-  --color-ink-faint: var(--ink-faint);
-  --color-paper: var(--paper);
-  --color-leaf: var(--leaf);
-  --color-leaf-2: var(--leaf-2);
-  --color-raised: var(--raised);
-  --color-rule: var(--rule);
-  --color-rule-soft: var(--rule-soft);
-  --color-tether: var(--tether);
-  --color-tick: var(--tick);
-  --color-flag: var(--flag);
-  --font-display: var(--font-display);
-  --font-body: var(--font-body);
-  --font-data: var(--font-data);
-  --radius-sheet: var(--radius);
+  --color-*: initial;
+  --color-canvas: var(--bg);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-scrim: var(--scrim);
+  --color-line: var(--border-subtle);
+  --color-line-strong: var(--border-strong);
+  --color-fg: var(--text-primary);
+  --color-fg-muted: var(--text-secondary);
+  --color-fg-subtle: var(--text-tertiary);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-fg: var(--accent-fg);
+  --color-focus: var(--focus);
+  --color-positive: var(--positive);
+  --color-positive-subtle: var(--positive-subtle);
+  --color-negative: var(--negative);
+  --color-negative-subtle: var(--negative-subtle);
+  --color-negative-line: var(--negative-border);
+  --color-warning: var(--warning);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-warning-line: var(--warning-border);
+  --color-verified: var(--verified);
+  --color-verified-subtle: var(--verified-subtle);
+  --color-verified-line: var(--verified-border);
+  --color-unverified: var(--unverified);
+  --color-unverified-subtle: var(--unverified-subtle);
+  --color-unverified-line: var(--unverified-border);
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --font-*: initial;
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  --text-*: initial;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+  --text-lg: 1.25rem;
+  --text-lg--line-height: 1.75rem;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 2rem;
+  --text-2xl: 2rem;
+  --text-2xl--line-height: 2.5rem;
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-full: 9999px;
+
+  --shadow-*: initial;
+  --shadow-sm: var(--shadow-sm);
+  --shadow-pop: var(--shadow-md);
+  --shadow-overlay: var(--shadow-lg);
+
+  --ease-*: initial;
+  --ease-out: var(--ease-out);
+
+}
+
+/* The one transition every control shares. */
+@utility transition-ui {
+  transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+  transition-duration: var(--dur-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+/* Figures: tabular numerals, so a column of money lines up. */
+@utility tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* A focused table row: a rule down its leading edge, since an outline
+   around a full-width row is clipped by the scroll box. */
+@utility row-focus {
+  box-shadow: inset 2px 0 0 0 var(--focus);
+}
+
+/* The focus ring, for controls that draw their own. */
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
 }
 
 body {
-  background: var(--paper);
-  color: var(--ink);
-  font-family: var(--font-body);
+  background: var(--bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
   font-size: var(--text-base);
   line-height: var(--leading-normal);
+  font-feature-settings: "cv11", "ss03";
   -webkit-font-smoothing: antialiased;
 }
 
@@ -257,32 +389,31 @@ body {
    Type roles
    ------------------------------------------------------------------------ */
 
-/* Archivo pushed wide on its width axis -- statutory signage. Page titles and
-   statement headers only, never body copy. */
+/* Page and panel titles: the same sans, semibold, slightly tightened. */
 .display {
-  font-family: var(--font-display);
-  font-variation-settings: "wdth" 112;
-  font-weight: var(--weight-bold);
-  letter-spacing: -0.018em;
-  line-height: 1.06;
+  font-family: var(--font-sans);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.012em;
+  line-height: var(--leading-tight);
 }
 
-/* Every numeral in the application: tabular figures make a column of money
-   comparable at a glance. */
+/* Every figure: tabular numerals, so a column of money lines up. Not a
+   monospace face -- that is for identifiers only (.mono). */
 .data {
-  font-family: var(--font-data);
   font-variant-numeric: tabular-nums;
-  font-feature-settings: "zero" 1;
-  letter-spacing: -0.01em;
 }
 
-/* Tracked mono label. */
+/* Identifiers (CIN, ISIN, exchange codes) and code. */
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+/* A small label above a control or a group. Sentence case. */
 .eyebrow {
-  font-family: var(--font-data);
-  font-size: var(--text-2xs);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  color: var(--text-secondary);
   font-weight: var(--weight-medium);
 }
 
@@ -314,19 +445,20 @@ body {
   align-items: center;
   justify-content: center;
   gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
-  border: 1px solid var(--rule);
-  border-radius: var(--radius-sm);
-  background: var(--leaf);
-  color: var(--ink);
+  padding: calc(var(--sp-2) - 2px) var(--sp-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
-  line-height: 1.4;
+  line-height: 1.25rem;
   white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 120ms ease,
-    border-color 120ms ease;
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
 }
 
 .btn:hover:not(:disabled) {
@@ -341,14 +473,14 @@ body {
 }
 
 .btn-primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: var(--leaf);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ink) 86%, var(--paper));
-  border-color: color-mix(in srgb, var(--ink) 86%, var(--paper));
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .btn-ghost {
@@ -367,18 +499,41 @@ body {
 }
 
 .btn-sm {
-  padding: var(--sp-1) var(--sp-2);
+  padding: calc(var(--sp-1) - 1px) var(--sp-2);
   font-size: var(--text-xs);
+  line-height: 1.25rem;
+  border-radius: var(--radius-sm);
+}
+
+.btn-lg {
+  padding: calc(var(--sp-2) + 1px) var(--sp-4);
+  font-size: var(--text-base);
+}
+
+/* Icon-only: a square the height of its size. The accessible name comes
+   from aria-label (components/ui/Button IconButton requires one). */
+.btn-icon {
+  padding: calc(var(--sp-2) - 2px);
+  aspect-ratio: 1;
+}
+
+.btn-icon.btn-sm {
+  padding: calc(var(--sp-1) - 1px);
+}
+
+.btn svg {
+  flex: none;
 }
 
 .input {
   width: 100%;
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-sm);
-  background: var(--leaf);
-  color: var(--ink);
+  padding: calc(var(--sp-2) - 2px) var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-1);
+  color: var(--text-primary);
   font-size: var(--text-sm);
+  line-height: 1.25rem;
   font-family: inherit;
 }
 
@@ -387,7 +542,7 @@ body {
 }
 
 .input:focus {
-  border-color: var(--ink);
+  border-color: var(--accent);
 }
 
 .input[aria-invalid="true"] {
@@ -522,7 +677,7 @@ body {
   background: var(--leaf-2);
   color: var(--ink);
   font-weight: var(--weight-semibold);
-  box-shadow: inset 2px 0 0 0 var(--ink);
+
 }
 
 .spine-glyph {
@@ -715,6 +870,10 @@ body {
   width: min(52rem, calc(100vw - 2 * var(--sp-4)));
 }
 
+.ui-drawer[data-size="lg"] {
+  width: min(640px, 100vw);
+}
+
 .ui-drawer {
   position: fixed;
   top: 0;
@@ -825,21 +984,17 @@ body {
   gap: var(--sp-1);
   padding: 0 var(--sp-2);
   border: 1px solid;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-data);
-  font-size: var(--text-2xs);
+  border-radius: 9999px;
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  letter-spacing: 0.04em;
-  line-height: 1.6;
-  text-transform: uppercase;
+  line-height: 1.25rem;
   white-space: nowrap;
 }
 
 .ui-status[data-state="running"] {
   color: var(--state-running-fg);
   background: var(--state-running-bg);
-  border-color: var(--state-running-line);
-  border-style: dashed;
+  border-color: var(--border-subtle);
 }
 
 .ui-status[data-state="awaiting"] {
@@ -858,7 +1013,6 @@ body {
   color: var(--state-verified-fg);
   background: var(--state-verified-bg);
   border-color: var(--state-verified-line);
-  font-weight: var(--weight-semibold);
 }
 
 .ui-status[data-state="neutral"] {
@@ -886,7 +1040,7 @@ body {
   align-items: flex-start;
   gap: var(--sp-2);
   padding: var(--sp-10) var(--sp-8);
-  border: 1px dashed var(--rule);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--leaf);
 }
@@ -906,8 +1060,8 @@ body {
 }
 
 .ui-filedrop[data-active="true"] {
-  background: var(--leaf-2);
-  border-color: var(--ink);
+  background: var(--accent-subtle);
+  border-color: var(--accent);
 }
 
 .ui-filedrop:focus-within {
@@ -947,9 +1101,9 @@ body {
 }
 
 .ui-tab[aria-selected="true"] {
-  color: var(--ink);
-  font-weight: var(--weight-semibold);
-  box-shadow: inset 0 -2px 0 0 var(--ink);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  box-shadow: inset 0 -2px 0 0 var(--accent);
 }
 
 .ui-tab:hover {
@@ -963,7 +1117,6 @@ body {
 :focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
-  border-radius: var(--radius-sm);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -978,7 +1131,7 @@ body {
 
 * {
   scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1065,12 +1218,9 @@ body {
   z-index: 1;
   background: var(--leaf);
   text-align: left;
-  font-family: var(--font-data);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--ink-soft);
+  color: var(--text-secondary);
   padding: var(--sp-2) var(--sp-3);
   border-bottom: var(--hairline);
   white-space: nowrap;

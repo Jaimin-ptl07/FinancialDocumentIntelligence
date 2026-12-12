@@ -59,3 +59,73 @@ describe("formatPercent", () => {
     expect(formatPercent(0.876)).toBe("88%");
   });
 });
+
+import { formatChange, formatFiscalYear, formatMoney, formatRelative, moneyParts } from "./format";
+
+describe("formatMoney", () => {
+  it("prints rupees in crore with Indian grouping and the unit", () => {
+    expect(formatMoney(2553240000000)).toBe("₹2,55,324 Cr");
+    expect(formatMoney(48500000)).toBe("₹4.85 Cr");
+  });
+
+  it("rescales to lakh or million; million groups the Western way", () => {
+    expect(formatMoney(2553240000000, { scale: "lakh" })).toBe("₹2,55,32,400 L");
+    expect(formatMoney(2553240000000, { scale: "million" })).toBe("₹2,553,240 Mn");
+  });
+
+  it("shows a negative in parentheses, or with a true minus sign", () => {
+    expect(formatMoney(-12040000000)).toBe("(₹1,204 Cr)");
+    expect(formatMoney(-12040000000, { negatives: "minus" })).toBe("−₹1,204 Cr");
+    expect(moneyParts(-12040000000)).toMatchObject({ figure: "(1,204)", unit: "₹ Cr", negative: true });
+  });
+
+  it("does not call a rounded-away amount negative", () => {
+    expect(formatMoney(-10)).toBe("₹0 Cr");
+    expect(moneyParts(-10)?.negative).toBe(false);
+  });
+
+  it("prints a dash for a missing amount", () => {
+    expect(formatMoney(null)).toBe("—");
+    expect(formatMoney(Number.NaN)).toBe("—");
+  });
+});
+
+describe("formatChange", () => {
+  it("signs the change against the prior amount", () => {
+    expect(formatChange(255324, 240893)).toBe("+6.0%");
+    expect(formatChange(90, 100)).toBe("−10.0%");
+    expect(formatChange(100, 100)).toBe("0.0%");
+    // From a loss to a smaller loss is an improvement.
+    expect(formatChange(-50, -100)).toBe("+50.0%");
+  });
+
+  it("has nothing to say without a base", () => {
+    expect(formatChange(100, 0)).toBeNull();
+    expect(formatChange(100, null)).toBeNull();
+  });
+});
+
+describe("formatFiscalYear", () => {
+  it("spells every form the same way", () => {
+    for (const form of ["2025-26", "FY2025-26", "FY 2025-2026", "2025/26", "FY26", "FY2026"]) {
+      expect(formatFiscalYear(form)).toBe("FY2025-26");
+    }
+  });
+
+  it("leaves what it does not recognise alone", () => {
+    expect(formatFiscalYear("2025")).toBe("2025");
+    expect(formatFiscalYear("Q2 FY26")).toBe("Q2 FY26");
+    expect(formatFiscalYear(null)).toBe("—");
+  });
+});
+
+describe("formatRelative", () => {
+  const now = new Date("2026-12-12T12:00:00Z");
+  it("reads as a person would say it", () => {
+    expect(formatRelative("2026-12-12T11:59:40Z", now)).toBe("just now");
+    expect(formatRelative("2026-12-12T09:00:00Z", now)).toBe("3 hours ago");
+    expect(formatRelative("2026-12-11T10:00:00Z", now)).toBe("yesterday");
+    expect(formatRelative("2026-10-01T10:00:00Z", now)).toBe("2 months ago");
+    expect(formatRelative(null, now)).toBe("—");
+  });
+});

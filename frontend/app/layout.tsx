@@ -1,20 +1,16 @@
 import type { Metadata } from "next";
-import { Archivo, IBM_Plex_Mono, Public_Sans } from "next/font/google";
+import { IBM_Plex_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import { Suspense } from "react";
 import { AuthGate } from "@/components/shell/AuthGate";
 import { Providers } from "./providers";
 
-const archivo = Archivo({
-  variable: "--font-archivo",
+// One sans for the whole interface (ADR-0028); figures use its tabular
+// numerals. The mono face is for identifiers (CIN, ISIN, exchange codes)
+// and code only.
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
-  axes: ["wdth"],
-});
-
-const publicSans = Public_Sans({
-  variable: "--font-public-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600"],
 });
 
 const plexMono = IBM_Plex_Mono({
@@ -42,7 +38,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${archivo.variable} ${publicSans.variable} ${plexMono.variable} h-full`}
+      className={`${inter.variable} ${plexMono.variable} h-full`}
       suppressHydrationWarning
     >
       <head>

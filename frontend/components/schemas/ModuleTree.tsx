@@ -92,7 +92,7 @@ export function ModuleTree({
                     type="button"
                     aria-current={active ? "true" : undefined}
                     onClick={() => onSelect(field.field_id)}
-                    className="w-full text-left hover:bg-leaf-2 focus-visible:bg-leaf-2"
+                    className="w-full text-left hover:bg-surface-2 focus-visible:bg-surface-2"
                     style={{
                       display: "flex",
                       alignItems: "center",

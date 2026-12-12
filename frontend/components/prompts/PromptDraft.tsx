@@ -47,7 +47,7 @@ const SERVER_CHANGED = "The draft changed on the server. Reload it? (your edits 
 
 const box = {
   margin: 0, padding: "var(--sp-3)", border: "var(--hairline)", borderRadius: "var(--radius)",
-  background: "var(--leaf)", fontFamily: "var(--font-data)", fontSize: "var(--text-sm)",
+  background: "var(--leaf)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)",
   whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "32rem", overflow: "auto",
 } as const;
 
