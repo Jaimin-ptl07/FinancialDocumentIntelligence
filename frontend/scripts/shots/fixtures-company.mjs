@@ -94,7 +94,7 @@ function fact(concept, fiscal_year, basis, crore) {
 
 function history(companyId, url) {
   const basis = url.searchParams.get("basis") ?? "consolidated";
-  const concepts = url.searchParams.getAll("concepts");
+  const concepts = url.searchParams.getAll("concept");
   const figures = FIGURES[companyId]?.[basis] ?? {};
   const years = [...new Set(Object.values(figures).flatMap((row) => Object.keys(row)))].sort();
   return {

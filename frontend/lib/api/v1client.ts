@@ -294,10 +294,11 @@ export const getFinancialHistory = (
   fiscalYears?: string[],
 ) =>
   request<S.History>(
+    // The API takes one `concept` (and `fiscal_year`) per value, singular.
     `${V1}/companies/${enc(companyId)}/financial-history${qs({
-      concepts,
+      concept: concepts,
       basis,
-      fiscal_years: fiscalYears && fiscalYears.length ? fiscalYears : null,
+      fiscal_year: fiscalYears && fiscalYears.length ? fiscalYears : null,
     })}`,
   );
 

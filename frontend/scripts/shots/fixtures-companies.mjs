@@ -151,7 +151,7 @@ const fact = (id, concept, year, amount, basis) => {
 
 const history = (id, url) => {
   const basis = url.searchParams.get("basis") ?? "consolidated";
-  const concepts = url.searchParams.getAll("concepts");
+  const concepts = url.searchParams.getAll("concept");
   const years = Object.keys(figures[id] ?? {}).map(Number).sort();
   return {
     company_id: id,

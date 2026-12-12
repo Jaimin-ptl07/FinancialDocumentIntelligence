@@ -82,7 +82,7 @@ describe("FinancialHistory", () => {
       http.get(`${V1}/companies/c1/financial-history`, ({ request }) => {
         const url = new URL(request.url);
         asked.push(url);
-        const concepts = url.searchParams.getAll("concepts");
+        const concepts = url.searchParams.getAll("concept");
         const all: Record<string, Record<string, number | null>> = {
           RFOGRS: { "FY2024-25": 240893, "FY2025-26": 255324 },
           PATR: { "FY2024-25": null, "FY2025-26": 48553 },
@@ -141,7 +141,7 @@ describe("FinancialHistory", () => {
     const row = (await screen.findByRole("rowheader", { name: /TOTFC/ })).closest("tr")!;
     expect(row).toHaveAttribute("aria-current", "true");
     expect(row).toHaveTextContent("796");
-    expect(asked[0].searchParams.getAll("concepts")).toContain("TOTFC");
+    expect(asked[0].searchParams.getAll("concept")).toContain("TOTFC");
   });
 
   it("adds and removes Concepts", async () => {
