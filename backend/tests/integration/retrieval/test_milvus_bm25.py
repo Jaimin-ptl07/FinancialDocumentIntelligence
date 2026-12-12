@@ -7,6 +7,7 @@ test that must run against the real engine.
 """
 import os
 import uuid
+from collections.abc import Iterator
 
 import pytest
 from pymilvus.exceptions import MilvusException
@@ -25,8 +26,17 @@ pytestmark = pytest.mark.milvus
 _MILVUS_URI = os.environ.get("FDI_MILVUS_URI")
 
 
+def _row(chunk: str, vector: list[float], text: str, *, doc_id: str = "d1",
+         page: int = 1) -> dict[str, object]:
+    """One chunk row with every field vector schema v3 (S4) requires: Milvus
+    rejects a row without `basis` and `kind` (#151)."""
+    return {"id": f"{doc_id}:{chunk}", "vector": vector, "metadata": {
+        "text": text, "doc_id": doc_id, "chunk_id": chunk, "heading": None,
+        "section_type": None, "page": page, "basis": "consolidated", "kind": "passage"}}
+
+
 @pytest.fixture
-def store() -> MilvusVectorStore:
+def store() -> Iterator[MilvusVectorStore]:
     if not _MILVUS_URI:
         pytest.skip("FDI_MILVUS_URI not set")
     # SET but UNREACHABLE is a third state, and it is the normal one on a
@@ -36,29 +46,24 @@ def store() -> MilvusVectorStore:
     # ERROR on a test that never ran -- even when `-m "not integration"`
     # deselects it. Skipping keeps "the backend is not available here" distinct
     # from "the code under test is broken".
+    collection = f"test_bm25_{uuid.uuid4().hex[:8]}"
     try:
-        return MilvusVectorStore(
-            uri=_MILVUS_URI, collection=f"test_bm25_{uuid.uuid4().hex[:8]}", dim=4
-        )
+        store = MilvusVectorStore(uri=_MILVUS_URI, collection=collection, dim=4)
     except MilvusException as exc:  # pragma: no cover - environment-dependent
         pytest.skip(f"Milvus unreachable at {_MILVUS_URI}: {exc}")
+    try:
+        yield store
+    finally:
+        store._client.drop_collection(collection)
 
 
 def test_bm25_ranks_by_term_overlap_against_real_milvus(
     store: MilvusVectorStore,
 ) -> None:
     store.upsert([
-        {"id": "d1:s0", "vector": [1.0, 0.0, 0.0, 0.0], "metadata": {
-            "text": "revenue from operations and other income total",
-            "doc_id": "d1", "chunk_id": "s0", "heading": None,
-            "section_type": None, "page": 1}},
-        {"id": "d1:s1", "vector": [0.0, 1.0, 0.0, 0.0], "metadata": {
-            "text": "revenue only", "doc_id": "d1", "chunk_id": "s1",
-            "heading": None, "section_type": None, "page": 2}},
-        {"id": "d1:s2", "vector": [0.0, 0.0, 1.0, 0.0], "metadata": {
-            "text": "entirely unrelated governance narrative",
-            "doc_id": "d1", "chunk_id": "s2", "heading": None,
-            "section_type": None, "page": 3}},
+        _row("s0", [1.0, 0.0, 0.0, 0.0], "revenue from operations and other income total"),
+        _row("s1", [0.0, 1.0, 0.0, 0.0], "revenue only", page=2),
+        _row("s2", [0.0, 0.0, 1.0, 0.0], "entirely unrelated governance narrative", page=3),
     ])
     hits = store.search_text("revenue from operations", 10)
     ids = [h["id"] for h in hits]
@@ -68,12 +73,8 @@ def test_bm25_ranks_by_term_overlap_against_real_milvus(
 
 def test_bm25_filter_scopes_to_one_document(store: MilvusVectorStore) -> None:
     store.upsert([
-        {"id": "a:s0", "vector": [1.0, 0.0, 0.0, 0.0], "metadata": {
-            "text": "revenue from operations", "doc_id": "a", "chunk_id": "s0",
-            "heading": None, "section_type": None, "page": 1}},
-        {"id": "b:s0", "vector": [0.0, 1.0, 0.0, 0.0], "metadata": {
-            "text": "revenue from operations", "doc_id": "b", "chunk_id": "s0",
-            "heading": None, "section_type": None, "page": 1}},
+        _row("s0", [1.0, 0.0, 0.0, 0.0], "revenue from operations", doc_id="a"),
+        _row("s0", [0.0, 1.0, 0.0, 0.0], "revenue from operations", doc_id="b"),
     ])
     hits = store.search_text("revenue from operations", 10, filter='doc_id in ["a"]')
     assert [h["id"] for h in hits] == ["a:s0"]
