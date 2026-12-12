@@ -1,14 +1,15 @@
-/** The design-system guard (S9, #38): Monochrome Ledger tokens only, and the
- *  tether reserved for provenance.
+/** The design-system guard (ADR-0028): components and pages use tokens only.
  *
- *  - No literal colour (`#abc`, `rgb()`, `hsl()`) in any component or page:
- *    colours are `var(--…)` tokens from app/globals.css, so both themes hold.
+ *  - No literal colour (`#abc`, `rgb()`, `hsl()`): colours are `var(--…)`
+ *    tokens from app/globals.css, or the Tailwind utilities mapped to them,
+ *    so both themes hold.
  *  - No raw font size (`12px`, `0.8rem`, a bare number): sizes are the
  *    `--text-*` scale.
- *  - `var(--tether)` only in the elements that assert provenance -- the
- *    reference marks, the Evidence panel, the PDF region ring. A button,
- *    link or decoration styled with it is a rejection, whatever hue the
- *    token has today. */
+ *  - No arbitrary Tailwind value that smuggles a literal past the tokens
+ *    (`w-[237px]`, `text-[#333]`, `p-[0.3rem]`). Naming a token is fine:
+ *    `w-(--rail-w)`, `h-[var(--chrome-h)]`.
+ *  - No stock Tailwind palette (`bg-red-500`, `text-white`): the theme
+ *    switches it off, so such a class would silently do nothing. */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -16,14 +17,6 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = path.resolve(__dirname, "..");
 const SCANNED = ["app", "components"];
-
-/** The provenance elements: the only places the tether may be drawn. */
-const TETHER_ALLOWED = new Set([
-  "components/data/RefMark.tsx",
-  "components/research/CitationMark.tsx",
-  "components/evidence/EvidencePanel.tsx",
-  "components/viewer/PdfCanvas.tsx",
-]);
 
 function sources(): string[] {
   const out: string[] = [];
@@ -38,11 +31,13 @@ function sources(): string[] {
   return out;
 }
 
-/** Code without its comments: a comment may name `--tether` to explain why
- *  something does NOT use it. */
+/** Code without its comments. */
 const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
 
 const rel = (file: string) => path.relative(ROOT, file).split(path.sep).join("/");
+
+const STOCK_PALETTE =
+  /\b(?:bg|text|border|ring|outline|fill|stroke|divide|from|to|via|shadow|decoration|accent|caret)-(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3})\b/g;
 
 describe("the design system", () => {
   const files = sources().map((f) => ({ file: rel(f), text: code(readFileSync(f, "utf8")) }));
@@ -70,21 +65,18 @@ describe("the design system", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("draws the tether only where it asserts provenance", () => {
-    const offenders = files
-      .filter(({ file, text }) => /var\(--tether\b/.test(text) && !TETHER_ALLOWED.has(file))
-      .map(({ file }) => file);
+  it("uses no arbitrary Tailwind values that carry a literal", () => {
+    const offenders = files.flatMap(({ file, text }) =>
+      [...text.matchAll(/[\w:/-]+-\[(?!var\(|calc\(|--)[^\]]*\]/g)]
+        // Grid templates and selectors are structure, not a size or colour.
+        .filter((m) => !/^(?:[\w-]+:)*(?:grid-cols|grid-rows|col|row|content|data|aria|group|peer|has|supports|\[&)/.test(m[0]))
+        .map((m) => `${file}: ${m[0]}`),
+    );
     expect(offenders).toEqual([]);
   });
 
-  it("never gives a button or link the tether as a fill or a colour outside the marks", () => {
-    // Inside the allowed files, the tether still belongs to the mark itself:
-    // no `btn` class sits on an element styled with it.
-    const offenders = files
-      .filter(({ file }) => TETHER_ALLOWED.has(file))
-      .flatMap(({ file, text }) =>
-        [...text.matchAll(/className="[^"]*\bbtn\b[^"]*"[^>]*var\(--tether/g)].map(() => file),
-      );
+  it("uses no stock Tailwind palette", () => {
+    const offenders = files.flatMap(({ file, text }) => [...text.matchAll(STOCK_PALETTE)].map((m) => `${file}: ${m[0]}`));
     expect(offenders).toEqual([]);
   });
 });

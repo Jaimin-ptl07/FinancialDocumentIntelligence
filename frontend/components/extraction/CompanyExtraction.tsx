@@ -35,7 +35,7 @@ export function ExtractionRedirect({ companyId }: { companyId: string }) {
     if (settled) router.replace(href);
   }, [settled, href, router]);
   return (
-    <p role="status" style={{ padding: "var(--sp-5) var(--sp-8)", fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>
+    <p role="status" className="p-6 text-sm text-fg-muted lg:p-8">
       Extraction moved to Schemas &amp; Extraction. Opening it…
     </p>
   );

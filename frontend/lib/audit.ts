@@ -152,6 +152,9 @@ export function searchFromFilters(
 
 export const hasFilters = (filters: AuditFilters) => FILTER_KEYS.some((k) => Boolean(filters[k]));
 
+/** How many filters are set, for the "Clear filters" count. */
+export const filterCount = (filters: AuditFilters) => FILTER_KEYS.filter((k) => Boolean(filters[k])).length;
+
 /** Local midnight of a `YYYY-MM-DD` day, plus `addDays`, as an ISO instant
  *  with its zone (the API refuses a naive time). */
 function startOfDay(day: string, addDays = 0): string {
@@ -256,8 +259,12 @@ export const SUBJECT_TYPE_LABELS: Readonly<Record<string, string>> = {
   extracted_value: "Extracted value",
 };
 
-export const subjectTypeLabel = (type: string) =>
-  SUBJECT_TYPE_LABELS[type] ?? type.replace(/_/g, " ");
+export const subjectTypeLabel = (type: string) => {
+  const known = SUBJECT_TYPE_LABELS[type];
+  if (known) return known;
+  const words = type.replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
 
 const str = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value : null;
@@ -357,7 +364,26 @@ const KEY_LABELS: Readonly<Record<string, string>> = {
   checksum: "Checksum",
 };
 
-export const detailKeyLabel = (key: string) => KEY_LABELS[key] ?? key.replace(/_/g, " ");
+export const detailKeyLabel = (key: string) => {
+  const known = KEY_LABELS[key];
+  if (known) return known;
+  const words = key.replace(/_/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** How one before/after pair reads in the diff: a value that appeared, one
+ *  that went away, one replaced by another, or one left as it was (a
+ *  confirmation names the value it confirms). */
+export type ChangeKind = "added" | "removed" | "changed" | "same";
+
+const blank = (value: unknown) => value === null || value === undefined || value === "";
+
+export function changeKind(change: Pick<Change, "before" | "after">): ChangeKind {
+  if (blank(change.before) && !blank(change.after)) return "added";
+  if (!blank(change.before) && blank(change.after)) return "removed";
+  if (blank(change.before) && blank(change.after)) return "same";
+  return JSON.stringify(change.before) === JSON.stringify(change.after) ? "same" : "changed";
+}
 
 /** A filing event's before and after, from its details. A `[before, after]`
  *  pair is a change; an upload has nothing before; a deletion nothing

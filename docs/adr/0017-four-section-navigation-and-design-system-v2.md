@@ -4,6 +4,8 @@ status: accepted
 
 # Four-section navigation, and design system v2
 
+> **Superseded in part by ADR-0028** (the palette, type, marks and the "exactly four sections" count). The redirects, the contrast test and "a state is never colour alone" still stand.
+
 UX1 (#82, epic #90) restructures the frontend around what an analyst does, rather than around the screens S2–S10 added one at a time. It **supersedes the navigation parts of ADR-0014** ("Companies are the entry point; the document screens stay as operator views"). ADR-0014's decisions on live events over `fetch`, generated `/api/v1` types, the one Evidence panel and the narrow-screen tablist all stand.
 
 ## Decisions

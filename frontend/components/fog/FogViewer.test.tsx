@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { FogViewer } from "./FogViewer";
+import { FogViewer, pageFromParam } from "./FogViewer";
 
 vi.mock("@/lib/api", () => ({
   getDocument: vi.fn(async () => ({
@@ -30,7 +30,7 @@ const FOG = {
     line_items: [{ id: "li:a", label: "PROFIT BEFORE TAX", current: 65487, page: 167 }] } },
 };
 
-// Same setup as ReportViewer.test.tsx: `retry: false` is load-bearing --
+// `retry: false` is load-bearing --
 // without it an "artifact missing" assertion HANGS instead of failing.
 function makeWrapper() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -81,5 +81,16 @@ describe("FogViewer", () => {
   it("refuses to guess a basis when the filing carries none", async () => {
     await mount({ fog_reason: { bases: {} } });
     expect(await screen.findByText(/no basis/i)).toBeInTheDocument();
+  });
+});
+
+describe("pageFromParam", () => {
+  it("reads a positive whole page number from ?page=", () => {
+    expect(pageFromParam("84")).toBe(84);
+    expect(pageFromParam(["12", "3"])).toBe(12);
+  });
+
+  it("falls back to page 1 for anything else", () => {
+    for (const bad of [undefined, "", "0", "-2", "1.5", "abc"]) expect(pageFromParam(bad)).toBe(1);
   });
 });

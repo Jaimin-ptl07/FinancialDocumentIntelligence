@@ -1,31 +1,23 @@
 "use client";
 
 /** Prompts & models (R6): the admin's view of the prompt & model registry.
- *  `?op=<operation>` selects an operation; its panels mount below the list
- *  (the prompt draft editor, the model draft, each draft's eval and
- *  approval, then the version history with rollback). */
+ *  With nothing selected it is the table of operations. `?op=<operation>`
+ *  selects one: the operations become a list on the left and its editor
+ *  opens beside it, in tabs (`?tab=`): the prompt draft, the model draft,
+ *  each draft's evaluation and approval, and the version history with
+ *  rollback. */
 
 import { useSearchParams } from "next/navigation";
 
-import { EvalPanels } from "@/components/prompts/EvalPanel";
-import { HistoryPanels } from "@/components/prompts/HistoryPanel";
-import { ModelDraft } from "@/components/prompts/ModelDraft";
+import { OperationEditor } from "@/components/prompts/OperationEditor";
 import { OperationList } from "@/components/prompts/OperationList";
-import { PromptDrafts } from "@/components/prompts/PromptDraft";
 
 export default function PromptsPage() {
   const selected = useSearchParams().get("op");
   return (
-    <>
-      <OperationList selected={selected} />
-      {selected ? (
-        <div style={{ padding: "0 var(--sp-8) var(--sp-8)", maxWidth: "80rem", display: "grid", gap: "var(--sp-8)" }}>
-          <PromptDrafts operation={selected} />
-          <ModelDraft operation={selected} />
-          <EvalPanels operation={selected} />
-          <HistoryPanels operation={selected} />
-        </div>
-      ) : null}
-    </>
+    <OperationList selected={selected}>
+      {/* Keyed by operation: a switch starts the editor, and its tab focus, afresh. */}
+      {selected ? <OperationEditor key={selected} operation={selected} /> : null}
+    </OperationList>
   );
 }

@@ -1,13 +1,21 @@
 "use client";
 
-/** Analytics inside a Company (S9, #38): calculate a Metric across its
- *  Fiscal years, or the same year across Companies. Every result shows its
- *  formula, its inputs with their sources, and -- when FDI will not compare
- *  -- the reasons, never a number that should not be read side by side. */
+/** The metric calculator on a Company's Financials tab: calculate a Metric
+ *  across its Fiscal years, or the same year across Companies. Every result
+ *  shows its formula, its inputs with their sources, and -- when FDI will not
+ *  compare -- the reasons, never a number that should not be read side by
+ *  side. */
 
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { Segmented } from "@/components/companies/Segmented";
+import { SourceButton } from "@/components/companies/SourceButton";
+import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/Feedback";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import { StatusPill } from "@/components/ui/StatusPill";
 import type { Basis, Comparison, MetricResult } from "@/lib/api/schema";
 import {
   compareCompanies,
@@ -17,10 +25,17 @@ import {
   listMetrics,
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { RefMark } from "@/components/data/RefMark";
-import { Button } from "@/components/ui/Button";
+import { formatFiscalYear, formatMoney } from "@/lib/format";
+import { useNumberPreferences } from "@/lib/preferences";
 
 type Mode = "periods" | "companies";
+
+const MODES: readonly { value: Mode; label: string }[] = [
+  { value: "periods", label: "Fiscal years" },
+  { value: "companies", label: "Companies" },
+];
+
+const words = (name: string) => name.replace(/_/g, " ");
 
 export function MetricWorkbench({
   companyId,
@@ -50,44 +65,50 @@ export function MetricWorkbench({
   });
 
   return (
-    <section aria-label="Analytics" style={{ marginTop: "var(--sp-8)" }}>
-      <h2 className="display" style={{ fontSize: "var(--text-md)" }}>Analytics</h2>
-      <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)", marginTop: "var(--sp-1)" }}>
-        Metrics FDI computes itself from Financial facts — the formula and every input are shown.
-      </p>
+    <section aria-label="Analytics" className="rounded-lg border border-line bg-surface-1">
+      <div className="border-b border-line px-4 py-3">
+        <h2 className="text-base font-semibold text-fg">Calculate a metric</h2>
+        <p className="mt-0.5 text-sm text-fg-muted">
+          Ratios and growth computed from the figures above. The formula and every input are shown with their sources.
+        </p>
+      </div>
       <form
-        className="flex items-end"
-        style={{ gap: "var(--sp-4)", flexWrap: "wrap", marginTop: "var(--sp-3)" }}
+        className="flex flex-wrap items-end gap-x-5 gap-y-4 px-4 py-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (metric) run.mutate();
         }}
       >
-        <label style={{ fontSize: "var(--text-xs)" }}>
-          <span className="eyebrow">Metric</span>
-          <select className="input" value={metric} onChange={(e) => setMetric(e.target.value)} style={{ marginTop: 2 }}>
-            <option value="">Choose a Metric…</option>
+        <div className="w-60 max-w-full">
+          <Select label="Metric" value={metric} onChange={(e) => setMetric(e.target.value)}>
+            <option value="">Choose a metric…</option>
             {(metrics.data ?? []).map((m) => (
-              <option key={m.name} value={m.name}>{m.label}</option>
+              <option key={m.name} value={m.name}>
+                {m.label}
+              </option>
             ))}
-          </select>
-        </label>
-        <fieldset>
-          <legend className="eyebrow">Across</legend>
-          <div className="flex" style={{ gap: "var(--sp-1)", marginTop: 2 }}>
-            <button type="button" aria-pressed={mode === "periods"} className={mode === "periods" ? "btn btn-primary" : "btn"} onClick={() => setMode("periods")}>Fiscal years</button>
-            <button type="button" aria-pressed={mode === "companies"} className={mode === "companies" ? "btn btn-primary" : "btn"} onClick={() => setMode("companies")}>Companies</button>
-          </div>
-        </fieldset>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <span aria-hidden="true" className="text-xs font-medium text-fg-muted">
+            Across
+          </span>
+          <Segmented label="Across" hideLabel value={mode} onChange={setMode} options={MODES} />
+        </div>
         {mode === "periods" ? (
-          <fieldset>
-            <legend className="eyebrow">Fiscal years</legend>
-            <div className="flex" style={{ gap: "var(--sp-2)", marginTop: 2, flexWrap: "wrap" }}>
+          <fieldset className="flex flex-col gap-1">
+            <legend className="text-xs font-medium text-fg-muted">Fiscal years</legend>
+            <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1">
+              {years.length === 0 ? <span className="text-sm text-fg-subtle">No reports with a fiscal year yet</span> : null}
               {years.map((y) => (
-                <label key={y} className="flex items-center data" style={{ gap: 4, fontSize: "var(--text-xs)" }}>
-                  <input type="checkbox" checked={chosenYears.includes(y)}
-                    onChange={(e) => setPickedYears(e.target.checked ? [...chosenYears, y].sort() : chosenYears.filter((x) => x !== y))} />
-                  {y}
+                <label key={y} className="tabular flex items-center gap-1.5 text-sm text-fg">
+                  <input
+                    type="checkbox"
+                    className="size-4"
+                    checked={chosenYears.includes(y)}
+                    onChange={(e) => setPickedYears(e.target.checked ? [...chosenYears, y].sort() : chosenYears.filter((x) => x !== y))}
+                  />
+                  {formatFiscalYear(y)}
                 </label>
               ))}
             </div>
@@ -95,25 +116,42 @@ export function MetricWorkbench({
         ) : (
           <>
             <PeerPicker companyId={companyId} peers={peers} onChange={setPeers} />
-            <label style={{ fontSize: "var(--text-xs)" }}>
-              <span className="eyebrow">Fiscal year</span>
-              <input className="input data" value={peerYear} placeholder={years.at(-1) ?? "FY2025-26"}
-                onChange={(e) => setPeerYear(e.target.value)} style={{ marginTop: 2, width: "12ch" }} />
-            </label>
+            <div className="w-36">
+              <Input
+                label="Fiscal year"
+                className="tabular"
+                value={peerYear}
+                placeholder={years.at(-1) ?? "FY2025-26"}
+                onChange={(e) => setPeerYear(e.target.value)}
+              />
+            </div>
           </>
         )}
-        <Button variant="primary" type="submit" disabled={!metric || run.isPending || (mode === "companies" && peers.length === 0)}>
-          {run.isPending ? "Calculating" : "Calculate"}
+        <Button
+          type="submit"
+          disabled={!metric || (mode === "companies" && peers.length === 0)}
+          busy={run.isPending}
+          busyLabel="Calculating"
+        >
+          Calculate
         </Button>
       </form>
       {definition ? (
-        <p className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginTop: "var(--sp-2)" }}>
-          {definition.label} = {definition.formula}
-          {definition.description ? <span style={{ display: "block", fontFamily: "var(--font-body)" }}>{definition.description}</span> : null}
+        <p className="border-t border-line px-4 py-3 text-sm text-fg-muted">
+          <span className="font-medium text-fg">{definition.label}</span> = {definition.formula}
+          {definition.description ? <span className="mt-0.5 block text-xs">{definition.description}</span> : null}
         </p>
       ) : null}
-      {run.isError ? <p role="alert" style={{ marginTop: "var(--sp-2)" }}>{(run.error as Error).message}</p> : null}
-      {run.data ? <ComparisonView comparison={run.data} onOpenEvidence={onOpenEvidence} /> : null}
+      {run.isError ? (
+        <div className="border-t border-line p-4">
+          <ErrorState title="The metric was not calculated" error={run.error} onRetry={() => run.mutate()} retrying={run.isPending} />
+        </div>
+      ) : null}
+      {run.data ? (
+        <div className="border-t border-line p-4">
+          <ComparisonView comparison={run.data} onOpenEvidence={onOpenEvidence} />
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -122,36 +160,48 @@ function PeerPicker({ companyId, peers, onChange }: { companyId: string; peers: 
   const companies = useQuery({ queryKey: ["companies", ""], queryFn: () => listCompanies() });
   const others = (companies.data?.companies ?? []).filter((c) => c.id !== companyId);
   return (
-    <label style={{ fontSize: "var(--text-xs)" }}>
-      <span className="eyebrow">Compare with</span>
-      <select multiple className="input" value={peers} style={{ marginTop: 2, minWidth: "16rem", height: "5.5em" }}
-        onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}>
+    <div className="w-72 max-w-full">
+      <Select
+        label="Compare with"
+        multiple
+        className="h-24"
+        value={peers}
+        hint="Hold Ctrl or Cmd to choose several"
+        onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
+      >
         {others.map((c) => (
-          <option key={c.id} value={c.id}>{c.name}</option>
+          <option key={c.id} value={c.id}>
+            {c.name}
+          </option>
         ))}
-      </select>
-    </label>
+      </Select>
+    </div>
   );
 }
 
 export function ComparisonView({ comparison, onOpenEvidence }: { comparison: Comparison; onOpenEvidence: (t: EvidenceTarget) => void }) {
   const notComparable = comparison.comparisons.filter((v) => !v.comparable);
+  const warnings = comparison.comparisons.flatMap((v) => v.warnings);
   return (
-    <div style={{ marginTop: "var(--sp-4)" }}>
+    <div className="flex flex-col gap-3">
       {notComparable.length > 0 ? (
-        <div role="note" style={{ padding: "var(--sp-3)", border: "1px dashed var(--rule)", background: "var(--flag-wash)", marginBottom: "var(--sp-3)" }}>
-          <div className="eyebrow">Not comparable</div>
-          <ul style={{ fontSize: "var(--text-sm)", marginTop: "var(--sp-1)" }}>
-            {notComparable.flatMap((v) => v.reasons).map((r, i) => <li key={i}>{r}</li>)}
+        <div role="note" className="rounded-md border border-warning-line bg-warning-subtle p-3 text-sm text-fg">
+          <p className="font-medium">Not comparable</p>
+          <ul className="mt-1 list-disc pl-5 text-fg-muted">
+            {notComparable.flatMap((v) => v.reasons).map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
           </ul>
         </div>
       ) : null}
-      {comparison.comparisons.flatMap((v) => v.warnings).length > 0 ? (
-        <ul style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginBottom: "var(--sp-2)" }}>
-          {comparison.comparisons.flatMap((v) => v.warnings).map((w, i) => <li key={i}>Note: {w}</li>)}
+      {warnings.length > 0 ? (
+        <ul className="text-xs text-fg-muted">
+          {warnings.map((w, i) => (
+            <li key={i}>Note: {w}</li>
+          ))}
         </ul>
       ) : null}
-      <div style={{ display: "grid", gap: "var(--sp-3)", gridTemplateColumns: "repeat(auto-fit, minmax(18rem, 1fr))" }}>
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 2xl:grid-cols-3">
         {comparison.results.map((r) => (
           <MetricCard key={`${r.company_id}:${r.fiscal_year}`} result={r} onOpenEvidence={onOpenEvidence} />
         ))}
@@ -160,30 +210,70 @@ export function ComparisonView({ comparison, onOpenEvidence }: { comparison: Com
   );
 }
 
+/** A value with its unit, as the Metric's kind asks: a percentage to one
+ *  decimal, a ratio to two, an amount in the reader's units. */
+function useValueFormat() {
+  const [prefs] = useNumberPreferences();
+  return (value: string | null, unit: string, normalised: string | null) => {
+    if (value === null) return null;
+    const n = Number(value);
+    if (!Number.isFinite(n)) return value;
+    if (unit === "percent") return `${n.toFixed(1)}%`;
+    if (unit === "ratio") return `${n.toFixed(2)}×`;
+    const rupees = normalised === null ? NaN : Number(normalised);
+    if (Number.isFinite(rupees)) return formatMoney(rupees, prefs);
+    return `${new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 }).format(n)} ${unit}`;
+  };
+}
+
 export function MetricCard({ result: r, onOpenEvidence }: { result: MetricResult; onOpenEvidence: (t: EvidenceTarget) => void }) {
   const ok = r.status === "ok";
+  const format = useValueFormat();
   return (
-    <article className="sheet-flat" style={{ padding: "var(--sp-3) var(--sp-4)" }} aria-label={`${r.metric} ${r.fiscal_year}`}>
-      <div className="flex items-baseline justify-between">
-        <span className="data" style={{ fontSize: "var(--text-xs)" }}>{r.fiscal_year} · {r.basis}</span>
-        <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)" }}>{r.status.replace(/_/g, " ")}</span>
+    <article aria-label={`${words(r.metric)} ${r.fiscal_year}`} className="flex flex-col gap-3 rounded-md border border-line bg-surface-1 p-4">
+      <header className="flex items-center justify-between gap-2">
+        <span className="tabular text-sm font-medium text-fg">
+          {formatFiscalYear(r.fiscal_year)}
+          <span className="ml-2 font-normal text-fg-muted">{r.basis}</span>
+        </span>
+        <StatusPill tone={ok ? "positive" : "warning"}>{ok ? "Calculated" : words(r.status)}</StatusPill>
+      </header>
+      <div>
+        <p className="tabular text-lg font-semibold text-fg">
+          {format(r.value, r.unit, r.normalised) ?? <span className="text-sm font-normal text-fg-subtle">Not calculated</span>}
+        </p>
+        <p className="mt-0.5 text-xs text-fg-muted">{r.formula}</p>
       </div>
-      <p className="data" style={{ fontSize: "var(--text-lg)", marginTop: "var(--sp-1)", textDecoration: ok ? undefined : "underline dotted" }}>
-        {r.value !== null ? `${r.value}${r.unit === "percent" ? "%" : r.unit === "ratio" ? "×" : ` ${r.unit}`}` : "—"}
-      </p>
-      <p className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)" }}>{r.formula}</p>
-      <table className="ledger-table" style={{ marginTop: "var(--sp-2)" }}>
+      <table className="w-full border-collapse text-sm">
         <caption className="sr-only">Inputs</caption>
-        <thead><tr><th scope="col">Input</th><th scope="col" className="num">Value</th><th scope="col"><span className="sr-only">Source</span></th></tr></thead>
+        <thead>
+          <tr className="border-b border-line">
+            <th scope="col" className="py-1.5 text-left text-xs font-medium text-fg-muted">Input</th>
+            <th scope="col" className="py-1.5 text-right text-xs font-medium text-fg-muted">Value</th>
+            <th scope="col" className="w-16 py-1.5">
+              <span className="sr-only">Source</span>
+            </th>
+          </tr>
+        </thead>
         <tbody>
           {r.inputs.map((i) => (
-            <tr key={`${i.name}:${i.fiscal_year}`}>
-              <td style={{ fontSize: "var(--text-xs)" }}>{i.name.replace(/_/g, " ")} <span className="data" style={{ color: "var(--ink-faint)" }}>{i.concept} {i.fiscal_year}</span></td>
-              <td className="num data" style={{ fontSize: "var(--text-xs)" }}>{i.value ?? "—"} {i.value ? i.unit : ""}</td>
-              <td>
+            <tr key={`${i.name}:${i.fiscal_year}`} className="border-b border-line last:border-b-0">
+              <td className="py-1.5 pr-2 text-fg">
+                {words(i.name)}
+                <span className="ml-1.5 text-xs text-fg-subtle">
+                  <span className="font-mono">{i.concept}</span> {formatFiscalYear(i.fiscal_year)}
+                </span>
+              </td>
+              <td className="tabular whitespace-nowrap py-1.5 text-right text-fg">
+                {format(i.value, i.unit, i.normalised) ?? <span className="text-fg-subtle">Missing</span>}
+              </td>
+              <td className="py-1.5 pl-3 text-right">
                 {i.evidence_ids[0] ? (
-                  <RefMark page={null} label={`Show ${i.name} ${i.fiscal_year} on its page`}
-                    onClick={() => onOpenEvidence({ evidence_id: i.evidence_ids[0], label: `${i.name.replace(/_/g, " ")}, ${i.fiscal_year}` })} />
+                  <SourceButton
+                    page={null}
+                    label={`Show ${i.name} ${i.fiscal_year} on its page`}
+                    onClick={() => onOpenEvidence({ evidence_id: i.evidence_ids[0], label: `${words(i.name)}, ${i.fiscal_year}` })}
+                  />
                 ) : null}
               </td>
             </tr>
@@ -191,13 +281,17 @@ export function MetricCard({ result: r, onOpenEvidence }: { result: MetricResult
         </tbody>
       </table>
       {r.reasons.length ? (
-        <ul style={{ fontSize: "var(--text-xs)", marginTop: "var(--sp-2)" }}>
-          {r.reasons.map((x, i) => <li key={i}>Why not: {x}</li>)}
+        <ul className="text-xs text-fg">
+          {r.reasons.map((x, i) => (
+            <li key={i}>Why not: {x}</li>
+          ))}
         </ul>
       ) : null}
       {r.warnings.length ? (
-        <ul style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginTop: "var(--sp-1)" }}>
-          {r.warnings.map((x, i) => <li key={i}>Note: {x}</li>)}
+        <ul className="text-xs text-fg-muted">
+          {r.warnings.map((x, i) => (
+            <li key={i}>Note: {x}</li>
+          ))}
         </ul>
       ) : null}
     </article>

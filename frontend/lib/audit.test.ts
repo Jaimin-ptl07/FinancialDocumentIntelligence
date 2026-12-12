@@ -6,7 +6,10 @@ import {
   apiParams,
   dayLabel,
   eventForRun,
+  changeKind,
+  detailKeyLabel,
   filingChanges,
+  filterCount,
   filtersFromSearch,
   groupByDay,
   linkedRunId,
@@ -158,5 +161,25 @@ describe("a filing's before and after", () => {
     expect(filingChanges({ action: "report.deleted", details: { filename: "a.pdf", _truncated: ["x"] } })).toEqual([
       { key: "filename", before: "a.pdf", after: null },
     ]);
+  });
+});
+
+describe("how a before/after pair reads in the diff", () => {
+  it("tells added, removed, changed and unchanged apart", () => {
+    expect(changeKind({ before: null, after: "a.pdf" })).toBe("added");
+    expect(changeKind({ before: "a.pdf", after: null })).toBe("removed");
+    expect(changeKind({ before: "FY2024-25", after: "FY2025-26" })).toBe("changed");
+    expect(changeKind({ before: "c1", after: "c1" })).toBe("same");
+    expect(changeKind({ before: "", after: undefined })).toBe("same");
+  });
+
+  it("labels a detail key in sentence case", () => {
+    expect(detailKeyLabel("company_id")).toBe("Company");
+    expect(detailKeyLabel("field_count")).toBe("Field count");
+  });
+
+  it("counts the filters that are set", () => {
+    expect(filterCount({})).toBe(0);
+    expect(filterCount({ path: "research", q: "PAT", from: "2026-11-01" })).toBe(3);
   });
 });

@@ -5,11 +5,13 @@
  *  and Approve / Reject with an optional note. Once decided, the card says
  *  who decided, when, how, and their note. The run then resumes in place. */
 
+import { Minus } from "lucide-react";
 import { useId, useState } from "react";
 
 import type { ApprovalCard as Card } from "@/lib/activity";
+import { formatDateTime } from "@/lib/format";
 import { specialistLabel } from "@/lib/timeline";
-import { Button, StatusMark } from "@/components/ui";
+import { Button, StatusPill, cn } from "@/components/ui";
 
 const ACTIONS: Record<string, string> = {
   run_extraction: "Run an extraction",
@@ -25,14 +27,6 @@ const OUTCOME: Record<Card["status"], string> = {
   rejected: "Rejected",
   withdrawn: "Withdrawn",
 };
-
-function when(iso: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? null
-    : d.toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-}
 
 export function ApprovalCard({
   card,
@@ -50,59 +44,70 @@ export function ApprovalCard({
   const noteId = useId();
   const pending = card.status === "pending";
   const who = card.agent ? specialistLabel(card.agent) : "The agent";
+  const decided = card.decidedAt ? formatDateTime(card.decidedAt) : null;
+  const decidedAt = decided === "—" ? null : decided;
 
   return (
     <section
-      className="activity-approval"
       data-status={card.status}
       aria-label={`Approval: ${actionLabel(card.action)}`}
+      className={cn(
+        "flex flex-col gap-2 rounded-md border p-3 text-sm",
+        pending ? "border-warning-line bg-warning-subtle" : "border-line bg-surface-2",
+      )}
     >
-      <header className="activity-approval-head">
+      <header>
         {pending ? (
-          <StatusMark state="awaiting" label="Needs your approval" />
+          <StatusPill tone="warning">Needs your approval</StatusPill>
+        ) : card.status === "approved" ? (
+          <StatusPill tone="positive">{OUTCOME[card.status]}</StatusPill>
         ) : (
-          <StatusMark state={card.status === "approved" ? "verified" : "neutral"} label={OUTCOME[card.status]} />
+          <StatusPill tone="neutral" icon={Minus}>
+            {OUTCOME[card.status]}
+          </StatusPill>
         )}
       </header>
-      <p className="activity-approval-what">
-        <span className="activity-approval-who">{who} wants to:</span> {actionLabel(card.action)}
+      <p className="text-fg">
+        <span className="text-fg-muted">{who} wants to:</span> <span className="font-medium">{actionLabel(card.action)}</span>
       </p>
-      {card.reason ? <p className="activity-approval-why">{card.reason}</p> : null}
-      <dl className="activity-approval-facts">
-        {card.impact ? (
-          <>
-            <dt>Impact</dt>
-            <dd>{card.impact}</dd>
-          </>
-        ) : null}
-        {card.summary ? (
-          <>
-            <dt>Details</dt>
-            <dd className="data">{card.summary}</dd>
-          </>
-        ) : null}
-      </dl>
+      {card.reason ? <p className="text-fg">{card.reason}</p> : null}
+      {card.impact || card.summary ? (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">
+          {card.impact ? (
+            <>
+              <dt className="text-fg-muted">Impact</dt>
+              <dd className="text-fg">{card.impact}</dd>
+            </>
+          ) : null}
+          {card.summary ? (
+            <>
+              <dt className="text-fg-muted">Details</dt>
+              <dd className="break-words font-mono text-fg-muted">{card.summary}</dd>
+            </>
+          ) : null}
+        </dl>
+      ) : null}
 
       {pending && onDecide ? (
         <form
-          className="activity-approval-form"
+          className="flex flex-col gap-2"
           onSubmit={(e) => {
             e.preventDefault();
           }}
         >
-          <label htmlFor={noteId} className="eyebrow">
-            Note <span className="chat-muted">(optional)</span>
+          <label htmlFor={noteId} className="text-xs font-medium text-fg-muted">
+            Note <span className="font-normal">(optional)</span>
           </label>
           <textarea
             id={noteId}
-            className="input activity-approval-note"
+            className="input"
             rows={2}
             maxLength={1000}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Why you decided this, for the Audit log"
           />
-          <div className="activity-approval-buttons">
+          <div className="flex gap-2">
             <Button variant="primary" size="sm" busy={deciding} onClick={() => onDecide("approve", note)}>
               Approve
             </Button>
@@ -111,7 +116,7 @@ export function ApprovalCard({
             </Button>
           </div>
           {error ? (
-            <p role="alert" className="chat-small">
+            <p role="alert" className="text-xs text-negative">
               {error}
             </p>
           ) : null}
@@ -119,20 +124,14 @@ export function ApprovalCard({
       ) : null}
 
       {!pending ? (
-        <p className="activity-approval-outcome chat-small">
+        <p className="text-xs text-fg-muted">
           {card.status === "withdrawn"
             ? "The run ended before a decision, so nothing was done."
-            : [
-                `${OUTCOME[card.status]} by ${card.decidedBy ?? "you"}`,
-                when(card.decidedAt),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
+            : [`${OUTCOME[card.status]} by ${card.decidedBy ?? "you"}`, decidedAt].filter(Boolean).join(", ")}
           {card.note ? (
             <>
               <br />
-              <span className="chat-muted">Note: </span>
-              <q>{card.note}</q>
+              Note: <q>{card.note}</q>
             </>
           ) : null}
         </p>

@@ -9,7 +9,7 @@ test.describe("Workflow C: comparison", () => {
   test("compares Fiscal years and opens an input on its page", async ({ page }) => {
     await signIn(page);
     await openCompany(page);
-    await page.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Financial data" }).click();
+    await page.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Financials", exact: true }).click();
     await expect(page.getByRole("table").first()).toBeVisible();
 
     await page.getByLabel("Metric").selectOption({ index: 1 });

@@ -10,6 +10,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { ErrorState } from "@/components/ui/Feedback";
 import { Input } from "@/components/ui/Input";
 import type { Company } from "@/lib/api/schema";
 import { createCompany, updateCompany } from "@/lib/api/v1client";
@@ -31,13 +32,13 @@ function useCompanyFields(initial?: Company) {
   return { name, setName, cin, setCin, sector, setSector, setTouched, cinError, nameError, valid };
 }
 
-/** The Companies header's "Create company" action. */
+/** The Companies header's "Add company" action. */
 export function CreateCompanyButton() {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>
-        Create company
+        Add company
       </Button>
       {open ? <CreateCompanyDialog onClose={() => setOpen(false)} /> : null}
     </>
@@ -68,32 +69,31 @@ export function CreateCompanyDialog({ onClose }: { onClose: () => void }) {
     <Dialog
       open
       onClose={onClose}
-      title="Create company"
+      title="Add company"
       description="A Company is identified by its CIN. Reports you add to it are checked against the CIN they print."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="create-company" busy={create.isPending} busyLabel="Creating">
-            Create company
+          <Button variant="primary" type="submit" form="create-company" busy={create.isPending} busyLabel="Adding">
+            Add company
           </Button>
         </>
       }
     >
       <form
         id="create-company"
-        aria-label="Create company"
+        aria-label="Add company"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();
           f.setTouched(true);
           if (f.valid) create.mutate();
         }}
-        style={{ display: "grid", gap: "var(--sp-4)" }}
+        className="flex flex-col gap-4"
       >
         <Input label="Name" value={f.name} onChange={(e) => f.setName(e.target.value)} error={f.nameError} required />
         <Input
           label="CIN"
-          className="data"
           value={f.cin}
           onChange={(e) => f.setCin(e.target.value)}
           onBlur={() => f.setTouched(true)}
@@ -111,9 +111,7 @@ export function CreateCompanyDialog({ onClose }: { onClose: () => void }) {
         />
         <Input label="Sector" value={f.sector} onChange={(e) => f.setSector(e.target.value)} placeholder="Oil & gas" />
         {create.isError ? (
-          <p role="alert" className="field-error">
-            {(create.error as Error).message}
-          </p>
+          <ErrorState compact title="The company was not created" error={create.error} />
         ) : null}
       </form>
     </Dialog>
@@ -160,12 +158,11 @@ export function EditCompanyDialog({ company, onClose }: { company: Company; onCl
           f.setTouched(true);
           if (f.valid) save.mutate();
         }}
-        style={{ display: "grid", gap: "var(--sp-4)" }}
+        className="flex flex-col gap-4"
       >
         <Input label="Name" value={f.name} onChange={(e) => f.setName(e.target.value)} error={f.nameError} />
         <Input
           label="CIN"
-          className="data"
           value={f.cin}
           onChange={(e) => f.setCin(e.target.value)}
           onBlur={() => f.setTouched(true)}
@@ -173,9 +170,7 @@ export function EditCompanyDialog({ company, onClose }: { company: Company; onCl
         />
         <Input label="Sector" value={f.sector} onChange={(e) => f.setSector(e.target.value)} />
         {save.isError ? (
-          <p role="alert" className="field-error">
-            {(save.error as Error).message}
-          </p>
+          <ErrorState compact title="The changes were not saved" error={save.error} />
         ) : null}
       </form>
     </Dialog>

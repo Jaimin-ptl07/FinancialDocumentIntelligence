@@ -7,14 +7,16 @@
  *  says why. Export downloads the run as CSV or XLSX. */
 
 import { useQuery } from "@tanstack/react-query";
+import { Download } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { ExtractionRun } from "@/lib/api/schema";
 import { exportExtractionRun, getExtractionResults } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { DRAFT_REVIEW_BLOCKED, TERMINAL_RUN, runVersionLabel, statusOf, valueTarget } from "@/lib/extraction";
+import { DRAFT_REVIEW_BLOCKED, TERMINAL_RUN, runVersionLabel, statusOf, valueTarget, serverMessage } from "@/lib/extraction";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
-import { Badge, Button, Drawer, Skeleton } from "@/components/ui";
+import { Button, EmptyState, ErrorState, Sheet, SkeletonText, StatusPill } from "@/components/ui";
+import { Check } from "@/components/schemas/controls";
 import { ValueCell } from "./ValueCell";
 
 export const resultsKey = (runId: string) => ["extraction-results", runId] as const;
@@ -83,77 +85,95 @@ export function RunResults({
     }
   };
 
+  const head = "sticky top-0 z-10 border-b border-line bg-surface-1 px-3 py-2 text-xs font-medium text-fg-muted";
   return (
-    <section aria-label="Results">
-      <div className="flex items-center justify-between" style={{ gap: "var(--sp-3)", flexWrap: "wrap", marginBottom: "var(--sp-2)" }}>
-        <h2 className="eyebrow">
-          Results of run <span className="data">{run.id.slice(0, 8)}</span> · {runVersionLabel(run)}
-          {run.is_draft ? <>{" "}<Badge>Dry run</Badge></> : null}
+    <section aria-label="Results" className="flex min-w-0 flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold text-fg">
+          <span>
+            Results of run <span className="font-mono text-sm">{run.id.slice(0, 8)}</span>
+          </span>
+          <StatusPill>{runVersionLabel(run)}</StatusPill>
+          {run.is_draft ? <StatusPill tone="warning">Dry run</StatusPill> : null}
         </h2>
-        <div className="flex items-center" style={{ gap: "var(--sp-2)" }}>
-          <label className="flex items-center" style={{ gap: "var(--sp-1)", fontSize: "var(--text-xs)" }}>
-            <input type="checkbox" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)} />
+        <div className="flex flex-wrap items-center gap-3">
+          <Check className="text-xs" checked={onlyReview} onChange={(e) => setOnlyReview(e.target.checked)}>
             Only values waiting for review
-          </label>
+          </Check>
           <Button size="sm" disabled={exporting !== null} onClick={() => void download("csv")}>
+            <Download aria-hidden="true" className="size-3.5" />
             {exporting === "csv" ? "Exporting" : "Export CSV"}
           </Button>
           <Button size="sm" disabled={exporting !== null} onClick={() => void download("xlsx")}>
+            <Download aria-hidden="true" className="size-3.5" />
             {exporting === "xlsx" ? "Exporting" : "Export XLSX"}
           </Button>
         </div>
       </div>
       {blocked ? (
-        <p role="note" className="sheet-flat" style={{ padding: "var(--sp-2) var(--sp-3)", fontSize: "var(--text-sm)", marginBottom: "var(--sp-2)" }}>
+        <p role="note" className="rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg-muted">
           {blocked}
         </p>
       ) : null}
       {companyId ? (
-        <p style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginBottom: "var(--sp-2)" }}>
-          Showing only {companyName ?? "this Company"}&apos;s filings.{" "}
+        <p className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+          Showing only {companyName ?? "this Company"}&apos;s filings.
           {onShowAllCompanies ? (
-            <button type="button" className="btn btn-sm" onClick={onShowAllCompanies}>Show every filing</button>
+            <Button size="sm" variant="ghost" onClick={onShowAllCompanies}>Show every filing</Button>
           ) : null}
         </p>
       ) : null}
-      {exportError ? <p role="alert" style={{ fontSize: "var(--text-sm)" }}>{exportError}</p> : null}
-      {results.isError ? <p role="alert">{(results.error as Error).message}</p> : null}
-      {!table ? (results.isPending ? <Skeleton height="10rem" /> : null) : rows.length === 0 ? (
-        <p style={{ color: "var(--ink-soft)", fontSize: "var(--text-sm)" }}>This run covers no filing to show here.</p>
+      {exportError ? <ErrorState compact title="The export did not download" error={serverMessage(exportError)} /> : null}
+      {results.isError ? (
+        <ErrorState title="The results did not load" error={serverMessage(results.error)} onRetry={() => void results.refetch()} retrying={results.isFetching} />
+      ) : null}
+      {!table ? (
+        results.isPending ? (
+          <div aria-busy="true" className="rounded-lg border border-line bg-surface-1 p-4">
+            <span className="sr-only">Loading the results</span>
+            <SkeletonText lines={5} />
+          </div>
+        ) : null
+      ) : rows.length === 0 ? (
+        <EmptyState title="Nothing to show here" description="This run covers no filing to show here."
+          action={companyId && onShowAllCompanies ? <Button onClick={onShowAllCompanies}>Show every filing</Button> : undefined} />
       ) : (
-        <div className="table-scroll sheet" style={{ maxHeight: "70vh" }}>
-          <table className="ledger-table">
+        <div className="max-h-[calc(100dvh-var(--chrome-h))] overflow-auto rounded-lg border border-line bg-surface-1">
+          <table className="w-full border-separate border-spacing-0 text-sm">
             <caption className="sr-only">Extracted values: Fields by filing</caption>
             <thead>
               <tr>
-                <th scope="col">Field</th>
+                <th scope="col" className={`${head} left-0 z-20 text-left`}>Field</th>
                 {rows.map((r) => (
-                  <th key={r.doc_id} scope="col" className="num">
-                    {r.fiscal_year ?? "—"}
-                    <div style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)", fontWeight: 400 }}>{r.doc_key ?? r.doc_id.slice(0, 8)}</div>
+                  <th key={r.doc_id} scope="col" className={`${head} text-right`}>
+                    <span className="tabular block text-fg">{r.fiscal_year ?? "—"}</span>
+                    <span className="block font-normal">{r.doc_key ?? r.doc_id.slice(0, 8)}</span>
                   </th>
                 ))}
               </tr>
             </thead>
             <tbody>
+              {columns.length === 0 ? (
+                <tr><td colSpan={rows.length + 1} className="px-3 py-4 text-fg-muted">No value is waiting for review.</td></tr>
+              ) : null}
               {columns.map((c) => (
-                <tr key={c.field_id}>
-                  <th scope="row" style={{ textTransform: "none", letterSpacing: 0, fontFamily: "inherit", fontSize: "var(--text-sm)", color: "var(--ink)" }}>
+                <tr key={c.field_id} className="group/row hover:bg-surface-2">
+                  <th scope="row" className="sticky left-0 border-b border-line bg-surface-1 px-3 py-2 text-left align-top font-normal text-fg group-last/row:border-b-0 group-hover/row:bg-surface-2">
                     {c.name}
-                    {c.tag ? <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)", marginLeft: "var(--sp-1)" }}>{c.tag}</span> : null}
+                    {c.tag ? <span className="ml-2 font-mono text-xs text-fg-subtle">{c.tag}</span> : null}
                   </th>
                   {rows.map((r) => {
                     const value = byCell.get(r.doc_id)?.get(c.field_id);
                     const label = `${c.name}, ${filingName(r)}`;
                     const target = value ? valueTarget(r.doc_id, value, label) : null;
                     return (
-                      <td key={r.doc_id} className="num">
+                      <td key={r.doc_id} className="border-b border-line px-3 py-2 text-right align-top group-last/row:border-b-0">
                         {value ? (
                           <ValueCell value={value} docId={r.doc_id} label={label} target={target}
                             active={evidence?.label === label} onOpen={setEvidence}
                             cacheKey={resultsKey(run.id)} reviewBlocked={blocked} reviewAll />
                         ) : (
-                          <span style={{ color: "var(--ink-faint)" }}>…</span>
+                          <span className="text-fg-subtle" title="Not read yet">…</span>
                         )}
                       </td>
                     );
@@ -164,10 +184,9 @@ export function RunResults({
           </table>
         </div>
       )}
-      <Drawer open={evidence !== null} onClose={() => setEvidence(null)} title="Evidence"
-        description={evidence?.label}>
+      <Sheet open={evidence !== null} onClose={() => setEvidence(null)} title="Evidence" description={evidence?.label}>
         <EvidencePanel target={evidence} companyId={companyId ?? null} />
-      </Drawer>
+      </Sheet>
     </section>
   );
 }

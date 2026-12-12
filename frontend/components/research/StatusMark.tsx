@@ -1,32 +1,23 @@
-import { presentStatus } from "@/lib/claims";
+import { Ban, type LucideIcon } from "lucide-react";
 
-/** A Claim's status in the ledger's own marks: verified is weight + tick
- *  glyph, not verified / inconclusive is the flag's underline, contradicted
- *  is struck ink. Never the tether: a status is a judgement, not a source. */
+import { presentStatus } from "@/lib/claims";
+import { type PillTone, StatusPill } from "@/components/ui";
+
+const TONES: Record<string, { tone: PillTone; icon?: LucideIcon }> = {
+  tick: { tone: "verified" },
+  flag: { tone: "unverified" },
+  struck: { tone: "negative", icon: Ban },
+};
+
+/** A Claim's verification status: an icon and the word, in the colour that
+ *  means it -- never the colour alone. Verified is the check; not verified
+ *  and inconclusive are the question mark; contradicted is struck out. */
 export function StatusMark({ status }: { status: string }) {
   const s = presentStatus(status);
+  const { tone, icon } = TONES[s.mark];
   return (
-    <span
-      className="data"
-      title={s.meaning}
-      style={{
-        display: "inline-flex",
-        alignItems: "baseline",
-        gap: "var(--sp-1)",
-        fontSize: "var(--text-2xs)",
-        letterSpacing: "0.04em",
-        textTransform: "uppercase",
-        whiteSpace: "nowrap",
-        fontWeight: s.mark === "tick" ? 600 : 500,
-        color: s.mark === "tick" ? "var(--tick)" : s.mark === "flag" ? "var(--flag)" : "var(--ink-soft)",
-        textDecoration:
-          s.mark === "flag" ? "underline" : s.mark === "struck" ? "line-through" : undefined,
-        textDecorationStyle: s.mark === "flag" ? "dotted" : undefined,
-        textUnderlineOffset: "3px",
-      }}
-    >
-      <span aria-hidden="true">{s.glyph}</span>
+    <StatusPill tone={tone} icon={icon} title={s.meaning}>
       {s.label}
-    </span>
+    </StatusPill>
   );
 }

@@ -102,8 +102,8 @@ describe("HistoryPanels", () => {
     expect(within(rows[3]).getByText("Promoted: eval passed · 0 drops · 1 regressed")).toBeInTheDocument();
     expect(rows[4]).toHaveTextContent("seed");
     // Roll back only on retired rows.
-    expect(within(rows[1]).queryByRole("button")).not.toBeInTheDocument();
-    expect(within(rows[2]).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(rows[1]).queryByRole("button", { name: /Roll back/ })).not.toBeInTheDocument();
+    expect(within(rows[2]).queryByRole("button", { name: /Roll back/ })).not.toBeInTheDocument();
     expect(within(rows[3]).getByRole("button", { name: "Roll back research to v2" })).toBeInTheDocument();
     // And the model's own history.
     expect(await screen.findByRole("region", { name: "History of the research.turn model config" })).toBeInTheDocument();
@@ -190,6 +190,34 @@ describe("HistoryPanels", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByText(/Prompt draft v6/)).not.toBeInTheDocument();
+  });
+});
+
+describe("HistoryPanel version text", () => {
+  it("opens a stored prompt version's text in a side sheet, read only when asked for", async () => {
+    serve();
+    let asked = 0;
+    server.use(http.get(`${REGISTRY}/prompts/research/versions/2`, () => {
+      asked += 1;
+      return HttpResponse.json(version({ id: "v2", version: 2, status: "retired", text: "You are an analyst. Be brief." }));
+    }));
+    const user = userEvent.setup();
+    renderWithQuery(<HistoryPanel kind="prompt" name="research" />);
+
+    const panel = await promptHistory();
+    expect(asked).toBe(0);
+    await user.click(within(panel).getByRole("button", { name: "View research v2 text" }));
+    const sheet = await screen.findByRole("dialog", { name: "research v2" });
+    expect(await within(sheet).findByRole("region", { name: "research v2 text" })).toHaveTextContent("Be brief.");
+    await user.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("offers no text view on a model config's versions", async () => {
+    serve();
+    renderWithQuery(<HistoryPanel kind="model" name="research.turn" />);
+    const panel = await screen.findByRole("region", { name: "History of the research.turn model config" });
+    expect(within(panel).queryByRole("button", { name: /View/ })).not.toBeInTheDocument();
   });
 });
 

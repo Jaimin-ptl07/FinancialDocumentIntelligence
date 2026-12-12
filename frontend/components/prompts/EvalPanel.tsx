@@ -18,7 +18,7 @@
  *  In prod there is no drafting (spec sec 5.8): this panel is not shown. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { RegistryDraftSummary, RegistryEvalRun } from "@/lib/api/schema";
 import {
@@ -42,9 +42,9 @@ import {
   useSessionGeneration,
   useUnsavedEdits,
 } from "@/lib/llmRegistry";
-import { Badge, Button, Input, StatusMark } from "@/components/ui";
+import { Button, EmptyState, ErrorState, Input, StatusPill, cn, type PillTone } from "@/components/ui";
 import { rekeyWarning } from "./ModelDraft";
-import { asRecord, asStrings, list, soft, useRegistryRefresh, type Json } from "./shared";
+import { asRecord, asStrings, card, codeBox, list, refusal, soft, subhead, useRegistryRefresh, type Json } from "./shared";
 
 /** How often a queued or running eval is read again. */
 export const EVAL_POLL_MS = 5_000;
@@ -54,7 +54,12 @@ const UNSAVED_EVAL = "Save or discard your edits before running an eval.";
 export const NOT_APPROVABLE = "Not approvable yet";
 const JUDGE_LABEL = "Include LLM judge (scores shown only, never gates)";
 
-const row = { display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" } as const;
+const row = "flex flex-wrap items-center gap-2";
+
+/** A gate state (lib/llmRegistry `gateLabel`) as a pill tone. */
+export const GATE_TONE: Record<string, PillTone> = {
+  running: "running", awaiting: "warning", failed: "negative", verified: "positive", neutral: "pending",
+};
 
 const inr = (n: number) => `INR ${n.toFixed(2)}`;
 const isActive = (status: string | null | undefined) => status === "queued" || status === "running";
@@ -80,20 +85,22 @@ function ScoreTable({ scores }: { scores: Json | null }) {
   const kinds = [...new Set([...Object.keys(live ?? {}), ...Object.keys(draft ?? {})])].sort();
   if (kinds.length === 0) return null;
   return (
-    <div className="table-scroll">
-      <table className="ledger-table" aria-label="Scores, live → draft">
+    <div className="overflow-auto rounded-md border border-line">
+      <table className="w-full border-separate border-spacing-0 text-sm" aria-label="Scores, live → draft">
         <thead>
           <tr>
-            <th scope="col">Kind</th>
-            {METRICS.map(([key, label]) => <th key={key} scope="col" className="num">{label}</th>)}
+            <th scope="col" className="h-8 border-b border-line px-3 text-left text-xs font-medium text-fg-muted">Kind</th>
+            {METRICS.map(([key, label]) => (
+              <th key={key} scope="col" className="h-8 border-b border-line px-3 text-right text-xs font-medium text-fg-muted">{label}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
           {kinds.map((kind) => (
-            <tr key={kind}>
-              <td className="data">{kind}</td>
+            <tr key={kind} className="group/row">
+              <td className="h-9 border-b border-line px-3 font-mono text-xs group-last/row:border-b-0">{kind}</td>
               {METRICS.map(([key]) => (
-                <td key={key} className="num data">
+                <td key={key} className="tabular h-9 border-b border-line px-3 text-right group-last/row:border-b-0">
                   {`${two(asNumber(asRecord(live?.[kind])?.[key]))} → ${two(asNumber(asRecord(draft?.[kind])?.[key]))}`}
                 </td>
               ))}
@@ -118,44 +125,52 @@ export function EvalResult({ run, langfuseUrl }: { run: RegistryEvalRun; langfus
 
   let mark;
   if (isActive(run.status)) {
-    mark = <StatusMark state="running" label={run.status === "queued" ? "Queued" : "Running"} />;
+    mark = <StatusPill tone="running">{run.status === "queued" ? "Queued" : "Running"}</StatusPill>;
   } else if (run.status === "passed") {
-    mark = <StatusMark state="verified" label="Passed: no regression against live" />;
+    mark = <StatusPill tone="positive">Passed: no regression against live</StatusPill>;
   } else if (verdict) {
-    mark = <StatusMark state="failed" label="Failed: regressed against live" />;
+    mark = <StatusPill tone="negative">Failed: regressed against live</StatusPill>;
   } else {
-    mark = <StatusMark state="failed" label="Failed: the eval did not finish" />;
+    mark = <StatusPill tone="negative">Failed: the eval did not finish</StatusPill>;
   }
+  const active = isActive(run.status);
+  const share = run.items_total > 0 ? Math.min(1, run.items_done / run.items_total) : 0;
 
   return (
-    <div style={{ display: "grid", gap: "var(--sp-2)" }}>
-      <p style={{ ...row, margin: 0 }} aria-live="polite">
+    <div className="flex flex-col gap-3">
+      <p className={cn(row, "m-0")} aria-live="polite">
         {mark}
-        <span style={soft}>{progress}</span>
-        {run.include_judge ? <span style={soft}>· with LLM judge</span> : null}
-        {run.cost_inr != null ? <span style={soft}>· spent {inr(run.cost_inr)}</span> : null}
+        <span className={cn(soft, "tabular")}>{progress}</span>
+        {run.include_judge ? <span className={soft}>with LLM judge</span> : null}
+        {run.cost_inr != null ? <span className={cn(soft, "tabular")}>spent {inr(run.cost_inr)}</span> : null}
       </p>
-      {run.error ? <p role="alert" className="field-error" style={{ margin: 0 }}>{run.error}</p> : null}
+      {active ? (
+        <div role="progressbar" aria-label="Eval progress" aria-valuemin={0} aria-valuemax={run.items_total}
+          aria-valuenow={run.items_done} className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-surface-2">
+          <div className="h-full rounded-full bg-accent transition-ui" style={{ width: `${share * 100}%` }} />
+        </div>
+      ) : null}
+      {run.error ? <p role="alert" className={refusal}>{run.error}</p> : null}
       {drops.length > 0 ? (
-        <div>
-          <h4 className="eyebrow" style={{ margin: "0 0 var(--sp-1)" }}>Drops</h4>
-          <ul aria-label="Drops" style={list}>
-            {drops.map((d) => <li key={d} className="data">{d}</li>)}
+        <div className="flex flex-col gap-1">
+          <h4 className={subhead}>Drops</h4>
+          <ul aria-label="Drops" className={list}>
+            {drops.map((d) => <li key={d} className="font-mono text-xs leading-5">{d}</li>)}
           </ul>
         </div>
       ) : null}
       {regressed.length > 0 ? (
-        <div>
-          <h4 className="eyebrow" style={{ margin: "0 0 var(--sp-1)" }}>Regressed items</h4>
-          <ul aria-label="Regressed items" style={list}>
+        <div className="flex flex-col gap-1">
+          <h4 className={subhead}>Regressed items</h4>
+          <ul aria-label="Regressed items" className={list}>
             {regressed.map((item) => {
               const traces = tracesOf(scores, item);
               const draftUrl = langfuseTraceUrl(langfuseUrl, traces.draft);
               const liveUrl = langfuseTraceUrl(langfuseUrl, traces.live);
               return (
-                <li key={item} className="data">
-                  {draftUrl ? <a href={draftUrl} target="_blank" rel="noreferrer">{`${item} (draft trace)`}</a> : item}
-                  {liveUrl ? <> · <a href={liveUrl} target="_blank" rel="noreferrer">live trace</a></> : null}
+                <li key={item} className="font-mono text-xs leading-5">
+                  {draftUrl ? <a className={link} href={draftUrl} target="_blank" rel="noreferrer">{`${item} (draft trace)`}</a> : item}
+                  {liveUrl ? <>, <a className={link} href={liveUrl} target="_blank" rel="noreferrer">live trace</a></> : null}
                 </li>
               );
             })}
@@ -164,9 +179,9 @@ export function EvalResult({ run, langfuseUrl }: { run: RegistryEvalRun; langfus
       ) : null}
       <ScoreTable scores={scores} />
       {judge != null ? (
-        <details>
-          <summary style={soft}>LLM judge scores (shown only, never gates)</summary>
-          <pre className="data" style={{ margin: 0, fontSize: "var(--text-sm)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        <details className="text-sm">
+          <summary className="focus-ring cursor-pointer rounded-sm text-fg-muted hover:text-fg">LLM judge scores (shown only, never gates)</summary>
+          <pre className={cn(codeBox, "mt-2 whitespace-pre-wrap wrap-anywhere")}>
             {JSON.stringify(judge, null, 2)}
           </pre>
         </details>
@@ -175,8 +190,14 @@ export function EvalResult({ run, langfuseUrl }: { run: RegistryEvalRun; langfus
   );
 }
 
+const link = "focus-ring rounded-sm text-accent underline-offset-2 hover:underline";
+
 /** The selected operation's drafts, each with its eval and approval. */
-export function EvalPanels({ operation, pollMs = EVAL_POLL_MS }: { operation: string; pollMs?: number }) {
+export function EvalPanels({ operation, pollMs = EVAL_POLL_MS, emptyAction }: {
+  operation: string; pollMs?: number;
+  /** With it, an operation with no draft says so and offers this one action. */
+  emptyAction?: ReactNode;
+}) {
   const access = useRegistryAccess();
   const generation = useSessionGeneration();
   // Lives here: an approved draft leaves the list, and its panel with it.
@@ -191,9 +212,17 @@ export function EvalPanels({ operation, pollMs = EVAL_POLL_MS }: { operation: st
   const op = operations.data?.find((o) => o.operation === operation);
   if (!op) return null;
   return (
-    <div style={{ display: "grid", gap: "var(--sp-6)" }}>
+    <div className="flex flex-col gap-4">
       {approved?.operation === operation ? (
-        <p role="status" style={{ margin: 0, fontWeight: "var(--weight-semibold)" }}>{approved.text}</p>
+        <p role="status" className="m-0 flex items-center gap-2 text-sm font-medium text-fg">
+          <StatusPill tone="positive">Live</StatusPill>
+          {approved.text}
+        </p>
+      ) : null}
+      {op.drafts.length === 0 && emptyAction ? (
+        <EmptyState title="No draft to test"
+          description="Save a prompt or model draft first. Its evaluation run and approval then show here."
+          action={emptyAction} />
       ) : null}
       {op.drafts.map((d) => (
         <EvalPanel key={`${d.kind}:${d.name}:${d.version}`} operation={op.operation} draft={d}
@@ -290,69 +319,81 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
   const problemsId = `${id}-problems`;
 
   return (
-    <section aria-label={`Gate for ${draftTitle(draft).toLowerCase()} (${draft.name})`}
-      style={{ display: "grid", gap: "var(--sp-3)", borderTop: "var(--hairline)", paddingTop: "var(--sp-4)" }}>
-      <header style={row}>
-        <h2 style={{ margin: 0, fontSize: "var(--text-md)" }}>
-          {draftTitle(draft)} <span className="data" style={{ fontWeight: "normal" }}>{draft.name}</span>
+    <section aria-label={`Gate for ${draftTitle(draft).toLowerCase()} (${draft.name})`} className={card}>
+      <header className={row}>
+        <h2 className="m-0 text-base font-semibold text-fg">
+          {draftTitle(draft)} <span className="font-mono text-sm font-normal text-fg-muted">{draft.name}</span>
         </h2>
-        <StatusMark state={label.state} label={label.label} />
-        {reviewOnly ? <Badge title="No eval gates this operation; the admin's review does">Review only</Badge> : null}
+        <StatusPill tone={GATE_TONE[label.state]}>{label.label}</StatusPill>
+        {reviewOnly ? <StatusPill title="No eval gates this operation; the admin's review does">Review only</StatusPill> : null}
       </header>
 
       {reviewOnly ? (
-        <p style={{ ...soft, margin: 0 }}>No eval covers {operation}: approving it rests on your review of the draft.</p>
+        <p className={cn(soft, "m-0")}>No eval covers {operation}: approving it rests on your review of the draft.</p>
       ) : (
-        <div style={{ display: "grid", gap: "var(--sp-2)" }}>
-          <h3 className="eyebrow" style={{ margin: 0 }}>Eval</h3>
-          <p style={{ ...row, margin: 0 }}>
+        <div className="flex flex-col gap-3">
+          <div>
+            <h3 className="m-0 text-sm font-semibold text-fg">Evaluation run</h3>
+            <p className={cn(soft, "m-0")}>Runs the saved draft over the evaluation set and compares it with live.</p>
+          </div>
+          <p className={cn(row, "m-0 text-sm")}>
             {e ? (
               <>
-                <span className="data">
+                <span className="tabular text-fg">
                   {`≈ ${inr(e.estimate_inr)}; remaining today${e.remaining_cap_inr === null ? ": no cap" : ` ${inr(e.remaining_cap_inr)}`}`}
                 </span>
-                <span style={soft}>· {e.items} items{e.estimate_inr === 0 ? " · no recent runs to estimate from" : ""}</span>
+                <span className={cn(soft, "tabular")}>{e.items} items{e.estimate_inr === 0 ? ", no recent runs to estimate from" : ""}</span>
               </>
             ) : estimate.isError ? (
-              <span role="alert" className="field-error">{(estimate.error as Error).message}</span>
-            ) : <span style={soft}>Estimating the cost…</span>}
+              <span role="alert" className="text-negative">{(estimate.error as Error).message}</span>
+            ) : <span className={soft}>Estimating the cost…</span>}
           </p>
-          <label style={{ ...row, fontSize: "var(--text-sm)" }}>
-            <input type="checkbox" checked={includeJudge} onChange={(ev) => setIncludeJudge(ev.target.checked)} />
+          <label className={cn(row, "text-sm text-fg")}>
+            <input type="checkbox" className="size-4 accent-(--accent)" checked={includeJudge} onChange={(ev) => setIncludeJudge(ev.target.checked)} />
             {JUDGE_LABEL}
           </label>
-          <div style={row}>
-            <Button variant="primary" disabled={!canRun} busy={start.isPending} busyLabel="Starting"
+          <div className={row}>
+            <Button variant={gate.approvable ? "secondary" : "primary"} disabled={!canRun} busy={start.isPending} busyLabel="Starting"
               onClick={() => start.mutate()}>
               Run eval
             </Button>
-            {overCap ? <span style={soft}>{OVER_CAP}</span> : null}
-            {unsaved && !overCap ? <span style={soft}>{UNSAVED_EVAL}</span> : null}
+            {overCap ? <span className={soft}>{OVER_CAP}</span> : null}
+            {unsaved && !overCap ? <span className={soft}>{UNSAVED_EVAL}</span> : null}
           </div>
-          {start.isError ? <p role="alert" className="field-error" style={{ margin: 0 }}>{(start.error as Error).message}</p> : null}
-          {evalRun.data ? <EvalResult run={evalRun.data} langfuseUrl={langfuseUrl} /> : null}
-          {evalRun.isError ? <p role="alert" className="field-error" style={{ margin: 0 }}>{(evalRun.error as Error).message}</p> : null}
+          {start.isError ? <p role="alert" className={refusal}>{(start.error as Error).message}</p> : null}
+          {evalRun.data ? (
+            <div className="rounded-md border border-line bg-surface-2 p-3">
+              <EvalResult run={evalRun.data} langfuseUrl={langfuseUrl} />
+            </div>
+          ) : null}
+          {evalRun.isError ? <ErrorState compact title="The eval did not load" error={evalRun.error} onRetry={() => void evalRun.refetch()} /> : null}
         </div>
       )}
 
-      <div style={{ display: "grid", gap: "var(--sp-2)" }}>
-        <h3 className="eyebrow" style={{ margin: 0 }}>Approve</h3>
+      <div className="flex flex-col gap-3 border-t border-line pt-4">
+        <h3 className="m-0 text-sm font-semibold text-fg">Approve</h3>
         {!gate.approvable ? (
-          <ul id={problemsId} aria-label="Why it cannot be approved yet" style={list}>
+          <ul id={problemsId} aria-label="Why it cannot be approved yet" className={list}>
             {(gate.problems.length > 0 ? gate.problems : [NOT_APPROVABLE]).map((p) => <li key={p}>{p}</li>)}
           </ul>
         ) : null}
-        {rekey ? <p style={{ margin: 0, fontSize: "var(--text-sm)" }}><strong>Note:</strong> {rekey}</p> : null}
-        <div style={{ ...row, alignItems: "end" }}>
-          <Input label="Approval note" value={note} maxLength={2000} onChange={(ev) => setNote(ev.target.value)} />
-          <Button variant="primary" disabled={!gate.approvable || unsaved || running} busy={approve.isPending} busyLabel="Approving"
+        {rekey ? (
+          <p className="m-0 rounded-md border border-warning-line bg-warning-subtle px-3 py-2 text-sm text-fg">
+            <strong className="font-semibold">Note:</strong> {rekey}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-80">
+            <Input label="Approval note" value={note} maxLength={2000} onChange={(ev) => setNote(ev.target.value)} />
+          </div>
+          <Button variant={gate.approvable ? "primary" : "secondary"} disabled={!gate.approvable || unsaved || running} busy={approve.isPending} busyLabel="Approving"
             aria-describedby={!gate.approvable ? problemsId : undefined}
             onClick={() => approve.mutate()}>
             Approve
           </Button>
-          {unsaved ? <span style={soft}>{UNSAVED_APPROVE}</span> : null}
+          {unsaved ? <span className={soft}>{UNSAVED_APPROVE}</span> : null}
         </div>
-        {approve.isError ? <p role="alert" className="field-error" style={{ margin: 0 }}>{(approve.error as Error).message}</p> : null}
+        {approve.isError ? <p role="alert" className={refusal}>{(approve.error as Error).message}</p> : null}
       </div>
     </section>
   );

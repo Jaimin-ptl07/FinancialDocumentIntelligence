@@ -53,6 +53,9 @@ export function useOverlay({
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // A menu or popover open inside (or beside) the layer took this
+        // Escape to close itself: one press closes one thing.
+        if (event.defaultPrevented) return;
         event.stopPropagation();
         close.current();
         return;

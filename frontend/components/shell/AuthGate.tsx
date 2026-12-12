@@ -4,11 +4,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/Feedback";
 import { hasSession, logout, onSessionExpired, restoreSession } from "@/lib/auth";
 import { loginHref } from "@/lib/returnTo";
-import { Breadcrumbs } from "./Breadcrumbs";
-import { Spine } from "./Spine";
+import { AppShell } from "./AppShell";
 
 /** The login wall in the browser (T4), wrapped around the app shell.
  *
@@ -21,7 +20,9 @@ import { Spine } from "./Spine";
  *  /login renders bare: no shell, no session check, nothing to loop on. */
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  if (pathname === "/login") return <>{children}</>;
+  // /design-system is the development-only reference: it needs no session
+  // and no shell (and answers 404 in a production build).
+  if (pathname === "/login" || pathname === "/design-system") return <>{children}</>;
   return <GatedShell pathname={pathname}>{children}</GatedShell>;
 }
 
@@ -87,37 +88,23 @@ function GatedShell({
 
   if (unreachable) {
     return (
-      <div style={{ padding: "var(--sp-8)" }}>
-        <p role="alert" style={{ fontSize: "var(--text-sm)", marginBottom: "var(--sp-3)" }}>
-          Cannot reach the server to check your session.
-        </p>
-        <Button
-          onClick={() => {
+      <div className="mx-auto max-w-xl p-8">
+        <ErrorState
+          title="Cannot reach the server to check your session."
+          onRetry={() => {
             setUnreachable(false);
             setAttempt((n) => n + 1);
           }}
-        >
-          Try again
-        </Button>
+        />
       </div>
     );
   }
   if (!ready) {
     return (
-      <p className="eyebrow" style={{ padding: "var(--sp-8)" }}>
+      <p role="status" className="p-8 text-sm text-fg-muted">
         Checking your session
       </p>
     );
   }
-  return (
-    <div className="app-shell">
-      <Spine onSignOut={signOut} />
-      <div className="app-main">
-        <div className="app-chrome">
-          <Breadcrumbs />
-        </div>
-        <main className="flex-1 min-w-0">{children}</main>
-      </div>
-    </div>
-  );
+  return <AppShell onSignOut={signOut}>{children}</AppShell>;
 }

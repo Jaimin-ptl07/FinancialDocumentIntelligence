@@ -18,11 +18,14 @@
  *  representations of one rule drifting apart is the shape of the RITES
  *  note-grammar bug, where all 10 references silently resolved to nothing. */
 
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getArtifact, getDocument, pdfUrl } from "@/lib/api";
 import { filingLabel } from "@/lib/documents";
-import { PageHeader } from "@/components/shell/PageHeader";
+import { IconButton } from "@/components/ui/Button";
+import { StatusPill } from "@/components/ui/StatusPill";
+import { Tabs } from "@/components/ui/Tabs";
 import { PdfCanvas } from "@/components/viewer/PdfCanvas";
 import { FactsPanel } from "@/components/fog/FactsPanel";
 import { AttentionPanel } from "@/components/fog/AttentionPanel";
@@ -47,10 +50,18 @@ const EMPTY_HEALTH: Health = {
 
 const STAGES = ["fog_objects", "fog_mapping", "fog_reason"] as const;
 
-export function FogViewer({ docId }: { docId: string }) {
+/** `?page=N` in the address opens the Report at that page (an Evidence pane's
+ *  "Open report" link uses it); anything else starts at page 1. */
+export function pageFromParam(value: string | string[] | undefined): number {
+  const n = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+export function FogViewer({ docId, initialPage = 1 }: { docId: string; initialPage?: number }) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const [pageCount, setPageCount] = useState<number | null>(null);
+  const [tab, setTab] = useState("facts");
 
   const { data: doc } = useQuery({
     queryKey: ["document", docId],
@@ -102,90 +113,77 @@ export function FogViewer({ docId }: { docId: string }) {
 
   const onPageCount = useCallback((count: number) => setPageCount(count), []);
 
+  const tabs = [
+    { id: "facts", label: `Facts ${facts.length}` },
+    { id: "attention", label: `Needs attention ${contested.length + unmapped.length}` },
+    { id: "health", label: "Health" },
+  ];
+  const tabLabel = tabs.find((t) => t.id === tab)?.label ?? "";
+
   return (
-    <>
-      <PageHeader
-        eyebrow={filingLabel(doc)}
-        title={basis ? `Basis: ${basis}` : "No basis in this filing"}
-      />
+    <div className="flex h-[calc(100dvh-var(--chrome-h))] min-h-0 flex-col">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-line bg-surface-1 px-4 py-2 lg:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <h1 className="truncate text-base font-semibold text-fg">{filingLabel(doc)}</h1>
+          {basis ? (
+            <StatusPill tone="neutral">{basis.charAt(0).toUpperCase() + basis.slice(1)}</StatusPill>
+          ) : (
+            <StatusPill tone="warning">No basis in this report</StatusPill>
+          )}
+        </div>
+        <div role="group" aria-label="Pages" className="flex items-center gap-1">
+          <IconButton size="sm" label="Previous page" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            <ChevronLeft aria-hidden="true" className="size-4" />
+          </IconButton>
+          <span aria-live="polite" className="tabular px-1 text-sm text-fg-muted">
+            Page {page}
+            {pageCount ? ` of ${pageCount}` : ""}
+          </span>
+          <IconButton
+            size="sm"
+            label="Next page"
+            disabled={pageCount !== null && page >= pageCount}
+            onClick={() => setPage((p) => p + 1)}
+          >
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </IconButton>
+        </div>
+      </header>
 
       {missingStages.length > 0 ? (
-        <div
-          style={{
-            padding: "var(--sp-3) var(--sp-6)",
-            borderBottom: "1px solid var(--rule-soft)",
-          }}
-        >
+        <div role="status" className="shrink-0 border-b border-warning-line bg-warning-subtle px-4 py-2 text-sm text-fg lg:px-6">
           {missingStages.map((stage) => (
-            <p
-              key={stage}
-              style={{ margin: 0, fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}
-            >
-              {stage} has not run for this filing yet — not built.
+            <p key={stage}>
+              The step <span className="font-mono text-xs">{stage}</span> has not run for this report yet, so what
+              depends on it is not built.
             </p>
           ))}
         </div>
       ) : null}
 
-      <div
-        className="viewer-split relative"
-        style={{ height: "var(--page-body-h)" }}
-      >
-        <div
-          className="flex-1 min-w-0 flex flex-col"
-          style={{ borderRight: "1px solid var(--rule)", minHeight: 0 }}
-        >
-          <div
-            className="flex items-center shrink-0"
-            style={{
-              gap: "var(--sp-3)",
-              padding: "var(--sp-2) var(--sp-4)",
-              borderBottom: "1px solid var(--rule-soft)",
-            }}
-          >
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "var(--sp-1) var(--sp-2)" }}
-              disabled={page <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              Previous
-            </button>
-            <span className="data" style={{ fontSize: "var(--text-xs)" }}>
-              Page {page}
-              {pageCount ? ` of ${pageCount}` : ""}
-            </span>
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: "var(--sp-1) var(--sp-2)" }}
-              disabled={pageCount !== null && page >= pageCount}
-              onClick={() => setPage((p) => p + 1)}
-            >
-              Next
-            </button>
-          </div>
-
-          <div className="flex-1 overflow-auto" style={{ padding: "var(--sp-6)" }}>
-            <PdfCanvas
-              url={pdfUrl(docId)}
-              page={page}
-              regions={null}
-              onPageCount={onPageCount}
-            />
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div role="region" aria-label="Report page" tabIndex={0} className="focus-ring min-h-0 min-w-0 flex-1 overflow-auto bg-canvas p-4 lg:p-6">
+          {/* PdfCanvas fits the page to its parent's width; this wrapper keeps
+              the pane's padding out of that measurement. */}
+          <div className="min-w-0">
+            <PdfCanvas url={pdfUrl(docId)} page={page} regions={null} onPageCount={onPageCount} />
           </div>
         </div>
 
-        <div
-          className="viewer-aside overflow-y-auto"
-          style={{ background: "var(--leaf)" }}
+        <aside
+          aria-label="What was read from this report"
+          className="flex min-h-0 w-full flex-1 flex-col border-t border-line bg-surface-1 lg:w-(--drawer-w) lg:flex-none lg:border-l lg:border-t-0"
         >
-          <FactsPanel facts={facts} selected={selectedTag} onSelect={select} />
-          <AttentionPanel contested={contested} unmapped={unmapped} />
-          <HealthPanel health={health} />
-        </div>
+          <div className="shrink-0 px-2">
+            <Tabs label="Report details" items={tabs} value={tab} onChange={setTab} />
+          </div>
+          <div role="region" aria-label={tabLabel} className="min-h-0 flex-1 overflow-y-auto">
+            {tab === "facts" ? <FactsPanel facts={facts} selected={selectedTag} onSelect={select} /> : null}
+            {tab === "attention" ? <AttentionPanel contested={contested} unmapped={unmapped} /> : null}
+            {tab === "health" ? <HealthPanel health={health} /> : null}
+          </div>
+        </aside>
       </div>
-    </>
+    </div>
   );
 }

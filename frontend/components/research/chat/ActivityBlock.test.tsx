@@ -68,13 +68,15 @@ describe("ActivityBlock", () => {
     expect(within(block).getByRole("button", { expanded: true })).toHaveTextContent("Extraction agent: Extract capex");
     const plan = within(block).getByRole("region", { name: "Plan" });
     expect(within(plan).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
-      "✓Find revenue · Research agent (done)",
-      "◌Extract capex · Extraction agent (running)",
+      "Find revenue Research agent (done)",
+      "Extract capex Extraction agent (running)",
     ]);
+    // Each plan item carries its live state, as an icon and in words.
+    expect(within(plan).getAllByRole("listitem").map((li) => li.getAttribute("data-state"))).toEqual(["done", "running"]);
     const tools = within(block).getByRole("list", { name: "Research agent's tool calls" });
     const row = within(tools).getByRole("button", { name: /Searched financial tables/ });
     expect(row).toHaveTextContent("query=revenue");
-    expect(row).toHaveTextContent("3 Evidence · 2.3s");
+    expect(row).toHaveTextContent("3 Evidence, 2.3s");
     expect(within(tools).queryByText("results: 3 items; total: 3")).toBeNull();
     await userEvent.click(row);
     expect(within(tools).getByText("results: 3 items; total: 3")).toBeInTheDocument();
@@ -82,7 +84,7 @@ describe("ActivityBlock", () => {
 
   it("collapses a finished run to one line and expands it again", async () => {
     render(<ActivityBlock activity={buildActivity("r1", finished)} />);
-    const toggle = screen.getByRole("button", { name: /Worked for 42s · 2 tasks · 1 tool call/ });
+    const toggle = screen.getByRole("button", { name: /Worked for 42s, 2 tasks, 1 tool call/ });
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("region", { name: "Plan" })).toBeNull();
     await userEvent.click(toggle);

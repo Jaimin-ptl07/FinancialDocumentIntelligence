@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useEffect } from "react";
 
-import { CompanyConversations } from "@/components/research/chat/CompanyConversations";
+import { CompanyResearch } from "@/components/companies/CompanyResearch";
 
 /** A Company's Research tab: only the Conversations whose scope includes it,
  *  each opening in Research (UX3, #84). An old `?conversation=` link
@@ -15,5 +15,5 @@ export default function Page({ params }: { params: Promise<{ companyId: string }
   useEffect(() => {
     if (legacy) router.replace(`/research/${encodeURIComponent(legacy)}`);
   }, [legacy, router]);
-  return <CompanyConversations companyId={companyId} />;
+  return <CompanyResearch companyId={companyId} />;
 }

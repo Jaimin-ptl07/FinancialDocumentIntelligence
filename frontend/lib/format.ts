@@ -107,3 +107,128 @@ export function formatDay(iso: string | null | undefined): string {
   const at = new Date(iso);
   return Number.isNaN(at.getTime()) ? "—" : DAY.format(at);
 }
+
+// ---------------------------------------------------------------------------
+// Money, as the redesign prints it (ADR-0028): ₹, a scale the reader chose,
+// and the unit ALWAYS labelled. These take an amount in rupees; turning a
+// Financial fact's printed value into rupees is the caller's job.
+// ---------------------------------------------------------------------------
+
+export type MoneyScale = "crore" | "lakh" | "million";
+/** Accountants' parentheses, or a true minus sign (U+2212). */
+export type NegativeStyle = "parentheses" | "minus";
+
+export const MONEY_SCALES: Record<MoneyScale, { divisor: number; unit: string; name: string; locale: string }> = {
+  crore: { divisor: 1e7, unit: "Cr", name: "Crore", locale: "en-IN" },
+  lakh: { divisor: 1e5, unit: "L", name: "Lakh", locale: "en-IN" },
+  // Western grouping: a reader who thinks in millions reads 1,234,567.
+  million: { divisor: 1e6, unit: "Mn", name: "Million", locale: "en-US" },
+};
+
+export interface MoneyOptions {
+  scale?: MoneyScale;
+  negatives?: NegativeStyle;
+  /** Decimal places; by default none at 100 units or more, else up to two. */
+  decimals?: number;
+}
+
+export interface MoneyParts {
+  /** "2,55,324" -- the digits, sign applied per `negatives`, no symbol. */
+  figure: string;
+  /** "₹ Cr" -- always shown beside the figure. */
+  unit: string;
+  /** "₹2,55,324 Cr" or "(₹1,204 Cr)". */
+  text: string;
+  negative: boolean;
+}
+
+/** An amount in rupees, split for a layout that sets the unit apart (a stat
+ *  card, a column header). `null` for a missing or unreadable amount. */
+export function moneyParts(rupees: number | null | undefined, options: MoneyOptions = {}): MoneyParts | null {
+  if (rupees === null || rupees === undefined || !Number.isFinite(rupees)) return null;
+  const { scale = "crore", negatives = "parentheses" } = options;
+  const s = MONEY_SCALES[scale];
+  const scaled = Math.abs(rupees) / s.divisor;
+  const decimals = options.decimals ?? (scaled >= 100 ? 0 : 2);
+  const digits = new Intl.NumberFormat(s.locale, {
+    minimumFractionDigits: options.decimals ?? 0,
+    maximumFractionDigits: decimals,
+  }).format(scaled);
+  // -0.001 crore rounds to "0": not a negative worth printing.
+  const negative = rupees < 0 && /[1-9]/.test(digits);
+  const figure = !negative ? digits : negatives === "parentheses" ? `(${digits})` : `−${digits}`;
+  const body = `₹${digits} ${s.unit}`;
+  const text = !negative ? body : negatives === "parentheses" ? `(${body})` : `−${body}`;
+  return { figure, unit: `₹ ${s.unit}`, text, negative };
+}
+
+/** "₹2,55,324 Cr"; "—" for a missing amount. */
+export function formatMoney(rupees: number | null | undefined, options: MoneyOptions = {}): string {
+  return moneyParts(rupees, options)?.text ?? "—";
+}
+
+/** A signed percentage change between two amounts: "+8.4%", "−3.1%", "0.0%".
+ *  `null` when there is no base to compare with. */
+export function formatChange(current: number | null | undefined, prior: number | null | undefined): string | null {
+  if (current === null || current === undefined || prior === null || prior === undefined) return null;
+  if (!Number.isFinite(current) || !Number.isFinite(prior) || prior === 0) return null;
+  const pct = ((current - prior) / Math.abs(prior)) * 100;
+  const digits = Math.abs(pct).toFixed(1);
+  if (digits === "0.0") return "0.0%";
+  return `${pct > 0 ? "+" : "−"}${digits}%`;
+}
+
+/** One spelling for a Fiscal year everywhere: "FY2025-26". Reports and the
+ *  API spell it several ways ("2025-26", "FY 2025-2026", "FY26", "FY2026" --
+ *  the last two name the year it ENDS in). Anything unrecognised is returned
+ *  unchanged rather than guessed at. */
+export function formatFiscalYear(value: string | null | undefined): string {
+  if (!value) return "—";
+  const v = value.trim();
+  const range = v.match(/^(?:FY)?\s*(\d{4})\s*[-–/]\s*(\d{2}|\d{4})$/i);
+  if (range) return `FY${range[1]}-${range[2].slice(-2)}`;
+  const ending = v.match(/^FY\s*(\d{2}|\d{4})$/i);
+  if (ending) {
+    const end = ending[1].length === 2 ? 2000 + Number(ending[1]) : Number(ending[1]);
+    return `FY${end - 1}-${String(end).slice(-2)}`;
+  }
+  return v;
+}
+
+const RELATIVE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["week", 7 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+  ["minute", 60],
+];
+
+/** "3 hours ago", "yesterday", "2 months ago"; "just now" inside a minute;
+ *  "—" for none. Pair it with `formatDateTime` in a tooltip. */
+export function formatRelative(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "—";
+  const seconds = Math.round((at.getTime() - now.getTime()) / 1000);
+  for (const [unit, size] of RELATIVE_STEPS) {
+    if (Math.abs(seconds) >= size) return RELATIVE.format(Math.trunc(seconds / size), unit);
+  }
+  return "just now";
+}
+
+const DATE_TIME = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+/** "29 Nov 2026, 4:05 pm": the exact moment behind a relative time. */
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const at = new Date(iso);
+  return Number.isNaN(at.getTime()) ? "—" : DATE_TIME.format(at);
+}

@@ -19,6 +19,8 @@ import { CompareRuns } from "@/components/extraction/CompareRuns";
 import { RunPanel } from "@/components/extraction/RunPanel";
 import { RunResults } from "@/components/extraction/RunResults";
 import { RunsList, runsKey, useSchemaRuns } from "@/components/extraction/RunsList";
+import { Plus, X } from "lucide-react";
+
 import { Button } from "@/components/ui";
 
 export function ExtractionTab({
@@ -44,13 +46,14 @@ export function ExtractionTab({
   const nothingToRun = schema.latest_version === null && !schema.owned_by_me;
 
   return (
-    <div className="flex flex-col" style={{ gap: "var(--sp-5)" }}>
-      <div className="flex items-center justify-between" style={{ gap: "var(--sp-3)" }}>
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)", margin: 0 }}>
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-prose text-sm text-fg-muted">
           Run this schema over filings, review what it found, and compare runs to see what a schema edit changed.
         </p>
         <Button variant={launching ? "secondary" : "primary"} aria-expanded={launching} disabled={nothingToRun}
           title={nothingToRun ? "Nothing published to run yet" : undefined} onClick={() => setLaunching(!launching)}>
+          {launching ? <X aria-hidden="true" className="size-4" /> : <Plus aria-hidden="true" className="size-4" />}
           {launching ? "Close" : "New run"}
         </Button>
       </div>
@@ -63,7 +66,8 @@ export function ExtractionTab({
             void queryClient.invalidateQueries({ queryKey: ["extraction-schema", schema.id] });
           }} />
       ) : null}
-      <RunsList schemaId={schema.id} selected={current?.id ?? null} onSelect={setSelected} />
+      <RunsList schemaId={schema.id} selected={current?.id ?? null} onSelect={setSelected}
+        onNewRun={nothingToRun || launching ? undefined : () => setLaunching(true)} />
       {current ? (
         <RunResults run={current} companyId={companyId} companyName={company.data?.name ?? null}
           onShowAllCompanies={onClearCompany} />

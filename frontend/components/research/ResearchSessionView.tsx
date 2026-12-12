@@ -1,14 +1,16 @@
 "use client";
 
-/** A saved Research session (S9, #38): its Findings and the Claims they
- *  rest on, the Evidence snapshots it keeps, the Metric and comparison
- *  results it saved, and its Research reports -- reopened later and
- *  continued, the same way a Conversation's memory carries forward. */
+/** A saved Research session (S9, #38; restyled for ADR-0028): its Findings
+ *  and the Claims they rest on, the Metric and comparison results it saved,
+ *  and its Research reports -- reopened later and continued, the same way a
+ *  Conversation's memory carries forward. Evidence opens in the same pane
+ *  as on the Research screen. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PanelRight } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { Claim } from "@/lib/api/schema";
 import {
@@ -20,13 +22,28 @@ import {
   updateResearchSession,
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
+import { formatFiscalYear } from "@/lib/format";
+import { useEvidencePaneOpen } from "@/lib/researchPrefs";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
-import { RefMark } from "@/components/data/RefMark";
-import { PageHeader } from "@/components/shell/PageHeader";
-import { Panels } from "@/components/shell/Panels";
 import { ResearchReports } from "@/components/reports/ResearchReports";
+import {
+  Button,
+  EmptyState,
+  ErrorState,
+  IconButton,
+  Input,
+  PageTitle,
+  Skeleton,
+  StatusPill,
+  Tabs,
+  Tooltip,
+  buttonClass,
+  cn,
+} from "@/components/ui";
+import { SidePane, useEscapeToClose, useWide } from "./SidePane";
 import { StatusMark } from "./StatusMark";
-import { Button } from "@/components/ui/Button";
+
+type View = "findings" | "reports";
 
 export function ResearchSessionView({ sessionId }: { sessionId: string }) {
   const router = useRouter();
@@ -35,18 +52,27 @@ export function ResearchSessionView({ sessionId }: { sessionId: string }) {
   const findings = useQuery({ queryKey: ["findings", sessionId], queryFn: () => listFindings(sessionId) });
   const evidence = useQuery({ queryKey: ["session-evidence", sessionId], queryFn: () => listSessionEvidence(sessionId) });
   const results = useQuery({ queryKey: ["session-results", sessionId], queryFn: () => getSessionResults(sessionId) });
-  const [panel, setPanel] = useState("findings");
-  const [view, setView] = useState<"findings" | "reports">("findings");
+  const [view, setView] = useState<View>("findings");
   const [target, setTarget] = useState<EvidenceTarget | null>(null);
+  const [paneOpen, setPaneOpen] = useEvidencePaneOpen();
   const [question, setQuestion] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const wide = useWide(root);
+  const paneShown = paneOpen && (wide || target !== null);
   const open = (t: EvidenceTarget) => {
     setTarget(t);
-    setPanel("evidence");
+    setPaneOpen(true);
   };
+  const closePane = () => {
+    setTarget(null);
+    setPaneOpen(false);
+  };
+  useEscapeToClose(paneShown, closePane);
+
   const snapshots = new Map((evidence.data?.evidence ?? []).map((e) => [e.evidence_id, e]));
-  const targetFor = (id: string, label: string): EvidenceTarget => {
+  const targetFor = (id: string, claim: Claim): EvidenceTarget => {
     const s = snapshots.get(id);
-    return { evidence_id: id, doc_id: s?.doc_id ?? null, page: s?.page ?? null, label };
+    return { evidence_id: id, doc_id: s?.doc_id ?? null, page: s?.page ?? null, label: claim.text, value: claim.value };
   };
 
   const proceed = useMutation({
@@ -59,119 +85,252 @@ export function ResearchSessionView({ sessionId }: { sessionId: string }) {
   });
 
   const s = session.data;
+  const list = findings.data?.findings ?? [];
+
   return (
-    <>
-      <PageHeader eyebrow="Research session" title={s?.title ?? "…"} lede={s?.description || undefined}>
-        {s?.conversation_id ? <Link className="btn" href={`/research/${s.conversation_id}`}>Open its Conversation</Link> : null}
-        {s?.company_id ? <Link className="btn" href={`/companies/${s.company_id}`}>Company</Link> : null}
-        {s ? (
-          <Button disabled={archive.isPending} onClick={() => archive.mutate(s.status === "archived" ? "active" : "archived")}>
-            {s.status === "archived" ? "Reopen" : "Archive"}
-          </Button>
-        ) : null}
-      </PageHeader>
-      {session.isError ? <p role="alert" style={{ padding: "var(--sp-6)" }}>{(session.error as Error).message}</p> : null}
-      <Panels
-        label="Research session"
-        active={panel}
-        onActivate={setPanel}
-        panels={[
-          {
-            id: "findings",
-            label: "Findings & reports",
-            content: (
-              <div style={{ overflowY: "auto", padding: "var(--sp-5) var(--sp-6)", minHeight: 0 }}>
-                <form aria-label="Continue the research" onSubmit={(e) => { e.preventDefault(); if (question.trim()) proceed.mutate(); }}
-                  className="flex" style={{ gap: "var(--sp-2)" }}>
-                  <label className="sr-only" htmlFor="continue">Continue the research</label>
-                  <input id="continue" className="input" value={question} onChange={(e) => setQuestion(e.target.value)}
-                    placeholder="Continue: ask a follow-up that builds on these Findings" />
-                  <Button variant="primary" type="submit" disabled={!question.trim() || proceed.isPending}>Continue</Button>
-                </form>
-                {proceed.isError ? <p role="alert" style={{ fontSize: "var(--text-xs)" }}>{(proceed.error as Error).message}</p> : null}
-
-                <div role="group" aria-label="Show" className="flex" style={{ gap: "var(--sp-1)", marginTop: "var(--sp-4)" }}>
-                  <button type="button" aria-pressed={view === "findings"} className={view === "findings" ? "btn btn-primary" : "btn"} onClick={() => setView("findings")}>Findings</button>
-                  <button type="button" aria-pressed={view === "reports"} className={view === "reports" ? "btn btn-primary" : "btn"} onClick={() => setView("reports")}>Research reports</button>
-                </div>
-
-                {view === "findings" ? (
+    <div ref={root} className="@container relative h-[calc(100dvh-var(--chrome-h))] overflow-hidden bg-canvas">
+      <div className="flex h-full min-h-0">
+        <div className="min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-4xl flex-col gap-6 p-6 lg:p-8">
+            {session.isError ? (
+              <ErrorState
+                title="This research session did not load"
+                error={session.error}
+                onRetry={() => void session.refetch()}
+                retrying={session.isRefetching}
+              />
+            ) : (
+              <PageTitle
+                title={
+                  s ? (
+                    <span className="flex flex-wrap items-center gap-3">
+                      {s.title}
+                      {s.status === "archived" ? <StatusPill tone="neutral">Archived</StatusPill> : null}
+                    </span>
+                  ) : (
+                    <span aria-busy="true" className="block w-72">
+                      <Skeleton />
+                    </span>
+                  )
+                }
+                description={s?.description || "A saved line of research: its findings, calculations and reports."}
+                actions={
                   <>
-                    <ul style={{ marginTop: "var(--sp-4)" }}>
-                      {(findings.data?.findings ?? []).map((f) => (
-                        <li key={f.finding_id} className="sheet-flat" style={{ padding: "var(--sp-3) var(--sp-4)", marginBottom: "var(--sp-3)" }}>
-                          <div className="flex items-baseline justify-between" style={{ gap: "var(--sp-2)" }}>
-                            <h3 style={{ fontSize: "var(--text-base)", fontWeight: 600 }}>{f.title}</h3>
-                            <StatusMark status={f.status} />
-                          </div>
-                          {f.description ? <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)", marginTop: "var(--sp-1)" }}>{f.description}</p> : null}
-                          <ul style={{ marginTop: "var(--sp-2)" }}>
-                            {(f.claims as unknown as Claim[]).map((c) => (
-                              <li key={c.claim_id} className="flex items-baseline" style={{ gap: "var(--sp-2)", fontSize: "var(--text-sm)", padding: "2px 0" }}>
-                                <span style={{ flex: 1 }}>{c.text}</span>
-                                <StatusMark status={c.status} />
-                                {c.evidence_ids?.slice(0, 3).map((id) => (
-                                  <RefMark key={id} page={snapshots.get(id)?.page ?? null} label={`Show the Evidence for “${c.text}”`}
-                                    active={target?.evidence_id === id} onClick={() => open(targetFor(id, c.text))} />
-                                ))}
-                              </li>
-                            ))}
-                          </ul>
-                        </li>
-                      ))}
-                    </ul>
-                    {findings.isSuccess && (findings.data?.findings ?? []).length === 0 ? (
-                      <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)", marginTop: "var(--sp-3)" }}>No Findings saved yet.</p>
+                    {s?.conversation_id ? (
+                      <Link className={buttonClass("secondary")} href={`/research/${s.conversation_id}`}>
+                        Open conversation
+                      </Link>
+                    ) : null}
+                    {s?.company_id ? (
+                      <Link className={buttonClass("secondary")} href={`/companies/${s.company_id}`}>
+                        Open company
+                      </Link>
+                    ) : null}
+                    {s ? (
+                      <Button
+                        busy={archive.isPending}
+                        onClick={() => archive.mutate(s.status === "archived" ? "active" : "archived")}
+                      >
+                        {s.status === "archived" ? "Reopen" : "Archive"}
+                      </Button>
+                    ) : null}
+                    <Tooltip content={paneShown ? "Hide evidence" : "Show evidence"} side="bottom">
+                      <IconButton
+                        label={paneShown ? "Hide evidence" : "Show evidence"}
+                        title=""
+                        aria-expanded={paneShown}
+                        disabled={!wide && !paneShown && target === null}
+                        onClick={() => (paneShown ? closePane() : setPaneOpen(true))}
+                      >
+                        <PanelRight aria-hidden="true" className="size-4" />
+                      </IconButton>
+                    </Tooltip>
+                  </>
+                }
+              />
+            )}
+            {archive.isError ? <ErrorState compact title="The session was not changed" error={archive.error} /> : null}
+
+            <form
+              aria-label="Continue the research"
+              className="flex flex-col gap-2 rounded-md border border-line bg-surface-1 p-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (question.trim()) proceed.mutate();
+              }}
+            >
+              <label htmlFor="continue" className="text-sm font-medium text-fg">
+                Continue the research
+              </label>
+              <div className="flex gap-2">
+                <Input
+                  id="continue"
+                  value={question}
+                  onChange={(e) => setQuestion(e.target.value)}
+                  placeholder="Ask a follow-up that builds on these findings"
+                />
+                <Button variant="primary" type="submit" disabled={!question.trim()} busy={proceed.isPending}>
+                  Continue
+                </Button>
+              </div>
+              {proceed.isError ? <ErrorState compact title="The question was not sent" error={proceed.error} /> : null}
+            </form>
+
+            <Tabs
+              label="Research session"
+              value={view}
+              onChange={(id) => setView(id as View)}
+              items={[
+                { id: "findings", label: "Findings" },
+                { id: "reports", label: "Research reports" },
+              ]}
+              renderPanel={(id) =>
+                id === "findings" ? (
+                  <div className="flex flex-col gap-6 pt-4">
+                    {findings.isPending ? (
+                      <div aria-busy="true" className="flex flex-col gap-3">
+                        <Skeleton height="5rem" />
+                        <Skeleton height="5rem" />
+                      </div>
+                    ) : null}
+                    {findings.isError ? (
+                      <ErrorState
+                        title="The findings did not load"
+                        error={findings.error}
+                        onRetry={() => void findings.refetch()}
+                        retrying={findings.isRefetching}
+                      />
+                    ) : null}
+                    {list.length > 0 ? (
+                      <ul className="flex flex-col gap-3">
+                        {list.map((f) => (
+                          <li key={f.finding_id} className="rounded-md border border-line bg-surface-1 p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <h3 className="text-base font-semibold text-fg">{f.title}</h3>
+                              <StatusMark status={f.status} />
+                            </div>
+                            {f.description ? <p className="mt-1 text-sm text-fg-muted">{f.description}</p> : null}
+                            <ul className="mt-3 flex flex-col">
+                              {(f.claims as unknown as Claim[]).map((c) => (
+                                <li
+                                  key={c.claim_id}
+                                  className="flex items-start gap-3 border-t border-line py-2 text-sm first:border-t-0"
+                                >
+                                  <span className="min-w-0 flex-1 text-fg">{c.text}</span>
+                                  <span className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+                                    {c.evidence_ids?.slice(0, 3).map((id) => {
+                                      const page = snapshots.get(id)?.page ?? null;
+                                      return (
+                                        <button
+                                          key={id}
+                                          type="button"
+                                          aria-label={`Show the source for “${c.text}”${page != null ? ` on page ${page}` : ""}`}
+                                          aria-pressed={target?.evidence_id === id}
+                                          onClick={() => open(targetFor(id, c))}
+                                          className={cn(
+                                            "focus-ring transition-ui tabular cursor-pointer rounded-sm px-1 text-xs font-medium text-accent hover:bg-accent-subtle",
+                                            target?.evidence_id === id && "bg-accent-subtle",
+                                          )}
+                                        >
+                                          {page != null ? `Page ${page}` : "Source"}
+                                        </button>
+                                      );
+                                    })}
+                                    <StatusMark status={c.status} />
+                                  </span>
+                                </li>
+                              ))}
+                            </ul>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                    {findings.isSuccess && list.length === 0 ? (
+                      <EmptyState
+                        title="No findings saved yet"
+                        description="Findings are saved as FDI verifies claims for this session. Ask a follow-up above to add to it."
+                      />
                     ) : null}
                     <SavedResults results={results.data} />
-                  </>
-                ) : (
-                  <div style={{ marginTop: "var(--sp-4)" }}>
-                    <ResearchReports sessionId={sessionId} companyId={s?.company_id ?? undefined}
-                      onOpenEvidence={open} activeEvidence={target?.evidence_id ?? null} />
                   </div>
-                )}
-              </div>
-            ),
-          },
-          {
-            id: "evidence",
-            label: "Evidence",
-            width: "wide",
-            content: <EvidencePanel target={target} companyId={s?.company_id ?? null} onClose={target ? () => setTarget(null) : undefined} />,
-          },
-        ]}
-      />
-    </>
+                ) : (
+                  <div className="pt-4">
+                    <ResearchReports
+                      sessionId={sessionId}
+                      companyId={s?.company_id ?? undefined}
+                      onOpenEvidence={open}
+                      activeEvidence={target?.evidence_id ?? null}
+                    />
+                  </div>
+                )
+              }
+            />
+          </div>
+        </div>
+        {paneShown ? (
+          <SidePane title="Evidence" onClose={closePane}>
+            <EvidencePanel target={target} companyId={s?.company_id ?? null} />
+          </SidePane>
+        ) : null}
+      </div>
+    </div>
   );
 }
+
+const TH = "bg-surface-2 px-3 py-2 text-left text-xs font-medium text-fg-muted";
+const TD = "border-t border-line px-3 py-2 align-top";
 
 function SavedResults({ results }: { results: Awaited<ReturnType<typeof getSessionResults>> | undefined }) {
   if (!results || (results.analytics.length === 0 && results.comparisons.length === 0)) return null;
   return (
-    <section aria-label="Saved results" style={{ marginTop: "var(--sp-6)" }}>
-      <h2 className="eyebrow">Saved calculations</h2>
-      <table className="ledger-table" style={{ marginTop: "var(--sp-2)" }}>
-        <thead><tr><th scope="col">Metric</th><th scope="col">Fiscal year</th><th scope="col" className="num">Value</th><th scope="col">Formula</th><th scope="col">Notes</th></tr></thead>
-        <tbody>
-          {results.analytics.map((a) => (
-            <tr key={a.analytics_result_id}>
-              <td>{a.metric.replace(/_/g, " ")}</td>
-              <td className="data">{a.fiscal_year} · {a.basis}</td>
-              <td className="num data">{a.value ?? "—"}</td>
-              <td className="data" style={{ fontSize: "var(--text-2xs)" }}>{a.formula}</td>
-              <td style={{ fontSize: "var(--text-xs)" }}>{[...a.reasons, ...a.warnings].join("; ")}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {results.comparisons.map((c) => (
-        <div key={c.comparison_result_id} style={{ marginTop: "var(--sp-3)", fontSize: "var(--text-sm)" }}>
-          <strong>{c.measure.replace(/_/g, " ")}</strong> across {c.mode === "companies" ? "Companies" : "Fiscal years"}:{" "}
-          {c.comparable ? "comparable" : <span style={{ textDecoration: "underline dotted" }}>not comparable — {c.reasons.join("; ")}</span>}
+    <section aria-label="Saved results" className="flex flex-col gap-3">
+      <h2 className="text-base font-semibold text-fg">Saved calculations</h2>
+      {results.analytics.length > 0 ? (
+        <div className="overflow-x-auto rounded-md border border-line bg-surface-1">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th scope="col" className={TH}>Metric</th>
+                <th scope="col" className={TH}>Fiscal year</th>
+                <th scope="col" className={cn(TH, "text-right")}>Value</th>
+                <th scope="col" className={TH}>Formula</th>
+                <th scope="col" className={TH}>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.analytics.map((a) => (
+                <tr key={a.analytics_result_id}>
+                  <td className={cn(TD, "text-fg")}>{a.metric.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase())}</td>
+                  <td className={cn(TD, "tabular whitespace-nowrap text-fg-muted")}>
+                    {[formatFiscalYear(a.fiscal_year), a.basis].filter(Boolean).join(", ")}
+                  </td>
+                  <td className={cn(TD, "tabular text-right font-medium text-fg")}>{a.value ?? "Not available"}</td>
+                  <td className={cn(TD, "font-mono text-xs text-fg-muted")}>{a.formula}</td>
+                  <td className={cn(TD, "text-xs text-fg-muted")}>{[...a.reasons, ...a.warnings].join("; ")}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-      ))}
+      ) : null}
+      {results.comparisons.length > 0 ? (
+        <ul className="flex flex-col gap-2">
+          {results.comparisons.map((c) => (
+            <li key={c.comparison_result_id} className="flex flex-wrap items-center gap-2 text-sm text-fg">
+              <span className="font-medium">{c.measure.replace(/_/g, " ").replace(/^./, (x) => x.toUpperCase())}</span>
+              <span className="text-fg-muted">across {c.mode === "companies" ? "companies" : "fiscal years"}</span>
+              {c.comparable ? (
+                <StatusPill tone="positive">Comparable</StatusPill>
+              ) : (
+                <>
+                  <StatusPill tone="warning">Not comparable</StatusPill>
+                  <span className="text-xs text-fg-muted">{c.reasons.join("; ")}</span>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }
-

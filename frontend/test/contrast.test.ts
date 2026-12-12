@@ -1,9 +1,9 @@
-/** Design system v2 (#82, ADR-0017): every token pair the interface draws
- *  text or a control boundary with passes WCAG 2.2 AA in BOTH themes.
+/** The design system's contrast (ADR-0028): every token pair the interface
+ *  draws text or a control boundary with passes WCAG 2.2 AA in BOTH themes.
  *
  *  Reads the tokens straight out of app/globals.css, so a palette change that
  *  breaks contrast fails here rather than in someone's eyes:
- *  - text pairs (body copy, labels, state words)     >= 4.5:1  (SC 1.4.3)
+ *  - text pairs (body copy, labels, meaning words)   >= 4.5:1  (SC 1.4.3)
  *  - non-text pairs (control borders, focus, rings)  >= 3:1    (SC 1.4.11)
  *  The light theme is `:root`; the dark theme is `:root` overlaid with the
  *  `[data-theme="dark"]` block, which must equal the prefers-color-scheme
@@ -31,16 +31,21 @@ function block(selector: string): Record<string, string> {
   return out;
 }
 
-const light = block(":root");
+// The tokens, then the legacy names that point at them (declared on the
+// root and on every theme scope).
+const light = { ...block(":root"), ...block("[data-theme-scope]") };
 const darkToggle = block(':root[data-theme="dark"]');
 const darkMedia = block(':root:not([data-theme="light"])');
 const themes = { light, dark: { ...light, ...darkToggle } } as const;
 
 function hex(theme: Record<string, string>, token: string): string {
   let value = theme[token];
-  // Follow one level of `var(--x)` aliasing.
-  const alias = value?.match(/^var\((--[\w-]+)\)$/);
-  if (alias) value = theme[alias[1]];
+  // Follow `var(--x)` aliasing (the legacy names point at the new tokens).
+  for (let hops = 0; hops < 3; hops++) {
+    const alias = value?.match(/^var\((--[\w-]+)\)$/);
+    if (!alias) break;
+    value = theme[alias[1]];
+  }
   if (!value || !/^#[0-9a-f]{6}$/i.test(value)) {
     throw new Error(`${token} is not a 6-digit hex colour (got ${value})`);
   }
@@ -60,41 +65,47 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-const SURFACES = ["--paper", "--leaf", "--leaf-2", "--raised"];
-const STATES = ["running", "awaiting", "failed", "verified"];
+const SURFACES = ["--bg", "--surface-1", "--surface-2", "--surface-3"];
+/** A meaning's word is read on its own wash and on every surface. */
+const MEANINGS = ["positive", "negative", "warning", "verified", "unverified"];
+/** A meaning with a rule or ring of its own. */
+const BORDERED = ["negative", "warning", "verified", "unverified"];
+/** The legacy state triples, until the last screen stops reading them. */
+const LEGACY_STATES = ["running", "awaiting", "failed", "verified"];
+
+const pairs = (fgs: string[], bgs: string[]) => fgs.flatMap((fg) => bgs.map((bg) => [fg, bg] as [string, string]));
 
 const TEXT_PAIRS: [string, string][] = [
-  ...["--ink", "--ink-soft", "--ink-faint"].flatMap((fg) => SURFACES.map((bg) => [fg, bg] as [string, string])),
-  // The primary button: leaf-coloured words on an ink fill.
-  ["--leaf", "--ink"],
-  ...STATES.flatMap((s) => [
-    [`--state-${s}-fg`, `--state-${s}-bg`] as [string, string],
-    [`--state-${s}-fg`, "--leaf"] as [string, string],
-    [`--state-${s}-fg`, "--raised"] as [string, string],
-  ]),
+  ...pairs(["--text-primary", "--text-secondary", "--text-tertiary"], SURFACES),
+  // Links and the selected item: accent words on every surface and its wash.
+  ...pairs(["--accent"], [...SURFACES, "--accent-subtle"]),
+  // The primary button, at rest and hovered.
+  ["--accent-fg", "--accent"],
+  ["--accent-fg", "--accent-hover"],
+  ...MEANINGS.flatMap((m) => pairs([`--${m}`], [...SURFACES, `--${m}-subtle`])),
+  ...LEGACY_STATES.flatMap((s) => pairs([`--state-${s}-fg`], [`--state-${s}-bg`, "--leaf", "--raised"])),
 ];
 
 const NON_TEXT_PAIRS: [string, string][] = [
-  ["--line-strong", "--leaf"],
-  ["--line-strong", "--paper"],
-  ...["--paper", "--leaf", "--leaf-2", "--raised"].map((bg) => ["--focus", bg] as [string, string]),
-  ...STATES.flatMap((s) => [
-    [`--state-${s}-line`, "--leaf"] as [string, string],
-    [`--state-${s}-line`, "--raised"] as [string, string],
-  ]),
+  ...pairs(["--border-strong", "--focus"], SURFACES),
+  ...BORDERED.flatMap((m) => pairs([`--${m}-border`], ["--surface-1", "--surface-3"])),
 ];
 
-describe("design system v2 contrast", () => {
+describe("design system contrast", () => {
   it("defines the dark theme once: the OS preference and the toggle agree", () => {
     expect(darkMedia).toEqual(darkToggle);
   });
 
-  it("defines a state token triple for every state", () => {
-    for (const s of STATES) {
-      for (const part of ["fg", "bg", "line"]) {
-        expect(light[`--state-${s}-${part}`], `--state-${s}-${part}`).toBeDefined();
-        expect(darkToggle[`--state-${s}-${part}`], `dark --state-${s}-${part}`).toBeDefined();
-      }
+  it("gives every colour token a dark value", () => {
+    const colours = Object.keys(light).filter((k) => /^#[0-9a-f]{6}$/i.test(light[k]) && k !== "--pdf-mark");
+    expect(colours.length).toBeGreaterThan(25);
+    expect(colours.filter((k) => !(k in darkToggle))).toEqual([]);
+  });
+
+  it("uses no pure black and no pure white", () => {
+    for (const theme of [light, darkToggle]) {
+      const pure = Object.entries(theme).filter(([, v]) => /^#(000000|ffffff|000|fff)$/i.test(v));
+      expect(pure).toEqual([]);
     }
   });
 
@@ -116,8 +127,11 @@ describe("design system v2 contrast", () => {
     });
   }
 
-  it("keeps the focus ring off the tether", () => {
+  it("draws the focus ring with the focus token", () => {
     expect(CSS).toMatch(/:focus-visible\s*{[^}]*var\(--focus\)/);
-    expect(CSS).not.toMatch(/outline[^;]*var\(--tether\)/);
+  });
+
+  it("silences motion for a reader who asked for less of it", () => {
+    expect(CSS).toMatch(/prefers-reduced-motion: reduce/);
   });
 });

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { V1, renderWithQuery } from "@/test/render";
 import { router, server } from "@/test/setup";
 import { standard, summary } from "@/test/schemaFixtures";
+import { formatDateTime } from "@/lib/format";
 import { SchemaList } from "./SchemaList";
 
 describe("SchemaList", () => {
@@ -33,7 +34,46 @@ describe("SchemaList", () => {
     expect(mine).toHaveTextContent("Forked from FDI standard v4");
     expect(mine).toHaveTextContent("Me");
     expect(mine).toHaveTextContent("Draft — 3 changes since v1");
-    expect(mine).toHaveTextContent(new Date("2026-11-20T09:00:00Z").toLocaleDateString());
+    // Times read as relative, with the exact moment kept on the element.
+    expect(mine.querySelector('time[datetime="2026-11-20T09:00:00Z"]')).toHaveAttribute("title", formatDateTime("2026-11-20T09:00:00Z"));
+    expect(mine.querySelector('time[datetime="2026-11-01T00:00:00Z"]')).not.toBeNull();
+    expect(within(mine).getByText("Draft — 3 changes since v1")).toHaveAttribute("data-tone", "warning");
+    expect(within(std).getByText("Published")).toBeInTheDocument();
+  });
+
+  it("searches the list by name or owner, and offers to clear a search that finds nothing", async () => {
+    server.use(http.get(`${V1}/extraction-schemas`, () => HttpResponse.json({ schemas: [standard(), summary()] })));
+    renderWithQuery(<SchemaList />);
+    await screen.findByRole("link", { name: "FDI standard" });
+    const search = screen.getByRole("searchbox", { name: "Search schemas" });
+    expect(search).toHaveAttribute("data-page-search");
+    await userEvent.type(search, "my sch");
+    expect(screen.getByRole("link", { name: "My schema" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "FDI standard" })).toBeNull();
+    await userEvent.clear(search);
+    await userEvent.type(search, "zzz");
+    expect(screen.getByText("No schema matches that search")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show all schemas" }));
+    expect(screen.getByRole("link", { name: "FDI standard" })).toBeInTheDocument();
+  });
+
+  it("opens a schema from its row, shows an empty state with one action, and retries a failed load", async () => {
+    let calls = 0;
+    server.use(http.get(`${V1}/extraction-schemas`, () => {
+      calls += 1;
+      if (calls === 1) return HttpResponse.json({ detail: "The server took too long." }, { status: 503 });
+      return HttpResponse.json({ schemas: calls === 2 ? [] : [summary()] });
+    }));
+    const { client } = renderWithQuery(<SchemaList />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Schemas did not load");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No schemas yet")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "New schema" })).toHaveLength(2);
+    await client.invalidateQueries({ queryKey: ["extraction-schemas"] });
+    const link = await screen.findByRole("link", { name: "My schema" });
+    link.closest("tr")!.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(router.push).toHaveBeenCalledWith("/schemas/s1");
   });
 
   it("forks the standard schema's chosen version and opens the fork", async () => {

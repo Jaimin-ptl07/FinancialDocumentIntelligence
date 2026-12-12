@@ -9,7 +9,7 @@ import { CreateCompanyButton, EditCompanyDialog } from "./CompanyForm";
 
 const company = { id: "c9", cin: "L17110MH1973PLC019786", name: "Reliance Industries Limited", sector: null };
 
-describe("Create company", () => {
+describe("Add company", () => {
   it("checks the CIN, sends name, CIN, aliases and sector, and opens the new Company", async () => {
     const bodies: unknown[] = [];
     server.use(
@@ -19,12 +19,12 @@ describe("Create company", () => {
       }),
     );
     renderWithQuery(<CreateCompanyButton />);
-    await userEvent.click(screen.getByRole("button", { name: "Create company" }));
-    const dialog = screen.getByRole("dialog", { name: "Create company" });
+    await userEvent.click(screen.getByRole("button", { name: "Add company" }));
+    const dialog = screen.getByRole("dialog", { name: "Add company" });
 
     await userEvent.type(within(dialog).getByLabelText("Name"), "Reliance Industries Limited");
     await userEvent.type(within(dialog).getByLabelText("CIN"), "L1234");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create company" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add company" }));
     expect(within(dialog).getByText(/A CIN is 21 characters/)).toBeInTheDocument();
     expect(bodies).toEqual([]);
 
@@ -32,7 +32,7 @@ describe("Create company", () => {
     await userEvent.type(within(dialog).getByLabelText("CIN"), "l17110mh1973plc019786");
     await userEvent.type(within(dialog).getByLabelText("Aliases"), "RIL, Reliance, RIL");
     await userEvent.type(within(dialog).getByLabelText("Sector"), "Oil & gas");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create company" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add company" }));
 
     await waitFor(() =>
       expect(bodies).toEqual([
@@ -50,11 +50,11 @@ describe("Create company", () => {
       ),
     );
     renderWithQuery(<CreateCompanyButton />);
-    await userEvent.click(screen.getByRole("button", { name: "Create company" }));
-    const dialog = screen.getByRole("dialog", { name: "Create company" });
+    await userEvent.click(screen.getByRole("button", { name: "Add company" }));
+    const dialog = screen.getByRole("dialog", { name: "Add company" });
     await userEvent.type(within(dialog).getByLabelText("Name"), "Reliance");
     await userEvent.type(within(dialog).getByLabelText("CIN"), company.cin);
-    await userEvent.click(within(dialog).getByRole("button", { name: "Create company" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add company" }));
     expect(await within(dialog).findByText(/already exists/)).toBeInTheDocument();
   });
 });

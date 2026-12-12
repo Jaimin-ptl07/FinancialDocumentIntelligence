@@ -1,14 +1,14 @@
-import type { ButtonHTMLAttributes, Ref } from "react";
+import type { ButtonHTMLAttributes, ReactNode, Ref } from "react";
 
 import { cx } from "./cx";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
-export type ButtonSize = "sm" | "md";
+export type ButtonSize = "sm" | "md" | "lg";
 
 /** The class list for a button-looking element. Exported so a `next/link`
  *  that acts as a button (navigation, not an action) wears the same style:
- *  `<Link className={buttonClass("primary")}>`. Never the tether: a button
- *  is an action, not a provenance mark. */
+ *  `<Link className={buttonClass("primary")}>`. One primary button per view:
+ *  it is the only filled use of the accent. */
 export function buttonClass(variant: ButtonVariant = "secondary", size: ButtonSize = "md", extra?: string) {
   return cx(
     "btn",
@@ -16,6 +16,7 @@ export function buttonClass(variant: ButtonVariant = "secondary", size: ButtonSi
     variant === "ghost" && "btn-ghost",
     variant === "danger" && "btn-danger",
     size === "sm" && "btn-sm",
+    size === "lg" && "btn-lg",
     extra,
   );
 }
@@ -53,5 +54,21 @@ export function Button({
     >
       {busy && busyLabel ? busyLabel : children}
     </button>
+  );
+}
+
+/** A button that is only an icon. `label` is required: it is the button's
+ *  accessible name and its tooltip, since there are no words to read. */
+export function IconButton({
+  label,
+  children,
+  className,
+  variant = "ghost",
+  ...rest
+}: Omit<ButtonProps, "aria-label" | "children" | "busyLabel"> & { label: string; children: ReactNode }) {
+  return (
+    <Button variant={variant} className={cx("btn-icon", className)} aria-label={label} title={rest.title ?? label} {...rest}>
+      {children}
+    </Button>
   );
 }

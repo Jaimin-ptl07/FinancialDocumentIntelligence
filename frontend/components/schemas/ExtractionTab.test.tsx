@@ -4,6 +4,7 @@ import { HttpResponse, http } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { V1, renderWithQuery } from "@/test/render";
+import { ToastProvider } from "@/components/ui";
 import { router, server, setSearchParams } from "@/test/setup";
 import { companyReport, comparison, draftRun, results, run, value } from "@/test/extractionFixtures";
 import { draft, field, standard, summary } from "@/test/schemaFixtures";
@@ -37,6 +38,9 @@ function api(runs = [run("run-published")], table = results()) {
 
 const schema = () => summary({ latest_version: 2 });
 
+/** The tab reports a retry with a toast, so it needs the app's provider. */
+const renderTab = (ui: React.ReactElement) => renderWithQuery(<ToastProvider>{ui}</ToastProvider>);
+
 describe("Extraction tab: running a schema", () => {
   it("runs the latest published version by default and previews the plan before starting", async () => {
     const bodies: Record<string, unknown>[] = [];
@@ -53,7 +57,7 @@ describe("Extraction tab: running a schema", () => {
         return HttpResponse.json({ run_id: "run-new", job_id: "j", correlation_id: "c", status: "queued" }, { status: 202 });
       }),
     );
-    renderWithQuery(<ExtractionTab schema={schema()} companyId="c1" />);
+    renderTab(<ExtractionTab schema={schema()} companyId="c1" />);
     await userEvent.click(await screen.findByRole("button", { name: "New run" }));
     const panel = screen.getByRole("region", { name: "Run extraction" });
     const pick = within(panel).getByLabelText("Run");
@@ -86,7 +90,7 @@ describe("Extraction tab: running a schema", () => {
       bodies.push((await request.json()) as Record<string, unknown>);
       return HttpResponse.json({ schema_id: "s1", version: null, is_draft: true, to_extract: 1, summary: {}, cells: [] });
     }));
-    renderWithQuery(<ExtractionTab schema={schema()} companyId="c1" />);
+    renderTab(<ExtractionTab schema={schema()} companyId="c1" />);
     await userEvent.click(await screen.findByRole("button", { name: "New run" }));
     const panel = screen.getByRole("region", { name: "Run extraction" });
     const filings = await within(panel).findByRole("group", { name: "Filings of Acme Ltd" });
@@ -108,7 +112,7 @@ describe("Extraction tab: running a schema", () => {
 
   it("offers no draft to a schema the caller does not own", async () => {
     api();
-    renderWithQuery(<ExtractionTab schema={{ ...standard(), id: "s1", latest_version: 2 }} />);
+    renderTab(<ExtractionTab schema={{ ...standard(), id: "s1", latest_version: 2 }} />);
     await userEvent.click(await screen.findByRole("button", { name: "New run" }));
     const pick = screen.getByLabelText("Run");
     await waitFor(() => expect(within(pick).getByRole("option", { name: "Latest published (v2)" })).toBeInTheDocument());
@@ -124,7 +128,7 @@ describe("Extraction tab: runs and results", () => {
         summary: { filled: 1, missing: 0, low_confidence: 0, reports: 2, reports_done: 1 } }),
       run("run-pub-12"),
     ]);
-    renderWithQuery(<ExtractionTab schema={schema()} />);
+    renderTab(<ExtractionTab schema={schema()} />);
     const table = await screen.findByRole("table", { name: "Extraction runs of this schema" });
     await within(table).findByText("Draft (rev 9)");
     const rows = within(table).getAllByRole("row");
@@ -135,7 +139,100 @@ describe("Extraction tab: runs and results", () => {
     expect(rows[2]).toHaveTextContent("me@example.test");
     expect(rows[2]).toHaveTextContent("1 min 5 s");
     const cells = within(rows[2]).getAllByRole("cell").map((c) => c.textContent);
-    expect(cells.slice(-3)).toEqual(["2", "1", "1"]);
+    // The last cell holds the row's actions (none for a finished run).
+    expect(cells.slice(-4, -1)).toEqual(["2", "1", "1"]);
+    // Every run has a status in words and a progress bar, finished ones too.
+    expect(rows[1]).toHaveTextContent("Running");
+    expect(rows[2]).toHaveTextContent("Finished");
+    expect(within(rows[2]).getByRole("progressbar")).toHaveAttribute("value", "1");
+    // Nothing failed, so nothing offers a retry or an explanation.
+    expect(within(table).queryByRole("button", { name: /^Retry run/ })).toBeNull();
+    expect(within(table).queryByRole("button", { name: /^Why run/ })).toBeNull();
+  });
+
+  const failedRun = () =>
+    run("run-fail-1", {
+      status: "partial", counts: { extracted: 4, failed: 3 }, error: null,
+      reports: [
+        { doc_id: "d1", status: "succeeded", counts: {}, error: null },
+        { doc_id: "d2", status: "failed", counts: { failed: 3 }, error: "The model timed out after 3 attempts while reading the cash flow statement." },
+      ],
+      summary: { filled: 4, missing: 3, low_confidence: 0, reports: 2, reports_done: 2 },
+    });
+
+  it("explains a failed run in place: which filings failed and what the server said", async () => {
+    api([failedRun(), run("run-pub-12")]);
+    renderTab(<ExtractionTab schema={schema()} />);
+    const table = await screen.findByRole("table", { name: "Extraction runs of this schema" });
+    const why = await within(table).findByRole("button", { name: "Why run run-fail failed" });
+    expect(why).toHaveAttribute("aria-expanded", "false");
+    expect(within(table).getByText("Partly failed")).toBeInTheDocument();
+    await userEvent.click(why);
+    expect(why).toHaveAttribute("aria-expanded", "true");
+    const detail = within(table).getByRole("region", { name: "Why run run-fail failed" });
+    expect(detail).toHaveTextContent("1 of 2 filings had a problem, and 3 values could not be read.");
+    const filings = within(detail).getByRole("list", { name: "Filings that failed" });
+    // The filing is named by its year and document key once the results are in.
+    expect(await within(filings).findByText("FY2024-25, other-2025")).toBeInTheDocument();
+    expect(filings).toHaveTextContent("The model timed out after 3 attempts while reading the cash flow statement.");
+    expect(within(detail).getByRole("button", { name: "Retry failed reads" })).toBeInTheDocument();
+    await userEvent.click(why);
+    expect(within(table).queryByRole("region", { name: "Why run run-fail failed" })).toBeNull();
+  });
+
+  it("retries a failed run, shows the new run and says so in a toast", async () => {
+    const retried: string[] = [];
+    let listed = 0;
+    api([failedRun()]);
+    server.use(
+      http.get(`${V1}/extractions`, () => {
+        listed += 1;
+        return HttpResponse.json({ runs: retried.length ? [run("run-retry-9", { status: "queued", retry_of: "run-fail-1" }), failedRun()] : [failedRun()] });
+      }),
+      http.post(`${V1}/extractions/:id/retry`, ({ params }) => {
+        retried.push(String(params.id));
+        return HttpResponse.json({ run_id: "run-retry-9", job_id: "j", correlation_id: "c", status: "queued" }, { status: 202 });
+      }),
+    );
+    renderTab(<ExtractionTab schema={schema()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Retry run run-fail" }));
+    await waitFor(() => expect(retried).toEqual(["run-fail-1"]));
+    expect(await screen.findByRole("status")).toHaveTextContent("Retry started");
+    // The run list is read again, and the new run is the one on show.
+    await waitFor(() => expect(listed).toBeGreaterThan(1));
+    expect(await screen.findByRole("button", { name: "Show results of run run-retr" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("says so when there is nothing to retry", async () => {
+    api([failedRun()]);
+    server.use(http.post(`${V1}/extractions/:id/retry`, () =>
+      HttpResponse.json({ detail: "This run has no failed read to retry." }, { status: 409 })));
+    renderTab(<ExtractionTab schema={schema()} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Why run run-fail failed" }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry failed reads" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Nothing to retry");
+    expect(alert).toHaveTextContent("This run has no failed read to retry.");
+    expect(alert).not.toHaveTextContent("/api/v1");
+  });
+
+  it("offers one action when the schema has never run, and a retry when the runs do not load", async () => {
+    api([]);
+    const { unmount } = renderTab(<ExtractionTab schema={schema()} />);
+    expect(await screen.findByText("No runs yet")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start the first run" }));
+    expect(screen.getByRole("region", { name: "Run extraction" })).toBeInTheDocument();
+    unmount();
+
+    let calls = 0;
+    server.use(http.get(`${V1}/extractions`, () => {
+      calls += 1;
+      return calls === 1 ? HttpResponse.json({ detail: "The database is not reachable." }, { status: 500 }) : HttpResponse.json({ runs: [run("run-pub-12")] });
+    }));
+    renderTab(<ExtractionTab schema={schema()} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Extraction runs of this schema did not load");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Show results of run run-pub-" })).toBeInTheDocument();
   });
 
   it("shows a published run's results as Fields by filing and reviews a value in place", async () => {
@@ -145,7 +242,7 @@ describe("Extraction tab: runs and results", () => {
       reviews.push({ id: params.id, ...((await request.json()) as object) });
       return HttpResponse.json(value("f1", 1000, { status: "rejected", value: null }));
     }));
-    renderWithQuery(<ExtractionTab schema={schema()} />);
+    renderTab(<ExtractionTab schema={schema()} />);
     const grid = await screen.findByRole("table", { name: "Extracted values: Fields by filing" });
     expect(within(grid).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
       "Field", "FY2024-25acme-2025", "FY2024-25other-2025",
@@ -161,7 +258,7 @@ describe("Extraction tab: runs and results", () => {
 
   it("never offers review on a draft run's values, and says why", async () => {
     api([draftRun("run-draft-1")], results({ is_draft: true, version: null }));
-    renderWithQuery(<ExtractionTab schema={schema()} />);
+    renderTab(<ExtractionTab schema={schema()} />);
     const section = await screen.findByRole("region", { name: "Results" });
     expect(within(section).getByText("Dry run")).toBeInTheDocument();
     expect(await within(section).findByRole("note")).toHaveTextContent("cannot be accepted, corrected or rejected");
@@ -171,7 +268,7 @@ describe("Extraction tab: runs and results", () => {
 
   it("narrows the grid to the Company it was opened for", async () => {
     api();
-    renderWithQuery(<ExtractionTab schema={schema()} companyId="c1" onClearCompany={vi.fn()} />);
+    renderTab(<ExtractionTab schema={schema()} companyId="c1" onClearCompany={vi.fn()} />);
     const grid = await screen.findByRole("table", { name: "Extracted values: Fields by filing" });
     expect(within(grid).getAllByRole("columnheader")).toHaveLength(2);
     expect(await screen.findByText(/Showing only Acme Ltd's filings/)).toBeInTheDocument();
@@ -196,7 +293,7 @@ describe("Extraction tab: runs and results", () => {
         });
       }));
       const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-      renderWithQuery(<ExtractionTab schema={schema()} />);
+      renderTab(<ExtractionTab schema={schema()} />);
       await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
       await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
       await userEvent.click(screen.getByRole("button", { name: "Export XLSX" }));
@@ -217,7 +314,7 @@ describe("Extraction tab: comparing runs", () => {
       asked.push(`${q.get("run_a")}>${q.get("run_b")}`);
       return HttpResponse.json(comparison());
     }));
-    renderWithQuery(<ExtractionTab schema={schema()} />);
+    renderTab(<ExtractionTab schema={schema()} />);
     const section = await screen.findByRole("region", { name: "Compare runs" });
     const summaryLine = await within(section).findByRole("status", { name: "Comparison summary" });
     expect(asked[0]).toBe("run-a>run-b");
@@ -247,7 +344,7 @@ describe("Extraction tab: comparing runs", () => {
 
   it("asks for two finished runs before comparing", async () => {
     api([run("only-one")]);
-    renderWithQuery(<ExtractionTab schema={schema()} />);
+    renderTab(<ExtractionTab schema={schema()} />);
     expect(await screen.findByText(/Two finished runs are needed to compare/)).toBeInTheDocument();
   });
 });
@@ -260,7 +357,7 @@ describe("Extraction tab in the schema workspace", () => {
       http.get(`${V1}/extraction-schemas/s1`, () => HttpResponse.json(summary({ latest_version: 2 }))),
       http.get(`${V1}/extraction-schemas/s1/draft`, () => HttpResponse.json(draft(4, [field("f1", "Revenue")]))),
     );
-    renderWithQuery(<SchemaWorkspace schemaId="s1" />);
+    renderTab(<SchemaWorkspace schemaId="s1" />);
     expect(await screen.findByRole("tab", { name: "Extraction" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByRole("region", { name: "Runs" })).toBeInTheDocument();
     const editor = document.querySelector('[role="tabpanel"][aria-label="Editor"]');
@@ -273,13 +370,13 @@ describe("Extraction tab in the schema workspace", () => {
 describe("the old Company Extraction page", () => {
   it("redirects to the schema's Extraction tab, narrowed to the Company", async () => {
     server.use(http.get(`${V1}/extraction-schemas`, () => HttpResponse.json({ schemas: [standard()] })));
-    renderWithQuery(<ExtractionRedirect companyId="c1" />);
+    renderTab(<ExtractionRedirect companyId="c1" />);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/schemas/std?tab=extraction&company=c1"));
   });
 
   it("falls back to the schema list when nothing is published", async () => {
     server.use(http.get(`${V1}/extraction-schemas`, () => HttpResponse.json({ schemas: [] })));
-    renderWithQuery(<ExtractionRedirect companyId="c1" />);
+    renderTab(<ExtractionRedirect companyId="c1" />);
     await waitFor(() => expect(router.replace).toHaveBeenCalledWith("/schemas"));
   });
 });

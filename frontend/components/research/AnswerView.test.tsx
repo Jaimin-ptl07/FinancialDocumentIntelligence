@@ -61,31 +61,56 @@ describe("AnswerView", () => {
       <AnswerView text="Revenue was ₹2,67,021 crore [1]." claims={claims} citations={[citation]}
         notVerified={notVerified} onOpenEvidence={open} />,
     );
-    await userEvent.click(screen.getByRole("button", { name: "Show the Evidence for claim 1" }));
+    // The figure and its source are one chip, named by both.
+    const chip = screen.getByRole("button", { name: "₹2,67,021 crore, verified, source 1" });
+    expect(chip).toHaveTextContent("₹2,67,021 crore1");
+    await userEvent.click(chip);
     expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ evidence_id: "ev-k1", doc_id: "doc-26", page: 84, regions: citation.bounding_regions }),
+      expect.objectContaining({
+        evidence_id: "ev-k1", doc_id: "doc-26", page: 84, regions: citation.bounding_regions,
+        value: "2,67,021", row_label: "Revenue from operations", column_header: "FY2025-26", table_index: 3,
+      }),
     );
+  });
+
+  it("keeps a mark that does not follow its Claim's figure as a bare numbered chip", async () => {
+    const open = vi.fn();
+    render(
+      <AnswerView text="Revenue grew 12% in FY2026 [1]." claims={claims} citations={[citation]}
+        notVerified={[]} onOpenEvidence={open} />,
+    );
+    const chip = screen.getByRole("button", { name: "Verified, source 1" });
+    expect(chip).toHaveTextContent(/^1$/);
+    await userEvent.click(chip);
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ evidence_id: "ev-k1", page: 84 }));
   });
 
   it("shows each verified Claim with the tick and its checks", async () => {
     render(<AnswerView text="x [1]" claims={claims} citations={[citation]} notVerified={notVerified} onOpenEvidence={() => {}} />);
-    const verified = screen.getByRole("region", { name: "What FDI verified" });
-    expect(within(verified).getByText("Verified")).toBeInTheDocument();
-    expect(within(verified).getByText("✓", { exact: false })).toBeInTheDocument();
+    const verified = screen.getByRole("region", { name: "Verified claims" });
+    // Open by default: the sources are the point of the answer.
+    expect(within(verified).getByRole("button", { name: /Verified claims/ })).toHaveAttribute("aria-expanded", "true");
+    // An icon and the word, in the verified tone -- never the colour alone.
+    const pill = within(verified).getByText("Verified");
+    expect(pill).toHaveAttribute("data-tone", "verified");
+    expect(pill.querySelector("svg")).not.toBeNull();
+    expect(within(verified).getByRole("button", { name: "Open source 1 on page 84" })).toHaveTextContent("Page 84");
     await userEvent.click(within(verified).getByRole("button", { name: "Checks" }));
     expect(within(verified).getByRole("list", { name: "Checks" })).toHaveTextContent("Evidence exists");
   });
 
   it("lists unverified Claims in their own labelled block, never inline as fact", () => {
     render(<AnswerView text="x [1]" claims={claims} citations={[citation]} notVerified={notVerified} onOpenEvidence={() => {}} />);
-    const block = screen.getByRole("region", { name: "Not verified" });
+    const block = screen.getByRole("region", { name: "Could not verify" });
     expect(block).toHaveTextContent("FDI does not stand behind these");
     expect(block).toHaveTextContent("Other income was ₹9,999 crore");
     expect(block).toHaveTextContent("the Evidence says ₹4,402 crore");
-    // Contradicted is struck ink -- a judgement, not a colour.
-    expect(within(block).getByText("Contradicted")).toHaveStyle({ textDecoration: "line-through" });
+    // Contradicted is an icon and the word, not a colour alone.
+    const pill = within(block).getByText("Contradicted");
+    expect(pill).toHaveAttribute("data-tone", "negative");
+    expect(pill.querySelector("svg")).not.toBeNull();
     // And it is not among what FDI verified.
-    expect(screen.getByRole("region", { name: "What FDI verified" })).not.toHaveTextContent("9,999");
+    expect(screen.getByRole("region", { name: "Verified claims" })).not.toHaveTextContent("9,999");
   });
 
   it("leaves a bracketed number that cites nothing as plain text", () => {
