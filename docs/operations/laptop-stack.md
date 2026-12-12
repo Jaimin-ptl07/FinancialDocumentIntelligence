@@ -5,9 +5,13 @@
 ```sh
 dcl() { docker compose -f docker/compose.yml -f docker/compose.override.yml \
           -f docker/compose.laptop.yml --env-file .env "$@"; }
-dcl up -d                       # app
+dcl up -d                       # app (add --profile ui for the frontend on :3000)
 dcl exec api fdi-mirror replay  # once, after the first start: fill the new Milvus
 ```
+
+`docker/compose.override.yml` is a **local, gitignored** file for host-port remaps (for example when other software already holds 5432/6379/8000). It is not in the repository and Compose does not load it automatically when you pass `-f`: keep the `-f docker/compose.override.yml` line only if you have written one, otherwise drop it. `--env-file .env` is required: with `-f docker/compose.yml` the project directory becomes `docker/`, so the repo-root `.env` is not found otherwise.
+
+The frontend service is in the `ui` profile, so `dcl up -d` alone starts the backend only; `dcl --profile ui up -d` adds the Next.js app.
 
 To send traces to Langfuse, start `observability/compose.yml` first and add `-f docker/compose.obs.yml` as the last file (see `llm-observability.md`).
 

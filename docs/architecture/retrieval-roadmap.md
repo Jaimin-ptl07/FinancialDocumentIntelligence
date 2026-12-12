@@ -1,8 +1,65 @@
 # Financial Document Intelligence — Retrieval Layer Roadmap
 
-> **2026-12-05:** the structure graph moved from Neo4j to Postgres (`graph_node`/`graph_edge`, ADR-0026, #133). Neo4j mentions below are history.
-
-> **2026-12-09:** the backend was restructured into a modular monolith (ADR-0027): `fdi.core`, `fdi.pipeline`, `fdi.platform`, `fdi.api.routes` and the other pre-restructure paths below are history. [modular-monolith-path-map.md](modular-monolith-path-map.md) gives each file's current home, and [modular-monolith.md](modular-monolith.md) is the guide to the current layout.
+> **Status on 2026-12-12 — this is a historical roadmap.** RT-1…RT-8 shipped in
+> July 2026, and the text below is kept as the record of how they were built. It
+> is **not** a description of retrieval today. What changed since, and makes
+> statements below untrue today:
+>
+> - **Keyword search is Milvus-native BM25** (RT-9). The Postgres full-text
+>   channel of RT-3 (`chunk` table, `tsvector`, `keyword_search`,
+>   `index_chunks_fts`) is gone; `POST /retrieve/keyword` is kept and now runs
+>   BM25, and `hybrid_search` fuses dense + BM25 by RRF.
+> - **One Retrieval service (S4, ADR-0005).** `RetrievalService`
+>   (`backend/src/fdi/modules/retrieval/services/unified.py`, served at
+>   `POST /api/v1/retrieval`) runs the `structured`, `hybrid`, `structural` and
+>   `cross_document` paths, each degrading on its own, and returns Evidence with
+>   stable evidence ids (`GET /api/v1/evidence/{id}`). The research agents and the
+>   extraction engine both pool through it. The Milvus collection is
+>   `fdi_chunks_v3` (vector schema v3: adds `basis`/`kind` scalars), filled by
+>   `fdi-retrieval reindex`; `index` is v4 and also reads `basis`.
+> - **Neo4j is gone** (ADR-0026, #133, 2026-12-05). The structure graph RT-5
+>   fixed and queried now lives in Postgres tables `graph_node`/`graph_edge`,
+>   behind the same `GraphStore` port
+>   (`backend/src/fdi/modules/retrieval/infrastructure/postgres_graph.py`). The
+>   RT-5 routes (`POST /graph/neighbors`, `GET /documents/{id}/graph/structure`,
+>   `GET /documents/{id}/graph/reading-order`) still exist and read Postgres.
+>   There is no `Neo4jGraphStore`, no `neo4j` service or Compose profile, and no
+>   `neo4j` pytest marker; the opt-in live markers today are `integration`,
+>   `e2e`, `azure`, `milvus` and `bge`.
+> - **`POST /ask` is now a queued job that runs the supervisor graph** (S7,
+>   ADR-0011/0012): it answers 202 with a `job_id`, and only verified Claims
+>   reach the answer. The RT-8 single-agent loop survives as the `ask` graph.
+>   Two items listed under "Explicitly deferred" below have since shipped:
+>   streaming (SSE run events) and multi-turn memory (Conversations,
+>   `/api/v1/conversations`). Cross-encoder re-ranking has not.
+> - **Every route is behind a Bearer access token** (ADR-0002) except
+>   `/auth/*`, `/health` and `/ready`.
+> - **Paths moved** (ADR-0027, 2026-12-09). The names below are the July ones;
+>   [modular-monolith-path-map.md](modular-monolith-path-map.md) maps every old
+>   module to its current home, and [modular-monolith.md](modular-monolith.md) is
+>   the guide to the layout. The ones this roadmap uses most:
+>
+>   | Named below | Lives now in |
+>   |---|---|
+>   | `fdi.core.retrieval` (`build_chunks`, `fuse`, `build_vector_results`) | `fdi.modules.retrieval.domain.chunks` |
+>   | `fdi.pipeline.retrieval` (`vector_search`, `hybrid_search`, `resolve_chunks`) | `fdi.modules.retrieval.services.search` |
+>   | `fdi.core.tables` / `fdi.pipeline.tables` (`get_tables`, `concept_lookup`) | `fdi.modules.documents.domain.tables` / `fdi.modules.retrieval.services.tables` |
+>   | `fdi.pipeline.graphquery` | `fdi.modules.retrieval.services.graphquery` |
+>   | `fdi.pipeline.graphstore` / `fdi.platform.graphstore` | `fdi.modules.retrieval.ports.graph` / `fdi.modules.retrieval.infrastructure.postgres_graph` |
+>   | `fdi.core.entities` / `fdi.pipeline.entities` | `fdi.modules.retrieval.domain.entities` / `fdi.modules.retrieval.services.entities` |
+>   | `fdi.core.crossdoc` / `fdi.pipeline.crossdoc` | `fdi.modules.companies.domain.crossdoc` / `fdi.modules.companies.services.crossdoc` (`read_artifact` moved to `fdi.modules.documents.services.artifacts`) |
+>   | `fdi.core.graph` (`order_reading_chain`), `fdi.core.ontology` | `fdi.modules.documents.domain.graph`, `fdi.modules.documents.domain.ontology` |
+>   | `fdi.core.agent` / `fdi.pipeline.agent` / `fdi.platform.agent` | `fdi.modules.agents.domain.responses` / `fdi.modules.agents.ports` / `fdi.modules.agents.infrastructure.azure_agent` |
+>   | `fdi.pipeline.agent_tools` | `fdi.modules.agents.tools.retrieval` |
+>   | `fdi.pipeline.ask` (`answer_question`) | `fdi.modules.agents.runtime.ask` |
+>   | `fdi.core.extractor` | `fdi.modules.extraction.domain.extractor` |
+>   | `fdi.platform.db.models` | split per module (`fdi.modules.<module>.models`) |
+>   | `fdi.api.routes` / `api/app.py` / `api/deps.py` | each module's router(s), ordered by `fdi.api.router` / `fdi.main` + `fdi.lifespan` / each module's `dependencies.py` |
+>
+>   The layering quoted below (`api | workers → pipeline → platform → core`,
+>   `fdi.core` as the pure domain) is the pre-restructure contract; today's
+>   contracts are in `backend/.importlinter` and
+>   [modular-monolith.md](modular-monolith.md) §3.
 
 - **Status:** ✅ **COMPLETE 2026-07-18 (RT-1…RT-8 all done).** The **second half** of the system: retrieval tools over the artifacts,
   vectors, graph, tables, and cross-document entities the ingestion layer (SP-1…SP-18, complete)
@@ -298,7 +355,7 @@ page/bbox where available).
 ## Explicitly deferred (beyond RT-8)
 
 - Re-ranking with a cross-encoder model (RT-4 uses RRF, a model-free fusion).
-- Streaming `/ask` responses; multi-turn conversational memory.
+- Streaming `/ask` responses; multi-turn conversational memory. *(2026-12-12: both shipped since — SSE run events and Conversations, `/api/v1/conversations`.)*
 - A persisted, incrementally-maintained entity index at 5000-doc scale (RT-7 may add a basic one;
   incremental maintenance is later).
 - Numeric reconciliation / cross-statement math (RT-6 extracts values; reconciling them is a

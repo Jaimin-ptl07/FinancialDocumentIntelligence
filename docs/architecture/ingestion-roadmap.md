@@ -1,10 +1,75 @@
 # Financial Document Intelligence — Ingestion Layer Roadmap
 
-> **2026-12-05:** the structure graph moved from Neo4j to Postgres (`graph_node`/`graph_edge`, ADR-0026, #133). Neo4j mentions below are history.
+> **Status on 2026-12-12 — this is a historical roadmap.** Everything it planned
+> (SP-1…SP-18) shipped in July 2026, and the text below is kept as the record of
+> how it was built. It is **not** a description of the system today; for that,
+> read [pipeline-end-to-end.md](pipeline-end-to-end.md) (ingestion and
+> extraction, step by step) and [modular-monolith.md](modular-monolith.md) (code
+> layout). What changed since, and makes statements below untrue today:
+>
+> - **The DAG grew.** It now has 22 stages plus the test stage `ping`. Besides
+>   the stages named here, it gained `chunks`, `basis`, `issuer` (files a Report
+>   under its Company by CIN), `statement_index`, `note_index` and the Financial
+>   Object Graph stages `fog_objects`, `fog_mapping`, `fog_reason`, which feed the
+>   Financial facts projection in Postgres. `embedding` now reads `chunks`, and
+>   `index` (v4) reads `embedding`, `chunks` and `basis`.
+> - **Neo4j is gone** (ADR-0026, #133, 2026-12-05). The structure graph lives in
+>   Postgres tables `graph_node`/`graph_edge`; `graph_load` (v3) writes them
+>   through the `GraphStore` port
+>   (`backend/src/fdi/modules/retrieval/infrastructure/postgres_graph.py`). There
+>   is no `neo4j` service, no `FDI_NEO4J_*` setting (retired values in `.env` are
+>   ignored) and no `neo4j` pytest marker. The read API this roadmap left for "a
+>   future project" exists: `GET /documents/{id}/graph/structure`,
+>   `GET /documents/{id}/graph/reading-order` and `POST /graph/neighbors`.
+>   `fdi-graph backfill` reloads graphs from their stored `graph` artifacts.
+> - **Compose profiles.** The `core`, `graph` and `vector` profiles in the dev
+>   stack are gone: Postgres, MinIO, Redis, RabbitMQ, etcd and Milvus all start
+>   with `docker compose -f docker/compose.yml --env-file .env up -d`, and `ui`
+>   (the frontend) is the only profile in `docker/compose.yml`. In
+>   `docker/compose.prod.yml` a profile named `graph` now starts etcd and
+>   Milvus. `docker/compose.laptop.yml` is a low-memory overlay
+>   ([laptop-stack.md](../operations/laptop-stack.md)). §6 "Deployment posture"
+>   below describes the July plan, not today's deployment
+>   ([deploy-day-runbook.md](../operations/deploy-day-runbook.md)).
+> - **Retrieval moved on.** Keyword search is Milvus-native BM25 (RT-9), not
+>   Postgres full-text, and the Milvus collection is `fdi_chunks_v3` (vector
+>   schema v3, with `basis`/`kind` scalars, filled by `fdi-retrieval reindex`).
+>   See [retrieval-roadmap.md](retrieval-roadmap.md).
+> - **Every route is behind a Bearer access token** (ADR-0002) except
+>   `/auth/*`, `/health` and `/ready`. The routes named below that still exist
+>   (`POST /search`, `POST /entities/resolve`, the `/documents/{id}/…` stage
+>   triggers, `GET /docs/{id}/stale`, `POST /docs/{id}/reprocess?from=`) are
+>   unversioned legacy routes; the UI uses `/api/v1`.
+> - **Paths moved** (ADR-0027, 2026-12-09). The backend is a modular monolith:
+>   `fdi.core` (as the pure domain), `fdi.pipeline`, `fdi.platform`,
+>   `fdi/api/routes.py` and `api/app.py` no longer exist. The names below are the
+>   July ones; [modular-monolith-path-map.md](modular-monolith-path-map.md) maps
+>   every old module to its current home. The ones this roadmap uses most:
+>
+>   | Named below | Lives now in |
+>   |---|---|
+>   | `fdi.core.crossdoc` | `fdi.modules.companies.domain.crossdoc` |
+>   | `fdi.pipeline.crossdoc` (`resolve_entities`) | `fdi.modules.companies.services.crossdoc` |
+>   | `fdi.core.knowledge` (`consolidate`) | `fdi.modules.documents.domain.knowledge` |
+>   | `fdi.core.ocr_schema` (`normalize_ocr`) | `fdi.modules.documents.domain.ocr_schema` |
+>   | `fdi.core.ast`, `ontology`, `quality`, `provenance`, `links`, `unified`, `semantic` | `fdi.modules.documents.domain.<same name>` |
+>   | `fdi.pipeline.stages.<stage>` | `fdi.modules.<module>.stages.<stage>` (documents, companies, facts or retrieval) |
+>   | `fdi.pipeline.registry`, `stage`, `run`, `resolver` | `fdi.modules.documents.pipeline.<same name>` |
+>   | `fdi.pipeline.intake` | `fdi.modules.documents.services.intake` |
+>   | `fdi.pipeline.semantic` / `fdi.platform.semantic` | `fdi.modules.documents.ports.semantic` / `fdi.modules.documents.infrastructure.azure_semantic` |
+>   | `fdi.pipeline.graphstore` / `fdi.platform.graphstore` | `fdi.modules.retrieval.ports.graph` / `fdi.modules.retrieval.infrastructure.postgres_graph` |
+>   | `fdi/platform/vectorstore.py` | `fdi/modules/retrieval/infrastructure/milvus.py` |
+>   | `fdi.platform.db.repository` | split per module (`fdi.modules.<module>.repository` or `repositories/`) |
+>   | `fdi.platform.storage.artifact_store` | `fdi.infrastructure.storage.artifact_store` |
+>   | `fdi.pipeline.evaluation`, `eval_service`, `dataset_store` / `fdi.core.metrics` | `fdi.modules.evaluation.services.runner`, `services.eval_run`, `repositories.datasets` / `domain.metrics` |
+>   | `fdi.api.routes` | each module's `router.py`/`routers/`, included in order by `fdi.api.router` |
+>   | `fdi.api.app` (`api/app.py`) | `fdi.main` (app factory) and `fdi.lifespan` (composition root) |
+>
+>   The layering rule quoted below (`api | workers → pipeline → platform → core`)
+>   is the pre-restructure contract; today's contracts are in
+>   `backend/.importlinter` and [modular-monolith.md](modular-monolith.md) §3.
 
-> **2026-12-09:** the backend was restructured into a modular monolith (ADR-0027): `fdi.core`, `fdi.pipeline`, `fdi.platform`, `fdi.api.routes` and the other pre-restructure paths below are history. [modular-monolith-path-map.md](modular-monolith-path-map.md) gives each file's current home, and [modular-monolith.md](modular-monolith.md) is the guide to the current layout.
-
-- **Status:** Roadmap agreed 2026-07-15. **STAGE 1 COMPLETE** (SP-1–SP-6, SP-8, SP-18). **Stage 2 underway:** SP-7 research done (`docs/architecture/research/2026-07-17-sp7-structural.md`). **Done: SP-7a, SP-7b, SP-7c, SP-7d, SP-9, SP-9b, SP-10, SP-11, SP-12, SP-13, SP-14, SP-17, SP-17b** — landed across four parallel git-worktree waves. OCR enriched to `schema_version 4` (geometry, spans, cells, sections, figures + captions); `StructureStage` (v2) stitches cross-page tables, removes header/footer, and canonicalizes each table's grid (`canonicalize_table`); `LinkingStage` surfaces figures + footnotes into a `linking` artifact; `GraphStage` builds the `CONTAINS`/`READING_ORDER` node/edge graph over the AST (JSON artifact); `GraphLoadStage` (`deps=("graph",)`, SP-9b) projects that graph into a real Neo4j via an injected `GraphStore` (idempotent Cypher `MERGE`; `FakeGraphStore` in the default suite, `Neo4jGraphStore` in prod; the `graph` Compose profile wired end-to-end with a healthcheck — Neo4j loading no longer deferred); `SemanticStage` classifies AST sections into 8 `SectionType`s (Azure OpenAI, mockable); `OntologyStage` maps headings/paragraphs onto 10 `CanonicalConcept`s (pure dictionary, no LLM; LLM mapper an SP-3 candidate); `QualityStage` (v2, `deps=("ast","structure")`) validates the AST AND the structure tables in one merged report (SP-17b); `ProvenanceStage` (`deps=("graph","ocr")`) joins graph nodes to OCR page/geometry (SP-12) — `QualityStage`/`ProvenanceStage` are the first two-dependency stages; `EmbeddingStage` (`deps=("ast",)`, SP-13) embeds one chunk per AST section via an injected `EmbeddingClient` (`FakeEmbeddingClient` in tests, `BgeEmbeddingClient` — local `BAAI/bge-small-en-v1.5`, 384-dim, fastembed/ONNX/CPU, no credentials — in prod, swapped in at **SP-13b** replacing SP-13's Azure OpenAI backend), producing `{schema_version:1, model, dim, chunks:[{chunk_id, heading, vector}]}` at a content-addressed key (run-once-cache like SP-10). `IndexStage` (`deps=("embedding",)`, SP-14) upserts that artifact's vectors into Milvus via an injected `VectorStore` (`FakeVectorStore` in the default suite, `MilvusVectorStore` in prod; zero chunks skips the upsert entirely; a cache hit does not re-run it), and `POST /search` — the first synchronous, task-free route — embeds a query and returns the nearest sections; the `vector` Compose profile (etcd+milvus) is now fully wired. `POST /documents/{id}/embedding` and `POST /documents/{id}/graph_load` mirror the SP-10 semantic trigger. `KnowledgeStage` (`deps=("semantic","ontology","quality")`, the codebase's first THREE-dependency stage) folds SP-10's section classification, SP-11's concept mappings, and SP-17b's quality report into one per-document `knowledge` artifact via the pure `fdi.core.knowledge.consolidate`. **Done: SP-16 (2026-07-18) — THE INGESTION LAYER ROADMAP IS COMPLETE (SP-1…SP-18 all landed).** `fdi.core.crossdoc` clusters documents into real-world entities by embedding-similarity (pure, single-linkage connected components over a cosine-threshold graph); `fdi.pipeline.crossdoc.resolve_entities` enumerates the corpus and folds each cluster's `knowledge` records into an entity record; `POST /entities/resolve` — the second synchronous, task-free route after `/search` — delivers it on-demand, no new Stage. A future project should build a read/query API over the now-populated Neo4j graph, the remaining phase-11 index types (metadata/entity/section/clause/table), and the scale/persistence/graph-merge follow-ons SP-16 deferred (see "What SP-16 shipped" below) — but those are enhancements to a complete ingestion layer, not gaps in it. All measured via SP-3's harness.
+- **Status:** Roadmap agreed 2026-07-15. **STAGE 1 COMPLETE** (SP-1–SP-6, SP-8, SP-18). **Stage 2 underway:** SP-7 research done (`docs/architecture/research/2026-07-17-sp7-structural.md`). **Done: SP-7a, SP-7b, SP-7c, SP-7d, SP-9, SP-9b, SP-10, SP-11, SP-12, SP-13, SP-14, SP-17, SP-17b** — landed across four parallel git-worktree waves. OCR enriched to `schema_version 4` (geometry, spans, cells, sections, figures + captions); `StructureStage` (v2) stitches cross-page tables, removes header/footer, and canonicalizes each table's grid (`canonicalize_table`); `LinkingStage` surfaces figures + footnotes into a `linking` artifact; `GraphStage` builds the `CONTAINS`/`READING_ORDER` node/edge graph over the AST (JSON artifact); `GraphLoadStage` (`deps=("graph",)`, SP-9b) projects that graph into a real Neo4j via an injected `GraphStore` (idempotent Cypher `MERGE`; `FakeGraphStore` in the default suite, `Neo4jGraphStore` in prod; the `graph` Compose profile wired end-to-end with a healthcheck — Neo4j loading no longer deferred); `SemanticStage` classifies AST sections into 8 `SectionType`s (Azure OpenAI, mockable); `OntologyStage` maps headings/paragraphs onto 10 `CanonicalConcept`s (pure dictionary, no LLM; LLM mapper an SP-3 candidate); `QualityStage` (v2, `deps=("ast","structure")`) validates the AST AND the structure tables in one merged report (SP-17b); `ProvenanceStage` (`deps=("graph","ocr")`) joins graph nodes to OCR page/geometry (SP-12) — `QualityStage`/`ProvenanceStage` are the first two-dependency stages; `EmbeddingStage` (`deps=("ast",)`, SP-13) embeds one chunk per AST section via an injected `EmbeddingClient` (`FakeEmbeddingClient` in tests, `BgeEmbeddingClient` — local `BAAI/bge-small-en-v1.5`, 384-dim, fastembed/ONNX/CPU, no credentials — in prod, swapped in at **SP-13b** replacing SP-13's Azure OpenAI backend), producing `{schema_version:1, model, dim, chunks:[{chunk_id, heading, vector}]}` at a content-addressed key (run-once-cache like SP-10). `IndexStage` (`deps=("embedding",)`, SP-14) upserts that artifact's vectors into Milvus via an injected `VectorStore` (`FakeVectorStore` in the default suite, `MilvusVectorStore` in prod; zero chunks skips the upsert entirely; a cache hit does not re-run it), and `POST /search` — the first synchronous, task-free route — embeds a query and returns the nearest sections; the `vector` Compose profile (etcd+milvus) is now fully wired. `POST /documents/{id}/embedding` and `POST /documents/{id}/graph_load` mirror the SP-10 semantic trigger. `KnowledgeStage` (`deps=("semantic","ontology","quality")`, the codebase's first THREE-dependency stage) folds SP-10's section classification, SP-11's concept mappings, and SP-17b's quality report into one per-document `knowledge` artifact via the pure `fdi.core.knowledge.consolidate`. **Done: SP-16 (2026-07-18) — THE INGESTION LAYER ROADMAP IS COMPLETE (SP-1…SP-18 all landed).** `fdi.core.crossdoc` clusters documents into real-world entities by embedding-similarity (pure, single-linkage connected components over a cosine-threshold graph); `fdi.pipeline.crossdoc.resolve_entities` enumerates the corpus and folds each cluster's `knowledge` records into an entity record; `POST /entities/resolve` — the second synchronous, task-free route after `/search` — delivers it on-demand, no new Stage. A future project should build a read/query API over the now-populated Neo4j graph, the remaining phase-11 index types (metadata/entity/section/clause/table), and the scale/persistence/graph-merge follow-ons SP-16 deferred (see "What SP-16 shipped" below) — but those are enhancements to a complete ingestion layer, not gaps in it. All measured via SP-3's harness. *(2026-12-12: the graph read API was built in RT-5 — see [retrieval-roadmap.md](retrieval-roadmap.md) — and the graph has since moved from Neo4j to Postgres, ADR-0026. The `graph` and `vector` dev Compose profiles named in this paragraph no longer exist: Milvus starts with the default stack. See the status note at the top.)*
 
 ### What SP-16 shipped — the ingestion layer roadmap is complete
 
@@ -171,6 +236,7 @@
   re-exposing `FDI_NEO4J_USER`/`FDI_NEO4J_PASSWORD` in that block, the same pattern `postgres`'s
   healthcheck already used for `POSTGRES_USER`/`POSTGRES_PASSWORD`. Verified healthy end to end
   post-fix.
+- *(2026-12-12: the read/query API below was built in RT-5, and Neo4j was later replaced by Postgres tables, ADR-0026.)*
 - **Deferred, each a later sub-project, not built here:** a read/query API over the loaded graph
   (Cypher-backed search/traversal — roadmap phase 11, SP-14 territory, once a retrieval use case
   exists); loading SP-12's provenance (page/geometry) or SP-10/SP-11's semantic/ontology properties onto
@@ -439,7 +505,10 @@ The walking skeleton left load-bearing seams and rules SP-2 builds on, not aroun
   putting the import back in `routes.py` breaks the contract.
 - **CORS is a dev-scoped hardcoded allowlist**, `.env` must be passed with `--env-file`,
   and the `vector` profile (Milvus) is the OOM risk on the ~9.6 GB Docker VM — see the
-  README caveats before wiring new services.
+  README caveats before wiring new services. *(2026-12-12: CORS is now configurable,
+  `FDI_CORS_ORIGINS`; the `vector` profile is gone — Milvus starts with the default
+  stack, and `docker/compose.laptop.yml` is the low-memory overlay; the composition
+  root is `fdi.lifespan`, and only it may name `fdi.workers.tasks`.)*
 
 ### Why SP-2 is the highest-leverage sub-project
 
@@ -520,6 +589,8 @@ Every sub-project must honor these. They are cheap now and expensive to retrofit
 ---
 
 ## 6. Deployment Posture
+
+*(2026-12-12: this section is the July 2026 plan. Today the dev stack has no `core`/`graph`/`vector` profiles — only `ui` — Neo4j is gone (ADR-0026), and production runs `docker/compose.prod.yml` as described in [deploy-day-runbook.md](../operations/deploy-day-runbook.md).)*
 
 **Now:** local Docker Compose on a 19.8 GB / 4-core laptop, using Compose profiles so only the
 services a sub-project needs are running (`core` ≈ 5 GB; `graph` (Neo4j) deferred past SP-9 — the
