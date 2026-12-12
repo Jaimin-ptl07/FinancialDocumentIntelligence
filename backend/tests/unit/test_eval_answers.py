@@ -210,6 +210,74 @@ def _fake_stack(capsys: pytest.CaptureFixture[str], printed_before_ask: list[str
     return httpx.MockTransport(handle)
 
 
+async def test_a_busy_slot_is_waited_for_not_scored_as_a_failure() -> None:
+    """/ask admits one job per Invitee: a 429 means the previous item's job
+    still holds the slot, so the item waits and resubmits instead of failing
+    -- one slow job must not cascade into a run of 429 failures."""
+    posts: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/ask":
+            posts.append(1)
+            if len(posts) < 3:
+                return httpx.Response(429, json={"detail": "You already have 1 job(s) running"})
+            return httpx.Response(202, json={"job_id": "j1"})
+        if request.url.path == "/jobs/j1":
+            return httpx.Response(200, json={"status": "succeeded"})
+        if request.url.path == "/jobs/j1/result":
+            return httpx.Response(200, json={"answer": "ok", "citations": [], "tool_trace": []})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert answer.error is None
+    assert len(posts) == 3
+
+
+async def test_a_slot_still_busy_at_the_deadline_fails_the_item() -> None:
+    now = [0.0]
+
+    async def tick(seconds: float) -> None:
+        now[0] += 10.0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"detail": "busy"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=1.0, timeout=30.0,
+                                     sleep=tick, clock=lambda: now[0]).answer(_ITEM)
+
+    assert answer.error is not None and "429" in answer.error
+
+
+async def test_a_transient_poll_error_keeps_polling_the_running_job() -> None:
+    """The job keeps running whatever happens to one GET: a read timeout on
+    a poll is retried, not scored as the item's failure."""
+    polls: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/ask":
+            return httpx.Response(202, json={"job_id": "j1"})
+        if request.url.path == "/jobs/j1":
+            polls.append(1)
+            if len(polls) == 1:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json={"status": "succeeded"})
+        if request.url.path == "/jobs/j1/result":
+            return httpx.Response(200, json={"answer": "ok", "citations": [], "tool_trace": []})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert answer.error is None
+    assert len(polls) == 2
+
+
 async def test_the_ask_adapter_normalises_todays_citation_shape() -> None:
     """The wire shape is AskCitationView: every key present, most of them
     null for any one tool's citation."""

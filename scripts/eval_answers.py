@@ -375,10 +375,18 @@ class AskJobAdapter:
         def http_failure(exc: httpx.HTTPError) -> EndpointAnswer:
             return failed(f"{type(exc).__name__}: {exc}")
 
-        try:
-            submitted = await self._client.post("/ask", json={"question": item.question})
-        except httpx.HTTPError as exc:
-            return http_failure(exc), None, ()
+        # /ask admits one job per Invitee: a 429 means an earlier item's job
+        # still holds the slot. Wait for it (up to this item's timeout) rather
+        # than fail, so one slow job cannot cascade into a run of failures.
+        slot_deadline = self._clock() + self._timeout
+        while True:
+            try:
+                submitted = await self._client.post("/ask", json={"question": item.question})
+            except httpx.HTTPError as exc:
+                return http_failure(exc), None, ()
+            if submitted.status_code != 429 or self._clock() >= slot_deadline:
+                break
+            await self._sleep(self._poll_interval)
         if submitted.status_code != 202:
             return failed(f"POST /ask returned {submitted.status_code}: {submitted.text}"), None, ()
         job_id = str(submitted.json()["job_id"])
@@ -396,7 +404,15 @@ class AskJobAdapter:
     ) -> tuple[EndpointAnswer, tuple[str, ...]]:
         deadline = self._clock() + self._timeout
         while True:
-            polled = await self._client.get(f"/jobs/{job_id}")
+            try:
+                polled = await self._client.get(f"/jobs/{job_id}")
+            except httpx.TransportError:
+                # The job runs on whatever happens to one GET: retry the poll
+                # until the deadline instead of failing a job still at work.
+                if self._clock() >= deadline:
+                    raise
+                await self._sleep(self._poll_interval)
+                continue
             if polled.status_code != 200:
                 return failed(f"GET /jobs/{job_id} returned {polled.status_code}"), ()
             job = polled.json()
