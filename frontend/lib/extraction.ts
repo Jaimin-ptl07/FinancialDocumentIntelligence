@@ -88,6 +88,69 @@ export function defaultSchema(schemas: readonly ExtractionSchemaSummary[]) {
 
 export const TERMINAL_RUN = new Set(["succeeded", "partial", "failed"]);
 
+/** A run's status as the list words it. `tone` is a StatusPill tone. */
+export const RUN_STATUS: Record<string, { label: string; tone: "pending" | "running" | "positive" | "warning" | "negative" }> = {
+  queued: { label: "Queued", tone: "pending" },
+  running: { label: "Running", tone: "running" },
+  succeeded: { label: "Finished", tone: "positive" },
+  partial: { label: "Partly failed", tone: "warning" },
+  failed: { label: "Failed", tone: "negative" },
+};
+
+export const runStatus = (status: string) =>
+  RUN_STATUS[status] ?? { label: status ? status[0].toUpperCase() + status.slice(1).replace(/_/g, " ") : "Unknown", tone: "pending" as const };
+
+/** A failed or partly failed run can be retried: the retry reads only what
+ *  failed. */
+export const canRetryRun = (run: Pick<ExtractionRun, "status">) => run.status === "failed" || run.status === "partial";
+
+/** How far a run has got, in filings. */
+export function runProgress(run: Pick<ExtractionRun, "summary" | "reports">): { done: number; total: number } {
+  const total = run.summary.reports || run.reports.length;
+  return { done: Math.min(run.summary.reports_done, total), total };
+}
+
+/** The server's own words from a failed call: the client prefixes them with
+ *  the method, path and status (`POST /x failed (409): ...`), which an
+ *  analyst does not need to read. */
+export function serverMessage(error: unknown): string {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  return text.replace(/^[A-Z]+ \S+ failed \(\d+\):\s*/, "").trim();
+}
+
+export interface RunFailure {
+  /** One sentence: what went wrong, in counts. */
+  headline: string;
+  /** The run's own error, when the run as a whole stopped. */
+  message: string | null;
+  /** Each filing that failed, with the server's message for it. */
+  filings: { docId: string; status: string; message: string | null }[];
+  /** Values the run could not read (`counts.failed`). */
+  failedValues: number;
+}
+
+/** Why a run failed, from what the run carries: its own error, the filings
+ *  that failed (with their errors) and how many values could not be read.
+ *  Null for a run that did not fail. */
+export function runFailure(run: ExtractionRun): RunFailure | null {
+  if (!canRetryRun(run)) return null;
+  const filings = run.reports
+    .filter((r) => r.status === "failed" || r.status === "partial" || r.error)
+    .map((r) => ({ docId: r.doc_id, status: r.status, message: r.error ? serverMessage(r.error) : null }));
+  const total = run.reports.length;
+  const failedValues = run.counts.failed ?? 0;
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const parts: string[] = [];
+  if (filings.length) parts.push(`${filings.length} of ${plural(total, "filing")} had a problem`);
+  if (failedValues) parts.push(`${plural(failedValues, "value")} could not be read`);
+  const headline = parts.length
+    ? `${parts.join(", and ")}.`
+    : run.status === "failed"
+      ? "The run stopped before it read anything."
+      : "Some values could not be read.";
+  return { headline: headline[0].toUpperCase() + headline.slice(1), message: run.error ? serverMessage(run.error) : null, filings, failedValues };
+}
+
 /** What a run ran: `v3`, or the draft (a dry run, never authoritative). */
 export function runVersionLabel(run: Pick<ExtractionRun, "is_draft" | "version" | "draft_revision">): string {
   if (run.is_draft) return run.draft_revision !== null ? `Draft (rev ${run.draft_revision})` : "Draft";

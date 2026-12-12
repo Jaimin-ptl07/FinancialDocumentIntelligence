@@ -1778,3 +1778,70 @@ button.activity-tool-row:hover {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+
+/* === Phase 6 (Schemas & Extraction, Audit log, Prompts & models, sign-in) ===
+   Only what the token utilities cannot say. Sub-sections: schemas, audit,
+   prompts. Keep every addition between this line and the END marker. */
+
+/* --- phase 6: schemas --- */
+
+/* An extraction run's progress: a native <progress>, so it is announced as
+   one, drawn as a thin token-coloured bar. The fill says how it ended. */
+.run-progress {
+  appearance: none;
+  display: block;
+  flex: none;
+  width: var(--sp-16);
+  height: var(--sp-1);
+  border: 0;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: var(--border-subtle);
+  color: var(--accent);
+}
+
+.run-progress::-webkit-progress-bar {
+  background: var(--border-subtle);
+}
+
+.run-progress::-webkit-progress-value {
+  background: var(--accent);
+}
+
+.run-progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.run-progress[data-state="succeeded"] {
+  color: var(--positive);
+}
+
+.run-progress[data-state="succeeded"]::-webkit-progress-value {
+  background: var(--positive);
+}
+
+.run-progress[data-state="succeeded"]::-moz-progress-bar {
+  background: var(--positive);
+}
+
+.run-progress[data-state="partial"]::-webkit-progress-value {
+  background: var(--warning-border);
+}
+
+.run-progress[data-state="partial"]::-moz-progress-bar {
+  background: var(--warning-border);
+}
+
+.run-progress[data-state="failed"]::-webkit-progress-value {
+  background: var(--negative);
+}
+
+.run-progress[data-state="failed"]::-moz-progress-bar {
+  background: var(--negative);
+}
+
+/* --- phase 6: audit --- */
+
+/* --- phase 6: prompts and sign-in --- */
+
+/* === END Phase 6 === */

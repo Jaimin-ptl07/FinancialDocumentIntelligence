@@ -40,11 +40,14 @@ import {
   useRegistryAccess,
   useSessionGeneration,
 } from "@/lib/llmRegistry";
-import { Button, Input } from "@/components/ui";
+import { Button, EmptyState, ErrorState, Input, Skeleton, SkeletonText, StatusPill, cn } from "@/components/ui";
 import { PROD_NOTE } from "./PromptDraft";
-import { soft, useRegistryRefresh } from "./shared";
+import { card, refusal, soft, subhead, useRegistryRefresh } from "./shared";
 
-const row = { display: "flex", flexWrap: "wrap", gap: "var(--sp-3)", alignItems: "start" } as const;
+const row = "flex flex-wrap items-start gap-3";
+/** A field label's height, so a control without a label lines up with its
+ *  labelled neighbours. */
+const spacer = <span className="eyebrow field-label" aria-hidden="true">&nbsp;</span>;
 
 /** The server's checks (api/v1/llm_registry ModelDraftIn and
  *  validate_model_config), so a bad value is caught as it is typed. */
@@ -150,18 +153,27 @@ function OperationModelDraft({ operation }: { operation: string }) {
   if (detail.isError && !model) {
     const error = detail.error;
     if (error instanceof ApiError && error.status === 404) {
-      return <p style={soft}>{operation} has no model config in the registry.</p>;
+      return <EmptyState title="No model to configure" description={`${operation} has no model config in the registry.`} />;
     }
-    return <p role="alert" className="field-error">{(error as Error).message}</p>;
+    return <ErrorState title="The model config did not load" error={error} onRetry={() => void detail.refetch()} />;
   }
   // Wait for the environment too: prod must never flash the form.
-  if (!model || !access.context) return <p style={soft}>Loading the {operation} model config…</p>;
+  if (!model || !access.context) {
+    return (
+      <div className={card} aria-busy="true">
+        <span className="sr-only">Loading the {operation} model config</span>
+        <Skeleton width="30%" height="1.25rem" />
+        <SkeletonText lines={4} />
+      </div>
+    );
+  }
 
   const changed = pinned !== null && detail.data !== undefined && openedOn(detail.data) !== openedOn(pinned);
   return (
     <>
       {changed ? (
-        <p aria-live="polite" style={{ ...soft, margin: 0, display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" }}>
+        <p aria-live="polite"
+          className="m-0 flex flex-wrap items-center gap-2 rounded-md border border-warning-line bg-warning-subtle px-3 py-2 text-sm text-fg">
           <span>{SERVER_CHANGED}</span>
           <Button size="sm" onClick={() => { setPinned(null); setNotice(null); }}>Reload</Button>
         </p>
@@ -345,93 +357,119 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
 
   const result = test.data;
   const testCall = (
-    <div style={{ display: "grid", gap: "var(--sp-1)", alignContent: "start" }}>
-      <span className="eyebrow field-label" aria-hidden="true">&nbsp;</span>
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" }}>
+    <div className="flex flex-col">
+      {spacer}
+      <div className="flex flex-wrap items-center gap-2">
         <Button disabled={deploymentError !== null} busy={test.isPending && testFresh} busyLabel="Calling"
+          title="Sends one small request to this deployment. Nothing is saved."
           onClick={() => test.mutate(current)}>
           Test call
         </Button>
         {testFresh && test.isSuccess && result ? (
-          <span role="status" style={soft}>
+          <span role="status" className={cn("text-sm", result.ok ? "text-fg-muted" : "text-negative")}>
             {result.ok
               ? `${current}: served by ${result.model_build ?? "(no model build reported)"}`
               : `${current}: test call failed: ${result.error_kind ?? "unknown"}`}
           </span>
         ) : null}
       </div>
-      {testFresh && test.isError ? <p role="alert" className="field-error">{(test.error as Error).message}</p> : null}
+      {testFresh && test.isError ? <p role="alert" className={cn(refusal, "mt-1")}>{(test.error as Error).message}</p> : null}
     </div>
   );
 
   return (
-    <section aria-label={`Model config ${operation}`} style={{ display: "grid", gap: "var(--sp-4)" }}>
-      <header style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--sp-2)" }}>
-        <h2 style={{ margin: 0, fontSize: "var(--text-md)" }}>
-          Model ▸ {draft ? `Draft v${draft.version}` : "No draft"}
-        </h2>
-        {draft?.note ? <span style={soft}>{draft.note}</span> : null}
-        {dirty ? <span style={{ fontSize: "var(--text-sm)", fontWeight: "var(--weight-semibold)" }}>Unsaved changes</span> : null}
+    <section aria-label={`Model config ${operation}`} className={card}>
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="m-0 text-base font-semibold text-fg">Model configuration</h2>
+        {draft ? <StatusPill tone="info">{`Draft v${draft.version}`}</StatusPill> : <StatusPill>No draft</StatusPill>}
+        {dirty ? <StatusPill tone="warning">Unsaved changes</StatusPill> : null}
+        {draft?.note ? <span className={cn(soft, "min-w-0 truncate")} title={draft.note}>{draft.note}</span> : null}
       </header>
-      <p style={soft}>
-        {live ? <>Live v{live.version}: <span className="data">{summary(live)}</span></> : "Nothing live yet."}
-        {prod && draft ? <> · Draft v{draft.version}: <span className="data">{summary(draft)}</span></> : null}
-      </p>
+      <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 rounded-md bg-surface-2 px-3 py-2 text-sm">
+        <dt className="text-fg-muted">{live ? `Live v${live.version}` : "Live"}</dt>
+        <dd className="m-0 font-mono text-xs leading-5 text-fg">{live ? summary(live) : <span className="font-sans text-sm text-fg-muted">Nothing live yet.</span>}</dd>
+        {prod && draft ? (
+          <>
+            <dt className="text-fg-muted">{`Draft v${draft.version}`}</dt>
+            <dd className="m-0 font-mono text-xs leading-5 text-fg">{summary(draft)}</dd>
+          </>
+        ) : null}
+      </dl>
 
       {prod ? (
         <>
-          <p style={soft}>{PROD_NOTE}</p>
-          <div style={row}>
-            <Input label="Deployment" value={deployment} maxLength={MAX_NAME} className="data"
-              error={deploymentError} onChange={(e) => onDeployment(e.target.value)} />
+          <p className={cn(soft, "m-0")}>{PROD_NOTE}</p>
+          <div className={row}>
+            <div className="w-64">
+              <Input label="Deployment" value={deployment} maxLength={MAX_NAME}
+                error={deploymentError} onChange={(e) => onDeployment(e.target.value)} />
+            </div>
             {testCall}
           </div>
         </>
       ) : (
-        <form onSubmit={onSubmit} style={{ display: "grid", gap: "var(--sp-3)" }}>
-          <div style={row}>
-            <Input label="Deployment" value={deployment} maxLength={MAX_NAME} className="data"
-              error={deploymentError} onChange={(e) => onDeployment(e.target.value)} />
-            <Input label="Model" value={modelName} list={`models-${operation}`} className="data"
-              error={modelError} onChange={(e) => chooseModel(e.target.value)} />
+        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+          <div className={row}>
+            <div className="w-64">
+              <Input label="Deployment" value={deployment} maxLength={MAX_NAME}
+                error={deploymentError} onChange={(e) => onDeployment(e.target.value)} />
+            </div>
+            <div className="w-64">
+              <Input label="Model" value={modelName} list={`models-${operation}`}
+                error={modelError} onChange={(e) => chooseModel(e.target.value)} />
+            </div>
             <datalist id={`models-${operation}`}>
               {Object.keys(known).map((m) => <option key={m} value={m} />)}
             </datalist>
-            <Input label="Temperature" type="number" min={0} max={MAX_TEMPERATURE} step={0.1}
-              value={temperature} error={temperatureError} style={{ width: "7rem" }}
-              onChange={(e) => { setTemperature(e.target.value); setNotice(null); }} />
+            <div className="w-28">
+              <Input label="Temperature" type="number" min={0} max={MAX_TEMPERATURE} step={0.1}
+                value={temperature} error={temperatureError} className="tabular"
+                onChange={(e) => { setTemperature(e.target.value); setNotice(null); }} />
+            </div>
             {testCall}
           </div>
-          <div style={row}>
-            <Input label="Input $ per 1M tokens" inputMode="decimal" value={prices.input} className="data"
-              error={inError} aria-describedby={priceDescribedBy} style={{ width: "9rem" }}
-              onChange={(e) => typePrice("input", e.target.value)} />
-            <Input label="Output $ per 1M tokens" inputMode="decimal" value={prices.output} className="data"
-              error={outError} aria-describedby={priceDescribedBy} style={{ width: "9rem" }}
-              onChange={(e) => typePrice("output", e.target.value)} />
-            <div style={{ display: "grid", gap: "var(--sp-1)", alignContent: "start" }}>
-              <span className="eyebrow field-label" aria-hidden="true">&nbsp;</span>
-              {usingList ? <span style={soft}>prices as of {asOf}</span>
-                : list ? <Button variant="ghost" onClick={useList}>Use list prices</Button> : null}
+          <div className="flex flex-col gap-1">
+            <h3 className={subhead}>Prices, for cost reporting</h3>
+            <div className={row}>
+              <div className="w-48">
+                <Input label="Input $ per 1M tokens" inputMode="decimal" value={prices.input} className="tabular"
+                  error={inError} aria-describedby={priceDescribedBy}
+                  onChange={(e) => typePrice("input", e.target.value)} />
+              </div>
+              <div className="w-48">
+                <Input label="Output $ per 1M tokens" inputMode="decimal" value={prices.output} className="tabular"
+                  error={outError} aria-describedby={priceDescribedBy}
+                  onChange={(e) => typePrice("output", e.target.value)} />
+              </div>
+              <div className="flex flex-col">
+                {spacer}
+                <div className="flex h-8 items-center">
+                  {usingList ? <span className={soft}>prices as of {asOf}</span>
+                    : list ? <Button variant="ghost" onClick={useList}>Use list prices</Button> : null}
+                </div>
+              </div>
             </div>
+            {/* Live regions stay mounted so a change is announced. */}
+            <p id={pricesId} role="status" className={cn("m-0 text-sm empty:hidden", pricesError ? "text-negative" : "text-fg-muted")}>
+              {priceNote}
+            </p>
           </div>
-          {/* Live regions stay mounted so a change is announced. */}
-          <p id={pricesId} role="status" className={pricesError ? "field-error" : undefined}
-            style={pricesError ? { margin: 0 } : { ...soft, margin: 0 }}>
-            {priceNote}
+          <p id={rekeyId} role="status"
+            className="m-0 rounded-md border border-warning-line bg-warning-subtle px-3 py-2 text-sm text-fg empty:hidden">
+            {rekey ? <><strong className="font-semibold">Note:</strong> {rekey}</> : null}
           </p>
-          <p id={rekeyId} role="status" style={{ margin: 0, fontSize: "var(--text-sm)" }}>
-            {rekey ? <><strong>Note:</strong> {rekey}</> : null}
-          </p>
-          <Input label="Note" value={note} maxLength={2000} onChange={(e) => setNote(e.target.value)} />
-          <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" }}>
+          <div className="max-w-xl">
+            <Input label="Note" value={note} maxLength={2000} placeholder="What changed, for the history"
+              onChange={(e) => setNote(e.target.value)} />
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-line pt-4">
             <Button type="submit" variant="primary" disabled={invalid} busy={save.isPending} busyLabel="Saving">
               Save model draft
             </Button>
             {draft ? (
               confirming ? (
                 <>
-                  <span style={soft}>Discard model draft v{draft.version}? Its number is not reused.</span>
+                  <span className={soft}>Discard model draft v{draft.version}? Its number is not reused.</span>
                   <Button variant="danger" busy={discard.isPending} onClick={() => discard.mutate()}>
                     Discard model draft v{draft.version}
                   </Button>
@@ -441,10 +479,10 @@ function ModelPanel({ detail, prod, known, asOf, onChanged, onDirty, notice, set
                 <Button variant="danger" onClick={() => setConfirming(true)}>Discard model draft</Button>
               )
             ) : null}
-            {notice && !save.isPending ? <span role="status" style={soft}>{notice}</span> : null}
+            {notice && !save.isPending ? <span role="status" className={soft}>{notice}</span> : null}
           </div>
-          {save.isError ? <p role="alert" className="field-error">{(save.error as Error).message}</p> : null}
-          {discard.isError ? <p role="alert" className="field-error">{(discard.error as Error).message}</p> : null}
+          {save.isError ? <p role="alert" className={refusal}>{(save.error as Error).message}</p> : null}
+          {discard.isError ? <p role="alert" className={refusal}>{(discard.error as Error).message}</p> : null}
         </form>
       )}
     </section>

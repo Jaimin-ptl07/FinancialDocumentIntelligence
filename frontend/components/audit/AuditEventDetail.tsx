@@ -1,6 +1,6 @@
 "use client";
 
-/** One Audit event in the Audit log's drawer (UX8, #89): who did what and
+/** One Audit event in the Audit log's side sheet (UX8, #89): who did what and
  *  when, its subject as it is now (a gone subject keeps its stored label and
  *  loses its link), and what the event is about in full:
  *
@@ -10,15 +10,22 @@
  *  - an Extraction run: its schema and version, filings and counts;
  *  - an Extracted value review: the decision, value and note;
  *  - a schema publish: the diff to the previous version;
- *  - a filing upload, deletion or link change: before and after. */
+ *  - a filing upload, deletion or link change: before and after;
+ *  - anything else: the fields the event recorded, as written.
+ *
+ *  A diff marks what was removed with "−" in the negative tone and what was
+ *  added with "+" in the positive tone: the sign carries the meaning, the
+ *  colour only repeats it. */
 
 import { useQuery } from "@tanstack/react-query";
+import { ArrowRight } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import {
   actionLabel,
   actorLabel,
+  changeKind,
   detailKeyLabel,
   filingChanges,
   formatStamp,
@@ -29,16 +36,21 @@ import {
 } from "@/lib/audit";
 import { auditRunSummary, type AuditEventDetail as Detail, type AuditRunSummary } from "@/lib/api/schema";
 import { getAuditEvent, getSchemaVersionDiff, listCompanies } from "@/lib/api/v1client";
-import { duration } from "@/lib/format";
+import { duration, formatRelative } from "@/lib/format";
 import { RunDetail } from "@/components/activity/RunDetail";
-import { Button } from "@/components/ui/Button";
+import { cn } from "@/components/ui/cn";
+import { CopyButton } from "@/components/ui/CopyButton";
+import { ErrorState } from "@/components/ui/Feedback";
 import { SkeletonText } from "@/components/ui/Skeleton";
-import { StatusMark } from "@/components/ui/StatusMark";
+import { type PillTone, StatusPill } from "@/components/ui/StatusPill";
 
 type Dict = Record<string, unknown>;
 
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+const LINK = "transition-ui focus-ring rounded-sm text-accent hover:text-accent-hover hover:underline";
+const MUTED = "text-sm text-fg-muted";
 
 /** A detail value as text: lists joined, objects as compact JSON. */
 function show(value: unknown): string {
@@ -50,8 +62,8 @@ function show(value: unknown): string {
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} style={{ display: "grid", gap: "var(--sp-2)" }}>
-      <h3 className="eyebrow">{title}</h3>
+    <section aria-label={title} className="flex flex-col gap-2">
+      <h3 className="text-sm font-semibold text-fg">{title}</h3>
       {children}
     </section>
   );
@@ -59,11 +71,11 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 function Facts({ rows }: { rows: [string, ReactNode][] }) {
   return (
-    <dl style={{ display: "grid", gridTemplateColumns: "max-content minmax(0, 1fr)", gap: "var(--sp-1) var(--sp-4)", fontSize: "var(--text-sm)" }}>
+    <dl className="grid grid-cols-[7rem_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm">
       {rows.map(([k, v]) => (
-        <div key={k} style={{ display: "contents" }}>
-          <dt style={{ color: "var(--ink-soft)" }}>{k}</dt>
-          <dd style={{ minWidth: 0, overflowWrap: "anywhere" }}>{v}</dd>
+        <div key={k} className="contents">
+          <dt className="text-fg-muted">{k}</dt>
+          <dd className="min-w-0 break-words text-fg">{v}</dd>
         </div>
       ))}
     </dl>
@@ -89,31 +101,55 @@ export function AuditEventDetail({ eventId }: { eventId: string }) {
   }
   if (event.isError) {
     return (
-      <div role="alert" style={{ display: "grid", gap: "var(--sp-2)", fontSize: "var(--text-sm)" }}>
-        <p>{(event.error as Error).message}</p>
-        <div>
-          <Button size="sm" onClick={() => void event.refetch()}>Try again</Button>
-        </div>
-      </div>
+      <ErrorState
+        title="This event did not load"
+        error={event.error}
+        onRetry={() => void event.refetch()}
+        retrying={event.isRefetching}
+      />
     );
   }
   const e = event.data;
   const run = auditRunSummary(e.agent_run);
 
   return (
-    <div style={{ display: "grid", gap: "var(--sp-6)" }}>
+    <div className="flex flex-col gap-6">
       <Section title="Event">
-        <p style={{ fontSize: "var(--text-sm)" }}>{e.summary}</p>
-        <Facts
-          rows={[
-            ["When", formatStamp(e.occurred_at)],
-            ["Who", actorLabel(e)],
-            ["Path", pathLabel(e.path)],
-            ["Action", <span key="a">{actionLabel(e.action)} <span className="data" style={{ color: "var(--ink-soft)" }}>{e.action}</span></span>],
-            ["Subject", <Subject key="s" event={e} />],
-            ...(e.source_table ? [["Recorded", `copied from ${e.source_table} history`] as [string, ReactNode]] : []),
-          ]}
-        />
+        <p className="text-base text-fg">{e.summary}</p>
+        <div>
+          <Facts
+            rows={[
+              [
+                "When",
+                <span key="w">
+                  <time dateTime={e.occurred_at}>{formatStamp(e.occurred_at)}</time>{" "}
+                  <span className="text-fg-muted">({formatRelative(e.occurred_at)})</span>
+                </span>,
+              ],
+              ["Who", actorLabel(e)],
+              ["Path", pathLabel(e.path)],
+              [
+                "Action",
+                <span key="a">
+                  {actionLabel(e.action)} <span className="font-mono text-xs text-fg-muted">{e.action}</span>
+                </span>,
+              ],
+              ["Entity", <Subject key="s" event={e} />],
+              ...(e.source_table ? [["Recorded", `copied from ${e.source_table} history`] as [string, ReactNode]] : []),
+              ...(e.request_id
+                ? [
+                    [
+                      "Request",
+                      <span key="r" className="inline-flex items-center gap-1">
+                        <span className="font-mono text-xs text-fg-muted">{e.request_id}</span>
+                        <CopyButton value={e.request_id} label="Copy request id" />
+                      </span>,
+                    ] as [string, ReactNode],
+                  ]
+                : []),
+            ]}
+          />
+        </div>
       </Section>
       <Body event={e} run={run} />
     </div>
@@ -128,9 +164,15 @@ function Subject({ event }: { event: Detail }) {
   const href = s.exists ? subjectHref(event, s.attributes as Dict) : null;
   return (
     <span>
-      <span style={{ color: "var(--ink-soft)" }}>{subjectTypeLabel(s.type)}: </span>
-      {href ? <Link href={href}>{label}</Link> : <span>{label}</span>}
-      {!s.exists ? <span style={{ color: "var(--ink-soft)" }}> (no longer exists)</span> : null}
+      <span className="text-fg-muted">{subjectTypeLabel(s.type)}: </span>
+      {href ? (
+        <Link href={href} className={LINK}>
+          {label}
+        </Link>
+      ) : (
+        <span>{label}</span>
+      )}
+      {!s.exists ? <span className="text-fg-muted"> (no longer exists)</span> : null}
     </span>
   );
 }
@@ -144,9 +186,45 @@ function Body({ event, run }: { event: Detail; run: AuditRunSummary | null }) {
   return <Details details={event.details as Dict} />;
 }
 
+// ------------------------------------------------------------------- diffs
+
+type DiffKind = "added" | "removed" | "changed" | "same";
+
+const DIFF: Record<DiffKind, { sign: string; word: string; className: string }> = {
+  added: { sign: "+", word: "added", className: "bg-positive-subtle text-positive" },
+  removed: { sign: "−", word: "removed", className: "bg-negative-subtle text-negative" },
+  changed: { sign: "~", word: "changed", className: "bg-warning-subtle text-warning" },
+  same: { sign: "=", word: "unchanged", className: "bg-surface-2 text-fg-muted" },
+};
+
+/** The sign that says what happened to a line, in its tone. */
+function Sign({ kind }: { kind: DiffKind }) {
+  const d = DIFF[kind];
+  return (
+    <span aria-hidden="true" className={cn("inline-flex size-5 shrink-0 items-center justify-center rounded-sm font-mono text-xs font-semibold", d.className)}>
+      {d.sign}
+    </span>
+  );
+}
+
+/** One side of a before/after pair: the value, signed and toned. */
+function Side({ kind, value }: { kind: "added" | "removed" | "same"; value: string }) {
+  if (value === "—") return <span className="text-fg-subtle">—</span>;
+  if (kind === "same") return <span className="break-words text-fg">{value}</span>;
+  const d = DIFF[kind];
+  return (
+    <span className={cn("inline-flex max-w-full items-baseline gap-1.5 rounded-sm px-1.5 py-0.5", d.className)}>
+      <span aria-hidden="true" className="font-mono text-xs font-semibold">
+        {d.sign}
+      </span>
+      <span className={cn("min-w-0 break-words text-fg", kind === "removed" && "line-through decoration-negative")}>{value}</span>
+    </span>
+  );
+}
+
 // ---------------------------------------------------------------- research
 
-const DECISION_STATE = { approved: "verified", rejected: "failed", pending: "awaiting" } as const;
+const DECISION_TONE: Record<string, PillTone> = { approved: "positive", rejected: "negative", pending: "warning" };
 
 function ResearchRun({ event, run }: { event: Detail; run: AuditRunSummary }) {
   const name = useCompanyNames();
@@ -157,8 +235,8 @@ function ResearchRun({ event, run }: { event: Detail; run: AuditRunSummary }) {
   if (!run.exists) {
     return (
       <Section title="Agent run">
-        {question ? <p style={{ fontSize: "var(--text-sm)" }}>{question}</p> : null}
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>This Agent run no longer exists.</p>
+        {question ? <p className="text-sm text-fg">{question}</p> : null}
+        <p className={MUTED}>This Agent run no longer exists.</p>
       </Section>
     );
   }
@@ -168,7 +246,7 @@ function ResearchRun({ event, run }: { event: Detail; run: AuditRunSummary }) {
       rows={[
         ["Status", show(run.status?.replace(/_/g, " "))],
         ["Duration", duration(run.created_at, run.finished_at)],
-        ["Tokens", tokens.toLocaleString("en-IN")],
+        ["Tokens", <span key="t" className="tabular">{tokens.toLocaleString("en-IN")}</span>],
         ["Tool calls", show(run.tool_calls)],
       ]}
     />
@@ -176,38 +254,33 @@ function ResearchRun({ event, run }: { event: Detail; run: AuditRunSummary }) {
   return (
     <>
       <Section title="Question">
-        <p style={{ fontSize: "var(--text-sm)" }}>{question ?? "—"}</p>
+        <p className="text-sm text-fg">{question ?? "—"}</p>
         {scope ? (
-          <p style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>
+          <p className="text-xs text-fg-muted">
             Scope: {scope.length ? scope.map(name).join(", ") : "every Report FDI holds"}
           </p>
         ) : null}
       </Section>
       <Section title="Approvals">
         {run.approvals.length === 0 ? (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>The run asked for none.</p>
+          <p className={MUTED}>The run asked for none.</p>
         ) : (
-          <ul style={{ display: "grid", gap: "var(--sp-3)" }}>
+          <ul className="flex flex-col gap-2">
             {run.approvals.map((a) => (
-              <li key={a.approval_id} style={{ fontSize: "var(--text-sm)" }}>
-                <div className="flex" style={{ gap: "var(--sp-2)", alignItems: "baseline", flexWrap: "wrap" }}>
-                  <StatusMark
-                    state={DECISION_STATE[a.status as keyof typeof DECISION_STATE] ?? "neutral"}
-                    label={a.status.charAt(0).toUpperCase() + a.status.slice(1)}
-                  />
-                  <span>{a.action.replace(/_/g, " ")}</span>
+              <li key={a.approval_id} className="rounded-lg border border-line bg-surface-1 p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusPill tone={DECISION_TONE[a.status] ?? "neutral"}>
+                    {a.status.charAt(0).toUpperCase() + a.status.slice(1)}
+                  </StatusPill>
+                  <span className="font-medium text-fg">{a.action.replace(/_/g, " ")}</span>
                 </div>
-                <p style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", marginTop: 2 }}>
-                  {a.arguments_summary}
-                </p>
-                <p style={{ fontSize: "var(--text-xs)", marginTop: 2 }}>
-                  {a.decided_at
-                    ? `${a.decided_by_email ?? "Someone"} · ${formatStamp(a.decided_at)}`
-                    : "Not answered"}
+                <p className="mt-1 break-words font-mono text-xs text-fg-muted">{a.arguments_summary}</p>
+                <p className="mt-1 text-xs text-fg">
+                  {a.decided_at ? `${a.decided_by_email ?? "Someone"} · ${formatStamp(a.decided_at)}` : "Not answered"}
                 </p>
                 {a.note ? (
-                  <p style={{ fontSize: "var(--text-xs)", marginTop: 2 }}>
-                    <span style={{ color: "var(--ink-soft)" }}>Note: </span>
+                  <p className="mt-1 text-xs text-fg">
+                    <span className="text-fg-muted">Note: </span>
                     <q>{a.note}</q>
                   </p>
                 ) : null}
@@ -239,32 +312,45 @@ function ExtractionRun({ event }: { event: Detail }) {
       <Section title="Extraction run">
         <Facts
           rows={[
-            ["Schema", schemaId ? <Link key="s" href={`/schemas/${encodeURIComponent(schemaId)}?tab=extraction`}>{schemaId.slice(0, 8)}</Link> : "—"],
+            [
+              "Schema",
+              schemaId ? (
+                <Link key="s" href={`/schemas/${encodeURIComponent(schemaId)}?tab=extraction`} className={cn(LINK, "font-mono text-xs")}>
+                  {schemaId.slice(0, 8)}
+                </Link>
+              ) : (
+                "—"
+              ),
+            ],
             ["Version", draft ? "the draft (dry run)" : version !== null ? `v${version}` : "latest"],
             ["Fields", fields !== null ? String(fields) : "every Field"],
             ["Status", show(str(a.status)?.replace(/_/g, " "))],
-            ...(str(d.retry_of) ? [["Retry of", show(d.retry_of)] as [string, ReactNode]] : []),
+            ...(str(d.retry_of) ? [["Retry of", <span key="r" className="font-mono text-xs">{show(d.retry_of)}</span>] as [string, ReactNode]] : []),
           ]}
         />
       </Section>
       <Section title={`Filings (${reports.length})`}>
         {reports.length ? (
-          <ul style={{ fontSize: "var(--text-sm)", display: "grid", gap: 2 }}>
+          <ul className="flex flex-col gap-1 text-sm">
             {reports.map((id) => (
-              <li key={id}><Link href={`/documents/${encodeURIComponent(id)}`} className="data">{id}</Link></li>
+              <li key={id}>
+                <Link href={`/documents/${encodeURIComponent(id)}`} className={cn(LINK, "font-mono text-xs")}>
+                  {id}
+                </Link>
+              </li>
             ))}
           </ul>
         ) : (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>None recorded.</p>
+          <p className={MUTED}>None recorded.</p>
         )}
       </Section>
       <Section title="Counts">
         {counts && Object.keys(counts).length ? (
-          <Facts rows={Object.entries(counts).map(([k, v]) => [k.replace(/_/g, " "), show(v)])} />
+          <Facts
+            rows={Object.entries(counts).map(([k, v]) => [detailKeyLabel(k), <span key={k} className="tabular">{show(v)}</span>])}
+          />
         ) : (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>
-            {event.subject.exists ? "Not counted yet." : "The run no longer exists."}
-          </p>
+          <p className={MUTED}>{event.subject.exists ? "Not counted yet." : "The run no longer exists."}</p>
         )}
       </Section>
     </>
@@ -299,6 +385,7 @@ function SchemaPublish({ event }: { event: Detail }) {
     queryFn: () => getSchemaVersionDiff(event.subject_id, version as number, previous as number),
     enabled: previous !== null && event.subject.exists,
   });
+  const total = diff.data ? diff.data.added.length + diff.data.removed.length + diff.data.changed.length : 0;
   return (
     <>
       <Section title="Published">
@@ -312,24 +399,45 @@ function SchemaPublish({ event }: { event: Detail }) {
       </Section>
       <Section title={previous !== null ? `Changes from v${previous}` : "Changes"}>
         {previous === null ? (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>The first version: every Field is new.</p>
+          <p className={MUTED}>The first version: every Field is new.</p>
         ) : !event.subject.exists ? (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>The schema no longer exists.</p>
+          <p className={MUTED}>The schema no longer exists.</p>
         ) : diff.isPending ? (
           <SkeletonText lines={3} />
         ) : diff.isError ? (
-          <p role="alert" style={{ fontSize: "var(--text-sm)" }}>{(diff.error as Error).message}</p>
-        ) : diff.data.added.length + diff.data.removed.length + diff.data.changed.length === 0 ? (
-          <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>No Field changed.</p>
+          <ErrorState compact title="The diff did not load" error={diff.error} onRetry={() => void diff.refetch()} />
+        ) : total === 0 ? (
+          <p className={MUTED}>No Field changed.</p>
         ) : (
-          <ul aria-label="Field changes" style={{ fontSize: "var(--text-sm)", display: "grid", gap: 2 }}>
-            {diff.data.added.map((f) => <li key={`a${f.field_id}`}><span className="data">+</span> {f.name} <span style={{ color: "var(--ink-soft)" }}>added</span></li>)}
-            {diff.data.removed.map((f) => <li key={`r${f.field_id}`}><span className="data">−</span> <s>{f.name}</s> <span style={{ color: "var(--ink-soft)" }}>removed</span></li>)}
-            {diff.data.changed.map((f) => <li key={`c${f.field_id}`}><span className="data">~</span> {f.name} <span style={{ color: "var(--ink-soft)" }}>changed: {f.changed.join(", ")}</span></li>)}
-          </ul>
+          <>
+            <p className="tabular text-xs text-fg-muted">
+              {diff.data.added.length} added, {diff.data.removed.length} removed, {diff.data.changed.length} changed
+            </p>
+            <ul aria-label="Field changes" className="overflow-hidden rounded-lg border border-line bg-surface-1 text-sm">
+              {diff.data.removed.map((f) => (
+                <DiffLine key={`r${f.field_id}`} kind="removed" name={f.name} />
+              ))}
+              {diff.data.added.map((f) => (
+                <DiffLine key={`a${f.field_id}`} kind="added" name={f.name} />
+              ))}
+              {diff.data.changed.map((f) => (
+                <DiffLine key={`c${f.field_id}`} kind="changed" name={f.name} note={`changed: ${f.changed.map((c) => c.replace(/_/g, " ")).join(", ")}`} />
+              ))}
+            </ul>
+          </>
         )}
       </Section>
     </>
+  );
+}
+
+function DiffLine({ kind, name, note }: { kind: "added" | "removed" | "changed"; name: string; note?: string }) {
+  return (
+    <li className="flex items-center gap-2 border-b border-line px-3 py-2 last:border-b-0">
+      <Sign kind={kind} />
+      <span className={cn("min-w-0 flex-1 break-words text-fg", kind === "removed" && "line-through decoration-negative")}>{name}</span>
+      <span className="shrink-0 text-xs text-fg-muted">{note ?? DIFF[kind].word}</span>
+    </li>
   );
 }
 
@@ -340,25 +448,43 @@ function FilingChange({ event }: { event: Detail }) {
   const changes = filingChanges(event);
   const render = (key: string, value: unknown) =>
     key === "company_id" && typeof value === "string" ? name(value) : show(value);
+  const head = "border-b border-line px-3 py-2 text-left text-xs font-medium text-fg-muted";
+  const cell = "border-b border-line px-3 py-2 align-top group-last/change:border-b-0";
   return (
     <Section title="Before and after">
       {changes.length === 0 ? (
-        <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>Nothing else was recorded.</p>
+        <p className={MUTED}>Nothing else was recorded.</p>
       ) : (
-        <div className="table-scroll">
-          <table className="ledger-table">
+        <div className="overflow-x-auto rounded-lg border border-line bg-surface-1">
+          <table className="w-full border-separate border-spacing-0 text-sm">
             <caption className="sr-only">Before and after</caption>
             <thead>
-              <tr><th scope="col">What</th><th scope="col">Before</th><th scope="col">After</th></tr>
+              <tr>
+                <th scope="col" className={head}>What</th>
+                <th scope="col" className={head}>Before</th>
+                <th scope="col" className={head}>After</th>
+              </tr>
             </thead>
             <tbody>
-              {changes.map((c) => (
-                <tr key={c.key}>
-                  <th scope="row" style={{ fontWeight: "var(--weight-regular)" }}>{detailKeyLabel(c.key)}</th>
-                  <td>{render(c.key, c.before)}</td>
-                  <td>{render(c.key, c.after)}</td>
-                </tr>
-              ))}
+              {changes.map((c) => {
+                const kind = changeKind(c);
+                return (
+                  <tr key={c.key} className="group/change">
+                    <th scope="row" className={cn(cell, "whitespace-nowrap text-left font-normal text-fg-muted")}>
+                      {detailKeyLabel(c.key)}
+                    </th>
+                    <td className={cell}>
+                      <Side kind={kind === "same" ? "same" : "removed"} value={render(c.key, c.before)} />
+                    </td>
+                    <td className={cell}>
+                      <span className="flex items-baseline gap-2">
+                        {kind === "changed" ? <ArrowRight aria-hidden="true" className="size-3 shrink-0 self-center text-fg-subtle" /> : null}
+                        <Side kind={kind === "same" ? "same" : "added"} value={render(c.key, c.after)} />
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -369,12 +495,33 @@ function FilingChange({ event }: { event: Detail }) {
 
 // ----------------------------------------------------------------- generic
 
+/** Any other event: what it recorded, field by field, as written. The API
+ *  carries no before/after for these, so none is drawn; a nested record
+ *  reads as its own short list. */
 function Details({ details }: { details: Dict }) {
   const rows = Object.entries(details ?? {}).filter(([k]) => !k.startsWith("_"));
   if (!rows.length) return null;
   return (
     <Section title="Details">
-      <Facts rows={rows.map(([k, v]) => [detailKeyLabel(k), show(v)])} />
+      <Facts rows={rows.map(([k, v]) => [detailKeyLabel(k), <DetailValue key={k} value={v} />])} />
     </Section>
   );
+}
+
+function DetailValue({ value }: { value: unknown }) {
+  if (value && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value as Dict);
+    if (!entries.length) return <>—</>;
+    return (
+      <ul className="flex flex-col gap-0.5">
+        {entries.map(([k, v]) => (
+          <li key={k}>
+            <span className="text-fg-muted">{detailKeyLabel(k)}: </span>
+            {show(v)}
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  return <>{show(value)}</>;
 }

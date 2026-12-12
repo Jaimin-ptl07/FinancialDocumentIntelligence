@@ -228,6 +228,11 @@ export const planExtraction = (body: In["ExtractionIn"]) =>
 export const startExtraction = (body: In["ExtractionIn"]) =>
   request<S.ExtractionRunAccepted>(`${V1}/extractions`, json("POST", body));
 
+/** A new run that reads only the Fields `runId` failed to read. Refused
+ *  (409) when that run had no failed read. */
+export const retryExtraction = (runId: string) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions/${enc(runId)}/retry`, { method: "POST" });
+
 /** The caller's runs, newest first, with summary counts (#87): one schema's,
  *  one published version's, or only draft (`use_draft: true`) runs. */
 export const listExtractionRuns = (

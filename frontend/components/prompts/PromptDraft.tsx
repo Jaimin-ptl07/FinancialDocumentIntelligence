@@ -37,19 +37,13 @@ import {
   useRegistryAccess,
   useSessionGeneration,
 } from "@/lib/llmRegistry";
-import { Badge, Button, Input, Select } from "@/components/ui";
-import { soft, useRegistryRefresh } from "./shared";
+import { Button, EmptyState, ErrorState, Input, Select, Skeleton, SkeletonText, StatusPill, cn } from "@/components/ui";
+import { card, codeBox, refusal, soft, subhead, useRegistryRefresh } from "./shared";
 
 export const PROD_NOTE = "drafting is done on local; promote with registry-export/import";
 const EMPTY_TEXT = "The prompt text can't be empty.";
 const FROM_CODE = "This draft came from code; discard it before editing.";
 const SERVER_CHANGED = "The draft changed on the server. Reload it? (your edits will be lost)";
-
-const box = {
-  margin: 0, padding: "var(--sp-3)", border: "var(--hairline)", borderRadius: "var(--radius)",
-  background: "var(--leaf)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)",
-  whiteSpace: "pre-wrap", overflowWrap: "anywhere", maxHeight: "32rem", overflow: "auto",
-} as const;
 
 /** One line of a unified diff. The `---`/`+++` file headers are the first
  *  two lines only: further down, `----` is a removed `---` (a markdown rule)
@@ -62,26 +56,26 @@ const lineKind = (line: string, index: number): DiffLine => {
   if (line.startsWith("-")) return "del";
   return "same";
 };
-/** Added lines bold on the verified wash, removed ones struck through in the
- *  failed state's colours: glyph, weight and line as well as hue, so the
- *  diff reads in greyscale too. */
-const lineStyle: Record<DiffLine, React.CSSProperties> = {
-  add: { background: "var(--state-verified-bg)", fontWeight: "var(--weight-semibold)" },
-  del: { background: "var(--state-failed-bg)", color: "var(--state-failed-fg)", textDecoration: "line-through" },
-  hunk: { color: "var(--ink-soft)" },
-  file: { color: "var(--ink-soft)" },
-  same: {},
+/** Added lines on the positive wash, removed ones on the negative wash. The
+ *  diff's own leading `+` and `-` carry the meaning too, so it reads in
+ *  greyscale. */
+const lineClass: Record<DiffLine, string> = {
+  add: "bg-positive-subtle text-fg",
+  del: "bg-negative-subtle text-negative",
+  hunk: "text-fg-subtle",
+  file: "text-fg-subtle",
+  same: "",
 };
 
 /** The server's unified diff, line by line in monospace. A named, focusable
  *  region: it scrolls, so a keyboard must be able to reach it. */
 export function UnifiedDiff({ diff, label }: { diff: string; label: string }) {
   return (
-    <pre role="region" aria-label={label} tabIndex={0} style={{ ...box, whiteSpace: "pre" }}>
+    <pre role="region" aria-label={label} tabIndex={0} className={cn(codeBox, "whitespace-pre-wrap wrap-anywhere px-0")}>
       {diff.split("\n").map((line, i) => {
         const kind = lineKind(line, i);
         return (
-          <span key={i} data-line={kind} style={{ display: "block", ...lineStyle[kind] }}>
+          <span key={i} data-line={kind} className={cn("block px-3", lineClass[kind])}>
             {line === "" ? " " : line}
           </span>
         );
@@ -113,17 +107,26 @@ export function PromptDraft({ name }: { name: string }) {
   }, [latest]);
 
   const prompt = pinned ?? detail.data;
-  if (detail.isError && !prompt) return <p role="alert" className="field-error">{(detail.error as Error).message}</p>;
+  if (detail.isError && !prompt) {
+    return <ErrorState title={`Prompt ${name} did not load`} error={detail.error} onRetry={() => void detail.refetch()} />;
+  }
   // Wait for the environment too: prod must never flash the editor.
-  if (!prompt || !access.known) return <p style={soft}>Loading {name}…</p>;
+  if (!prompt || !access.known) {
+    return (
+      <div className={card} aria-busy="true">
+        <span className="sr-only">Loading {name}</span>
+        <Skeleton width="30%" height="1.25rem" />
+        <SkeletonText lines={6} />
+      </div>
+    );
+  }
 
   const changed = pinned !== null && detail.data !== undefined && openedOn(detail.data) !== openedOn(pinned);
   return (
     <>
       {changed ? (
-        <p aria-live="polite" style={{ ...soft, color: "var(--state-awaiting-fg)", background: "var(--state-awaiting-bg)",
-          border: "1px solid var(--state-awaiting-line)", borderRadius: "var(--radius)", padding: "var(--sp-2) var(--sp-3)",
-          margin: 0, display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" }}>
+        <p aria-live="polite"
+          className="m-0 flex flex-wrap items-center gap-2 rounded-md border border-warning-line bg-warning-subtle px-3 py-2 text-sm text-fg">
           <span>{SERVER_CHANGED}</span>
           <Button size="sm" onClick={() => { setPinned(null); setNotice(null); }}>Reload</Button>
         </p>
@@ -223,81 +226,88 @@ function PromptPanel({ prompt, prod, onChanged, onDirty, notice, setNotice }: {
   const readOnlyLabel = `${draft ? `Draft v${draft.version}` : "Live"} text (read-only)`;
 
   return (
-    <section aria-label={`Prompt ${name}`} style={{ display: "grid", gap: "var(--sp-4)" }}>
-      <header style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "var(--sp-2)" }}>
-        <h2 style={{ margin: 0, fontSize: "var(--text-md)" }}>
-          <span className="data">{name}</span> ▸ {draft ? `Draft v${draft.version}` : "No draft"}
-        </h2>
+    <section aria-label={`Prompt ${name}`} className={cn(card, "@container")}>
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="m-0 font-mono text-base font-medium text-fg">{name}</h2>
+        {draft ? <StatusPill tone="info">{`Draft v${draft.version}`}</StatusPill> : <StatusPill>No draft</StatusPill>}
+        {live ? <StatusPill tone="positive">{`Live v${live.version}`}</StatusPill> : null}
         {fromCode ? (
-          <Badge title="The startup sync made this draft because the prompt changed in code">
+          <StatusPill title="The startup sync made this draft because the prompt changed in code">
             From code{draft.code_revision ? ` at ${draft.code_revision}` : ""}
-          </Badge>
+          </StatusPill>
         ) : null}
-        {draft?.note ? <span style={soft}>{draft.note}</span> : null}
-        {dirty ? <span style={{ fontSize: "var(--text-sm)", fontWeight: "var(--weight-semibold)" }}>Unsaved changes</span> : null}
+        {dirty ? <StatusPill tone="warning">Unsaved changes</StatusPill> : null}
+        {draft?.note ? <span className={cn(soft, "min-w-0 truncate")} title={draft.note}>{draft.note}</span> : null}
       </header>
 
-      {prod ? <p style={soft}>{PROD_NOTE}</p> : null}
-      {!prod && fromCode ? <p style={soft}>{FROM_CODE}</p> : null}
+      {prod ? <p className={cn(soft, "m-0")}>{PROD_NOTE}</p> : null}
+      {!prod && fromCode ? <p className={cn(soft, "m-0")}>{FROM_CODE}</p> : null}
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(22rem, 1fr))", gap: "var(--sp-4)" }}>
+      <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">
         {prod ? (
-          <section aria-label={draft ? `Draft v${draft.version} text` : "Live text"}>
-            <h3 className="eyebrow" style={{ margin: "0 0 var(--sp-2)" }}>{draft ? `Draft v${draft.version}` : "Live"}</h3>
-            <pre role="region" aria-label={readOnlyLabel} tabIndex={0} style={box}>{base}</pre>
+          <section aria-label={draft ? `Draft v${draft.version} text` : "Live text"} className="flex min-w-0 flex-col gap-2">
+            <h3 className={subhead}>{draft ? `Draft v${draft.version}` : "Live"}</h3>
+            <pre role="region" aria-label={readOnlyLabel} tabIndex={0} className={cn(codeBox, "whitespace-pre-wrap wrap-anywhere")}>{base}</pre>
           </section>
         ) : (
-          <form onSubmit={onSubmit} style={{ display: "grid", gap: "var(--sp-2)", alignContent: "start" }}>
-            <label htmlFor={`prompt-${name}`} className="eyebrow field-label">Prompt text</label>
-            <textarea id={`prompt-${name}`} className="input data" rows={16} value={text}
-              aria-invalid={blank || undefined}
-              aria-describedby={blank ? `prompt-${name}-error` : undefined}
-              onChange={(e) => { setText(e.target.value); edited(); }} />
-            {blank ? <span id={`prompt-${name}-error`} className="field-error">{EMPTY_TEXT}</span> : null}
-            <Input label="Note" value={note} maxLength={2000} onChange={(e) => { setNote(e.target.value); edited(); }} />
-            <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-2)", alignItems: "center" }}>
+          <form onSubmit={onSubmit} className="flex min-w-0 flex-col gap-3">
+            <div>
+              <label htmlFor={`prompt-${name}`} className="eyebrow field-label">Prompt text</label>
+              <textarea id={`prompt-${name}`} rows={18}
+                className="transition-ui block w-full resize-y rounded-md border border-line-strong bg-surface-1 px-3 py-2 font-mono text-xs leading-relaxed text-fg focus:border-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus aria-invalid:border-negative-line" value={text} spellCheck={false}
+                aria-invalid={blank || undefined}
+                aria-describedby={blank ? `prompt-${name}-error` : undefined}
+                onChange={(e) => { setText(e.target.value); edited(); }} />
+              {blank ? <span id={`prompt-${name}-error`} className="field-error">{EMPTY_TEXT}</span> : null}
+            </div>
+            <Input label="Note" value={note} maxLength={2000} placeholder="What changed, for the history"
+              onChange={(e) => { setNote(e.target.value); edited(); }} />
+            <div className="flex flex-wrap items-center gap-2">
               <Button type="submit" variant="primary" disabled={blank || fromCode} busy={save.isPending} busyLabel="Saving">
                 Save draft
               </Button>
-              {notice && !save.isPending ? <span role="status" style={soft}>{notice}</span> : null}
+              {notice && !save.isPending ? <span role="status" className={soft}>{notice}</span> : null}
             </div>
-            {save.isError ? <p role="alert" className="field-error">{(save.error as Error).message}</p> : null}
+            {save.isError ? <p role="alert" className={refusal}>{(save.error as Error).message}</p> : null}
           </form>
         )}
 
-        <section aria-label={live ? `vs live v${live.version}` : "vs live"}>
-          <h3 className="eyebrow" style={{ margin: "0 0 var(--sp-2)" }}>
-            {live ? `vs live v${live.version}` : "vs live (none)"}
+        <section aria-label={live ? `vs live v${live.version}` : "vs live"} className="flex min-w-0 flex-col gap-2">
+          <h3 className={subhead}>
+            {live ? `Changes against live v${live.version}` : "Changes against live (nothing live yet)"}
           </h3>
           {diff ? <UnifiedDiff diff={diff} label={live ? `Diff against live v${live.version}` : "Diff against live"} /> : (
-            <p style={soft}>{draft ? "The draft is the same as live." : "No draft yet: the line diff shows once one is saved."}</p>
+            <p className={cn(soft, "m-0 rounded-md border border-dashed border-line p-3")}>
+              {draft ? "The draft is the same as live." : "No draft yet: the line diff shows once one is saved."}
+            </p>
           )}
         </section>
       </div>
 
       {live && live.text != null ? (
-        <details>
-          <summary style={soft}>Live v{live.version} text</summary>
-          <pre role="region" aria-label={`Live v${live.version} text`} tabIndex={0} style={box}>{live.text}</pre>
+        <details className="text-sm">
+          <summary className="focus-ring cursor-pointer rounded-sm text-fg-muted hover:text-fg">Live v{live.version} text</summary>
+          <pre role="region" aria-label={`Live v${live.version} text`} tabIndex={0}
+            className={cn(codeBox, "mt-2 whitespace-pre-wrap wrap-anywhere")}>{live.text}</pre>
         </details>
       ) : null}
 
-      {prod ? null : (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "var(--sp-4)", alignItems: "end" }}>
+      {prod || (earlier.length === 0 && !draft) ? null : (
+        <div className="flex flex-wrap items-end justify-between gap-4 border-t border-line pt-4">
           {earlier.length > 0 ? (
-            <div style={{ display: "flex", gap: "var(--sp-2)", alignItems: "end" }}>
+            <div className="flex items-end gap-2">
               <Select label="Start from version" value={from} onChange={(e) => setFrom(e.target.value)}
-                options={[{ value: "", label: "Choose…" },
+                options={[{ value: "", label: "Choose a version" },
                   ...earlier.map((v) => ({ value: String(v.version), label: `v${v.version} (${v.status})` }))]} />
               <Button disabled={from === ""} busy={load.isPending} busyLabel="Loading" onClick={onLoad}>
                 Load
               </Button>
             </div>
-          ) : null}
+          ) : <span />}
           {draft ? (
             confirming ? (
-              <div style={{ display: "flex", gap: "var(--sp-2)", alignItems: "center" }}>
-                <span style={soft}>Discard draft v{draft.version}? Its number is not reused.</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={soft}>Discard draft v{draft.version}? Its number is not reused.</span>
                 <Button variant="danger" busy={discard.isPending} onClick={() => discard.mutate()}>
                   Discard draft v{draft.version}
                 </Button>
@@ -309,9 +319,9 @@ function PromptPanel({ prompt, prod, onChanged, onDirty, notice, setNotice }: {
           ) : null}
         </div>
       )}
-      {loaded ? <p style={soft}>{loaded}</p> : null}
-      {load.isError ? <p role="alert" className="field-error">{(load.error as Error).message}</p> : null}
-      {discard.isError ? <p role="alert" className="field-error">{(discard.error as Error).message}</p> : null}
+      {loaded ? <p className={cn(soft, "m-0")}>{loaded}</p> : null}
+      {load.isError ? <p role="alert" className={refusal}>{(load.error as Error).message}</p> : null}
+      {discard.isError ? <p role="alert" className={refusal}>{(discard.error as Error).message}</p> : null}
     </section>
   );
 }
@@ -334,13 +344,18 @@ export function PromptDrafts({ operation }: { operation: string }) {
   if (!access.isAdmin || !op) return null;
   const names = promptNames(op);
   const shared = sharedPrompts(list).get(operation);
-  if (names.length === 0) return <p style={soft}>{operation} runs no prompt from the registry.</p>;
+  if (names.length === 0) {
+    return <EmptyState title="No prompt to edit" description={`${operation} runs no prompt from the registry.`} />;
+  }
   return (
-    <div style={{ display: "grid", gap: "var(--sp-8)" }}>
+    <div className="flex flex-col gap-6">
       {names.map((name) => (
-        <div key={name} style={{ display: "grid", gap: "var(--sp-2)" }}>
+        <div key={name} className="flex flex-col gap-2">
           {shared?.get(name) ? (
-            <p style={soft}>Shared with {shared.get(name)!.join(", ")}: a change here changes them too.</p>
+            <p className="m-0 flex items-center gap-2 text-sm text-fg-muted">
+              <StatusPill tone="warning">Shared</StatusPill>
+              <span>Shared with {shared.get(name)!.join(", ")}: a change here changes them too.</span>
+            </p>
           ) : null}
           <PromptDraft name={name} />
         </div>

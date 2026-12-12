@@ -17,8 +17,9 @@ import {
   planExtraction,
   startExtraction,
 } from "@/lib/api/v1client";
-import { filingsByYear } from "@/lib/extraction";
-import { Badge, Button, Input, Select } from "@/components/ui";
+import { filingsByYear, serverMessage } from "@/lib/extraction";
+import { Button, ErrorState, Search, Select, Skeleton, StatusPill } from "@/components/ui";
+import { Check } from "@/components/schemas/controls";
 
 export const DRAFT = "draft";
 export const LATEST = "latest";
@@ -107,93 +108,80 @@ export function RunPanel({
   const reasons = extracting.reduce<Record<string, number>>((acc, c) => ({ ...acc, [c.reason]: (acc[c.reason] ?? 0) + 1 }), {});
   const error = (planning.error ?? starting.error) as Error | null;
 
+  const reused = plan?.cells.filter((c) => c.action === "reuse").length ?? 0;
   return (
-    <section aria-label="Run extraction" className="sheet-flat" style={{ padding: "var(--sp-4)" }}>
-      <div className="flex items-end" style={{ gap: "var(--sp-4)", flexWrap: "wrap" }}>
-        <div style={{ minWidth: "16rem" }}>
+    <section aria-label="Run extraction" className="flex flex-col gap-4 rounded-lg border border-line bg-surface-1 p-4">
+      <div className="flex flex-wrap items-start gap-x-6 gap-y-3">
+        <div className="w-72 max-w-full">
           <Select label="Run" value={target} options={versionOptions}
             onChange={(e) => { reset(); setTarget(e.target.value); }}
             hint={draft ? undefined : "Values a published version reads are FDI's values once reviewed."} />
         </div>
         {draft ? (
-          <p role="note" data-testid="draft-run-note" style={{ fontSize: "var(--text-sm)", maxWidth: "44rem", margin: 0 }}>
-            <Badge>Dry run</Badge>{" "}
+          <p role="note" data-testid="draft-run-note" className="max-w-prose flex-1 rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg-muted">
+            <StatusPill tone="warning">Dry run</StatusPill>{" "}
             Runs the draft as it is now (frozen into the run). Its values are shown on the run only: they are never used
             as FDI&apos;s values and cannot be reviewed. Publish the draft to make them count.
           </p>
         ) : null}
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(14rem, 22rem) 1fr", gap: "var(--sp-4)", marginTop: "var(--sp-4)" }}>
-        <fieldset style={{ minWidth: 0 }}>
-          <legend className="eyebrow">Companies</legend>
-          <Input label="Find a Company" hideLabel placeholder="Find by name or CIN" value={query}
-            onChange={(e) => setQuery(e.target.value)} />
-          <ul style={{ maxHeight: "16rem", overflow: "auto", marginTop: "var(--sp-2)" }}>
+      <div className="grid grid-cols-[minmax(14rem,20rem)_minmax(0,1fr)] gap-4">
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-xs font-medium text-fg-muted">Companies</legend>
+          <Search label="Find a Company" placeholder="Find by name or CIN" value={query} onChange={setQuery} />
+          <ul className="mt-2 flex max-h-64 flex-col gap-1 overflow-y-auto rounded-md border border-line p-2">
+            {companies.isPending ? <li><Skeleton /></li> : null}
             {shown.map((c) => (
               <li key={c.id}>
-                <label className="flex items-center" style={{ gap: "var(--sp-2)", fontSize: "var(--text-sm)", padding: "2px 0" }}>
-                  <input type="checkbox" checked={picked.includes(c.id)} onChange={(e) => toggleCompany(c.id, e.target.checked)} />
-                  {c.name}
-                </label>
+                <Check checked={picked.includes(c.id)} onChange={(e) => toggleCompany(c.id, e.target.checked)}>{c.name}</Check>
               </li>
             ))}
-            {companies.isSuccess && shown.length === 0 ? (
-              <li style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>No Company matches.</li>
-            ) : null}
+            {companies.isSuccess && shown.length === 0 ? <li className="text-sm text-fg-muted">No Company matches.</li> : null}
+            {companies.isError ? <li className="text-sm text-negative" role="alert">Companies did not load.</li> : null}
           </ul>
         </fieldset>
 
-        <fieldset style={{ minWidth: 0 }}>
-          <legend className="eyebrow">Filings</legend>
-          {picked.length === 0 ? (
-            <p style={{ fontSize: "var(--text-sm)", color: "var(--ink-soft)" }}>Pick a Company to see its filings.</p>
-          ) : null}
-          {picked.map((id, i) => {
-            const company = allCompanies.find((c) => c.id === id);
-            const groups = filingsByYear(reports[i]?.data?.reports ?? []);
-            return (
-              <div key={id} role="group" aria-label={`Filings of ${company?.name ?? id}`} style={{ marginBottom: "var(--sp-3)" }}>
-                <div style={{ fontWeight: 600, fontSize: "var(--text-sm)" }}>{company?.name ?? "…"}</div>
-                {reports[i]?.isSuccess && groups.length === 0 ? (
-                  <p style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>No filing is ready to extract from yet.</p>
-                ) : null}
-                {groups.map((g) => (
-                  <div key={g.year} className="flex items-baseline" style={{ gap: "var(--sp-3)", flexWrap: "wrap", paddingLeft: "var(--sp-3)" }}>
-                    <span className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", minWidth: "7rem" }}>{g.year}</span>
-                    {g.reports.map((r) => (
-                      <label key={r.doc_id} className="flex items-center" style={{ gap: 4, fontSize: "var(--text-xs)" }}>
-                        <input type="checkbox" checked={filings.includes(r.doc_id)} onChange={(e) => toggleFiling(r.doc_id, e.target.checked)}
-                          aria-label={`${company?.name ?? ""} ${g.year} ${r.report_type ?? ""} ${r.doc_key ?? ""}`.replace(/\s+/g, " ").trim()} />
-                        {(r.report_type ?? "report").replace(/_/g, " ")}{(r.version ?? 1) > 1 ? ` (v${r.version})` : ""}
-                      </label>
-                    ))}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
+        <fieldset className="m-0 min-w-0 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-xs font-medium text-fg-muted">Filings</legend>
+          <div className="flex max-h-80 min-h-24 flex-col gap-3 overflow-y-auto rounded-md border border-line p-3">
+            {picked.length === 0 ? <p className="text-sm text-fg-muted">Pick a Company to see its filings.</p> : null}
+            {picked.map((id, i) => {
+              const company = allCompanies.find((c) => c.id === id);
+              const groups = filingsByYear(reports[i]?.data?.reports ?? []);
+              return (
+                <div key={id} role="group" aria-label={`Filings of ${company?.name ?? id}`}>
+                  <p className="text-sm font-medium text-fg">{company?.name ?? "Company"}</p>
+                  {reports[i]?.isPending ? <Skeleton width="40%" /> : null}
+                  {reports[i]?.isError ? <p role="alert" className="text-xs text-negative">Its filings did not load. Untick and tick the Company to try again.</p> : null}
+                  {reports[i]?.isSuccess && groups.length === 0 ? (
+                    <p className="text-xs text-fg-muted">No filing is ready to extract from yet.</p>
+                  ) : null}
+                  {groups.map((g) => (
+                    <div key={g.year} className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="tabular w-28 shrink-0 text-xs text-fg-muted">{g.year}</span>
+                      {g.reports.map((r) => (
+                        <Check key={r.doc_id} checked={filings.includes(r.doc_id)} onChange={(e) => toggleFiling(r.doc_id, e.target.checked)}
+                          aria-label={`${company?.name ?? ""} ${g.year} ${r.report_type ?? ""} ${r.doc_key ?? ""}`.replace(/\s+/g, " ").trim()}>
+                          {sentence((r.report_type ?? "report").replace(/_/g, " "))}{(r.version ?? 1) > 1 ? ` (v${r.version})` : ""}
+                        </Check>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
         </fieldset>
       </div>
 
-      <div className="flex items-center" style={{ gap: "var(--sp-2)", marginTop: "var(--sp-3)" }}>
-        <Button disabled={filings.length === 0 || target === "" || planning.isPending} onClick={() => planning.mutate()}>
-          {planning.isPending ? "Checking" : "Check what it will read"}
-        </Button>
-        <Button variant="primary" disabled={!plan || starting.isPending} onClick={() => starting.mutate()}>
-          {starting.isPending ? "Starting" : draft ? "Start dry run" : "Start run"}
-        </Button>
-        <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>
-          {filings.length} filing{filings.length === 1 ? "" : "s"} selected
-        </span>
-      </div>
       {plan ? (
-        <div role="status" aria-label="Plan" style={{ marginTop: "var(--sp-2)", fontSize: "var(--text-sm)" }}>
-          {plan.is_draft ? <><Badge>Dry run</Badge>{" "}</> : null}
-          <strong>{plan.to_extract}</strong> value{plan.to_extract === 1 ? "" : "s"} will be read (and cost);{" "}
-          {plan.cells.filter((c) => c.action === "reuse").length} reused at no cost.
+        <div role="status" aria-label="Plan" className="rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg">
+          {plan.is_draft ? <><StatusPill tone="warning">Dry run</StatusPill>{" "}</> : null}
+          <span className="tabular font-semibold">{plan.to_extract}</span> value{plan.to_extract === 1 ? "" : "s"} will be read (and cost);{" "}
+          <span className="tabular">{reused}</span> reused at no cost.
           {Object.keys(reasons).length ? (
-            <ul style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>
+            <ul className="mt-1 list-disc pl-5 text-xs text-fg-muted">
               {Object.entries(reasons).map(([reason, n]) => (
                 <li key={reason}>{n} {REASON[reason] ?? reason.replace(/_/g, " ")}</li>
               ))}
@@ -201,10 +189,23 @@ export function RunPanel({
           ) : null}
         </div>
       ) : null}
-      {error ? <p role="alert" style={{ fontSize: "var(--text-sm)" }}>{error.message}</p> : null}
+      {error ? <ErrorState compact title={planning.error ? "The check did not run" : "The run did not start"} error={serverMessage(error)} /> : null}
+      <div className="flex flex-wrap items-center justify-end gap-3 border-t border-line pt-3">
+        <span className="tabular mr-auto text-xs text-fg-muted">
+          {filings.length} filing{filings.length === 1 ? "" : "s"} selected
+        </span>
+        <Button disabled={filings.length === 0 || target === "" || planning.isPending} onClick={() => planning.mutate()}>
+          {planning.isPending ? "Checking" : "Check what it will read"}
+        </Button>
+        <Button variant="primary" disabled={!plan || starting.isPending} onClick={() => starting.mutate()}>
+          {starting.isPending ? "Starting" : draft ? "Start dry run" : "Start run"}
+        </Button>
+      </div>
     </section>
   );
 }
+
+const sentence = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
 /** Why a value will be read (`fdi.modules.extraction.domain.plan`): anything but
  *  "missing" means a value exists and is stale. */

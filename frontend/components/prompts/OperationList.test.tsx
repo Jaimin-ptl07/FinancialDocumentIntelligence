@@ -1,10 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { RegistryDraftSummary, RegistryOperation } from "@/lib/api/schema";
 import { V1, renderWithQuery } from "@/test/render";
-import { server } from "@/test/setup";
+import { router, server } from "@/test/setup";
 import { OperationList } from "./OperationList";
 
 const REGISTRY = `${V1}/admin/llm-registry`;
@@ -113,6 +114,64 @@ describe("OperationList", () => {
     expect(link).toHaveAttribute("href", "/prompts?op=synthesize");
     expect(link).toHaveAttribute("aria-current", "location");
     expect(screen.getByRole("link", { name: "research.turn" })).not.toHaveAttribute("aria-current");
+  });
+
+  it("filters the operations as the admin searches, and says when nothing matches", async () => {
+    serve([op(), op({ operation: "synthesize", prompts: [{ name: "synthesize", version: 1, hash: "s" }] })]);
+    const user = userEvent.setup();
+    renderWithQuery(<OperationList />);
+    await screen.findByRole("link", { name: "research.turn" });
+    const search = screen.getByRole("searchbox", { name: "Search operations" });
+    expect(search).toHaveAttribute("data-page-search");
+    await user.type(search, "synth");
+    expect(screen.queryByRole("link", { name: "research.turn" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "synthesize" })).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "nothing-like-it");
+    expect(screen.getByText("No operation matches")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show all operations" }));
+    expect(screen.getByRole("link", { name: "research.turn" })).toBeInTheDocument();
+  });
+
+  it("opens an operation from its row, by keyboard", async () => {
+    serve([op()]);
+    const user = userEvent.setup();
+    renderWithQuery(<OperationList />);
+    const row = (await screen.findByRole("link", { name: "research.turn" })).closest("tr")!;
+    row.focus();
+    await user.keyboard("{Enter}");
+    expect(router.push).toHaveBeenCalledWith("/prompts?op=research.turn");
+  });
+
+  it("becomes a narrow list beside the selected operation's editor", async () => {
+    serve([
+      op({ drafts: [draft()] }),
+      op({ operation: "synthesize", prompts: [{ name: "synthesize", version: 1, hash: "s" }] }),
+    ]);
+    renderWithQuery(<OperationList selected="synthesize"><p>the editor</p></OperationList>);
+    const nav = await screen.findByRole("navigation", { name: "Operations" });
+    const current = await within(nav).findByRole("link", { name: /synthesize/ });
+    expect(current).toHaveAttribute("aria-current", "location");
+    expect(current).toHaveAttribute("href", "/prompts?op=synthesize");
+    expect(within(nav).getByRole("link", { name: /research\.turn/ })).toHaveTextContent("1 draft");
+    expect(within(nav).getByRole("link", { name: "All operations" })).toHaveAttribute("href", "/prompts");
+    expect(screen.getByText("the editor")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("shows a retry when the operations do not load", async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${REGISTRY}/context`, () => HttpResponse.json(context)),
+      http.get(`${REGISTRY}/operations`, () => {
+        calls += 1;
+        return calls === 1 ? HttpResponse.json({ detail: "boom" }, { status: 500 }) : HttpResponse.json([op()]);
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithQuery(<OperationList />);
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: "research.turn" })).toBeInTheDocument();
   });
 
   it("tells a non-admin the screen is not theirs, without asking for the operations", async () => {

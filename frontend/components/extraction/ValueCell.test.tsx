@@ -37,7 +37,9 @@ describe("ValueCell", () => {
   it("flags a doubtful value and fades it by its confidence", () => {
     cell(doubtful);
     const figure = screen.getByText("2,67,021");
-    expect(figure.getAttribute("style")).toContain("border-bottom: 1.5px dotted var(--flag)");
+    // Flagged twice over: a dotted underline, and the status in words.
+    expect(figure).toHaveClass("underline", "decoration-dotted");
+    expect(screen.getByText("Needs review")).toBeVisible();
     expect(Number(figure.style.opacity)).toBeLessThan(1);
     expect(screen.getByRole("button", { name: "Accept Revenue, FY2025-26" })).toBeInTheDocument();
   });

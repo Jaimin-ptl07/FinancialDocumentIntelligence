@@ -15,9 +15,10 @@ import { useState } from "react";
 import type { ExtractedValue, ResultTable } from "@/lib/api/schema";
 import { reviewValue } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { formatValue, statusOf } from "@/lib/extraction";
+import { formatValue, serverMessage, statusOf } from "@/lib/extraction";
 import { inkOpacity } from "@/lib/format";
 import { RefMark } from "@/components/data/RefMark";
+import { cn } from "@/components/ui/cn";
 
 export function ValueCell({
   value,
@@ -92,41 +93,45 @@ export function ValueCell({
     return text.trim() !== "" && Number.isFinite(n) ? n : text;
   };
 
+  const act = "transition-ui focus-ring rounded-sm border border-line-strong bg-surface-1 px-1.5 text-xs text-fg hover:bg-surface-2 disabled:text-fg-subtle";
   return (
-    <div style={{ display: "inline-flex", flexDirection: "column", alignItems: "flex-end", gap: 2 }}>
-      <span className="flex items-baseline" style={{ gap: "var(--sp-1)" }}>
+    <div className="inline-flex flex-col items-end gap-0.5">
+      <span className="flex items-baseline gap-1">
         <span
-          className="data"
           title={status.label}
-          style={{
-            opacity: value.confidence !== null && value.confidence !== undefined ? inkOpacity(value.confidence) : 1,
-            borderBottom: status.review ? "1.5px dotted var(--flag)" : undefined,
-            fontWeight: value.status === "accepted" || corrected ? 600 : 400,
-            color: status.read ? "var(--ink)" : "var(--ink-faint)",
-          }}
+          className={cn(
+            "tabular",
+            status.read ? "text-fg" : "text-fg-subtle",
+            (value.status === "accepted" || corrected) && "font-semibold",
+            status.review && "underline decoration-warning decoration-dotted underline-offset-4",
+          )}
+          style={
+            value.confidence !== null && value.confidence !== undefined ? { opacity: inkOpacity(value.confidence) } : undefined
+          }
         >
           {status.read || corrected ? formatValue(value.value) : status.label}
         </span>
         {target ? <RefMark page={target.page ?? null} active={active} label={`Show ${label} on its page`} onClick={() => onOpen(target)} /> : null}
       </span>
       {corrected || value.status === "rejected" ? (
-        <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)" }}>
-          as read: {formatValue(value.value_as_read)}
-        </span>
+        <span className="tabular text-xs text-fg-muted">as read: {formatValue(value.value_as_read)}</span>
       ) : null}
-      {status.review || value.status === "extracted" ? (
+      {value.status === "extracted" ? (
         <span className="sr-only">{status.label}</span>
+      ) : status.review ? (
+        <span className="text-xs text-warning">{status.label}</span>
       ) : (
-        <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>{status.label}</span>
+        <span className="text-xs text-fg-subtle">{status.label}</span>
       )}
       {canReview && !editing ? (
-        <span className="flex" style={{ gap: 2 }}>
-          <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}
-            disabled={review.isPending} onClick={() => review.mutate({ action: "accepted" })}
+        // A value waiting for review shows its actions; any other value
+        // offers them on the row's hover or on focus, so the grid stays calm.
+        <span className={cn("flex gap-1", !status.review && "transition-ui opacity-0 focus-within:opacity-100 group-hover/row:opacity-100")}>
+          <button type="button" className={act} disabled={review.isPending} onClick={() => review.mutate({ action: "accepted" })}
             aria-label={`Accept ${label}`}>
             Accept
           </button>
-          <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}
+          <button type="button" className={act}
             onClick={() => {
               setDraft(value.value === null || value.value === undefined ? "" : String(formatValue(value.value)).replace(/,/g, ""));
               setEditing(true);
@@ -134,34 +139,31 @@ export function ValueCell({
             aria-label={`Correct ${label}`}>
             Correct
           </button>
-          <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}
-            disabled={review.isPending} onClick={() => review.mutate({ action: "rejected" })}
+          <button type="button" className={act} disabled={review.isPending} onClick={() => review.mutate({ action: "rejected" })}
             aria-label={`Reject ${label}`}>
             Reject
           </button>
         </span>
       ) : null}
       {editing ? (
-        <form className="flex" style={{ gap: 2 }}
+        <form className="flex items-center gap-1"
           onSubmit={(e) => {
             e.preventDefault();
             review.mutate({ action: "corrected", value: parse(draft) });
             setEditing(false);
           }}>
           <label className="sr-only" htmlFor={`correct-${value.read_id}`}>Corrected value for {label}</label>
-          <input id={`correct-${value.read_id}`} className="input data" value={draft} autoFocus
-            onChange={(e) => setDraft(e.target.value)} style={{ width: "10ch", padding: "0 var(--sp-1)" }} />
-          <button type="submit" className="btn btn-primary" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }}>Save</button>
-          <button type="button" className="btn" style={{ padding: "0 var(--sp-1)", fontSize: "var(--text-2xs)" }} onClick={() => setEditing(false)}>Cancel</button>
+          <input id={`correct-${value.read_id}`} value={draft} autoFocus onChange={(e) => setDraft(e.target.value)}
+            className="tabular focus-ring h-6 w-28 rounded-sm border border-line-strong bg-surface-1 px-1.5 text-right text-xs text-fg" />
+          <button type="submit" className="transition-ui focus-ring rounded-sm bg-accent px-1.5 text-xs font-medium text-accent-fg hover:bg-accent-hover">Save</button>
+          <button type="button" className={act} onClick={() => setEditing(false)}>Cancel</button>
         </form>
       ) : null}
       {value.problems.length ? (
-        <span style={{ fontSize: "var(--text-2xs)", color: "var(--ink-soft)", maxWidth: "24ch", textAlign: "right" }}>
-          {value.problems.join("; ")}
-        </span>
+        <span className="max-w-56 text-right text-xs text-fg-muted">{value.problems.join("; ")}</span>
       ) : null}
       {review.isError ? (
-        <span role="alert" style={{ fontSize: "var(--text-2xs)" }}>{(review.error as Error).message}</span>
+        <span role="alert" className="max-w-56 text-right text-xs text-negative">{serverMessage(review.error) || "The review was not saved."}</span>
       ) : null}
     </div>
   );

@@ -14,7 +14,7 @@
  *  - **Row actions** appear on hover and on focus, at the row's end. */
 
 import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3 } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "./Button";
 import { cn } from "./cn";
@@ -143,6 +143,9 @@ export interface DataTableProps<T> {
   rowActions?: (row: T) => ReactNode;
   /** Names a row for its action group, e.g. the Company's name. */
   rowLabel?: (row: T) => string;
+  /** More about a row, drawn full-width directly under it (a failure's
+   *  explanation). Return null for a row with nothing open. */
+  renderExpanded?: (row: T) => ReactNode;
   /** Left of the Columns button: a search, filter chips. */
   toolbar?: ReactNode;
   /** Gives the table its own scroll box, so the header sticks to it. */
@@ -168,6 +171,7 @@ export function DataTable<T>({
   selectedKey = null,
   rowActions,
   rowLabel,
+  renderExpanded,
   toolbar,
   maxHeight,
   className,
@@ -340,9 +344,10 @@ export function DataTable<T>({
                 : sorted.map((row, index) => {
                     const key = rowKey(row);
                     const selected = key === selectedKey;
+                    const expanded = renderExpanded?.(row) ?? null;
                     return (
+                      <Fragment key={key}>
                       <tr
-                        key={key}
                         data-row=""
                         tabIndex={key === tabStop ? 0 : -1}
                         aria-selected={selectedKey !== null ? selected : undefined}
@@ -389,6 +394,14 @@ export function DataTable<T>({
                           </td>
                         ) : null}
                       </tr>
+                      {expanded !== null ? (
+                        <tr data-expanded="">
+                          <td colSpan={shown.length + (rowActions ? 1 : 0)} className="border-b border-line bg-surface-2 px-3 py-3">
+                            {expanded}
+                          </td>
+                        </tr>
+                      ) : null}
+                      </Fragment>
                     );
                   })}
             </tbody>

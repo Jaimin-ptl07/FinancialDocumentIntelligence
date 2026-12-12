@@ -8,12 +8,14 @@
  *  Ported from the legacy `components/schema/ModuleTree` (#82 left it for
  *  #86) onto `/api/v1` Fields: modules -> sections, units -> groups. */
 
+import { CircleAlert } from "lucide-react";
 import { useState } from "react";
 
 import type { SchemaField, SchemaGroup } from "@/lib/api/schema";
 import { buildTree, filterTree } from "@/lib/schemaDraft";
+import { cn } from "@/components/ui/cn";
 
-const EMPTY = { padding: "var(--sp-6) var(--sp-4)", fontSize: "var(--text-sm)", color: "var(--ink-soft)" } as const;
+const EMPTY = "px-4 py-6 text-sm text-fg-muted";
 
 export function ModuleTree({
   fields,
@@ -38,34 +40,21 @@ export function ModuleTree({
   const visible = filterTree(buildTree(fields, groups), query);
 
   if (fields.length === 0) {
-    return <p style={EMPTY}>No Fields yet.</p>;
+    return <p className={EMPTY}>No Fields yet.</p>;
   }
   if (visible.length === 0) {
-    return <p style={EMPTY}>No Field answers to that label, tag or alias.</p>;
+    return <p className={EMPTY}>No Field answers to that label, tag or alias.</p>;
   }
 
   return (
-    <nav aria-label="Fields by section" style={{ paddingBottom: "var(--sp-4)" }}>
+    <nav aria-label="Fields by section" className="pb-2">
       {visible.map((section) => (
-        <section key={section.key} style={{ borderBottom: "1px solid var(--rule-soft)" }}>
-          <h3
-            className="eyebrow"
-            style={{
-              display: "flex",
-              alignItems: "baseline",
-              justifyContent: "space-between",
-              gap: "var(--sp-2)",
-              padding: "var(--sp-3) var(--sp-4) var(--sp-2)",
-              color: "var(--ink)",
-              letterSpacing: "0.08em",
-            }}
-          >
-            <span>{section.title}</span>
-            <span className="data" style={{ color: "var(--ink-faint)" }}>
-              {section.fields.length}
-            </span>
+        <section key={section.key} className="border-b border-line last:border-b-0">
+          <h3 className="flex items-baseline justify-between gap-2 px-3 pb-1 pt-3 text-xs font-medium text-fg-muted">
+            <span className="truncate">{section.title}</span>
+            <span className="tabular text-fg-subtle">{section.fields.length}</span>
           </h3>
-          <ul>
+          <ul className="pb-1">
             {section.fields.map((field) => {
               const active = field.field_id === selected;
               const flaggedHere = flagged?.has(field.field_id);
@@ -86,36 +75,22 @@ export function ModuleTree({
                     if (onMove && dragging) onMove(dragging, field.field_id);
                     setDragging(null);
                   }}
-                  style={{ opacity: dragging === field.field_id ? 0.5 : 1 }}
+                  className={cn("px-1", dragging === field.field_id && "opacity-50")}
                 >
                   <button
                     type="button"
                     aria-current={active ? "true" : undefined}
                     onClick={() => onSelect(field.field_id)}
-                    className="w-full text-left hover:bg-surface-2 focus-visible:bg-surface-2"
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: "var(--sp-2)",
-                      padding: "var(--sp-1) var(--sp-4) var(--sp-1) var(--sp-5)",
-                      fontSize: "var(--text-sm)",
-                      fontWeight: active ? 600 : 400,
-                      color: active ? "var(--ink)" : "var(--ink-soft)",
-                      background: active ? "var(--leaf-2)" : "transparent",
-                      /* The active mark is ink, never --tether: the tether
-                         is spent entirely on provenance. */
-                      boxShadow: active ? "inset 2px 0 0 0 var(--ink)" : "inset 2px 0 0 0 transparent",
-                    }}
+                    className={cn(
+                      "transition-ui focus-ring flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-sm",
+                      active ? "bg-accent-subtle font-medium text-fg" : "text-fg-muted hover:bg-surface-2 hover:text-fg",
+                    )}
                   >
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", flex: 1 }}>{field.name}</span>
-                    {field.tag ? (
-                      <span className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-faint)" }}>
-                        {field.tag}
-                      </span>
-                    ) : null}
+                    <span className="min-w-0 flex-1 truncate">{field.name}</span>
+                    {field.tag ? <span className="shrink-0 font-mono text-xs text-fg-subtle">{field.tag}</span> : null}
                     {flaggedHere ? (
-                      <span className="ui-status" data-state="failed" title="Has a validation error">
-                        <span aria-hidden="true">✕</span>
+                      <span title="Has a validation error" className="shrink-0 text-negative">
+                        <CircleAlert aria-hidden="true" className="size-3.5" />
                         <span className="sr-only">has an error</span>
                       </span>
                     ) : null}

@@ -1,8 +1,10 @@
 "use client";
 
+import { FileSearch, TriangleAlert } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useId, useState } from "react";
 
+import { Button, Input } from "@/components/ui";
 import { login } from "@/lib/auth";
 import { safeReturnPath } from "@/lib/returnTo";
 
@@ -16,6 +18,7 @@ function LoginForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const titleId = useId();
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -31,66 +34,52 @@ function LoginForm() {
   };
 
   return (
-    <form
-      onSubmit={submit}
-      className="sheet flex flex-col"
-      style={{ width: "100%", maxWidth: "22rem", padding: "var(--sp-8)", gap: "var(--sp-4)" }}
-    >
-      <div>
-        <div className="eyebrow">Financial document</div>
-        <h1 className="display" style={{ fontSize: "var(--text-lg)", marginTop: "var(--sp-1)" }}>
-          Intelligence
-        </h1>
-      </div>
+    <main className="flex min-h-dvh items-center justify-center bg-canvas p-4 text-fg">
+      <div className="flex w-full max-w-sm flex-col gap-6">
+        <div className="flex items-center gap-3">
+          <span aria-hidden="true" className="flex size-9 items-center justify-center rounded-md bg-accent text-accent-fg">
+            <FileSearch className="size-5" />
+          </span>
+          <p className="m-0 text-sm font-semibold leading-tight text-fg">
+            Financial Document Intelligence
+          </p>
+        </div>
 
-      <label className="flex flex-col" style={{ gap: "var(--sp-1)", fontSize: "var(--text-sm)" }}>
-        Email
-        <input
-          className="input"
-          type="email"
-          autoComplete="username"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-      </label>
+        <form onSubmit={submit} aria-labelledby={titleId}
+          className="flex flex-col gap-4 rounded-lg border border-line bg-surface-1 p-6 shadow-sm">
+          <h1 id={titleId} className="m-0 text-lg font-semibold tracking-tight text-fg">Sign in</h1>
 
-      <label className="flex flex-col" style={{ gap: "var(--sp-1)", fontSize: "var(--text-sm)" }}>
-        Password
-        <input
-          className="input"
-          type="password"
-          autoComplete="current-password"
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </label>
+          {error ? (
+            <div role="alert" className="flex items-start gap-2 rounded-md border border-negative-line bg-negative-subtle px-3 py-2 text-sm text-fg">
+              <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-negative" />
+              <span>{error}</span>
+            </div>
+          ) : null}
 
-      {error ? (
-        <p role="alert" style={{ fontSize: "var(--text-sm)", color: "var(--ink)" }}>
-          {error}
+          <Input label="Email" type="email" autoComplete="username" required autoFocus
+            value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Input label="Password" type="password" autoComplete="current-password" required
+            value={password} onChange={(e) => setPassword(e.target.value)} />
+
+          <Button type="submit" variant="primary" size="lg" busy={pending} busyLabel="Signing in" className="justify-center">
+            Sign in
+          </Button>
+        </form>
+
+        <p className="m-0 text-balance text-center text-xs text-fg-muted">
+          Accounts are created by your administrator. Ask them if you cannot sign in.
         </p>
-      ) : null}
-
-      <button type="submit" className="btn btn-primary justify-center" disabled={pending}>
-        {pending ? "Signing in" : "Sign in"}
-      </button>
-    </form>
+      </div>
+    </main>
   );
 }
 
 export default function LoginPage() {
   return (
-    <div
-      className="flex items-center justify-center"
-      style={{ minHeight: "100vh", padding: "var(--sp-4)" }}
-    >
-      {/* useSearchParams opts the page out of static prerender unless it sits
-          under a Suspense boundary. */}
-      <Suspense>
-        <LoginForm />
-      </Suspense>
-    </div>
+    // useSearchParams opts the page out of static prerender unless it sits
+    // under a Suspense boundary.
+    <Suspense>
+      <LoginForm />
+    </Suspense>
   );
 }

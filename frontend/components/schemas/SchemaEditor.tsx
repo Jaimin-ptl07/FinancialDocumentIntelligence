@@ -12,8 +12,10 @@
  *  else's -- shows its latest version read-only. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { serverMessage } from "@/lib/extraction";
 import type { ExtractionSchemaSummary, SchemaDraft, SchemaField, SchemaValidation } from "@/lib/api/schema";
 import {
   discardDraft,
@@ -32,7 +34,8 @@ import {
   sameFields,
   toFieldInput,
 } from "@/lib/schemaDraft";
-import { Button, Dialog, EmptyState, Input, Skeleton } from "@/components/ui";
+import { Button, Dialog, EmptyState, ErrorState, Search, SkeletonText, StatusPill } from "@/components/ui";
+import { TextArea } from "./controls";
 import { FieldEditor } from "./FieldEditor";
 import { ModuleTree } from "./ModuleTree";
 
@@ -68,25 +71,28 @@ export function FieldWorkbench({
   const edit = onChange && !readOnly ? onChange : undefined;
 
   return (
-    <div className="schema-workbench" style={{ display: "grid", gridTemplateColumns: "minmax(14rem, 20rem) 1fr", gap: 0, minHeight: "28rem" }}>
-      <aside className="sheet-flat" style={{ borderRight: "1px solid var(--rule-soft)", overflow: "auto", maxHeight: "70vh" }}>
-        <div className="flex items-end" style={{ gap: "var(--sp-2)", padding: "var(--sp-3) var(--sp-4)" }}>
-          <div style={{ flex: 1 }}>
-            <Input label="Find a Field" hideLabel placeholder="Find by label, tag or alias" value={query} onChange={(e) => setQuery(e.target.value)} />
-          </div>
+    <div className="grid min-w-0 grid-cols-[minmax(13rem,18rem)_minmax(0,1fr)] overflow-hidden rounded-lg border border-line bg-surface-1">
+      <aside className="flex max-h-[calc(100dvh-var(--chrome-h))] min-w-0 flex-col border-r border-line">
+        <div className="flex items-center gap-2 border-b border-line p-2">
+          <Search className="min-w-0 flex-1" label="Find a Field" placeholder="Find by label, tag or alias" value={query} onChange={setQuery} />
           {edit ? (
-            <Button size="sm" onClick={() => {
+            <Button size="sm" aria-label="Add a Field" title="Add a Field" onClick={() => {
               const f = newField(crypto.randomUUID(), field?.group ?? null);
               edit([...fields, f]);
               setSelected(f.field_id);
-            }}>Add a Field</Button>
+            }}>
+              <Plus aria-hidden="true" className="size-3.5" />
+              Add
+            </Button>
           ) : null}
         </div>
-        <ModuleTree fields={fields} groups={groups} query={query} selected={field?.field_id ?? null}
-          onSelect={setSelected} flagged={flagged}
-          onMove={edit ? (moving, before) => edit(moveField(fields, moving, before)) : undefined} />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <ModuleTree fields={fields} groups={groups} query={query} selected={field?.field_id ?? null}
+            onSelect={setSelected} flagged={flagged}
+            onMove={edit ? (moving, before) => edit(moveField(fields, moving, before)) : undefined} />
+        </div>
       </aside>
-      <section aria-label="Field" style={{ padding: "var(--sp-5) var(--sp-6)", minWidth: 0 }}>
+      <section aria-label="Field" className="min-w-0 p-5">
         {field ? (
           <FieldEditor key={field.field_id} field={field} groups={groups} readOnly={!edit}
             issues={byField.get(field.field_id) ?? []}
@@ -99,9 +105,25 @@ export function FieldWorkbench({
             } : undefined}
             onNudge={edit ? (step) => edit(nudgeField(fields, field.field_id, step)) : undefined} />
         ) : (
-          <EmptyState title="No Fields yet" description={edit ? "Add a Field to start the schema." : "This version has no Fields."} />
+          <EmptyState title="No Fields yet" description={edit ? "A Field is one figure or fact to read from each Report." : "This version has no Fields."}
+            action={edit ? (
+              <Button variant="primary" onClick={() => {
+                const f = newField(crypto.randomUUID(), null);
+                edit([f]);
+                setSelected(f.field_id);
+              }}>Add the first Field</Button>
+            ) : undefined} />
         )}
       </section>
+    </div>
+  );
+}
+
+function Loading() {
+  return (
+    <div aria-busy="true" className="rounded-lg border border-line bg-surface-1 p-4">
+      <span className="sr-only">Loading the Fields</span>
+      <SkeletonText lines={6} />
     </div>
   );
 }
@@ -115,15 +137,19 @@ function ReadOnlySchema({ schema }: { schema: ExtractionSchemaSummary }) {
   if (schema.latest_version === null) {
     return <EmptyState title="Nothing published yet" description="Only its owner can see this schema's draft." />;
   }
-  if (latest.isError) return <p role="alert">{(latest.error as Error).message}</p>;
-  if (!latest.data) return <Skeleton height="12rem" />;
+  if (latest.isError) {
+    return <ErrorState title="The Fields did not load" error={serverMessage(latest.error)} onRetry={() => void latest.refetch()} retrying={latest.isFetching} />;
+  }
+  if (!latest.data) return <Loading />;
   return <FieldWorkbench fields={latest.data.fields} groups={latest.data.groups} readOnly />;
 }
 
 function OwnDraft({ schema }: { schema: ExtractionSchemaSummary }) {
   const draft = useQuery({ queryKey: draftKey(schema.id), queryFn: () => getDraft(schema.id) });
-  if (draft.isError) return <p role="alert">{(draft.error as Error).message}</p>;
-  if (!draft.data) return <Skeleton height="12rem" />;
+  if (draft.isError) {
+    return <ErrorState title="The draft did not load" error={serverMessage(draft.error)} onRetry={() => void draft.refetch()} retrying={draft.isFetching} />;
+  }
+  if (!draft.data) return <Loading />;
   // Remounted on every new revision: local edits start again from what the
   // server now holds.
   return <DraftEditor key={draft.data.revision} schemaId={schema.id} draft={draft.data} />;
@@ -174,36 +200,37 @@ function DraftEditor({ schemaId, draft }: { schemaId: string; draft: SchemaDraft
   const failure = (save.error ?? discard.error) as (Error & { status?: number }) | null;
 
   return (
-    <div>
-      <section aria-label="Draft" className="sheet-flat"
-        style={{ position: "sticky", top: 0, zIndex: 1, padding: "var(--sp-3) var(--sp-4)", marginBottom: "var(--sp-3)", background: "var(--leaf)" }}>
-        <div className="flex items-center justify-between" style={{ gap: "var(--sp-3)", flexWrap: "wrap" }}>
-          <p style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>
+    <div className="flex flex-col gap-3">
+      <section aria-label="Draft" className="sticky top-(--chrome-h) z-10 rounded-lg border border-line bg-surface-1 px-4 py-2.5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
             {draftLabel(changes, draft.base_version, draft.unpublished)}
-            {dirty ? <span style={{ fontWeight: 400, color: "var(--ink-soft)" }}> · unsaved edits</span> : null}
+            {dirty ? <StatusPill tone="warning">unsaved edits</StatusPill> : null}
           </p>
-          <div className="flex" style={{ gap: "var(--sp-2)", flexWrap: "wrap" }}>
-            <Button onClick={() => save.mutate()} disabled={!dirty} busy={save.isPending} busyLabel="Saving">Save draft</Button>
-            <Button onClick={() => validate.mutate()} busy={validate.isPending} busyLabel="Validating">Validate</Button>
-            <Button variant="primary" onClick={() => setPublishing(true)} disabled={dirty || !draft.unpublished}
-              title={dirty ? "Save the draft first" : !draft.unpublished ? "Nothing to publish" : undefined}>
-              Publish as v{next}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
             <Button variant="ghost" onClick={() => (draft.unpublished ? setDiscarding(true) : setFields(draft.fields))}
               disabled={!dirty && !draft.unpublished}>
               Discard draft
             </Button>
+            <Button onClick={() => validate.mutate()} busy={validate.isPending} busyLabel="Validating">Validate</Button>
+            <Button onClick={() => save.mutate()} disabled={!dirty} busy={save.isPending} busyLabel="Saving">Save draft</Button>
+            <Button variant="primary" onClick={() => setPublishing(true)} disabled={dirty || !draft.unpublished}
+              title={dirty ? "Save the draft first" : !draft.unpublished ? "Nothing to publish" : undefined}>
+              Publish as v{next}
+            </Button>
           </div>
         </div>
         {failure ? (
-          <p role="alert" style={{ fontSize: "var(--text-sm)", marginTop: "var(--sp-2)" }}>
-            {failure.status === 409 ? "Someone saved this draft first. " : ""}
-            {failure.message}{" "}
+          <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-negative-line bg-negative-subtle px-3 py-2 text-sm text-fg">
+            <span className="min-w-0 flex-1">
+              {failure.status === 409 ? "Someone saved this draft first. " : ""}
+              {failure.message}
+            </span>
             {failure.status === 409 ? <Button size="sm" onClick={refresh}>Load the latest draft</Button> : null}
-          </p>
+          </div>
         ) : null}
         {validation ? <ValidationResults result={validation} fields={fields} /> : null}
-        {validate.isError ? <p role="alert">{(validate.error as Error).message}</p> : null}
+        {validate.isError ? <ErrorState compact className="mt-2" title="Validation did not run" error={serverMessage(validate.error)} onRetry={() => validate.mutate()} /> : null}
       </section>
 
       <FieldWorkbench fields={fields} groups={draft.groups} readOnly={false} onChange={setFields} issues={validation} />
@@ -232,30 +259,36 @@ export function ValidationResults({ result, fields }: { result: SchemaValidation
   const name = (id: string | null) => (id ? fields.find((f) => f.field_id === id)?.name : undefined);
   const line = (i: SchemaValidation["errors"][number], n: number) => (
     <li key={n}>
-      {name(i.field_id) ? <strong>{name(i.field_id)}: </strong> : null}
+      {name(i.field_id) ? <span className="font-medium text-fg">{name(i.field_id)}: </span> : null}
       {i.message}
     </li>
   );
+  const errors = result.errors.length;
+  const warnings = result.warnings.length;
   return (
-    <section aria-label="Validation results" style={{ marginTop: "var(--sp-3)", fontSize: "var(--text-sm)" }}>
-      {result.valid && result.warnings.length === 0 ? (
-        <p className="ui-status" data-state="verified"><span aria-hidden="true">✓</span>No problems found in {result.field_count} Fields.</p>
+    <section aria-label="Validation results" className="mt-2 flex flex-col gap-2 border-t border-line pt-2 text-sm">
+      {result.valid && warnings === 0 ? (
+        <p><StatusPill tone="positive">No problems found in {result.field_count} Fields.</StatusPill></p>
       ) : null}
-      {result.errors.length ? (
-        <>
-          <p className="ui-status" data-state="failed"><span aria-hidden="true">✕</span>
-            {result.errors.length} {result.errors.length === 1 ? "error" : "errors"} — saving or publishing is refused until fixed
+      {errors ? (
+        <div>
+          <p>
+            <StatusPill tone="negative">
+              {errors} {errors === 1 ? "error" : "errors"} — saving or publishing is refused until fixed
+            </StatusPill>
           </p>
-          <ul style={{ marginTop: "var(--sp-1)", paddingLeft: "var(--sp-4)", listStyle: "disc" }}>{result.errors.map(line)}</ul>
-        </>
+          <ul className="mt-1 list-disc pl-5 text-fg">{result.errors.map(line)}</ul>
+        </div>
       ) : null}
-      {result.warnings.length ? (
-        <>
-          <p style={{ marginTop: "var(--sp-2)", fontWeight: 600 }}>
-            {result.warnings.length} {result.warnings.length === 1 ? "warning" : "warnings"}
+      {warnings ? (
+        <div>
+          <p>
+            <StatusPill tone="warning">
+              {warnings} {warnings === 1 ? "warning" : "warnings"}
+            </StatusPill>
           </p>
-          <ul style={{ marginTop: "var(--sp-1)", paddingLeft: "var(--sp-4)", listStyle: "disc", color: "var(--ink-soft)" }}>{result.warnings.map(line)}</ul>
-        </>
+          <ul className="mt-1 list-disc pl-5 text-fg-muted">{result.warnings.map(line)}</ul>
+        </div>
       ) : null}
     </section>
   );
@@ -281,12 +314,10 @@ function PublishDialog({ open, onClose, schemaId, revision, version, changes, on
           </Button>
         </>
       }>
-      <form id="publish-version" onSubmit={(e) => { e.preventDefault(); if (note.trim()) publish.mutate(); }}>
-        <label htmlFor="change-note" className="eyebrow field-label">Change note</label>
-        <textarea id="change-note" className="input" rows={3} required value={note} onChange={(e) => setNote(e.target.value)}
-          placeholder="e.g. Adds operating margin; rewords capex" />
-        <span className="field-hint">Required. Shown in the version history.</span>
-        {publish.isError ? <p role="alert" style={{ fontSize: "var(--text-sm)" }}>{(publish.error as Error).message}</p> : null}
+      <form id="publish-version" className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (note.trim()) publish.mutate(); }}>
+        <TextArea label="Change note" hint="Required. Shown in the version history." rows={3} required value={note}
+          onChange={(e) => setNote(e.target.value)} placeholder="e.g. Adds operating margin; rewords capex" />
+        {publish.isError ? <ErrorState compact title="The draft was not published" error={serverMessage(publish.error)} /> : null}
       </form>
     </Dialog>
   );

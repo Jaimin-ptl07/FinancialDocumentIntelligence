@@ -74,8 +74,12 @@ describe("AuditLog", () => {
     renderWithQuery(<AuditLog />);
 
     const today = await screen.findByRole("region", { name: "Today" });
-    const rows = within(today).getAllByRole("row").slice(1);
+    const rows = within(today).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
+    // Each entry carries its time: the clock time, the relative time, and the exact moment on hover.
+    expect(within(rows[0]).getByText("11:00")).toHaveAttribute("title", expect.stringMatching(/11:00:00/));
+    expect(within(rows[0]).getByText("Filings")).toBeInTheDocument();
+    expect(within(rows[0]).getByText(/^(\d+ \w+ ago|in \d+ \w+|just now)$/)).toBeInTheDocument();
     expect(within(rows[0]).getByText("asha@example.in")).toBeInTheDocument();
     expect(within(rows[0]).getByText("Uploaded a filing")).toBeInTheDocument();
     expect(within(rows[0]).getByRole("link", { name: "ar.pdf" })).toHaveAttribute("href", "/companies/c1/reports/doc-1");
@@ -86,6 +90,8 @@ describe("AuditLog", () => {
     // A deleted filing keeps its name but loses its link.
     expect(within(older!).queryByRole("link")).toBeNull();
     expect(within(older!).getByText("ar.pdf")).toBeInTheDocument();
+    // An older day's heading already places it: no relative time under the clock.
+    expect(within(older!).queryByText(/ ago$/)).toBeNull();
     expect(screen.getByText("The beginning of the log.")).toBeInTheDocument();
   });
 
@@ -125,7 +131,7 @@ describe("AuditLog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Load more" }));
     expect(await screen.findByText("an older upload")).toBeInTheDocument();
     expect(seen.map((s) => s.url.searchParams.get("cursor"))).toEqual([null, "1"]);
-    expect(within(screen.getByRole("region", { name: "Today" })).getAllByRole("row")).toHaveLength(3);
+    expect(within(screen.getByRole("region", { name: "Today" })).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Load more" })).toBeNull();
   });
 
@@ -158,6 +164,38 @@ describe("AuditLog", () => {
     expect(router.replace).toHaveBeenLastCalledWith("/audit?event=e1", { scroll: false });
   });
 
+  it("offers the Company filter as a searchable picker and writes the choice to the URL", async () => {
+    setSearchParams("path=filings");
+    serve([{ events: [event()], next_cursor: null }]);
+    renderWithQuery(<AuditLog />);
+    await screen.findByRole("region", { name: "Today" });
+    await userEvent.click(screen.getByRole("combobox", { name: /Company/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /Acme Ltd/ }));
+    expect(router.replace).toHaveBeenLastCalledWith("/audit?path=filings&company=c1", { scroll: false });
+  });
+
+  it("clears every filter at once, from the bar or from the empty state", async () => {
+    setSearchParams("path=filings&q=ar");
+    serve([{ events: [], next_cursor: null }]);
+    renderWithQuery(<AuditLog />);
+    await screen.findByText("Nothing matches these filters");
+    const clear = screen.getAllByRole("button", { name: /Clear filters/ });
+    expect(clear).toHaveLength(2);
+    expect(clear[0]).toHaveTextContent("(2)");
+    await userEvent.click(clear[1]);
+    expect(router.replace).toHaveBeenLastCalledWith("/audit", { scroll: false });
+  });
+
+  it("marks the open event on the timeline", async () => {
+    setSearchParams("event=e1");
+    serve([{ events: [event(), event({ id: "e2", summary: "another upload" })], next_cursor: null }]);
+    server.use(http.get(`${V1}/audit-events/e1`, () => HttpResponse.json(detail())));
+    renderWithQuery(<AuditLog />);
+    const rows = within(await screen.findByRole("region", { name: "Today" })).getAllByRole("listitem");
+    expect(rows[0]).toHaveAttribute("aria-current", "true");
+    expect(rows[1]).not.toHaveAttribute("aria-current");
+  });
+
   it("shows loading, then an error with a way to retry", async () => {
     let calls = 0;
     server.use(
@@ -170,7 +208,7 @@ describe("AuditLog", () => {
       }),
     );
     renderWithQuery(<AuditLog />);
-    expect(screen.getByLabelText("Loading the Audit log")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading the audit log")).toBeInTheDocument();
     expect(await screen.findByText(/database unavailable/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Nothing recorded yet")).toBeInTheDocument();
@@ -308,9 +346,10 @@ describe("AuditLog drawer", () => {
       ],
     );
     const changes = await within(drawer).findByRole("list", { name: "Field changes" });
-    expect(within(changes).getByText("EBITDA")).toBeInTheDocument();
-    expect(within(changes).getByText("Old field")).toBeInTheDocument();
-    expect(within(changes).getByText("changed: unit")).toBeInTheDocument();
+    // Each line is signed as well as toned: + added, − removed, ~ changed.
+    const lines = within(changes).getAllByRole("listitem").map((li) => li.textContent);
+    expect(lines).toEqual(["−Old fieldremoved", "+EBITDAadded", "~PATchanged: unit"]);
+    expect(within(drawer).getByText("1 added, 1 removed, 1 changed")).toBeInTheDocument();
     expect(asked[0].searchParams.get("against")).toBe("2");
     expect(within(drawer).getByRole("link", { name: "Standard" })).toHaveAttribute("href", "/schemas/sc1");
   });
@@ -326,6 +365,43 @@ describe("AuditLog drawer", () => {
     const row = within(table).getByRole("row", { name: /Company/ });
     await waitFor(() => expect(within(row).getByText("Beta Ltd")).toBeInTheDocument());
     expect(within(row).getByText("Acme Ltd")).toBeInTheDocument();
+    // Before is marked −, after is marked +: colour is not the only signal.
+    const [before, after] = within(row).getAllByRole("cell");
+    expect(before).toHaveTextContent("−Beta Ltd");
+    expect(after).toHaveTextContent("+Acme Ltd");
+  });
+
+  it("shows any other event's recorded fields readably, without inventing a diff", async () => {
+    const drawer = await openEvent(
+      detail(
+        { action: "workspace.company_added", path: "filings", subject_type: "workspace", subject_id: "w1",
+          summary: "added Acme Ltd to Peers", details: { name: "Peers", company_ids: ["c1", "c2"], limits: { max_rows: 5 }, _internal: "x" } },
+        { type: "workspace", id: "w1", label: "Peers", attributes: {} },
+      ),
+    );
+    const details = await within(drawer).findByRole("region", { name: "Details" });
+    expect(within(details).getByText("Company ids")).toBeInTheDocument();
+    expect(within(details).getByText("c1, c2")).toBeInTheDocument();
+    expect(within(details).getByText("Max rows:")).toBeInTheDocument();
+    expect(within(details).queryByText(/_internal|\{/)).toBeNull();
+    expect(within(drawer).queryByRole("table")).toBeNull();
+  });
+
+  it("shows an error with a retry when the event does not load", async () => {
+    let calls = 0;
+    setSearchParams("event=e1");
+    serve([{ events: [], next_cursor: null }]);
+    server.use(
+      http.get(`${V1}/audit-events/e1`, () => {
+        calls += 1;
+        return calls === 1 ? HttpResponse.json({ detail: "event store unavailable" }, { status: 503 }) : HttpResponse.json(detail());
+      }),
+    );
+    renderWithQuery(<AuditLog />);
+    const drawer = await screen.findByRole("dialog", { name: "Audit event" });
+    expect(await within(drawer).findByText(/event store unavailable/)).toBeInTheDocument();
+    await userEvent.click(within(drawer).getByRole("button", { name: "Try again" }));
+    expect(await within(drawer).findByText("uploaded ar.pdf as version 1 of ar.pdf")).toBeInTheDocument();
   });
 
   it("keeps a gone subject's label without a dead link", async () => {
@@ -333,7 +409,8 @@ describe("AuditLog drawer", () => {
       detail({ action: "report.uploaded" }, { exists: false, label: null, attributes: {} }),
     );
     expect(await within(drawer).findByText("(no longer exists)")).toBeInTheDocument();
-    expect(within(drawer).getByText("ar.pdf", { selector: "span" })).toBeInTheDocument();
+    const entity = within(within(drawer).getByRole("region", { name: "Event" })).getByText("Entity").nextElementSibling as HTMLElement;
+    expect(entity).toHaveTextContent("Filing: ar.pdf (no longer exists)");
     expect(within(drawer).queryByRole("link", { name: "ar.pdf" })).toBeNull();
   });
 
