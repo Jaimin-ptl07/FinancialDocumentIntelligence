@@ -762,6 +762,10 @@ async def _execute(args: argparse.Namespace, run_dir: Path, ds: ScenarioDataset,
         print("refused: this run calls a billed endpoint; pass --limit N or --yes",
               file=sys.stderr)
         return 1
+    # FDI_EVAL_* leave the environment before --judge builds Settings, which
+    # rejects every FDI_ variable it does not know; the flags keep them.
+    if (credentials := take_eval_credentials(args)) is not None:
+        args.email, args.password = credentials
     judge = _judge_for(args, str(meta["run_id"]))
     if isinstance(judge, str):
         print(f"refused: --judge cannot run here: {judge}", file=sys.stderr)

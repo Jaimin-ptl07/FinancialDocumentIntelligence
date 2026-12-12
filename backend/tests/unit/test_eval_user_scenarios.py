@@ -433,3 +433,31 @@ def test_the_curated_v1_dataset_covers_the_taxonomy() -> None:
     assert all(s.review.status == "reviewed" for s in ds.scenarios)
     # Re-parsing the same bodies is stable (the fingerprint a run records).
     assert load_dataset("v1").fingerprint == ds.fingerprint
+
+
+def test_eval_credentials_leave_the_environment_before_the_judge_loads_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """`Settings` (which --judge builds) rejects every FDI_ variable it does
+    not know, so FDI_EVAL_* must be gone before the judge is built -- else a
+    judged run is refused outright."""
+    import argparse
+
+    import eval_user_scenarios as l7
+
+    monkeypatch.setenv("FDI_EVAL_EMAIL", "eval@x")
+    monkeypatch.setenv("FDI_EVAL_PASSWORD", "pw")
+    seen: dict[str, object] = {}
+
+    def fake_judge(args: argparse.Namespace, run_id: str) -> str:
+        seen["env"] = "FDI_EVAL_EMAIL" in l7.os.environ
+        seen["creds"] = (args.email, args.password)
+        return "stop here"
+
+    monkeypatch.setattr(l7, "_judge_for", fake_judge)
+    args = argparse.Namespace(yes=True, limit=None, judge=True, email=None, password=None)
+
+    code = asyncio.run(l7._execute(args, tmp_path, None, [], {"run_id": "r"}, {}))  # type: ignore[arg-type]
+
+    assert code == 1
+    assert seen == {"env": False, "creds": ("eval@x", "pw")}
