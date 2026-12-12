@@ -260,7 +260,6 @@ export default function CompaniesPage() {
                   ? `Nothing matches the search and filters. Extraction status did not load for ${unavailable} ${unavailable === 1 ? "company" : "companies"}, so they are not shown.`
                   : "Nothing matches the search and filters. A company is found by any name, alias, NSE or BSE code, ISIN or CIN."
               }
-              action={<Button onClick={clear}>Clear filters</Button>}
             />
           ) : workspaceId ? (
             <EmptyState

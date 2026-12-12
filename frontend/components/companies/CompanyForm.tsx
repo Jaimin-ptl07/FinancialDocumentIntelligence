@@ -32,13 +32,13 @@ function useCompanyFields(initial?: Company) {
   return { name, setName, cin, setCin, sector, setSector, setTouched, cinError, nameError, valid };
 }
 
-/** The Companies header's "Create company" action. */
+/** The Companies header's "Add company" action. */
 export function CreateCompanyButton() {
   const [open, setOpen] = useState(false);
   return (
     <>
       <Button variant="primary" onClick={() => setOpen(true)}>
-        Create company
+        Add company
       </Button>
       {open ? <CreateCompanyDialog onClose={() => setOpen(false)} /> : null}
     </>
@@ -69,20 +69,20 @@ export function CreateCompanyDialog({ onClose }: { onClose: () => void }) {
     <Dialog
       open
       onClose={onClose}
-      title="Create company"
+      title="Add company"
       description="A Company is identified by its CIN. Reports you add to it are checked against the CIN they print."
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" form="create-company" busy={create.isPending} busyLabel="Creating">
-            Create company
+          <Button variant="primary" type="submit" form="create-company" busy={create.isPending} busyLabel="Adding">
+            Add company
           </Button>
         </>
       }
     >
       <form
         id="create-company"
-        aria-label="Create company"
+        aria-label="Add company"
         noValidate
         onSubmit={(e) => {
           e.preventDefault();

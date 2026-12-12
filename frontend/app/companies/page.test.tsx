@@ -383,8 +383,7 @@ describe("Companies", () => {
     setSearchParams("sector=Banking");
     renderWithQuery(<CompaniesPage />);
     expect(await screen.findByText("No companies match")).toBeInTheDocument();
-    const clears = screen.getAllByRole("button", { name: "Clear filters" });
-    await userEvent.click(clears[clears.length - 1]);
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(await screen.findByRole("link", { name: tcs.name })).toBeInTheDocument();
   });
 
@@ -394,7 +393,7 @@ describe("Companies", () => {
     expect(await screen.findByText("No companies yet")).toBeInTheDocument();
     const add = screen.getAllByRole("button", { name: "Add company" });
     await userEvent.click(add[add.length - 1]);
-    expect(await screen.findByRole("dialog", { name: "Create company" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "Add company" })).toBeInTheDocument();
   });
 
   it("says what failed and retries", async () => {
