@@ -931,3 +931,43 @@ async def test_the_conversation_adapter_asks_through_a_new_conversation_and_read
     assert m.evidence  # the cited tool result reaches the judge
     assert seen[:2] == [("POST", "/api/v1/conversations"),
                         ("POST", "/api/v1/conversations/conv1/messages")]
+
+
+async def test_a_usage_ledger_failure_never_loses_the_judgement() -> None:
+    """The ledger write is bookkeeping: when it raises (no database, an
+    unmapped model), the judge still returns its verdicts -- a live run lost
+    every answered item to one such error."""
+    from eval_answers import AzureJudge
+
+    from fdi.core.config import Settings
+    from fdi.modules.agents.domain.responses import AgentResponse
+    from fdi.modules.agents.ports import FakeAgentClient
+    from fdi.modules.evaluation.domain.benchmark import parse_benchmark
+    from fdi.shared.llm.pricing import LlmCallUsage
+    from tests.conftest import TEST_SIGNING_SECRET
+
+    item = parse_benchmark({"version": "v-test", "items": [{
+        "id": "research:acme:r0", "kind": "research", "question": "What does the note say?",
+        "gold": {"answerable": True, "evidence": [{"doc_key": "acme-2025-26", "page": 31}],
+                 "required_claims": ["Interest is the largest component."]},
+    }]}).items[0]
+    reply = json.dumps({"claims": [{"index": 0, "supported": True, "reason": "note 26"}]})
+    client = FakeAgentClient([AgentResponse(content=reply, usage=LlmCallUsage(
+        model="gpt-4o", input_tokens=4_000, output_tokens=100, duration_ms=900,
+    ))])
+
+    def broken_sessions() -> Any:
+        raise RuntimeError("Foreign key ... could not find table 'app_user'")
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://u:p@h:5432/db",
+        broker_url="amqp://guest:guest@h:5672/%2F", result_backend="redis://h:6379/0",
+        s3_endpoint="h:9000", s3_access_key="ak", s3_secret_key="sk",
+        auth_secret=TEST_SIGNING_SECRET, gpt_deployment="judge-dep",
+    )
+    judge = AzureJudge(settings, client, "run-1", sessions=broken_sessions)  # type: ignore[arg-type]
+
+    judged = await judge.judge(item, "Interest is the largest component.", ['{"rows": []}'])
+
+    assert [v.supported for v in judged.judgement.verdicts] == [True]
+    assert judged.usage is not None

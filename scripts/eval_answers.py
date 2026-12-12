@@ -149,6 +149,7 @@ from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.core.config import Settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
+import fdi.infrastructure.db.models_registry  # noqa: F401 -- every mapper, so judge usage rows insert
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.usage import UsagePrices
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
@@ -613,13 +614,19 @@ class AzureJudge:
     async def _record(self, usage: LlmCallUsage, meta: CallMeta,
                       error_kind: str | None = None) -> None:
         """One judge call in the usage ledger -- a `failed` row with
-        `error_kind` when the model-call policy gave up on it."""
-        async with self._sessions() as session:
-            await RegistryRepository(session).record_llm_call(
-                str(uuid.uuid4()), usage=usage, meta=meta, source=self.SOURCE,
-                correlation_id=self._run_id, error_kind=error_kind,
-            )
-            await session.commit()
+        `error_kind` when the model-call policy gave up on it. Bookkeeping
+        only: a failed write is reported, never raised -- it must not cost
+        the run its answered items."""
+        try:
+            async with self._sessions() as session:
+                await RegistryRepository(session).record_llm_call(
+                    str(uuid.uuid4()), usage=usage, meta=meta, source=self.SOURCE,
+                    correlation_id=self._run_id, error_kind=error_kind,
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- a ledger failure never fails the judge
+            print(f"warning: judge usage not recorded: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
 
     async def judge(
         self, item: BenchmarkItem, answer: str, evidence: Sequence[str]
