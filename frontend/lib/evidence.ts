@@ -15,6 +15,12 @@ export interface EvidenceTarget {
   regions?: Region[] | null;
   /** A caption the caller has (e.g. "Revenue, FY2025-26"). */
   label?: string | null;
+  /** The cited figure as printed ("2,67,021"), highlighted in the passage. */
+  value?: string | null;
+  /** The table cell a citation points at, when it names one. */
+  row_label?: string | null;
+  column_header?: string | null;
+  table_index?: number | null;
 }
 
 export const pageOf = (r: Region) => r.page_number ?? r.pageNumber ?? null;

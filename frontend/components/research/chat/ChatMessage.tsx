@@ -1,44 +1,56 @@
 "use client";
 
-/** One turn of the thread (UX3, #84): the Invitee's question, then FDI's
- *  reply -- streamed while it is written, then the stored message with its
- *  verified Claims and citations.
+/** One turn of the thread (UX3, #84; restyled for ADR-0028): the reader's
+ *  question, then FDI's reply -- streamed while it is written, then the
+ *  stored message with its verified Claims and citations.
  *
  *  - **Only the stored message is drawn as fact** (ADR-0012). While the
  *    answer streams its Claims are not attached yet, so the text is shown as
- *    "being written", with no reference marks and no verified ticks.
- *  - Claims FDI could not verify sit in their own labelled block, never
+ *    "being written", with no citation chips and no verified marks.
+ *  - Claims FDI could not verify sit in their own labelled section, never
  *    inline.
- *  - `activity` is the slot above the reply where the run's activity is
- *    drawn: the activity block (#85) -- plan, specialists, tool calls and
- *    inline Approvals. */
+ *  - `activity` is the slot above the reply where the run's plan and
+ *    progress are drawn (#85), with any Approval inline. */
 
+import { BarChart3, Check, Copy, Download, FileText, RefreshCw } from "lucide-react";
+import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 
+import { answerMarkdown, claimsCsv, downloadText, fileStem, hasFigureClaims } from "@/lib/answerExport";
 import type { RunAnswer } from "@/lib/answerStream";
 import { type Message, messageParts } from "@/lib/api/schema";
-import { claimFigure } from "@/lib/claims";
+import { comparisonTables } from "@/lib/comparison";
 import type { EvidenceTarget } from "@/components/evidence/EvidencePanel";
-import { CheckList, NotVerifiedBlock, citationTarget, numberClaims } from "../AnswerView";
-import { CitationMark } from "../CitationMark";
-import { StatusMark } from "../StatusMark";
+import { Button, Input, Menu, MenuContent, MenuItem, MenuTrigger, buttonClass } from "@/components/ui";
+import { AnswerText, NotVerifiedBlock, type Numbered, VerifiedClaims, claimTarget, numberClaims } from "../AnswerView";
+import { ComparisonTable } from "./ComparisonTable";
 import { Markdown } from "./Markdown";
 
 export function UserMessage({ message }: { message: Message }) {
   return (
-    <div className="chat-turn-user">
+    <div className="flex justify-end">
       <h3 className="sr-only">You asked</h3>
-      <p className="chat-bubble">{message.text}</p>
+      <p className="max-w-xl whitespace-pre-wrap break-words rounded-lg bg-surface-2 px-3 py-2 text-base text-fg">
+        {message.text}
+      </p>
     </div>
   );
 }
 
 export interface ReplyActions {
+  /** Receives the answer as Markdown with its numbered sources. */
   onCopy?: (text: string) => void;
+  /** Ask the same question again, as a new turn. */
   onRetry?: () => void;
   onOpenReport?: () => void;
   openingReport?: boolean;
+  /** The question this answers, to name an exported file. */
+  question?: string;
+  /** A Company's name by id, for the comparison table and the CSV. */
+  companyName?: (id: string) => string | null;
 }
+
+const NO_STREAM_MARKS: ReadonlySet<number> = new Set();
 
 export function AssistantMessage({
   answer,
@@ -53,7 +65,7 @@ export function AssistantMessage({
   answer: Message | null;
   /** The reply as it streams (lib/answerStream). */
   stream?: RunAnswer;
-  /** The run's activity block, drawn above the reply (#85). */
+  /** The run's plan and progress, drawn above the reply (#85). */
   activity?: ReactNode;
   activeEvidence: string | null;
   onOpenEvidence: (target: EvidenceTarget) => void;
@@ -66,7 +78,7 @@ export function AssistantMessage({
   const label =
     stored?.kind === "clarification" ? "A question from FDI" : stored ? "FDI's answer" : "FDI's answer, being written";
   return (
-    <article className="chat-turn-fdi" aria-label={label} aria-busy={streaming || undefined}>
+    <article aria-label={label} aria-busy={streaming || undefined} className="flex flex-col gap-4">
       {activity ? <div data-slot="activity">{activity}</div> : null}
       {stored ? (
         <StoredReply
@@ -77,11 +89,11 @@ export function AssistantMessage({
           actions={actions}
         />
       ) : streaming && stream ? (
-        <div className="chat-provisional">
-          <Markdown text={stream.text} known={new Set()} />
-          <p role="status" className="chat-provisional-note">
-            Writing the answer. Its Claims and citations attach when it is stored; until then
-            nothing here is marked verified.
+        <div className="flex flex-col gap-3 border-l-2 border-dashed border-line-strong pl-4">
+          <Markdown text={stream.text} known={NO_STREAM_MARKS} />
+          <p role="status" className="text-xs text-fg-muted">
+            Writing the answer. Its claims and citations attach when it is stored; until then nothing here is marked
+            verified.
           </p>
         </div>
       ) : null}
@@ -113,13 +125,12 @@ function StoredReply({
   const [reply, setReply] = useState("");
   if (message.kind === "clarification") {
     return (
-      <>
-        <div className="eyebrow">FDI needs to know</div>
-        <p className="chat-text">{message.text}</p>
+      <div className="flex flex-col gap-2 rounded-md border border-line bg-surface-1 p-3">
+        <p className="text-xs font-medium text-fg-muted">FDI needs to know</p>
+        <p className="whitespace-pre-wrap text-base text-fg">{message.text}</p>
         {onReply ? (
           <form
-            className="flex"
-            style={{ gap: "var(--sp-2)", marginTop: "var(--sp-3)" }}
+            className="mt-1 flex gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               if (reply.trim()) onReply(reply.trim());
@@ -128,39 +139,52 @@ function StoredReply({
             <label className="sr-only" htmlFor={`reply-${message.message_id}`}>
               Your answer
             </label>
-            <input
+            <Input
               id={`reply-${message.message_id}`}
-              className="input"
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               placeholder="Your answer"
             />
-            <button type="submit" className="btn btn-primary" disabled={!reply.trim()}>
+            <Button type="submit" variant="primary" disabled={!reply.trim()}>
               Answer
-            </button>
+            </Button>
           </form>
         ) : null}
-      </>
+      </div>
     );
   }
   if (message.kind !== "answer") {
     return (
-      <>
-        <div className="eyebrow">{unansweredLabel(message)}</div>
-        <p className="chat-text chat-muted">{message.text}</p>
+      <div className="flex flex-col gap-2">
+        <div className="rounded-md border border-line bg-surface-2 px-3 py-2">
+          <p className="text-xs font-medium text-fg-muted">{unansweredLabel(message)}</p>
+          <p className="whitespace-pre-wrap text-base text-fg">{message.text}</p>
+        </div>
         {actions?.onRetry ? (
-          <div className="chat-actions">
-            <button type="button" className="btn btn-sm btn-ghost" onClick={actions.onRetry}>
-              Retry
-            </button>
+          <div>
+            <Button size="sm" variant="ghost" onClick={actions.onRetry}>
+              <RefreshCw aria-hidden="true" className="size-3.5" />
+              Ask again
+            </Button>
           </div>
         ) : null}
-      </>
+      </div>
     );
   }
   return (
     <VerifiedAnswer message={message} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} actions={actions} />
   );
+}
+
+/** Where "Open in Financials" goes: only when every verified Claim that
+ *  names a Company names the same one, and one of them carries a concept. */
+export function financialsHref(numbered: Numbered): string | null {
+  const companies = new Set(numbered.map((x) => x.claim.company_id).filter((id): id is string => Boolean(id)));
+  if (companies.size !== 1) return null;
+  const concept = numbered.find((x) => x.claim.concept)?.claim.concept;
+  if (!concept) return null;
+  const [company] = [...companies];
+  return `/companies/${encodeURIComponent(company)}/financials?concept=${encodeURIComponent(concept)}`;
 }
 
 function VerifiedAnswer({
@@ -176,139 +200,113 @@ function VerifiedAnswer({
 }) {
   const { claims, citations, notVerified } = messageParts(message);
   const numbered = useMemo(() => numberClaims(claims, citations), [claims, citations]);
-  const known = useMemo(() => new Set(numbered.map((x) => x.n)), [numbered]);
+  const tables = useMemo(() => comparisonTables(numbered), [numbered]);
   const others = claims.filter((c) => c.status !== "verified");
-  const [copied, setCopied] = useState(false);
-
-  const open = (n: number) => {
-    const entry = numbered.find((x) => x.n === n);
-    const first = entry?.citations[0];
-    if (first) onOpenEvidence(citationTarget(first, entry?.claim.text));
-    else if (entry?.claim.evidence_ids[0]) {
-      onOpenEvidence({ evidence_id: entry.claim.evidence_ids[0], label: entry.claim.text });
-    }
+  const activeNumbers = useMemo(
+    () =>
+      new Set(
+        activeEvidence
+          ? numbered.filter((x) => x.citations.some((c) => c.evidence_id === activeEvidence)).map((x) => x.n)
+          : [],
+      ),
+    [numbered, activeEvidence],
+  );
+  const companyName = (id: string) => actions?.companyName?.(id) ?? id;
+  const openClaim = (n: number) => {
+    const target = claimTarget(numbered.find((x) => x.n === n));
+    if (target) onOpenEvidence(target);
   };
 
   return (
-    <>
-      <Markdown
-        text={message.text}
-        known={known}
-        renderMark={(n, key) => (
-          <CitationMark
-            key={key}
-            n={n}
-            label={`Show the Evidence for claim ${n}`}
-            active={Boolean(
-              activeEvidence &&
-                numbered.find((x) => x.n === n)?.citations.some((c) => c.evidence_id === activeEvidence),
-            )}
-            onOpen={() => open(n)}
-          />
-        )}
-      />
-
+    <div className="flex flex-col gap-4">
+      <AnswerText text={message.text} numbered={numbered} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} />
+      {tables.map((table) => (
+        <ComparisonTable
+          key={table.key}
+          table={table}
+          companyName={companyName}
+          activeNumbers={activeNumbers}
+          onOpen={openClaim}
+        />
+      ))}
       {numbered.length > 0 ? (
-        <details className="chat-claims">
-          <summary>
-            What FDI verified <span className="chat-muted">({numbered.length})</span>
-          </summary>
-          <ol>
-            {numbered.map(({ n, claim, citations: cites }) => (
-              <VerifiedRow
-                key={claim.claim_id}
-                n={n}
-                claim={claim}
-                citations={cites}
-                activeEvidence={activeEvidence}
-                onOpenEvidence={onOpenEvidence}
-              />
-            ))}
-          </ol>
-        </details>
+        <VerifiedClaims numbered={numbered} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} />
       ) : null}
-
       {notVerified.length > 0 || others.length > 0 ? <NotVerifiedBlock notVerified={notVerified} claims={others} /> : null}
-
-      {actions ? (
-        <div className="chat-actions" aria-label="Answer actions" role="group">
-          {actions.onCopy ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={() => {
-                actions.onCopy?.(message.text);
-                setCopied(true);
-              }}
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-          ) : null}
-          {actions.onRetry ? (
-            <button type="button" className="btn btn-sm btn-ghost" onClick={actions.onRetry}>
-              Retry
-            </button>
-          ) : null}
-          {actions.onOpenReport ? (
-            <button
-              type="button"
-              className="btn btn-sm btn-ghost"
-              onClick={actions.onOpenReport}
-              disabled={actions.openingReport}
-              aria-busy={actions.openingReport || undefined}
-            >
-              {actions.openingReport ? "Opening report" : "Open as research report"}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </>
+      {actions ? <AnswerActions text={message.text} numbered={numbered} actions={actions} /> : null}
+    </div>
   );
 }
 
-function VerifiedRow({
-  n,
-  claim,
-  citations,
-  activeEvidence,
-  onOpenEvidence,
-}: {
-  n: number;
-  claim: ReturnType<typeof numberClaims>[number]["claim"];
-  citations: ReturnType<typeof numberClaims>[number]["citations"];
-  activeEvidence: string | null;
-  onOpenEvidence: (target: EvidenceTarget) => void;
-}) {
-  const [checks, setChecks] = useState(false);
-  const figure = claimFigure(claim);
+function AnswerActions({ text, numbered, actions }: { text: string; numbered: Numbered; actions: ReplyActions }) {
+  const [copied, setCopied] = useState(false);
+  const markdown = () => answerMarkdown(text, numbered);
+  const stem = fileStem(actions.question ?? "", "answer");
+  const financials = financialsHref(numbered);
   return (
-    <li>
-      <div className="chat-claim-row">
-        <span className="data chat-muted">{n}</span>
-        <span className="chat-claim-text">
-          {claim.text}
-          {figure ? <span className="data chat-claim-figure">{figure}</span> : null}
-        </span>
-        <StatusMark status={claim.status} />
-        {citations.map((c, i) => (
-          <CitationMark
-            key={c.evidence_id}
-            n={n}
-            label={`Show Evidence ${i + 1} of claim ${n} on page ${c.page ?? "unknown"}`}
-            active={activeEvidence === c.evidence_id}
-            onOpen={() => onOpenEvidence(citationTarget(c, claim.text))}
-          />
-        ))}
-        <button
-          type="button"
-          className="btn btn-sm btn-ghost"
-          aria-expanded={checks}
-          onClick={() => setChecks((v) => !v)}
+    <div role="group" aria-label="Answer actions" className="-ml-2 flex flex-wrap items-center gap-1">
+      {actions.onCopy ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            actions.onCopy?.(markdown());
+            setCopied(true);
+          }}
         >
-          Checks
-        </button>
-      </div>
-      {checks ? <CheckList claim={claim} /> : null}
-    </li>
+          {copied ? <Check aria-hidden="true" className="size-3.5" /> : <Copy aria-hidden="true" className="size-3.5" />}
+          {copied ? "Copied" : "Copy"}
+        </Button>
+      ) : null}
+      <Menu>
+        <MenuTrigger asChild>
+          <Button size="sm" variant="ghost">
+            <Download aria-hidden="true" className="size-3.5" />
+            Export
+          </Button>
+        </MenuTrigger>
+        <MenuContent>
+          <MenuItem onSelect={() => downloadText(`${stem}.md`, markdown(), "text/markdown;charset=utf-8")}>
+            Answer as Markdown
+          </MenuItem>
+          <MenuItem
+            disabled={!hasFigureClaims(numbered)}
+            onSelect={() =>
+              downloadText(
+                `${stem}.csv`,
+                claimsCsv(numbered, (id) => (id ? (actions.companyName?.(id) ?? null) : null)),
+                "text/csv;charset=utf-8",
+              )
+            }
+          >
+            Verified figures as CSV
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      {financials ? (
+        <Link href={financials} className={buttonClass("ghost", "sm")}>
+          <BarChart3 aria-hidden="true" className="size-3.5" />
+          Open in Financials
+        </Link>
+      ) : null}
+      {actions.onRetry ? (
+        <Button size="sm" variant="ghost" onClick={actions.onRetry}>
+          <RefreshCw aria-hidden="true" className="size-3.5" />
+          Ask again
+        </Button>
+      ) : null}
+      {actions.onOpenReport ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={actions.onOpenReport}
+          busy={actions.openingReport}
+          busyLabel="Opening report"
+        >
+          <FileText aria-hidden="true" className="size-3.5" />
+          Open as research report
+        </Button>
+      ) : null}
+    </div>
   );
 }

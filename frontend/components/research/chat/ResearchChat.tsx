@@ -1,26 +1,32 @@
 "use client";
 
-/** Research, Claude-web style (UX3, #84, ADR-0019): history on the left, the
- *  thread in a readable centre column with the composer pinned under it, and
- *  -- on demand -- a right-hand panel for Evidence (the cited page or table,
- *  tethered) or a Research report.
+/** Research (UX3, #84, ADR-0019; three panes per ADR-0028): the Conversation
+ *  list | the thread with the composer pinned under it | the Evidence pane,
+ *  which shows the exact source of a cited figure (or a Research report).
+ *
+ *  The Evidence pane is collapsible and remembers whether it is open; with
+ *  nothing selected it says what it is for, so its place is always visible.
+ *  When the screen is too narrow for three panes the list goes behind a
+ *  button and the Evidence pane lies over the thread.
  *
  *  Answers stream over the Conversation's event feed (lib/useEventFeed, the
  *  fetch-based SSE of #70) and survive a reload: the feed replays from the
  *  start and lib/answerStream folds it to the same thread. Only the stored
  *  answer is drawn as fact (ADR-0012).
  *
- *  Each reply carries its run's activity inline (UX4, #85, ADR-0021): the
- *  plan, the specialists and their tool calls, and any Approval, decided
- *  where it was asked. The same feed drives it (lib/activity). */
+ *  Each reply carries its run's plan and progress inline (UX4, #85,
+ *  ADR-0021): the plan, the specialists and their tool calls, and any
+ *  Approval, decided where it was asked. The same feed drives it
+ *  (lib/activity). */
 
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PanelLeft, PanelRight } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { activityByRun, buildActivity } from "@/lib/activity";
 import { streamFromEvents } from "@/lib/answerStream";
-import type { Message } from "@/lib/api/schema";
+import { type Message, messageParts } from "@/lib/api/schema";
 import {
   cancelAgentRun,
   createConversation,
@@ -29,6 +35,7 @@ import {
   generateResearchReport,
   getCompany,
   getConversation,
+  listCompanies,
   listCompanyReports,
   listMessages,
   listResearchSessions,
@@ -36,19 +43,30 @@ import {
   resumeAgentRun,
   setConversationScope,
 } from "@/lib/api/v1client";
+import {
+  recallContext,
+  rememberContext,
+  useConversationListOpen,
+  useEvidencePaneOpen,
+} from "@/lib/researchPrefs";
 import { useConversationEvents } from "@/lib/useEventFeed";
 import { EvidencePanel, type EvidenceTarget } from "@/components/evidence/EvidencePanel";
 import { ReportPreview } from "@/components/reports/ResearchReports";
-import { EmptyState } from "@/components/ui";
+import { ErrorState, IconButton, Skeleton, Tooltip, cn } from "@/components/ui";
+import { SidePane, useEscapeToClose, useWide } from "../SidePane";
 import { ActivityBlock } from "./ActivityBlock";
 import { AssistantMessage, UserMessage } from "./ChatMessage";
-import { Composer } from "./Composer";
+import { Composer, QUESTION_ID } from "./Composer";
 import { ConversationList } from "./ConversationList";
-import type { ScopeCompany } from "./ScopePicker";
+import { PromptCards } from "./PromptCards";
+import { fiscalYearOptions, recentFiscalYears, suggestedPrompts, type SuggestedPrompt } from "./prompts";
+import { EMPTY_CONTEXT, type ScopeCompany, type ScopeContext, messageContext } from "./ScopePicker";
 
 const ACTIVE = new Set(["queued", "running", "awaiting_approval"]);
 
 type Side = { tab: "evidence"; target: EvidenceTarget } | { tab: "report"; reportId: string };
+
+const COLUMN = "mx-auto w-full max-w-3xl px-4 @3xl:px-6";
 
 export function ResearchChat({
   conversationId,
@@ -59,33 +77,91 @@ export function ResearchChat({
   initialCompanyId?: string | null;
 }) {
   const [side, setSide] = useState<Side | null>(null);
+  const [paneOpen, setPaneOpen] = useEvidencePaneOpen();
+  const [listOpen, setListOpen] = useConversationListOpen();
+  // On a narrow screen the list is a drawer over the thread, closed until asked for.
+  const [drawer, setDrawer] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const wide = useWide(root);
+
   const activeEvidence = side?.tab === "evidence" ? (side.target.evidence_id ?? null) : null;
+  const listShown = wide ? listOpen : drawer;
+  // Beside the thread the pane keeps its place even when empty; over the
+  // thread it appears only when there is something to show.
+  const paneShown = Boolean(conversationId) && paneOpen && (wide || side !== null);
+  const openSide = (next: Side) => {
+    setSide(next);
+    setPaneOpen(true);
+  };
+  const closePane = () => {
+    setSide(null);
+    setPaneOpen(false);
+  };
+
+  useEscapeToClose(paneShown, closePane);
+
+  const listToggle = (
+    <Tooltip content={listShown ? "Hide conversations" : "Show conversations"} side="bottom">
+      <IconButton
+        label={listShown ? "Hide conversations" : "Show conversations"}
+        title=""
+        aria-expanded={listShown}
+        onClick={() => (wide ? setListOpen(!listOpen) : setDrawer(!drawer))}
+      >
+        <PanelLeft aria-hidden="true" className="size-4" />
+      </IconButton>
+    </Tooltip>
+  );
+  const paneToggle = conversationId ? (
+    <Tooltip content={paneShown ? "Hide evidence" : "Show evidence"} side="bottom">
+      <IconButton
+        label={paneShown ? "Hide evidence" : "Show evidence"}
+        title=""
+        aria-expanded={paneShown}
+        onClick={() => (paneShown ? closePane() : setPaneOpen(true))}
+        // Over the thread there is nothing to show until a citation is chosen.
+        disabled={!wide && !paneShown && side === null}
+      >
+        <PanelRight aria-hidden="true" className="size-4" />
+      </IconButton>
+    </Tooltip>
+  ) : null;
 
   return (
-    <div className="chat" data-side={side ? "open" : undefined}>
-      <aside className="chat-rail">
-        <ConversationList activeId={conversationId} />
-      </aside>
-      <main className="chat-main" aria-label="Research conversation">
-        {conversationId ? (
-          <ChatThread
-            key={conversationId}
-            conversationId={conversationId}
-            activeEvidence={activeEvidence}
-            onOpenEvidence={(target) => setSide({ tab: "evidence", target })}
-            onOpenReport={(reportId) => setSide({ tab: "report", reportId })}
-          />
-        ) : (
-          <NewChat initialCompanyId={initialCompanyId} />
-        )}
-      </main>
-      {side ? (
-        <SidePanel
-          side={side}
-          onClose={() => setSide(null)}
-          onOpenEvidence={(target) => setSide({ tab: "evidence", target })}
-        />
-      ) : null}
+    <div ref={root} className="@container relative h-[calc(100dvh-var(--chrome-h))] overflow-hidden bg-canvas">
+      <div className="flex h-full min-h-0">
+        {listShown && !wide ? (
+          <div aria-hidden="true" className="absolute inset-0 z-(--z-rail) bg-scrim" onClick={() => setDrawer(false)} />
+        ) : null}
+        <div
+          hidden={!listShown}
+          className={cn(
+            "h-full w-72 shrink-0 border-r border-line bg-surface-1",
+            "absolute inset-y-0 left-0 z-(--z-drawer) shadow-overlay",
+            "@5xl:static @5xl:z-auto @5xl:w-64 @5xl:shadow-none @7xl:w-72",
+          )}
+        >
+          <ConversationList activeId={conversationId} onNavigate={() => setDrawer(false)} />
+        </div>
+        <section aria-label="Research conversation" className="@container flex h-full min-w-0 flex-1 flex-col">
+          {conversationId ? (
+            <ChatThread
+              key={conversationId}
+              conversationId={conversationId}
+              activeEvidence={activeEvidence}
+              onOpenEvidence={(target) => openSide({ tab: "evidence", target })}
+              onOpenReport={(reportId) => openSide({ tab: "report", reportId })}
+              listToggle={listToggle}
+              paneToggle={paneToggle}
+            />
+          ) : (
+            <NewChat initialCompanyId={initialCompanyId} listToggle={listToggle} />
+          )}
+        </section>
+        {paneShown ? (
+          <SidePanel side={side} onClose={closePane} onOpenEvidence={(target) => openSide({ tab: "evidence", target })} />
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -103,60 +179,49 @@ function useScopeCompanies(ids: readonly string[]): ScopeCompany[] {
   return ids.map((id, i) => ({ company_id: id, name: results[i]?.data?.name ?? "…" }));
 }
 
-// ------------------------------------------------------------- starters
+/** The Companies list: names for the comparison table and the export, and
+ *  the newest Fiscal year on file when no Company is in scope. */
+function useCompanyDirectory() {
+  return useQuery({ queryKey: ["companies", ""], queryFn: () => listCompanies(), staleTime: 5 * 60_000 });
+}
 
-/** Starter prompts for an empty Conversation, from the scope's filings:
- *  the latest Fiscal year the first Company has a Report for (and the one
- *  before it), or general prompts when nothing is in scope. */
-export function starterPrompts(scope: readonly ScopeCompany[], fiscalYears: readonly string[]): string[] {
-  const years = [...new Set(fiscalYears.filter(Boolean))].sort().reverse();
-  const [latest, prior] = years;
-  if (scope.length === 0) {
-    return [
-      "Which companies' Reports can I research here?",
-      "Compare two companies' revenue from operations in their latest Fiscal year",
-      "How did a company's operating margin change over the last three years?",
-    ];
+/** The Fiscal years a scope can be narrowed to, newest first: those the
+ *  scoped Companies have Reports for, or -- with no Company chosen -- the
+ *  five ending at the newest filing FDI holds. */
+function useFiscalYears(scopeIds: readonly string[]): string[] {
+  const reports = useQueries({
+    queries: scopeIds.map((id) => ({
+      queryKey: ["company-reports", id],
+      queryFn: () => listCompanyReports(id),
+      staleTime: 5 * 60_000,
+    })),
+  });
+  const directory = useCompanyDirectory();
+  if (scopeIds.length === 0) {
+    return recentFiscalYears((directory.data?.companies ?? []).map((c) => c.latest_fiscal_year));
   }
-  const name = scope[0].name;
-  const fy = latest ?? "the latest Fiscal year";
-  if (scope.length > 1) {
-    const names = scope.map((c) => c.name).join(" and ");
-    return [
-      `Compare revenue from operations for ${names} in ${fy}`,
-      `Which of ${names} had the higher net profit margin in ${fy}?`,
-      `How do ${names} differ in current ratio in ${fy}?`,
-    ];
-  }
-  return [
-    `What was ${name}'s revenue from operations in ${fy}?`,
-    prior ? `How did ${name}'s profit after tax change from ${prior} to ${fy}?` : `What was ${name}'s profit after tax in ${fy}?`,
-    `Why did ${name}'s operating margin move in ${fy}?`,
-  ];
+  return fiscalYearOptions(reports.flatMap((r) => (r.data?.reports ?? []).map((x) => x.fiscal_year)));
 }
 
 // --------------------------------------------------------------- new chat
 
-function NewChat({ initialCompanyId }: { initialCompanyId: string | null }) {
+function NewChat({ initialCompanyId, listToggle }: { initialCompanyId: string | null; listToggle: ReactNode }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const [scopeIds, setScopeIds] = useState<string[]>(initialCompanyId ? [initialCompanyId] : []);
+  const [context, setContext] = useState<ScopeContext>(EMPTY_CONTEXT);
+  const [scopeOpen, setScopeOpen] = useState(false);
   const scope = useScopeCompanies(scopeIds);
-  const reports = useQuery({
-    queryKey: ["company-reports", scopeIds[0]],
-    queryFn: () => listCompanyReports(scopeIds[0]),
-    enabled: scopeIds.length > 0,
-  });
-  const starters = starterPrompts(
-    scope,
-    (reports.data?.reports ?? []).map((r) => r.fiscal_year ?? ""),
-  );
+  const fiscalYears = useFiscalYears(scopeIds);
+  const prompts = useMemo(() => suggestedPrompts(fiscalYears), [fiscalYears]);
 
   const start = useMutation({
     mutationFn: async (text: string) => {
       const conversation = await createConversation({ company_ids: scopeIds });
-      await postMessage(conversation.conversation_id, { message: text });
+      const sent = messageContext(context);
+      rememberContext(conversation.conversation_id, context);
+      await postMessage(conversation.conversation_id, { message: text, ...(sent ? { context: sent } : {}) });
       return conversation;
     },
     onSuccess: (conversation) => {
@@ -165,41 +230,51 @@ function NewChat({ initialCompanyId }: { initialCompanyId: string | null }) {
     },
   });
 
+  const choose = (prompt: SuggestedPrompt) => {
+    setDraft(prompt.question);
+    setContext(prompt.context);
+    // A comparison needs its Companies: the scope opens to choose them.
+    if (scopeIds.length < prompt.needsCompanies) setScopeOpen(true);
+    else document.getElementById(QUESTION_ID)?.focus();
+  };
+
   return (
-    <div className="chat-center">
-      <div className="chat-scroll">
-        <div className="chat-column chat-empty">
-          <EmptyState
-            eyebrow="Research"
-            title={scope.length ? `Ask about ${scope.map((c) => c.name).join(", ")}` : "Ask about the filed Reports"}
-            description="FDI plans the investigation, reads the Reports and answers only with figures it has verified against their Evidence. Anything it could not verify is listed apart."
-          />
-          <ul className="chat-starters" aria-label="Starter questions">
-            {starters.map((s) => (
-              <li key={s}>
-                <button type="button" className="btn chat-starter" onClick={() => setDraft(s)}>
-                  {s}
-                </button>
-              </li>
-            ))}
-          </ul>
+    <>
+      <div className="flex h-12 shrink-0 items-center px-3">{listToggle}</div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={cn(COLUMN, "flex min-h-full flex-col justify-center gap-6 pb-16 pt-4")}>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-fg">
+              {scope.length ? `Ask about ${scope.map((c) => c.name).join(", ")}` : "Ask about the filed Reports"}
+            </h1>
+            <p className="mt-1 max-w-prose text-sm text-fg-muted">
+              FDI plans the work, reads the Reports and answers only with figures it has verified against their
+              source. Anything it could not verify is listed separately.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Composer
+              variant="hero"
+              autoFocus
+              value={draft}
+              onChange={setDraft}
+              onSend={(text) => start.mutate(text)}
+              running={false}
+              sending={start.isPending}
+              scope={scope}
+              onScopeChange={(next) => setScopeIds(next.map((c) => c.company_id))}
+              context={context}
+              onContextChange={setContext}
+              fiscalYears={fiscalYears}
+              scopeOpen={scopeOpen}
+              onScopeOpenChange={setScopeOpen}
+            />
+            {start.isError ? <ErrorState compact title="The question was not sent" error={start.error} /> : null}
+          </div>
+          <PromptCards prompts={prompts} onChoose={choose} />
         </div>
       </div>
-      <div className="chat-dock">
-        <div className="chat-column">
-          <Composer
-            value={draft}
-            onChange={setDraft}
-            onSend={(text) => start.mutate(text)}
-            running={false}
-            sending={start.isPending}
-            scope={scope}
-            onScopeChange={(next) => setScopeIds(next.map((c) => c.company_id))}
-          />
-          {start.isError ? <p role="alert" className="chat-small">{(start.error as Error).message}</p> : null}
-        </div>
-      </div>
-    </div>
+    </>
   );
 }
 
@@ -236,11 +311,15 @@ function ChatThread({
   activeEvidence,
   onOpenEvidence,
   onOpenReport,
+  listToggle,
+  paneToggle,
 }: {
   conversationId: string;
   activeEvidence: string | null;
   onOpenEvidence: (target: EvidenceTarget) => void;
   onOpenReport: (reportId: string) => void;
+  listToggle: ReactNode;
+  paneToggle: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const conversation = useQuery({
@@ -288,8 +367,14 @@ function ChatThread({
   };
   const activeTurn = [...turns].reverse().find(isActive) ?? null;
 
-  const scopeIds = conversation.data?.company_ids ?? [];
+  const scopeIds = useMemo(() => conversation.data?.company_ids ?? [], [conversation.data]);
   const scope = useScopeCompanies(scopeIds);
+  const fiscalYears = useFiscalYears(scopeIds);
+  const [context, setContextState] = useState<ScopeContext>(() => recallContext(conversationId));
+  const setContext = (next: ScopeContext) => {
+    setContextState(next);
+    rememberContext(conversationId, next);
+  };
   const rescope = useMutation({
     mutationFn: (ids: string[]) => setConversationScope(conversationId, ids),
     onSuccess: (c) => {
@@ -298,9 +383,30 @@ function ChatThread({
     },
   });
 
+  // Names for the comparison table and the export; and the cited Companies
+  // loaded by id, so the Evidence pane can name the one a source belongs to.
+  const directory = useCompanyDirectory();
+  const cited = useMemo(
+    () => [
+      ...new Set(
+        list.flatMap((m) => messageParts(m).citations.map((c) => c.company_id)).filter((id): id is string => Boolean(id)),
+      ),
+    ],
+    [list],
+  );
+  const citedCompanies = useScopeCompanies(cited);
+  const companyName = (id: string): string | null =>
+    directory.data?.companies.find((c) => c.id === id)?.name ??
+    [...scope, ...citedCompanies].find((c) => c.company_id === id && c.name !== "…")?.name ??
+    null;
+
   const [draft, setDraft] = useState("");
+  const ask = (text: string) => {
+    const sent = messageContext(context);
+    return postMessage(conversationId, { message: text, ...(sent ? { context: sent } : {}) });
+  };
   const send = useMutation({
-    mutationFn: (text: string) => postMessage(conversationId, { message: text }),
+    mutationFn: ask,
     onSuccess: () => {
       setDraft("");
       void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
@@ -357,15 +463,41 @@ function ChatThread({
     end.current?.scrollIntoView?.({ block: "end" });
   }, [list.length, lastText]);
 
+  const failedToLoad = conversation.isError || messages.isError;
+  const title = conversation.data?.title || "Conversation";
+
   return (
-    <div className="chat-center">
-      <header className="chat-head">
-        <h2 className="chat-title">{conversation.data?.title || "Conversation"}</h2>
+    <>
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line px-3">
+        {listToggle}
+        {conversation.isPending ? (
+          <span aria-busy="true" className="w-64">
+            <Skeleton width="100%" />
+          </span>
+        ) : (
+          <h1 className="min-w-0 flex-1 truncate text-base font-semibold text-fg" title={title}>
+            {title}
+          </h1>
+        )}
+        <span className="ml-auto flex shrink-0 items-center gap-1">{paneToggle}</span>
       </header>
-      <div className="chat-scroll">
-        <div className="chat-column">
-          {messages.isError ? <p role="alert">{(messages.error as Error).message}</p> : null}
-          {conversation.isError ? <p role="alert">{(conversation.error as Error).message}</p> : null}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className={cn(COLUMN, "flex flex-col gap-8 py-6")}>
+          {failedToLoad ? (
+            <ErrorState
+              title="This conversation did not load"
+              error={conversation.error ?? messages.error}
+              onRetry={() => {
+                void conversation.refetch();
+                void messages.refetch();
+              }}
+              retrying={conversation.isRefetching || messages.isRefetching}
+            />
+          ) : null}
+          {messages.isPending ? <ThreadSkeleton /> : null}
+          {messages.isSuccess && turns.length === 0 ? (
+            <p className="text-sm text-fg-muted">No questions yet. Ask one below.</p>
+          ) : null}
           {turns.map((t, i) => {
             const runStream = t.runId ? stream.runs[t.runId] : undefined;
             // A run with no events yet (just queued) still shows it is waiting.
@@ -374,11 +506,11 @@ function ChatThread({
               : undefined;
             const question = t.question?.text ?? "";
             const runId = t.runId;
-            // Retry asks again; it is offered once the run is over.
+            // Asking again is offered once the run is over.
             const retry = question && !activeTurn ? () => send.mutate(question) : undefined;
             const failed = activity?.phase === "failed" || activity?.phase === "cancelled";
             return (
-              <div className="chat-turn" key={t.question?.message_id ?? t.answer?.message_id ?? i}>
+              <div className="flex flex-col gap-4" key={t.question?.message_id ?? t.answer?.message_id ?? i}>
                 {t.question ? <UserMessage message={t.question} /> : null}
                 <AssistantMessage
                   answer={t.answer}
@@ -412,22 +544,31 @@ function ChatThread({
                   onReply={(text) => send.mutate(text)}
                   actions={{
                     onCopy: (text) => void navigator.clipboard?.writeText(text),
-                    // A failed run's Retry is in its activity block, beside Resume.
+                    // A failed run's Retry is beside Resume, with its plan.
                     onRetry: failed ? undefined : retry,
                     onOpenReport: () => report.mutate(question),
                     openingReport: report.isPending && report.variables === question,
+                    question,
+                    companyName,
                   }}
                 />
               </div>
             );
           })}
-          {feed.problem ? <p role="alert" className="chat-small">{feed.problem}</p> : null}
-          {report.isError ? <p role="alert" className="chat-small">{(report.error as Error).message}</p> : null}
+          {feed.problem ? (
+            <p role="alert" className="text-xs text-fg-muted">
+              {feed.problem}
+            </p>
+          ) : null}
+          {report.isError ? <ErrorState compact title="The report was not started" error={report.error} /> : null}
           <div ref={end} />
         </div>
       </div>
-      <div className="chat-dock">
-        <div className="chat-column">
+      <div className="shrink-0 pb-4">
+        <div className={cn(COLUMN, "flex flex-col gap-2")}>
+          {send.isError ? <ErrorState compact title="The question was not sent" error={send.error} /> : null}
+          {stop.isError ? <ErrorState compact title="The run was not stopped" error={stop.error} /> : null}
+          {rescope.isError ? <ErrorState compact title="The scope was not changed" error={rescope.error} /> : null}
           <Composer
             value={draft}
             onChange={setDraft}
@@ -438,16 +579,29 @@ function ChatThread({
             stopping={stop.isPending}
             scope={scope}
             onScopeChange={(next) => rescope.mutate(next.map((c) => c.company_id))}
-            placeholder="Ask a follow-up. FDI builds on what it has already verified."
+            context={context}
+            onContextChange={setContext}
+            fiscalYears={fiscalYears}
+            placeholder="Ask a follow-up"
           />
-          {[send, stop, rescope].map((m, i) =>
-            m.isError ? (
-              <p key={i} role="alert" className="chat-small">
-                {(m.error as Error).message}
-              </p>
-            ) : null,
-          )}
         </div>
+      </div>
+    </>
+  );
+}
+
+function ThreadSkeleton() {
+  return (
+    <div aria-busy="true" className="flex flex-col gap-6">
+      <span className="sr-only">Loading the conversation</span>
+      <div className="ml-auto w-1/2">
+        <Skeleton height="2.25rem" />
+      </div>
+      <div className="flex flex-col gap-2">
+        <Skeleton height="2.25rem" />
+        <Skeleton width="92%" />
+        <Skeleton width="97%" />
+        <Skeleton width="60%" />
       </div>
     </div>
   );
@@ -455,34 +609,24 @@ function ChatThread({
 
 // ------------------------------------------------------------------- side
 
-/** The right-hand panel: the Evidence a citation opens, or a Research
- *  report. A run's activity is no longer here -- it is inline in its reply
- *  (#85). */
+/** The third pane: the Evidence a citation opens, or a Research report.
+ *  Beside the thread when there is room; over it otherwise. */
 function SidePanel({
   side,
   onClose,
   onOpenEvidence,
 }: {
-  side: Side;
+  side: Side | null;
   onClose: () => void;
   onOpenEvidence: (target: EvidenceTarget) => void;
 }) {
-  const title = side.tab === "evidence" ? "Evidence" : "Research report";
   return (
-    <aside className="chat-side" aria-label={title}>
-      <header className="chat-side-head">
-        <h2 className="eyebrow">{title}</h2>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={onClose} aria-label={`Close ${title}`}>
-          <span aria-hidden="true">×</span>
-        </button>
-      </header>
-      <div className="chat-side-body">
-        {side.tab === "evidence" ? (
-          <EvidencePanel target={side.target} />
-        ) : (
-          <ReportPreview reportId={side.reportId} activeEvidence={null} onOpenEvidence={onOpenEvidence} />
-        )}
-      </div>
-    </aside>
+    <SidePane title={side?.tab === "report" ? "Research report" : "Evidence"} onClose={onClose}>
+      {side?.tab === "report" ? (
+        <ReportPreview reportId={side.reportId} activeEvidence={null} onOpenEvidence={onOpenEvidence} />
+      ) : (
+        <EvidencePanel target={side?.target ?? null} />
+      )}
+    </SidePane>
   );
 }

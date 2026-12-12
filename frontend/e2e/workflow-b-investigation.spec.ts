@@ -20,7 +20,7 @@ test.describe("Workflow B: investigation", () => {
     await expect(page.getByRole("status").filter({ hasText: /Working|Waiting/ }).first()).toBeVisible();
     const answer = page.getByRole("article", { name: "FDI's answer" }).last();
     await expect(answer).toBeVisible({ timeout: 10 * 60_000 });
-    const marks = answer.getByRole("button", { name: /^Show the Evidence for claim/ });
+    const marks = answer.getByRole("button", { name: /source \d+$/ });
     for (let i = 0; i < (await marks.count()); i++) {
       await marks.nth(i).click();
       await expect(page.getByRole("complementary", { name: "Evidence" })).toBeVisible();

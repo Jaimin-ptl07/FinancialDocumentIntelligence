@@ -1,16 +1,22 @@
 "use client";
 
-/** An answer as FDI stands behind it (S9, #38): the text with a reference
- *  mark on each cited figure, the Claims it rests on with their status and
- *  checks, and -- in their own labelled block, never inline as fact -- the
- *  Claims FDI could not verify. */
+/** An answer as FDI stands behind it (S9, #38; restyled for ADR-0028): the
+ *  text with a citation chip on each cited figure, the verified Claims it
+ *  rests on with their sources and checks, and -- in their own labelled
+ *  section, never inline as fact -- the Claims FDI could not verify.
+ *
+ *  The pieces are exported one by one so the research thread can put a
+ *  comparison table and the answer's actions between them. */
 
-import { useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, Minus, X } from "lucide-react";
+import { useId, useMemo, useState } from "react";
 
 import type { Citation, Claim, NotVerified } from "@/lib/api/schema";
-import { checkLabel, segmentAnswer } from "@/lib/claims";
+import { checkLabel, claimFigure } from "@/lib/claims";
 import type { EvidenceTarget } from "@/components/evidence/EvidencePanel";
-import { CitationMark } from "./CitationMark";
+import { Button, cn } from "@/components/ui";
+import { Markdown } from "./chat/Markdown";
+import { CitationChip } from "./CitationMark";
 import { StatusMark } from "./StatusMark";
 
 /** Each verified Claim's number `n` (1-based, in order) as the answer's
@@ -24,15 +30,67 @@ export function numberClaims(claims: readonly Claim[], citations: readonly Citat
   }));
 }
 
-export const citationTarget = (c: Citation, label?: string): EvidenceTarget => ({
+export type Numbered = ReturnType<typeof numberClaims>;
+
+export const citationTarget = (c: Citation, label?: string, value?: string | null): EvidenceTarget => ({
   evidence_id: c.evidence_id,
   doc_id: c.doc_id,
   page: c.page,
   regions: c.bounding_regions,
-  label:
-    label ??
-    ([c.row_label, c.column_header].filter(Boolean).join(" · ") || c.section || null),
+  label: label ?? ([c.row_label, c.column_header].filter(Boolean).join(", ") || c.section || null),
+  value: value ?? null,
+  row_label: c.row_label,
+  column_header: c.column_header,
+  table_index: c.table_index,
 });
+
+/** The Evidence a numbered Claim opens: its first citation, or -- when the
+ *  answer carries none for it -- the Claim's own first Evidence id. */
+export function claimTarget(entry: Numbered[number] | undefined): EvidenceTarget | null {
+  if (!entry) return null;
+  const first = entry.citations[0];
+  if (first) return citationTarget(first, entry.claim.text, entry.claim.value);
+  const id = entry.claim.evidence_ids?.[0];
+  return id ? { evidence_id: id, label: entry.claim.text, value: entry.claim.value } : null;
+}
+
+/** The answer's text with its citation chips. */
+export function AnswerText({
+  text,
+  numbered,
+  activeEvidence,
+  onOpenEvidence,
+}: {
+  text: string;
+  numbered: Numbered;
+  activeEvidence?: string | null;
+  onOpenEvidence: (target: EvidenceTarget) => void;
+}) {
+  const known = useMemo(() => new Set(numbered.map((x) => x.n)), [numbered]);
+  const byNumber = useMemo(() => new Map(numbered.map((x) => [x.n, x.claim])), [numbered]);
+  return (
+    <Markdown
+      text={text}
+      known={known}
+      claims={byNumber}
+      renderMark={(n, key, figure) => {
+        const entry = numbered.find((x) => x.n === n);
+        return (
+          <CitationChip
+            key={key}
+            n={n}
+            figure={figure}
+            active={Boolean(activeEvidence && entry?.citations.some((c) => c.evidence_id === activeEvidence))}
+            onOpen={() => {
+              const target = claimTarget(entry);
+              if (target) onOpenEvidence(target);
+            }}
+          />
+        );
+      }}
+    />
+  );
+}
 
 export function AnswerView({
   text,
@@ -50,141 +108,131 @@ export function AnswerView({
   onOpenEvidence: (target: EvidenceTarget) => void;
 }) {
   const numbered = useMemo(() => numberClaims(claims, citations), [claims, citations]);
-  const known = useMemo(() => new Set(numbered.map((x) => x.n)), [numbered]);
-  const segments = useMemo(() => segmentAnswer(text, known), [text, known]);
   const others = claims.filter((c) => c.status !== "verified");
-
-  const open = (n: number) => {
-    const entry = numbered.find((x) => x.n === n);
-    const first = entry?.citations[0];
-    if (first) onOpenEvidence(citationTarget(first, entry?.claim.text));
-    else if (entry?.claim.evidence_ids[0]) {
-      onOpenEvidence({ evidence_id: entry.claim.evidence_ids[0], label: entry.claim.text });
-    }
-  };
-
   return (
-    <div>
-      <p style={{ whiteSpace: "pre-wrap", fontSize: "var(--text-base)", lineHeight: 1.6 }}>
-        {segments.map((s, i) =>
-          "text" in s ? (
-            <span key={i}>{s.text}</span>
-          ) : (
-            <CitationMark
-              key={i}
-              n={s.mark}
-              label={`Show the Evidence for claim ${s.mark}`}
-              active={Boolean(
-                activeEvidence &&
-                  numbered.find((x) => x.n === s.mark)?.citations.some(
-                    (c) => c.evidence_id === activeEvidence,
-                  ),
-              )}
-              onOpen={() => open(s.mark)}
-            />
-          ),
-        )}
-      </p>
-
+    <div className="flex flex-col gap-4">
+      <AnswerText text={text} numbered={numbered} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} />
       {numbered.length > 0 ? (
-        <ClaimTable
-          title="What FDI verified"
-          rows={numbered.map((x) => ({ n: x.n, claim: x.claim, citations: x.citations }))}
-          activeEvidence={activeEvidence}
-          onOpenEvidence={onOpenEvidence}
-        />
+        <VerifiedClaims numbered={numbered} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} />
       ) : null}
-
-      {notVerified.length > 0 || others.length > 0 ? (
-        <NotVerifiedBlock notVerified={notVerified} claims={others} />
-      ) : null}
+      {notVerified.length > 0 || others.length > 0 ? <NotVerifiedBlock notVerified={notVerified} claims={others} /> : null}
     </div>
   );
 }
 
-function ClaimTable({
-  title,
-  rows,
+/** The verified Claims behind an answer, open by default: the product's
+ *  promise is that every figure shows where it came from. */
+export function VerifiedClaims({
+  numbered,
   activeEvidence,
   onOpenEvidence,
 }: {
-  title: string;
-  rows: { n: number; claim: Claim; citations: Citation[] }[];
+  numbered: Numbered;
   activeEvidence?: string | null;
   onOpenEvidence: (target: EvidenceTarget) => void;
 }) {
-  const [expanded, setExpanded] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
+  const bodyId = useId();
   return (
-    <section aria-label={title} style={{ marginTop: "var(--sp-4)" }}>
-      <h3 className="eyebrow" style={{ marginBottom: "var(--sp-2)" }}>
-        {title}
-      </h3>
-      <ol style={{ borderTop: "1px solid var(--rule-soft)" }}>
-        {rows.map(({ n, claim, citations }) => (
-          <li
-            key={claim.claim_id}
-            style={{ borderBottom: "1px solid var(--rule-soft)", padding: "var(--sp-2) 0" }}
-          >
-            <div className="flex items-baseline" style={{ gap: "var(--sp-2)" }}>
-              <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)", width: "2ch" }}>
-                {n}
-              </span>
-              <span style={{ flex: 1, fontSize: "var(--text-sm)" }}>{claim.text}</span>
-              <StatusMark status={claim.status} />
-              {citations.map((c, i) => (
-                <CitationMark
-                  key={c.evidence_id}
-                  n={n}
-                  label={`Show Evidence ${i + 1} of claim ${n} on page ${c.page ?? "unknown"}`}
-                  active={activeEvidence === c.evidence_id}
-                  onOpen={() => onOpenEvidence(citationTarget(c, claim.text))}
-                />
-              ))}
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: "0 var(--sp-2)", fontSize: "var(--text-2xs)" }}
-                aria-expanded={expanded === claim.claim_id}
-                onClick={() => setExpanded(expanded === claim.claim_id ? null : claim.claim_id)}
-              >
-                Checks
-              </button>
-            </div>
-            {expanded === claim.claim_id ? <CheckList claim={claim} /> : null}
-          </li>
+    <section aria-label="Verified claims" className="rounded-md border border-line bg-surface-1">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((v) => !v)}
+        className="focus-ring transition-ui flex w-full cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium text-fg hover:bg-surface-2"
+      >
+        {open ? (
+          <ChevronDown aria-hidden="true" className="size-4 text-fg-muted" />
+        ) : (
+          <ChevronRight aria-hidden="true" className="size-4 text-fg-muted" />
+        )}
+        Verified claims
+        <span className="tabular text-fg-muted">{numbered.length}</span>
+      </button>
+      <ol id={bodyId} hidden={!open} className="border-t border-line">
+        {numbered.map((entry) => (
+          <VerifiedRow key={entry.claim.claim_id} entry={entry} activeEvidence={activeEvidence} onOpenEvidence={onOpenEvidence} />
         ))}
       </ol>
     </section>
   );
 }
 
+function VerifiedRow({
+  entry,
+  activeEvidence,
+  onOpenEvidence,
+}: {
+  entry: Numbered[number];
+  activeEvidence?: string | null;
+  onOpenEvidence: (target: EvidenceTarget) => void;
+}) {
+  const { n, claim, citations } = entry;
+  const [checks, setChecks] = useState(false);
+  const figure = claimFigure(claim);
+  return (
+    <li className="border-b border-line px-3 py-2 last:border-b-0">
+      <div className="flex items-start gap-3">
+        <span className="tabular mt-0.5 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm bg-surface-2 px-1 text-xs font-medium text-fg-muted">
+          {n}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-sm text-fg">{claim.text}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fg-muted">
+            <StatusMark status={claim.status} />
+            {figure ? <span className="tabular">{figure.replaceAll(" · ", ", ")}</span> : null}
+            {citations.map((c, i) => (
+              <button
+                key={`${c.evidence_id}-${i}`}
+                type="button"
+                aria-label={`Open source ${n} on page ${c.page ?? "unknown"}`}
+                aria-pressed={activeEvidence === c.evidence_id}
+                onClick={() => onOpenEvidence(citationTarget(c, claim.text, claim.value))}
+                className={cn(
+                  "focus-ring transition-ui tabular cursor-pointer rounded-sm px-1 font-medium text-accent hover:bg-accent-subtle",
+                  activeEvidence === c.evidence_id && "bg-accent-subtle",
+                )}
+              >
+                {c.page != null ? `Page ${c.page}` : "Source"}
+              </button>
+            ))}
+          </div>
+        </div>
+        <Button size="sm" variant="ghost" aria-expanded={checks} onClick={() => setChecks((v) => !v)}>
+          Checks
+        </Button>
+      </div>
+      {checks ? <CheckList claim={claim} /> : null}
+    </li>
+  );
+}
+
 export function CheckList({ claim }: { claim: Claim }) {
   if (!claim.checks?.length) {
-    return (
-      <p style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", margin: "var(--sp-2) 0 0 3ch" }}>
-        No checks were recorded.
-      </p>
-    );
+    return <p className="mt-2 pl-7 text-xs text-fg-muted">No checks were recorded.</p>;
   }
   return (
-    <ul aria-label="Checks" style={{ margin: "var(--sp-2) 0 0 3ch" }}>
+    <ul aria-label="Checks" className="mt-2 flex flex-col gap-1 pl-7">
       {claim.checks.map((c) => (
-        <li key={c.check} className="flex items-baseline" style={{ gap: "var(--sp-2)", fontSize: "var(--text-xs)" }}>
-          <span aria-hidden="true" className="data" style={{ width: "1.5ch", fontWeight: c.passed ? 600 : 400 }}>
-            {c.passed === true ? "✓" : c.passed === false ? "✕" : "–"}
-          </span>
-          <span style={{ fontWeight: 500 }}>{checkLabel(c.check)}</span>
-          <span className="sr-only">
-            {c.passed === true ? "passed" : c.passed === false ? "failed" : "did not apply"}
-          </span>
-          {c.detail ? <span style={{ color: "var(--ink-soft)" }}>{c.detail}</span> : null}
+        <li key={c.check} className="flex items-start gap-2 text-xs">
+          {c.passed === true ? (
+            <Check aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-verified" />
+          ) : c.passed === false ? (
+            <X aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-negative" />
+          ) : (
+            <Minus aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-fg-subtle" />
+          )}
+          <span className="font-medium text-fg">{checkLabel(c.check)}</span>
+          <span className="sr-only">{c.passed === true ? "passed" : c.passed === false ? "failed" : "did not apply"}</span>
+          {c.detail ? <span className="text-fg-muted">{c.detail}</span> : null}
         </li>
       ))}
     </ul>
   );
 }
 
-/** Claims FDI does not stand behind -- shown so the Invitee knows what was
+/** Claims FDI does not stand behind -- shown so the reader knows what was
  *  attempted, but labelled and set apart, never read as an answer. */
 export function NotVerifiedBlock({
   notVerified,
@@ -198,27 +246,21 @@ export function NotVerifiedBlock({
       ? notVerified.map((x) => ({ id: x.claim_id, text: x.text, status: x.status, reason: x.reason }))
       : claims.map((c) => ({ id: c.claim_id, text: c.text, status: c.status, reason: c.reason ?? "" }));
   return (
-    <section
-      aria-label="Not verified"
-      style={{
-        marginTop: "var(--sp-4)",
-        padding: "var(--sp-3)",
-        border: "1px dashed var(--rule)",
-        borderRadius: "var(--radius)",
-        background: "var(--flag-wash)",
-      }}
-    >
-      <h3 className="eyebrow">Not verified — FDI does not stand behind these</h3>
-      <ul style={{ marginTop: "var(--sp-2)" }}>
+    <section aria-label="Could not verify" className="rounded-md border border-unverified-line bg-unverified-subtle px-3 py-2">
+      <h4 className="flex items-center gap-2 text-sm font-medium text-fg">
+        <CircleHelp aria-hidden="true" className="size-4 text-unverified" />
+        Could not verify
+        <span className="tabular text-fg-muted">{rows.length}</span>
+      </h4>
+      <p className="mt-0.5 text-xs text-fg-muted">FDI does not stand behind these. They are not part of the answer.</p>
+      <ul className="mt-2 flex flex-col gap-2">
         {rows.map((r) => (
-          <li key={r.id} style={{ padding: "var(--sp-1) 0", fontSize: "var(--text-sm)" }}>
-            <div className="flex items-baseline" style={{ gap: "var(--sp-2)" }}>
-              <span style={{ flex: 1, color: "var(--ink-soft)" }}>{r.text}</span>
-              <StatusMark status={r.status} />
+          <li key={r.id} className="flex items-start gap-3 text-sm">
+            <div className="min-w-0 flex-1">
+              <p className="text-fg">{r.text}</p>
+              {r.reason ? <p className="text-xs text-fg-muted">{r.reason}</p> : null}
             </div>
-            {r.reason ? (
-              <div style={{ fontSize: "var(--text-xs)", color: "var(--ink-faint)" }}>{r.reason}</div>
-            ) : null}
+            <StatusMark status={r.status} />
           </li>
         ))}
       </ul>

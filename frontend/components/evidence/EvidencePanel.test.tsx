@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
@@ -31,13 +31,31 @@ describe("EvidencePanel", () => {
         }),
       ),
     );
-    renderWithQuery(<EvidencePanel target={{ evidence_id: "doc-26:fact:consolidated:RFOGRS", label: "Revenue" }} companyId="c1" />);
+    const { client } = renderWithQuery(
+      <EvidencePanel
+        target={{
+          evidence_id: "doc-26:fact:consolidated:RFOGRS", label: "Revenue", value: "2,67,021",
+          row_label: "Revenue from operations", column_header: "FY2025-26",
+        }}
+        companyId="c1"
+      />,
+    );
+    // The Company's name comes from what the screen already loaded.
+    client.setQueryData(["company", "c1"], { id: "c1", cin: "L1", name: "ACME Limited" });
     const pdf = await screen.findByTestId("pdf");
     expect(pdf).toHaveAttribute("data-url", "http://localhost:8000/documents/doc-26/file");
-    expect(await screen.findByText("Revenue from operations 2,67,021")).toBeInTheDocument();
+    // The passage, with the cited value marked in it.
+    const quote = (await screen.findByText("2,67,021")).closest("blockquote");
+    expect(quote).toHaveTextContent("Revenue from operations 2,67,021");
+    expect(screen.getByText("2,67,021").tagName).toBe("MARK");
     expect(screen.getByTestId("pdf")).toHaveAttribute("data-page", "84");
     expect(screen.getByTestId("pdf")).toHaveAttribute("data-regions", "1");
-    expect(screen.getByRole("link", { name: "Open the Report" })).toHaveAttribute("href", "/companies/c1/reports/doc-26");
+    // Company, Report, Fiscal year, page and table cell.
+    const facts = screen.getByRole("region", { name: "Evidence" });
+    for (const fact of ["ACME Limited", "acme-2026.pdf", "FY2025-26, consolidated", "Revenue from operations, FY2025-26 (table 3)"]) {
+      expect(within(facts).getByText(fact)).toBeInTheDocument();
+    }
+    expect(screen.getByRole("link", { name: "Open report" })).toHaveAttribute("href", "/companies/c1/reports/doc-26?page=84");
   });
 
   it("draws a known page straight away and can page away and back", async () => {
@@ -51,6 +69,26 @@ describe("EvidencePanel", () => {
 
   it("invites a choice when nothing is selected", () => {
     renderWithQuery(<EvidencePanel target={null} />);
-    expect(screen.getByText(/Choose a reference mark/)).toBeInTheDocument();
+    expect(screen.getByText("No source selected")).toBeInTheDocument();
+    expect(screen.getByText(/Select a citation/)).toBeInTheDocument();
+  });
+
+  it("says why a source could not be inspected, and tries again", async () => {
+    let calls = 0;
+    server.use(
+      http.get(`${V1}/evidence/:id`, () => {
+        calls += 1;
+        return HttpResponse.json({ detail: "Evidence ev9 is no longer held." }, { status: 404 });
+      }),
+    );
+    renderWithQuery(<EvidencePanel target={{ evidence_id: "ev9", doc_id: "doc-9", page: 3 }} onClose={() => {}} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This source could not be inspected");
+    expect(alert).toHaveTextContent("no longer held");
+    // What the caller knew is still drawn.
+    expect(screen.getByTestId("pdf")).toHaveAttribute("data-page", "3");
+    await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(screen.getByRole("button", { name: "Close the Evidence" })).toBeInTheDocument();
   });
 });
