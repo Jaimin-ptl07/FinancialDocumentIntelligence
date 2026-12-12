@@ -13,7 +13,7 @@ test.describe("Workflow B: investigation", () => {
     await signIn(page);
     await openCompany(page);
     await page.getByRole("navigation", { name: "Company sections" }).getByRole("link", { name: "Research", exact: true }).click();
-    await page.getByRole("link", { name: "New research about this company" }).click();
+    await page.getByRole("link", { name: "New research", exact: true }).first().click();
     await page.getByLabel("Your question").fill("Why did operating margin decline in the latest Fiscal year?");
     await page.getByLabel("Your question").press("Enter");
 

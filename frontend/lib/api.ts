@@ -37,45 +37,15 @@ export const listDocuments = (limit = 50, offset = 0) =>
 export const getDocument = (docId: string) =>
   request<DocumentView>(`/documents/${docId}`);
 
-/** 204 No Content on success -- nothing to parse, so this bypasses
- *  `request<T>` (which always parses a body) and does its own
- *  fetch + error handling instead. */
-export async function deleteDocument(docId: string): Promise<void> {
-  const response = await authorizedFetch(`/documents/${docId}`, {
-    method: "DELETE",
-  });
-  if (!response.ok) {
-    throw new ApiError(
-      `DELETE /documents/${docId} failed (${response.status}): ${await detailOf(response)}`,
-      response.status,
-    );
-  }
-}
-
 export const getStages = (docId: string) =>
   request<StagesView>(`/documents/${docId}/stages`);
 
 export const getArtifact = (docId: string, stage: string) =>
   request<unknown>(`/documents/${docId}/artifacts/${stage}`);
 
-export const startStage = (docId: string, stage: string) =>
-  request<{ doc_id: string; stage: string }>(`/documents/${docId}/${stage}`, {
-    method: "POST",
-  });
-
 // The Quality (/analytics) and Costing (/costing, /documents/{id}/cost)
 // endpoints stay on the backend -- S10's spend caps read the same usage
 // events -- but have no screen since #82, so no client here either.
-
-export async function uploadDocument(
-  file: File,
-  docKey?: string,
-): Promise<DocumentView> {
-  const form = new FormData();
-  form.append("file", file);
-  if (docKey) form.append("doc_key", docKey);
-  return request<DocumentView>("/documents", { method: "POST", body: form });
-}
 
 /** The PDF is proxied through the API rather than served from a presigned
  *  MinIO URL, so the browser only ever talks to one origin and MinIO needs no

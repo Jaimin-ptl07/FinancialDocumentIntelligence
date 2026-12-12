@@ -2,10 +2,18 @@
 
 import { use } from "react";
 
-import { FogViewer } from "@/components/fog/FogViewer";
+import { FogViewer, pageFromParam } from "@/components/fog/FogViewer";
 
-/** A Report under its Company: the provenance viewer, unchanged. */
-export default function Page({ params }: { params: Promise<{ companyId: string; docId: string }> }) {
+/** A Report under its Company: the provenance viewer. `?page=N` opens it at
+ *  that page. */
+export default function Page({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ companyId: string; docId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const { docId } = use(params);
-  return <FogViewer docId={docId} />;
+  const { page } = use(searchParams);
+  return <FogViewer docId={docId} initialPage={pageFromParam(page)} />;
 }

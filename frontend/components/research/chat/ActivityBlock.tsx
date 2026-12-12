@@ -105,7 +105,9 @@ export function ActivityBlock({ activity, actions = {} }: { activity: RunActivit
         {ended ? (
           <span className="tabular text-fg-muted">{activitySummary(activity, now).replaceAll(" · ", ", ")}</span>
         ) : waiting ? (
-          <StatusPill tone="warning">Waiting for your approval</StatusPill>
+          <span role="status">
+            <StatusPill tone="warning">Waiting for your approval</StatusPill>
+          </span>
         ) : (
           <span role="status" className="flex min-w-0 flex-1 items-center gap-2">
             <StatusPill tone="running">{activity.phase === "queued" ? "Queued" : "Working"}</StatusPill>

@@ -50,9 +50,16 @@ const EMPTY_HEALTH: Health = {
 
 const STAGES = ["fog_objects", "fog_mapping", "fog_reason"] as const;
 
-export function FogViewer({ docId }: { docId: string }) {
+/** `?page=N` in the address opens the Report at that page (an Evidence pane's
+ *  "Open report" link uses it); anything else starts at page 1. */
+export function pageFromParam(value: string | string[] | undefined): number {
+  const n = Number(Array.isArray(value) ? value[0] : value);
+  return Number.isInteger(n) && n >= 1 ? n : 1;
+}
+
+export function FogViewer({ docId, initialPage = 1 }: { docId: string; initialPage?: number }) {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(initialPage);
   const [pageCount, setPageCount] = useState<number | null>(null);
   const [tab, setTab] = useState("facts");
 

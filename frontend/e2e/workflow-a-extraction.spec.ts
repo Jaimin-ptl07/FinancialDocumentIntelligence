@@ -38,7 +38,7 @@ test.describe("Workflow A: extraction", () => {
     await panel.getByRole("button", { name: "Check what it will read" }).click();
     await expect(panel.getByText(/will be read \(and cost\)/)).toBeVisible();
     await panel.getByRole("button", { name: "Start run" }).click();
-    await expect(page.getByRole("table", { name: "Extraction runs of this schema" }).getByText(/Succeeded|Partly failed/))
+    await expect(page.getByRole("table", { name: "Extraction runs of this schema" }).getByText(/Finished|Partly failed/))
       .toBeVisible({ timeout: 10 * 60_000 });
 
     // Open a value where it was read, then review one if any waits.

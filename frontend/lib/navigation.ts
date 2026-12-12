@@ -60,6 +60,8 @@ export interface Crumb {
   /** For a crumb whose label is a record's name, resolved by the caller
    *  (e.g. a Company's name); `label` is the fallback until it is known. */
   companyId?: string;
+  /** Likewise for an extraction Schema's name. */
+  schemaId?: string;
 }
 
 /** The labels of a Company's own tabs (components/companies/CompanyShell).
@@ -95,7 +97,7 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
   } else if (parts[0] === "research" && parts[1]) {
     crumbs.push({ label: "Conversation" });
   } else if (parts[0] === "schemas" && parts[1]) {
-    crumbs.push({ label: "Schema" });
+    crumbs.push({ label: "Schema", schemaId: parts[1] });
   }
 
   // The last crumb is the page itself: not a link.
