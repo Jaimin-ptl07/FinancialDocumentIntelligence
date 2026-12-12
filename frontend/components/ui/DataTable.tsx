@@ -134,6 +134,9 @@ export interface DataTableProps<T> {
   empty?: ReactNode;
   /** Enter on a row, or a click on it. */
   onRowOpen?: (row: T) => void;
+  /** A click on a row (and Space on a focused one), when that is not the
+   *  same as opening it: a list whose click previews and whose Enter opens. */
+  onRowClick?: (row: T) => void;
   /** The row whose preview is open: drawn selected. */
   selectedKey?: string | null;
   /** Buttons at the row's end, shown on hover and focus. */
@@ -161,6 +164,7 @@ export function DataTable<T>({
   onRetry,
   empty,
   onRowOpen,
+  onRowClick,
   selectedKey = null,
   rowActions,
   rowLabel,
@@ -184,6 +188,7 @@ export function DataTable<T>({
     [rows, shown, sort],
   );
   const optional = columns.filter((c) => !c.pinned);
+  const onRowPress = onRowClick ?? onRowOpen;
   const failed = error !== undefined && error !== null && error !== false;
   // The row in the Tab order: the last one focused, else the selected one,
   // else the first.
@@ -226,6 +231,12 @@ export function DataTable<T>({
         if (onRowOpen) {
           event.preventDefault();
           onRowOpen(row);
+        }
+        return;
+      case " ":
+        if (onRowClick) {
+          event.preventDefault();
+          onRowClick(row);
         }
     }
   };
@@ -340,18 +351,18 @@ export function DataTable<T>({
                         }}
                         onKeyDown={(e) => onRowKeyDown(e, index, row)}
                         onClick={
-                          onRowOpen
+                          onRowPress
                             ? (e) => {
                                 // A click on a link or button in the row is that control's.
                                 if ((e.target as HTMLElement).closest("a, button, input, select, [role='menuitem']")) return;
-                                onRowOpen(row);
+                                onRowPress(row);
                               }
                             : undefined
                         }
                         className={cn(
                           "group/row transition-ui outline-none",
                           "hover:bg-surface-2 focus-visible:bg-surface-2 focus-visible:row-focus",
-                          onRowOpen && "cursor-pointer",
+                          onRowPress && "cursor-pointer",
                           selected && "bg-accent-subtle hover:bg-accent-subtle",
                         )}
                       >
@@ -371,7 +382,7 @@ export function DataTable<T>({
                             <div
                               role="group"
                               aria-label={rowLabel ? `Actions for ${rowLabel(row)}` : "Row actions"}
-                              className="flex items-center justify-end gap-1 opacity-0 transition-ui focus-within:opacity-100 group-hover/row:opacity-100 group-focus/row:opacity-100"
+                              className="flex items-center justify-end gap-1 opacity-0 transition-ui focus-within:opacity-100 group-hover/row:opacity-100 group-focus/row:opacity-100 has-[[data-state=open]]:opacity-100"
                             >
                               {rowActions(row)}
                             </div>
