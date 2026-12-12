@@ -20,7 +20,12 @@ import type { ComponentProps, ReactNode } from "react";
 import { cn } from "./cn";
 import { Shortcut } from "./Kbd";
 
-export const Menu = DropdownMenu.Root;
+/** Non-modal: the page behind stays in the accessibility tree rather than
+ *  being hidden while still holding focusable controls (an axe failure).
+ *  Focus still moves into the menu, and Escape or a click outside closes it. */
+export function Menu({ modal = false, ...props }: ComponentProps<typeof DropdownMenu.Root>) {
+  return <DropdownMenu.Root modal={modal} {...props} />;
+}
 export const MenuTrigger = DropdownMenu.Trigger;
 export const MenuGroup = DropdownMenu.Group;
 export const MenuRadioGroup = DropdownMenu.RadioGroup;

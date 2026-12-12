@@ -5,10 +5,15 @@
 //   node scripts/shots/run.mjs <out-dir> [name-filter]
 //   (a shot's name must contain the filter; without one, all are taken)
 //
+//   AXE=1 node scripts/shots/run.mjs <out-dir> [name-filter]
+//   runs axe-core (WCAG 2 A and AA) on each screen instead of saving a
+//   picture, and exits non-zero if any screen has a violation.
+//
 // Needs the dev server (BASE, default http://localhost:3100) and a Chromium
 // (the installed Edge is used: PW_CHANNEL=msedge by default).
 
 import { mkdirSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -39,6 +44,22 @@ const cors = {
   "access-control-allow-headers": "authorization,content-type,last-event-id",
   "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
 };
+
+const AXE = process.env.AXE === "1";
+// axe-core arrives with the test tooling but is not a direct dependency, so
+// fall back to pnpm's store when it cannot be resolved by name.
+function findAxe() {
+  try {
+    return createRequire(import.meta.url).resolve("axe-core/axe.min.js");
+  } catch {
+    const store = path.resolve(here, "../../node_modules/.pnpm");
+    const dir = readdirSync(store).filter((d) => d.startsWith("axe-core@")).sort().pop();
+    if (!dir) throw new Error("axe-core is not installed");
+    return path.join(store, dir, "node_modules/axe-core/axe.min.js");
+  }
+}
+const axeSource = AXE ? findAxe() : null;
+let violations = 0;
 
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL ?? "msedge" });
 const missing = new Set();
@@ -85,9 +106,23 @@ for (const shot of shots) {
       await page.addStyleTag({ content: "nextjs-portal{display:none!important}" });
       if (shot.act) await shot.act(page);
       await page.waitForTimeout(shot.settle ?? 350);
-      const file = path.join(out, `${shot.name}-${theme}.png`);
-      await page.screenshot({ path: file, fullPage: shot.fullPage ?? false });
-      console.log(`ok  ${path.basename(file)}`);
+      if (AXE) {
+        await page.addScriptTag({ path: axeSource });
+        const result = await page.evaluate(() =>
+          axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] } }),
+        );
+        const found = result.violations;
+        violations += found.length;
+        console.log(`${found.length ? "AXE" : "ok "} ${shot.name}-${theme}${found.length ? `: ${found.length} rule(s)` : ""}`);
+        for (const v of found) {
+          console.log(`    ${v.id} (${v.impact}): ${v.help}`);
+          for (const n of v.nodes.slice(0, 3)) console.log(`      ${n.target.join(" ")}  ${(n.failureSummary ?? "").split("\n").slice(1, 2).join("").trim()}`);
+        }
+      } else {
+        const file = path.join(out, `${shot.name}-${theme}.png`);
+        await page.screenshot({ path: file, fullPage: shot.fullPage ?? false });
+        console.log(`ok  ${path.basename(file)}`);
+      }
     } catch (e) {
       failed += 1;
       console.log(`ERR ${shot.name}-${theme}: ${String(e.message).split("\n")[0]}`);
@@ -97,4 +132,5 @@ for (const shot of shots) {
 }
 await browser.close();
 if (missing.size) console.log(`\nNo fixture for:\n  ${[...missing].sort().join("\n  ")}`);
-process.exit(failed ? 1 : 0);
+if (AXE) console.log(`\naxe: ${violations} violation(s) in total`);
+process.exit(failed || violations ? 1 : 0);

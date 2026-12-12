@@ -24,7 +24,7 @@ export function EvidenceSheet({
       title="Evidence"
       description="The page this figure was read from, with the place marked."
     >
-      <div className="-mx-6 h-[calc(100%+var(--sp-6))] border-t border-line">
+      <div className="-mx-6 -mb-6 h-[calc(100%+var(--sp-6))] border-t border-line">
         <EvidencePanel target={target} companyId={companyId} />
       </div>
     </Sheet>

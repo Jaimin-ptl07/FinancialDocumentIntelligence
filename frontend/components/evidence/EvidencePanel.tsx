@@ -143,7 +143,7 @@ export function EvidencePanel({
           ))}
         </dl>
         {evidence?.content ? (
-          <blockquote className="max-h-32 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg-muted">
+          <blockquote tabIndex={0} className="focus-ring max-h-32 overflow-auto whitespace-pre-wrap rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-fg-muted">
             {highlightValue(evidence.content.length > 600 ? `${evidence.content.slice(0, 600)}…` : evidence.content, [
               target.value,
               evidence.value != null ? INDIAN.format(evidence.value) : null,
@@ -198,7 +198,7 @@ export function EvidencePanel({
           </Link>
         ) : null}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto bg-surface-2 p-2">
+      <div role="region" aria-label="Report page" tabIndex={0} className="focus-ring min-h-0 flex-1 overflow-auto bg-surface-2 p-2">
         {docId ? (
           // The canvas fits the width of its parent, so that parent carries no
           // padding: the page and its highlight then stay inside the pane.

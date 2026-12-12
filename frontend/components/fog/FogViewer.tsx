@@ -162,7 +162,7 @@ export function FogViewer({ docId, initialPage = 1 }: { docId: string; initialPa
       ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <div className="min-h-0 min-w-0 flex-1 overflow-auto bg-canvas p-4 lg:p-6">
+        <div role="region" aria-label="Report page" tabIndex={0} className="focus-ring min-h-0 min-w-0 flex-1 overflow-auto bg-canvas p-4 lg:p-6">
           {/* PdfCanvas fits the page to its parent's width; this wrapper keeps
               the pane's padding out of that measurement. */}
           <div className="min-w-0">

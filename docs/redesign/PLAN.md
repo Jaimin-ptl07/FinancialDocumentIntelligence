@@ -1,6 +1,6 @@
 # FDI frontend redesign: plan
 
-Status: **approved 2026-12-12; Phases 1 and 2 done.** This plan follows the findings in [AUDIT.md](AUDIT.md).
+Status: **approved 2026-12-12; all seven phases built** (PR #159). Section 7 records where the build differs from this plan. This plan follows the findings in [AUDIT.md](AUDIT.md).
 
 Phase 2 as built: below 1024px the sidebar stays an icon rail rather than becoming an overlay; the top-bar search opens the command palette (one search surface), and `/` focuses the page's own search field when it has one. Signed-in screens are photographed with `node scripts/shots/run.mjs`, which answers every API call from fixtures, so screenshots need no credentials.
 
@@ -140,7 +140,7 @@ None of these is built in this redesign. Each row says what the interface does i
 | # | Ask | Needed for | Until then |
 |---|---|---|---|
 | 1 | Identifiers (NSE, BSE, ISIN) on `CompanySummaryOut` | Ticker and exchange on the list | Lazy per-row call to `/companies/{id}/identifiers` |
-| 2 | An extraction status and pending count on `CompanySummaryOut` | Status pill, status filter, "pending extraction" in the summary strip | Status derived from a lazy per-row reports call; the strip shows "awaiting confirmation" instead |
+| 2 | An extraction status and pending/failed counts on `CompanySummaryOut` | Status pill, status filter, "pending extraction" in the summary strip | Status derived from a lazy per-row reports call; the filter and the pending count cover only rows checked so far and say so |
 | 3 | Workspace ids on `CompanySummaryOut` | Workspace filter chip without extra calls | One call per workspace |
 | 4 | `pinned` on conversations | Pin that follows the user across devices | Pins stored in `localStorage` |
 | 5 | Readable auto-titles, and a flag for system-created conversations | Clean history; hiding simulation runs | Titles shown as stored, with Company chips and time for context |
@@ -155,3 +155,24 @@ None of these is built in this redesign. Each row says what the interface does i
 | 14 | Name and email of the signed-in user (the client keeps only a token today) | Avatar initials and name in the user menu | A generic avatar labelled "Account" |
 | 15 | Structured before/after on audit events | Uniform diff view | The existing client-side derivation |
 | 16 | Server-side sort, filter and paging for Companies | Lists beyond a few hundred rows | Client-side over the full list |
+| 17 | Headline figures per Company on the list, or a light summary endpoint | Latest figures in the Companies preview | The preview makes one or two `financial-history` calls |
+| 18 | A Company activity feed covering every actor | The Activity tab for non-admins | Audit events filtered by Company (non-admins see only their own) beside "Record changes" |
+| 19 | Rupee-normalised metric inputs and restatement differences as values | Units toggle in the metric workbench; "restated by" amounts | Inputs shown as printed; "Restated" discloses the first-printed value |
+| 20 | Fiscal-year and basis scope persisted on a conversation | Scope that survives reloads and devices | Kept per browser session and sent as message context |
+| 21 | Filing names, and stage-level progress and errors, on extraction runs | Run progress by stage; failures named by filing | Progress by filings done; names borrowed from the results call |
+| 22 | Diff between any two prompt versions | Comparing history entries | Only draft against live is diffed |
+| 23 | Schema name on extraction-run audit events | Readable audit rows | The schema id is shown |
+| 24 | A users endpoint | The audit log's user filter | Lists only users seen in loaded pages |
+
+## 7. As built
+
+Where the build differs from sections 3 and 6. Screenshots of every screen, in both themes, are in [screenshots/](screenshots/).
+
+- **Shell**: below 1024 px the sidebar stays a 56 px rail rather than an overlay. The top-bar search is the command palette itself, not a second field.
+- **Companies list**: a click or Space opens the preview; Enter opens the Company. "New workspace" was added to the Workspace chip (the old page had no way to create one). CIN starts hidden below 1280 px so the table fits at 1024. Filters are single-select.
+- **Company detail**: the header action is "New research", so it does not clash with the Research tab. Evidence opens in a non-modal sheet. EBITDA shows as a margin, from the backend metric (ask 9). Overview cards sit 2 × 2 below the `2xl` breakpoint.
+- **Research**: pins live in `localStorage` (ask 4). Fiscal-year and basis scope are per browser session (ask 20). "Ask again" re-sends the question (ask 8). No feedback control (ask 7). The comparison table renders below the answer text, not above it.
+- **Schemas & Extraction**: results and run compare stay inline (the Fields × filings grid needs the width); only Evidence moved to a sheet. Run progress counts filings, not stages (ask 21). The prompt Test tab is the existing evaluation run; the model test call stays beside the deployment field (ask 11).
+- **Audit log**: a day-grouped list, not a `DataTable`, so it has no `j`/`k` navigation.
+- **Cleanup**: dead modules and about 770 lines of unused CSS are gone. The report viewer accepts `?page=N`, so Evidence's "Open report" lands on the cited page. `frontend/README.md` is left to the docs-refresh branch, which rewrites it. The three Playwright workflows have updated selectors but were not run (they need a live backend).
+- **Still on legacy styling**: `components/activity/RunDetail.tsx` (inside the audit detail sheet), `components/reports/ResearchReports.tsx`, `research/Timeline.tsx`, the `RefMark` page chips, the `.input`, `.eyebrow` and `.ledger-table` classes a few screens still use, and the `Sheet` close glyph.
