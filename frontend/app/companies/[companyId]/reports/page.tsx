@@ -1,12 +1,12 @@
 "use client";
 
-import { redirect, useSearchParams } from "next/navigation";
 import { use } from "react";
 
-/** The Reports tab became the Company page's Filings (UX2, #83). An old link
- *  -- including the awaiting-confirmation `?confirm=` -- lands there. */
+import { CompanyFilings } from "@/components/companies/CompanyFilings";
+
+/** The Reports tab: the Company's Reports by Fiscal year. `?confirm=<doc>`
+ *  opens that Report's confirmation. */
 export default function Page({ params }: { params: Promise<{ companyId: string }> }) {
   const { companyId } = use(params);
-  const confirm = useSearchParams().get("confirm");
-  redirect(`/companies/${companyId}${confirm ? `?confirm=${encodeURIComponent(confirm)}` : ""}`);
+  return <CompanyFilings companyId={companyId} />;
 }

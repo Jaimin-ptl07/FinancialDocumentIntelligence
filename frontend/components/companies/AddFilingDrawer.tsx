@@ -18,7 +18,7 @@ import { Drawer } from "@/components/ui/Drawer";
 import { FileDrop } from "@/components/ui/FileDrop";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
-import { StatusMark } from "@/components/ui/StatusMark";
+import { StatusPill } from "@/components/ui/StatusPill";
 import { getStages } from "@/lib/api";
 import type { CompanyReport } from "@/lib/api/schema";
 import { uploadCompanyReport } from "@/lib/api/v1client";
@@ -171,7 +171,7 @@ function AddFilingForm({
         e.preventDefault();
         submit();
       }}
-      style={{ display: "grid", gap: "var(--sp-4)" }}
+      className="flex flex-col gap-4"
     >
       <FileDrop
         label="Annual report PDFs"
@@ -182,22 +182,18 @@ function AddFilingForm({
         hint={replaces ? "One PDF: the corrected copy" : "PDF only; drop several years together"}
       />
       {pending.length > 0 ? (
-        <ul aria-label="Files to upload" style={{ display: "grid", gap: "var(--sp-3)" }}>
+        <ul aria-label="Files to upload" className="flex flex-col gap-3">
           {pending.map((p) => (
-            <li key={p.key} className="sheet-flat" style={{ padding: "var(--sp-3)" }}>
-              <div className="flex items-baseline justify-between" style={{ gap: "var(--sp-3)" }}>
-                <span className="data" style={{ fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>
-                  {p.file.name}
-                </span>
-                <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", flex: "none" }}>
-                  {formatBytes(p.file.size)}
-                </span>
+            <li key={p.key} className="rounded-md border border-line bg-surface-1 p-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 break-words text-sm font-medium text-fg">{p.file.name}</span>
+                <span className="tabular shrink-0 text-xs text-fg-muted">{formatBytes(p.file.size)}</span>
               </div>
-              <div className="flex items-end" style={{ gap: "var(--sp-3)", marginTop: "var(--sp-2)", flexWrap: "wrap" }}>
-                <div style={{ flex: "1 1 9rem" }}>
+              <div className="mt-2 flex flex-wrap items-end gap-3">
+                <div className="min-w-36 flex-1">
                   <Input
                     label={`Fiscal year of ${p.file.name}`}
-                    className="data"
+                    className="tabular"
                     value={p.fiscalYear}
                     placeholder="FY2024-25"
                     onChange={(e) => change(p.key, { fiscalYear: e.target.value })}
@@ -205,7 +201,7 @@ function AddFilingForm({
                     error={tried && invalid(p) ? "Write it as FY2024-25" : undefined}
                   />
                 </div>
-                <div style={{ flex: "1 1 9rem" }}>
+                <div className="min-w-36 flex-1">
                   <Select
                     label={`Report type of ${p.file.name}`}
                     value={p.reportType}
@@ -244,36 +240,32 @@ function AddFilingForm({
 function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> }) {
   if (uploads.items.length === 0) return null;
   return (
-    <section aria-label="Uploads" style={{ marginTop: "var(--sp-6)" }}>
-      <div className="flex items-baseline justify-between" style={{ marginBottom: "var(--sp-2)" }}>
-        <h3 className="eyebrow">Uploads</h3>
+    <section aria-label="Uploads" className="mt-6 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold text-fg">Uploads</h3>
         {uploads.items.some((i) => i.status !== "uploading") ? (
           <Button variant="ghost" size="sm" onClick={uploads.clearFinished}>
             Clear finished
           </Button>
         ) : null}
       </div>
-      <ul style={{ display: "grid", gap: "var(--sp-2)" }}>
+      <ul className="flex flex-col gap-2">
         {uploads.items.map((item) => (
-          <li key={item.key} aria-label={item.filename} className="sheet-flat" style={{ padding: "var(--sp-3)" }}>
-            <div className="flex items-baseline justify-between" style={{ gap: "var(--sp-3)" }}>
-              <span className="data" style={{ fontSize: "var(--text-sm)", overflowWrap: "anywhere" }}>
-                {item.filename}
-              </span>
-              <span className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)", flex: "none" }}>
-                {item.fiscalYear ?? "year from the Report"}
-              </span>
+          <li key={item.key} aria-label={item.filename} className="rounded-md border border-line bg-surface-1 p-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="min-w-0 break-words text-sm font-medium text-fg">{item.filename}</span>
+              <span className="tabular shrink-0 text-xs text-fg-muted">{item.fiscalYear ?? "Year from the report"}</span>
             </div>
-            <div style={{ marginTop: "var(--sp-1)" }}>
-              {item.status === "uploading" ? <StatusMark state="running" label="Uploading" /> : null}
+            <div className="mt-2">
+              {item.status === "uploading" ? <StatusPill tone="running">Uploading</StatusPill> : null}
               {item.status === "failed" ? (
-                <p role="alert" style={{ fontSize: "var(--text-xs)" }}>
-                  <StatusMark state="failed" label="Not uploaded" /> {item.error}
+                <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-fg">
+                  <StatusPill tone="negative">Not uploaded</StatusPill> {item.error}
                 </p>
               ) : null}
               {item.status === "uploaded" && item.docId ? (
                 item.created === false ? (
-                  <StatusMark state="neutral" label="Already filed here: the same file" />
+                  <StatusPill tone="neutral">Already filed here: the same file</StatusPill>
                 ) : (
                   <ReadingProgress docId={item.docId} />
                 )
@@ -305,17 +297,14 @@ export function ReadingProgress({ docId }: { docId: string }) {
   const failed = stages.find((s) => s.status === "failed");
   const finished = stages.find((s) => s.name === TERMINAL_STAGE)?.status === "done";
   return (
-    <div className="flex items-baseline" style={{ gap: "var(--sp-3)", flexWrap: "wrap" }}>
-      <StatusMark
-        state={finished ? "verified" : failed ? "failed" : "running"}
-        label={finished ? "Read" : failed ? `Stopped at ${failed.name}` : "Reading"}
-      />
-      <span className="data" style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <StatusPill tone={finished ? "positive" : failed ? "negative" : "running"}>
+        {finished ? "Read" : failed ? `Stopped at ${failed.name}` : "Reading"}
+      </StatusPill>
+      <span className="tabular text-xs text-fg-muted">
         {done}/{STAGES.length} stages
       </span>
-      {failed?.error ? (
-        <span style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>{failed.error}</span>
-      ) : null}
+      {failed?.error ? <span className="text-xs text-fg-muted">{failed.error}</span> : null}
     </div>
   );
 }

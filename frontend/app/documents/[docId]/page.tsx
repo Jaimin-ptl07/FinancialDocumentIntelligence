@@ -6,6 +6,7 @@ import { use, useEffect } from "react";
 
 import { getReport } from "@/lib/api/v1client";
 import { FogViewer } from "@/components/fog/FogViewer";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 /** The route shell. A Report filed under its Company has its home there now
  *  (S9, #38): an old bookmark redirects to it. One that is not filed -- or
@@ -25,6 +26,14 @@ export default function ReportViewerPage({ params }: { params: Promise<{ docId: 
     if (home) router.replace(home);
   }, [home, router]);
 
-  if (report.isPending || home) return null;
+  if (report.isPending || home) {
+    return (
+      <div aria-busy="true" className="flex flex-col gap-4 p-6 lg:p-8">
+        <span className="sr-only">Opening the report</span>
+        <Skeleton width="18rem" height="1.5rem" />
+        <Skeleton height="60vh" />
+      </div>
+    );
+  }
   return <FogViewer docId={docId} />;
 }

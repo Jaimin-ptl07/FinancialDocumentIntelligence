@@ -35,12 +35,19 @@ describe("navigation", () => {
       { label: "Company", href: "/companies/c1", companyId: "c1" },
       { label: "Financials" },
     ]);
-    expect(breadcrumbsFor("/companies/c1/reports/d9").map((c) => c.label)).toEqual([
-      "Companies",
-      "Company",
-      "Filings",
-      "Report",
+    expect(breadcrumbsFor("/companies/c1/reports/d9")).toEqual([
+      { label: "Companies", href: "/companies" },
+      { label: "Company", href: "/companies/c1", companyId: "c1" },
+      { label: "Reports", href: "/companies/c1/reports" },
+      { label: "Report" },
     ]);
+    // The Overview is the Company crumb itself; each other tab is named.
+    expect(breadcrumbsFor("/companies/c1")).toEqual([
+      { label: "Companies", href: "/companies" },
+      { label: "Company", companyId: "c1" },
+    ]);
+    expect(breadcrumbsFor("/companies/c1/reports").map((c) => c.label)).toEqual(["Companies", "Company", "Reports"]);
+    expect(breadcrumbsFor("/companies/c1/activity").map((c) => c.label)).toEqual(["Companies", "Company", "Activity"]);
   });
 
   it("names records in the other sections", () => {

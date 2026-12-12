@@ -13,10 +13,11 @@
  *  weakest evidence there is -- the same conflation the backend had to fix in
  *  `_tier` itself.
  *
- *  Weight and glyph carry the distinction, never a colour -- --tether stays
- *  reserved for provenance elsewhere in the app. */
+ *  The tier is drawn as weight and named in the row's tooltip; a fact with
+ *  no proof says so in words, never by colour alone. */
 
 import type { FogFact } from "@/lib/fog";
+import { cn } from "@/components/ui/cn";
 import { formatInr } from "@/lib/format";
 
 const NO_PROOF = "no proof recorded";
@@ -24,13 +25,21 @@ const NO_PROOF = "no proof recorded";
 /** Mirrors `facts/domain/fog/reason.py::_EXACT_SCORE`. */
 const EXACT_SCORE = 0.95;
 
-function methodWeight(method: string, score: number): number {
-  if (method === "memory") return 700;
-  if (method.startsWith("lexical:section")) return 700;
-  if (method.startsWith("lexical") && score >= EXACT_SCORE) return 700;
-  if (method === "llm") return 500;
-  return 400;
+/** 3 strong, 2 a model's judgement, 1 a bare token overlap. Exported for
+ *  its test. */
+export function evidenceTier(method: string, score: number): 1 | 2 | 3 {
+  if (method === "memory") return 3;
+  if (method.startsWith("lexical:section")) return 3;
+  if (method.startsWith("lexical") && score >= EXACT_SCORE) return 3;
+  if (method === "llm") return 2;
+  return 1;
 }
+
+const TIER = {
+  3: { className: "font-semibold text-fg", name: "Strong evidence" },
+  2: { className: "font-medium text-fg-muted", name: "A model's judgement" },
+  1: { className: "font-normal text-fg-muted", name: "A loose match" },
+} as const;
 
 export function FactsPanel({
   facts,
@@ -42,55 +51,41 @@ export function FactsPanel({
   onSelect: (f: FogFact) => void;
 }) {
   if (facts.length === 0) {
-    return (
-      <p style={{ padding: "var(--sp-6)", color: "var(--ink-soft)", fontSize: "var(--text-sm)" }}>
-        No facts.
-      </p>
-    );
+    return <p className="p-4 text-sm text-fg-muted">No facts.</p>;
   }
 
   return (
-    <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+    <ul>
       {facts.map((fact) => {
         const hasProof = fact.method !== "";
+        const tier = TIER[evidenceTier(fact.method, fact.score)];
+        const isSelected = selected === fact.tag;
         return (
-          <li key={fact.tag} style={{ borderTop: "1px solid var(--rule-soft)" }}>
+          <li key={fact.tag} className="border-b border-line last:border-b-0">
             <button
               type="button"
               onClick={() => onSelect(fact)}
-              aria-pressed={selected === fact.tag}
-              style={{
-                width: "100%",
-                display: "flex",
-                alignItems: "baseline",
-                justifyContent: "space-between",
-                gap: "var(--sp-4)",
-                padding: "var(--sp-3) var(--sp-4)",
-                border: "none",
-                background: selected === fact.tag ? "var(--leaf-2)" : "transparent",
-                textAlign: "left",
-                cursor: "pointer",
-                color: "var(--ink)",
-              }}
+              aria-pressed={isSelected}
+              className={cn(
+                "transition-ui focus-ring flex w-full items-baseline justify-between gap-4 px-4 py-2.5 text-left",
+                isSelected ? "bg-accent-subtle" : "hover:bg-surface-2",
+              )}
             >
-              <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                <span className="data" style={{ fontWeight: 600 }}>
-                  {fact.tag}
-                </span>
-                <span
-                  style={{
-                    fontSize: "var(--text-xs)",
-                    fontWeight: hasProof ? methodWeight(fact.method, fact.score) : 400,
-                    color: hasProof ? "var(--ink-soft)" : "var(--flag)",
-                    borderBottom: hasProof ? undefined : "1.5px dotted var(--flag)",
-                  }}
-                >
-                  {hasProof ? fact.method : NO_PROOF}
-                </span>
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <span className="font-mono text-sm font-medium text-fg">{fact.tag}</span>
+                {hasProof ? (
+                  <span
+                    data-tier={evidenceTier(fact.method, fact.score)}
+                    title={tier.name}
+                    className={cn("text-xs", tier.className)}
+                  >
+                    {fact.method}
+                  </span>
+                ) : (
+                  <span className="text-xs text-warning underline decoration-dotted underline-offset-2">{NO_PROOF}</span>
+                )}
               </span>
-              <span className="data" style={{ fontVariantNumeric: "tabular-nums", flexShrink: 0 }}>
-                {formatInr(fact.value)}
-              </span>
+              <span className="tabular shrink-0 text-sm text-fg">{formatInr(fact.value)}</span>
             </button>
           </li>
         );

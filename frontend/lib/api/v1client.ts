@@ -89,6 +89,10 @@ export const deleteCompanyReport = (companyId: string, docId: string) =>
 export const listIdentifiers = (companyId: string) =>
   request<{ identifiers: S.Identifier[] }>(`${V1}/companies/${enc(companyId)}/identifiers`);
 
+/** Every manual change to the Company's record -- who made it and when. */
+export const listCompanyChanges = (companyId: string) =>
+  request<{ changes: S.ChangeEntry[] }>(`${V1}/companies/${enc(companyId)}/changes`);
+
 // ------------------------------------------------------------------- Reports
 
 export const getReport = (docId: string) =>

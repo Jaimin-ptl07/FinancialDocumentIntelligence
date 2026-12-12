@@ -88,15 +88,15 @@ describe("HealthPanel", () => {
 
   it("marks a passing face and flags a failing one", () => {
     render(<HealthPanel health={health} />);
-    expect(screen.getByText("profit_and_loss").closest("li")).toHaveTextContent("✓");
-    expect(screen.getByText("balance_sheet").closest("li")).toHaveTextContent("⚑");
+    expect(screen.getByText("profit_and_loss").closest("li")).toHaveTextContent("Passed");
+    expect(screen.getByText("balance_sheet").closest("li")).toHaveTextContent("Failed");
   });
 
   it("renders NO verdict for a face it could not check", () => {
     render(<HealthPanel health={health} />);
     const cf = screen.getByText("cash_flow").closest("li");
-    expect(cf).not.toHaveTextContent("✓");
-    expect(cf).not.toHaveTextContent("⚑");
+    expect(cf).not.toHaveTextContent("Passed");
+    expect(cf).not.toHaveTextContent("Failed");
     expect(cf).toHaveTextContent(/not checked/i);
   });
 
@@ -120,8 +120,9 @@ describe("FactsPanel evidence tiers mirror the backend", () => {
     const { unmount } = render(
       <FactsPanel facts={[f]} selected={null} onSelect={() => {}} />,
     );
+    // The tier the method is drawn at: 3 strong, 2 a model, 1 a loose match.
     const el = screen.getByText(f.method) as HTMLElement;
-    const weight = Number(el.style.fontWeight);
+    const weight = Number(el.dataset.tier);
     unmount();
     return weight;
   };

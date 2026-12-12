@@ -1,171 +1,239 @@
 "use client";
 
-/** A Company's filings (UX2, #83): its Reports grouped by Fiscal year,
- *  newest first, each with its type, statement bases, how far its reading
- *  has got and its page count, and an actions menu -- open it, upload a new
- *  version, delete it. A Report uploaded here that prints another Company's
- *  CIN raises the awaiting-confirmation banner; it is never re-filed on its
- *  own. Add filing opens a drawer beside the list. */
+/** A Company's Reports tab (ADR-0028, plan decision 6): its Reports grouped
+ *  by Fiscal year, newest first, each with its type, statement bases, status,
+ *  how far its processing has got, its page count, and its actions -- open
+ *  it in the viewer, upload a new version, delete it. A Report that prints
+ *  another Company's CIN raises the awaiting-confirmation notice; it is never
+ *  re-filed on its own. `?confirm=<doc>` opens that Report's confirmation. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { MoreHorizontal, TriangleAlert, Upload } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 
-import { AddFilingDrawer, useFilingUploads } from "@/components/companies/AddFilingDrawer";
 import { ConfirmLink } from "@/components/companies/ConfirmLink";
-import { Button } from "@/components/ui/Button";
+import { useFilingUploadDrawer } from "@/components/companies/FilingUploads";
+import { Button, IconButton, buttonClass } from "@/components/ui/Button";
+import { cn } from "@/components/ui/cn";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { StatusMark } from "@/components/ui/StatusMark";
+import { ErrorState } from "@/components/ui/Feedback";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/Menu";
+import { Skeleton } from "@/components/ui/Skeleton";
+import { StatusPill } from "@/components/ui/StatusPill";
 import type { CompanyReport } from "@/lib/api/schema";
 import { deleteCompanyReport, listCompanyReports } from "@/lib/api/v1client";
 import { groupByFiscalYear, isReading, needsConfirmation, reportTypeLabel } from "@/lib/filings";
+import { formatDateTime, formatFiscalYear, formatRelative } from "@/lib/format";
 
-const COLUMNS = ["Report", "Type", "Basis", "Status", "Pages", "Actions"] as const;
+const COLUMNS = 8;
+const TH = "whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-fg-muted";
+const TD = "px-3 py-2.5 align-middle text-sm text-fg";
+
+export const reportName = (r: CompanyReport) => r.filename ?? r.doc_key ?? r.doc_id;
+
+const basisLabel = (basis: string) => basis.charAt(0).toUpperCase() + basis.slice(1);
 
 export function CompanyFilings({ companyId }: { companyId: string }) {
   const confirmParam = useSearchParams().get("confirm");
+  const router = useRouter();
+  const pathname = usePathname();
   const [confirming, setConfirming] = useState<string | null>(confirmParam);
-  const [drawer, setDrawer] = useState<{ open: boolean; replaces: CompanyReport | null }>({
-    open: false,
-    replaces: null,
-  });
   const [deleting, setDeleting] = useState<CompanyReport | null>(null);
-  const uploads = useFilingUploads(companyId);
+  const { openUpload } = useFilingUploadDrawer();
 
   const reports = useQuery({
     queryKey: ["company-reports", companyId],
     queryFn: () => listCompanyReports(companyId),
-    // While anything is being read, its row's status follows along.
+    // While anything is being processed, its row follows along.
     refetchInterval: (query) => ((query.state.data?.reports ?? []).some(isReading) ? 5_000 : false),
   });
   const list = reports.data?.reports ?? [];
   const groups = groupByFiscalYear(list);
   const awaiting = list.filter(needsConfirmation);
 
+  const toggleConfirm = (docId: string) => {
+    const closing = confirming === docId;
+    setConfirming(closing ? null : docId);
+    // A link that asked for this confirmation has done its job once it closes.
+    if (closing && confirmParam) router.replace(pathname);
+  };
+
   return (
-    <div style={{ padding: "var(--sp-6) var(--sp-8)", display: "grid", gap: "var(--sp-5)", alignContent: "start" }}>
-      <div className="flex items-baseline justify-between" style={{ gap: "var(--sp-4)" }}>
-        <h2 className="eyebrow">Filings by Fiscal year</h2>
-        <Button variant="primary" onClick={() => setDrawer({ open: true, replaces: null })}>
-          Add filing
-        </Button>
+    <div className="flex flex-col gap-6 p-6 lg:p-8">
+      <div>
+        <h2 className="text-base font-semibold text-fg">Reports</h2>
+        <p className="mt-1 text-sm text-fg-muted">
+          Annual reports filed under this company, by fiscal year. Open one to read it beside the figures taken from it.
+        </p>
       </div>
 
       {awaiting.length > 0 ? (
         <section
           aria-label="Awaiting confirmation"
-          className="sheet-flat"
-          style={{
-            padding: "var(--sp-4)",
-            background: "var(--state-awaiting-bg)",
-            borderColor: "var(--state-awaiting-line)",
-          }}
+          className="flex gap-3 rounded-md border border-warning-line bg-warning-subtle p-4 text-sm text-fg"
         >
-          <StatusMark state="awaiting" label="Awaiting your confirmation" />
-          <p style={{ fontSize: "var(--text-sm)", marginTop: "var(--sp-1)" }}>
-            {awaiting.length === 1 ? "One Report" : `${awaiting.length} Reports`} could not be filed here with
-            certainty. Nothing is moved until you confirm or correct each one&apos;s Company.
-          </p>
-          <ul style={{ marginTop: "var(--sp-2)", display: "grid", gap: "var(--sp-1)" }}>
-            {awaiting.map((r) => (
-              <li key={r.doc_id} className="flex items-baseline" style={{ gap: "var(--sp-2)", fontSize: "var(--text-sm)", flexWrap: "wrap" }}>
-                <span style={{ fontWeight: "var(--weight-semibold)" }}>{r.filename ?? r.doc_key ?? r.doc_id}</span>
-                <span style={{ color: "var(--ink-soft)" }}>— {r.link_reason ?? "needs a check"}</span>
-                <Button size="sm" onClick={() => setConfirming(r.doc_id)}>
-                  Review
-                </Button>
-              </li>
-            ))}
-          </ul>
+          <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-warning" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">
+              {awaiting.length === 1 ? "One report is" : `${awaiting.length} reports are`} awaiting your confirmation
+            </p>
+            <p className="mt-0.5 text-fg-muted">
+              These could not be filed here with certainty. Nothing is moved until you confirm or correct each
+              one&apos;s company.
+            </p>
+            <ul className="mt-3 flex flex-col gap-2">
+              {awaiting.map((r) => (
+                <li key={r.doc_id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium">{reportName(r)}</span>
+                  <span className="text-fg-muted">{r.link_reason ?? "Needs a check"}</span>
+                  <Button size="sm" onClick={() => setConfirming(r.doc_id)}>
+                    Review
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </div>
         </section>
       ) : null}
 
       {reports.isError ? (
-        <p role="alert" className="sheet" style={{ padding: "var(--sp-4)" }}>
-          {(reports.error as Error).message}
-        </p>
+        <ErrorState
+          title="The reports did not load"
+          error={reports.error}
+          onRetry={() => void reports.refetch()}
+          retrying={reports.isRefetching}
+        />
       ) : null}
-      {reports.isPending ? <p style={{ color: "var(--ink-soft)" }}>Loading filings…</p> : null}
+      {reports.isPending ? <ReportsSkeleton /> : null}
       {reports.isSuccess && list.length === 0 ? (
         <EmptyState
-          eyebrow="Filings"
-          title="No annual reports yet"
-          description="Add this Company's annual reports -- several years at once if you have them. Each is read and filed under its Fiscal year."
+          title="No reports yet"
+          description="Upload this company's annual reports, several years at once if you have them. Each is read and filed under its fiscal year."
           action={
-            <Button variant="primary" onClick={() => setDrawer({ open: true, replaces: null })}>
-              Add filing
+            <Button variant="primary" onClick={() => openUpload()}>
+              <Upload aria-hidden="true" className="size-4" />
+              Upload report
             </Button>
           }
         />
       ) : null}
 
-      {groups.map((g) => (
-        <section key={g.fiscalYear ?? "undated"} aria-label={g.fiscalYear ?? "Fiscal year not known yet"}>
-          <h3 className="data" style={{ fontSize: "var(--text-md)", marginBottom: "var(--sp-2)" }}>
-            {g.fiscalYear ?? "Fiscal year not known yet"}
-          </h3>
-          <div className="table-scroll sheet">
-            <table className="ledger-table">
-              <caption className="sr-only">{`Filings for ${g.fiscalYear ?? "an unknown Fiscal year"}`}</caption>
-              <thead>
-                <tr>
-                  {COLUMNS.map((c) => (
-                    <th key={c} scope="col" className={c === "Pages" ? "num" : undefined}>
-                      {c}
+      {groups.map((g) => {
+        const year = g.fiscalYear ? formatFiscalYear(g.fiscalYear) : "Fiscal year not known yet";
+        return (
+          <section key={g.fiscalYear ?? "undated"} aria-label={year} className="flex flex-col gap-2">
+            <h3 className="tabular text-sm font-semibold text-fg">{year}</h3>
+            <div className="overflow-x-auto rounded-lg border border-line bg-surface-1">
+              {/* Fixed column widths, so the years line up under one another. */}
+              <table className="w-full min-w-280 table-fixed border-collapse">
+                <caption className="sr-only">{`Reports for ${g.fiscalYear ? year : "an unknown fiscal year"}`}</caption>
+                <colgroup>
+                  <col />
+                  <col className="w-28" />
+                  <col className="w-36" />
+                  <col className="w-52" />
+                  <col className="w-32" />
+                  <col className="w-16" />
+                  <col className="w-32" />
+                  <col className="w-28" />
+                </colgroup>
+                <thead>
+                  <tr className="border-b border-line">
+                    <th scope="col" className={TH}>Report</th>
+                    <th scope="col" className={TH}>Type</th>
+                    <th scope="col" className={TH}>Basis</th>
+                    <th scope="col" className={TH}>Status</th>
+                    <th scope="col" className={TH}>Processing</th>
+                    <th scope="col" className={cn(TH, "text-right")}>Pages</th>
+                    <th scope="col" className={TH}>Uploaded</th>
+                    <th scope="col" className={cn(TH, "text-right")}>
+                      <span className="sr-only">Actions</span>
                     </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {g.reports.map((r) => (
+                    <ReportRow
+                      key={r.doc_id}
+                      companyId={companyId}
+                      report={r}
+                      confirming={confirming === r.doc_id}
+                      onConfirm={() => toggleConfirm(r.doc_id)}
+                      onReupload={() => openUpload(r)}
+                      onDelete={() => setDeleting(r)}
+                    />
                   ))}
-                </tr>
-              </thead>
-              <tbody>
-                {g.reports.map((r) => (
-                  <FilingRow
-                    key={r.doc_id}
-                    companyId={companyId}
-                    report={r}
-                    confirming={confirming === r.doc_id}
-                    onConfirm={() => setConfirming(confirming === r.doc_id ? null : r.doc_id)}
-                    onReupload={() => setDrawer({ open: true, replaces: r })}
-                    onDelete={() => setDeleting(r)}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        );
+      })}
 
-      <AddFilingDrawer
-        open={drawer.open}
-        replaces={drawer.replaces}
-        uploads={uploads}
-        onClose={() => setDrawer({ open: false, replaces: null })}
-      />
-      {deleting ? (
-        <DeleteFiling companyId={companyId} report={deleting} onClose={() => setDeleting(null)} />
-      ) : null}
+      {deleting ? <DeleteFiling companyId={companyId} report={deleting} onClose={() => setDeleting(null)} /> : null}
     </div>
   );
 }
 
-/** How far a Report's reading has got, as a state: ready, being read (with
- *  stages done), failed at a stage, or awaiting the Invitee. */
-export function FilingStatus({ report: r }: { report: CompanyReport }) {
-  if (needsConfirmation(r)) return <StatusMark state="awaiting" label="Awaiting confirmation" />;
-  if (r.processing_status === "failed") {
-    return <StatusMark state="failed" label={r.failed_stage ? `Failed at ${r.failed_stage}` : "Failed"} />;
-  }
-  if (r.processing_status === "ready") return <StatusMark state="verified" label="Ready" />;
+function ReportsSkeleton() {
   return (
-    <StatusMark
-      state="running"
-      label={r.stages_total ? `Reading · ${r.stages_done}/${r.stages_total}` : "Reading"}
-    />
+    <div aria-busy="true" className="flex flex-col gap-2">
+      <span className="sr-only">Loading reports</span>
+      <Skeleton width="6rem" height="1.125rem" />
+      <div className="flex flex-col gap-3 rounded-lg border border-line bg-surface-1 p-4">
+        {[0, 1, 2].map((i) => (
+          <Skeleton key={i} height="1.25rem" width={i === 2 ? "70%" : "100%"} />
+        ))}
+      </div>
+    </div>
   );
 }
 
-function FilingRow({
+/** A Report's state in one pill: ready, being processed, failed at a stage,
+ *  or awaiting the reader's confirmation. */
+export function FilingStatus({ report: r }: { report: CompanyReport }) {
+  if (needsConfirmation(r)) return <StatusPill tone="warning">Awaiting confirmation</StatusPill>;
+  if (r.processing_status === "failed") {
+    return <StatusPill tone="negative">{r.failed_stage ? `Failed at ${r.failed_stage}` : "Failed"}</StatusPill>;
+  }
+  if (r.processing_status === "ready") return <StatusPill tone="positive">Ready</StatusPill>;
+  return <StatusPill tone="running">Processing</StatusPill>;
+}
+
+/** How many of the pipeline's stages have finished for this Report. This is
+ *  processing progress, not how much of an extraction schema was filled. */
+export function StageProgress({ report: r }: { report: CompanyReport }) {
+  if (!r.stages_total) return <span className="text-fg-subtle">Not started</span>;
+  const done = Math.min(r.stages_done, r.stages_total);
+  const failed = r.processing_status === "failed";
+  const complete = done === r.stages_total;
+  return (
+    <div className="flex flex-col gap-1">
+      <div
+        role="progressbar"
+        aria-label={`Processing of ${reportName(r)}`}
+        aria-valuemin={0}
+        aria-valuemax={r.stages_total}
+        aria-valuenow={done}
+        aria-valuetext={`${done} of ${r.stages_total} stages`}
+        className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-surface-2"
+      >
+        <div
+          className={cn("h-full rounded-full", failed ? "bg-negative" : complete ? "bg-positive" : "bg-fg-muted")}
+          style={{ width: `${(done / r.stages_total) * 100}%` }}
+        />
+      </div>
+      <span className="tabular whitespace-nowrap text-xs text-fg-muted">
+        {done} of {r.stages_total} stages
+      </span>
+    </div>
+  );
+}
+
+function ReportRow({
   companyId,
   report: r,
   confirming,
@@ -181,135 +249,70 @@ function FilingRow({
   onDelete: () => void;
 }) {
   const href = `/companies/${companyId}/reports/${r.doc_id}`;
+  const name = reportName(r);
   return (
     <>
-      <tr>
-        <td>
-          <Link href={href} style={{ fontWeight: "var(--weight-semibold)" }}>
-            {r.filename ?? r.doc_key ?? r.doc_id}
+      <tr className="border-b border-line last:border-b-0 hover:bg-surface-2">
+        <td className={cn(TD, "break-words")}>
+          <Link href={href} className="focus-ring rounded-sm font-medium text-fg underline-offset-2 hover:underline">
+            {name}
           </Link>
           {r.version && r.version > 1 ? (
-            <span className="data" style={{ fontSize: "var(--text-2xs)", color: "var(--ink-faint)" }}>
-              {" "}v{r.version}
-            </span>
+            <span className="tabular ml-2 text-xs text-fg-subtle">v{r.version}</span>
           ) : null}
         </td>
-        <td style={{ fontSize: "var(--text-sm)" }}>{reportTypeLabel(r.report_type)}</td>
-        <td style={{ fontSize: "var(--text-sm)" }}>{r.bases_present.length ? r.bases_present.join(", ") : "—"}</td>
-        <td>
-          <FilingStatus report={r} />
-          {needsConfirmation(r) ? (
-            <Button size="sm" style={{ marginLeft: "var(--sp-2)" }} aria-expanded={confirming} onClick={onConfirm}>
-              Review
-            </Button>
-          ) : null}
+        <td className={cn(TD, "whitespace-nowrap text-fg-muted")}>{reportTypeLabel(r.report_type)}</td>
+        <td className={cn(TD, "text-fg-muted")}>
+          {r.bases_present.length ? r.bases_present.map(basisLabel).join(", ") : <span className="text-fg-subtle">Not known yet</span>}
         </td>
-        <td className="num data">{r.page_count ?? "—"}</td>
-        <td>
-          <RowActions
-            label={r.filename ?? r.doc_id}
-            href={href}
-            onReupload={onReupload}
-            onDelete={onDelete}
-          />
+        <td className={TD}>
+          <span className="flex flex-wrap items-center gap-2">
+            <FilingStatus report={r} />
+            {needsConfirmation(r) ? (
+              <Button size="sm" aria-expanded={confirming} onClick={onConfirm}>
+                Review
+              </Button>
+            ) : null}
+          </span>
+        </td>
+        <td className={TD}>
+          <StageProgress report={r} />
+        </td>
+        <td className={cn(TD, "tabular text-right")}>
+          {r.page_count ?? <span className="text-fg-subtle">—</span>}
+        </td>
+        <td className={cn(TD, "whitespace-nowrap text-fg-muted")}>
+          <span title={formatDateTime(r.uploaded_at)}>{formatRelative(r.uploaded_at)}</span>
+        </td>
+        <td className={cn(TD, "text-right")}>
+          <span className="flex items-center justify-end gap-1">
+            <Link href={href} className={buttonClass("secondary", "sm")} aria-label={`Open ${name} in the viewer`}>
+              Open
+            </Link>
+            <Menu>
+              <MenuTrigger asChild>
+                <IconButton size="sm" label={`Actions for ${name}`}>
+                  <MoreHorizontal aria-hidden="true" className="size-4" />
+                </IconButton>
+              </MenuTrigger>
+              <MenuContent align="end">
+                <MenuItem onSelect={onReupload}>Upload a new version</MenuItem>
+                <MenuItem tone="danger" onSelect={onDelete}>
+                  Delete
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          </span>
         </td>
       </tr>
       {confirming ? (
-        <tr>
-          <td colSpan={COLUMNS.length} style={{ background: "var(--leaf-2)" }}>
+        <tr className="border-b border-line last:border-b-0">
+          <td colSpan={COLUMNS} className="bg-surface-2 px-3 py-3">
             <ConfirmLink report={r} companyId={companyId} onDone={onConfirm} />
           </td>
         </tr>
       ) : null}
     </>
-  );
-}
-
-/** A row's actions as a small menu: a button that opens a list of menu
- *  items, closed by Escape, by choosing one, or by clicking elsewhere. */
-function RowActions({
-  label,
-  href,
-  onReupload,
-  onDelete,
-}: {
-  label: string;
-  href: string;
-  onReupload: () => void;
-  onDelete: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const toggle = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", away);
-    return () => document.removeEventListener("mousedown", away);
-  }, [open]);
-  const choose = (action: () => void) => () => {
-    setOpen(false);
-    action();
-  };
-  const item = { display: "block", width: "100%", textAlign: "left", padding: "var(--sp-2) var(--sp-3)", fontSize: "var(--text-sm)" } as const;
-  return (
-    <div
-      ref={box}
-      style={{ position: "relative" }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape" && open) {
-          e.stopPropagation();
-          setOpen(false);
-          toggle.current?.focus();
-        }
-      }}
-    >
-      <Button
-        ref={toggle}
-        size="sm"
-        variant="ghost"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={`Actions for ${label}`}
-        onClick={() => setOpen(!open)}
-      >
-        ⋯
-      </Button>
-      {open ? (
-        <ul
-          role="menu"
-          aria-label={`Actions for ${label}`}
-          className="sheet"
-          style={{
-            position: "absolute",
-            right: 0,
-            zIndex: "var(--z-menu)",
-            minWidth: "14rem",
-            background: "var(--raised)",
-            boxShadow: "var(--elev-2)",
-            padding: "var(--sp-1) 0",
-          }}
-        >
-          <li role="none">
-            <Link role="menuitem" href={href} style={item} onClick={() => setOpen(false)}>
-              Open viewer
-            </Link>
-          </li>
-          <li role="none">
-            <button role="menuitem" type="button" style={item} onClick={choose(onReupload)}>
-              Re-upload as new version
-            </button>
-          </li>
-          <li role="none">
-            <button role="menuitem" type="button" style={item} onClick={choose(onDelete)}>
-              Delete
-            </button>
-          </li>
-        </ul>
-      ) : null}
-    </div>
   );
 }
 
@@ -328,22 +331,18 @@ function DeleteFiling({ companyId, report, onClose }: { companyId: string; repor
     <Dialog
       open
       onClose={onClose}
-      title="Delete this filing?"
-      description={`${name}${report.version ? ` (version ${report.version})` : ""} and everything read from it -- its pages, tables and figures -- are removed. This cannot be undone.`}
+      title="Delete this report?"
+      description={`${name}${report.version ? ` (version ${report.version})` : ""} and everything read from it (its pages, tables and figures) are removed. This cannot be undone.`}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="danger" busy={remove.isPending} busyLabel="Deleting" onClick={() => remove.mutate()}>
-            Delete filing
+            Delete report
           </Button>
         </>
       }
     >
-      {remove.isError ? (
-        <p role="alert" className="field-error">
-          {(remove.error as Error).message}
-        </p>
-      ) : null}
+      {remove.isError ? <ErrorState compact title="The report was not deleted" error={remove.error} /> : null}
     </Dialog>
   );
 }

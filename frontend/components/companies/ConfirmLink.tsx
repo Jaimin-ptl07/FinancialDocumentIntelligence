@@ -9,6 +9,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { ErrorState } from "@/components/ui/Feedback";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import type { CompanyReport } from "@/lib/api/schema";
 import { setReportCompany, setReportFiscalYear } from "@/lib/api/v1client";
 
@@ -50,18 +53,16 @@ export function ConfirmLink({
         e.preventDefault();
         save.mutate();
       }}
-      className="flex items-end"
-      style={{ gap: "var(--sp-4)", flexWrap: "wrap", padding: "var(--sp-2) 0" }}
+      className="flex flex-wrap items-end gap-4"
     >
       {report.link_reason || report.fiscal_year_reason ? (
-        <p style={{ flexBasis: "100%", fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}>
+        <p className="basis-full text-sm text-fg-muted">
           {[report.link_reason, report.fiscal_year_reason].filter(Boolean).join(" ")}
         </p>
       ) : null}
-      <label style={{ fontSize: "var(--text-xs)" }}>
-        <span className="eyebrow">Company</span>
-        <select className="input" value={target} onChange={(e) => setTarget(e.target.value)} style={{ marginTop: 2 }}>
-          <option value={companyId}>This Company</option>
+      <div className="w-72 max-w-full">
+        <Select label="Company" value={target} onChange={(e) => setTarget(e.target.value)}>
+          <option value={companyId}>This company</option>
           {candidates
             .filter((c) => c.id !== companyId)
             .map((c) => (
@@ -69,31 +70,26 @@ export function ConfirmLink({
                 {c.name} ({c.cin})
               </option>
             ))}
-        </select>
-      </label>
-      <label style={{ fontSize: "var(--text-xs)" }}>
-        <span className="eyebrow">Fiscal year</span>
-        <input
-          className="input data"
+        </Select>
+      </div>
+      <div className="w-36">
+        <Input
+          label="Fiscal year"
+          className="tabular"
           value={fiscalYear}
           onChange={(e) => setFiscalYear(e.target.value)}
           placeholder="FY2025-26"
           pattern="FY\d{4}-\d{2}"
           title="As FY2025-26"
-          style={{ marginTop: 2, width: "12ch" }}
         />
-      </label>
-      <Button variant="primary" type="submit" disabled={save.isPending}>
-        {save.isPending ? "Saving" : "Confirm"}
-      </Button>
-      <Button onClick={onDone}>
-        Cancel
-      </Button>
-      {save.isError ? (
-        <p role="alert" style={{ flexBasis: "100%", fontSize: "var(--text-xs)" }}>
-          {(save.error as Error).message}
-        </p>
-      ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button variant="primary" type="submit" busy={save.isPending} busyLabel="Saving">
+          Confirm
+        </Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
+      {save.isError ? <ErrorState compact className="basis-full" title="This was not saved" error={save.error} /> : null}
     </form>
   );
 }

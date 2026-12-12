@@ -35,53 +35,32 @@ export function AttentionPanel({
   unmapped: Unmapped[];
 }) {
   if (contested.length === 0 && unmapped.length === 0) {
-    return (
-      <p style={{ padding: "var(--sp-6)", color: "var(--ink-soft)", fontSize: "var(--text-sm)" }}>
-        Nothing contested, nothing unmapped.
-      </p>
-    );
+    return <p className="p-4 text-sm text-fg-muted">Nothing contested, nothing unmapped.</p>;
   }
 
   return (
-    <div>
+    <div className="flex flex-col">
       {contested.length > 0 && (
-        <section style={{ padding: "var(--sp-4)" }}>
-          <h3 className="eyebrow" style={{ marginBottom: "var(--sp-3)" }}>
-            Contested
-          </h3>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        <section className="border-b border-line p-4 last:border-b-0">
+          <h3 className="text-sm font-semibold text-fg">Contested</h3>
+          <p className="mt-0.5 text-xs text-fg-muted">Sources disagree; the widest spread is first.</p>
+          <ul className="mt-2">
             {contested.map((c) => (
-              <li
-                key={c.tag}
-                style={{ borderTop: "1px solid var(--rule-soft)", padding: "var(--sp-3) 0" }}
-              >
-                <div style={{ display: "flex", justifyContent: "space-between", gap: "var(--sp-3)" }}>
-                  <span className="data" style={{ fontWeight: 600 }}>
-                    {c.tag}
-                  </span>
-                  <span className="data" style={{ color: "var(--ink-soft)" }}>
-                    spread {money(c.spread)}
-                  </span>
+              <li key={c.tag} className="border-t border-line py-2.5 first:border-t-0">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="font-mono text-sm font-medium text-fg">{c.tag}</span>
+                  <span className="tabular text-xs text-fg-muted">spread {money(c.spread)}</span>
                 </div>
-                <div style={{ fontSize: "var(--text-sm)", marginTop: "var(--sp-1)" }}>
-                  <span style={{ fontWeight: 600 }}>{c.winnerLabel}</span>{" "}
-                  <span className="data">{money(c.winnerValue)}</span>
+                <div className="mt-1 flex items-baseline justify-between gap-3 text-sm text-fg">
+                  <span className="font-medium">{c.winnerLabel}</span>
+                  <span className="tabular shrink-0">{money(c.winnerValue)}</span>
                 </div>
                 {c.losers.length > 0 && (
-                  <ul style={{ margin: "var(--sp-1) 0 0", padding: 0, listStyle: "none" }}>
+                  <ul className="mt-1">
                     {c.losers.map((l, i) => (
-                      <li
-                        key={`${c.tag}-${i}`}
-                        style={{
-                          fontSize: "var(--text-xs)",
-                          color: "var(--ink-soft)",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          gap: "var(--sp-3)",
-                        }}
-                      >
+                      <li key={`${c.tag}-${i}`} className="flex items-baseline justify-between gap-3 text-xs text-fg-muted">
                         <span>{l.label}</span>
-                        <span className="data">{money(l.value)}</span>
+                        <span className="tabular shrink-0">{money(l.value)}</span>
                       </li>
                     ))}
                   </ul>
@@ -93,28 +72,22 @@ export function AttentionPanel({
       )}
 
       {unmapped.length > 0 && (
-        <section style={{ padding: "var(--sp-4)" }}>
-          <h3 className="eyebrow" style={{ marginBottom: "var(--sp-3)" }}>
-            Unmapped
-          </h3>
-          <ul style={{ listStyle: "none", margin: 0, padding: 0 }}>
+        <section className="border-b border-line p-4 last:border-b-0">
+          <h3 className="text-sm font-semibold text-fg">Unmapped</h3>
+          <p className="mt-0.5 text-xs text-fg-muted">Lines no concept was assigned to, by why.</p>
+          <ul className="mt-2">
             {unmapped.map((u) => (
-              <li
-                key={u.reason}
-                style={{ borderTop: "1px solid var(--rule-soft)", padding: "var(--sp-3) 0" }}
-              >
-                <div style={{ fontSize: "var(--text-sm)", fontWeight: 600 }}>
+              <li key={u.reason} className="border-t border-line py-2.5 first:border-t-0">
+                <div className="text-sm font-medium text-fg">
                   {reasonProse(u.reason)}
+                  <span className="tabular ml-2 text-xs font-normal text-fg-subtle">{u.items.length}</span>
                 </div>
-                <ul style={{ margin: "var(--sp-1) 0 0", padding: 0, listStyle: "none" }}>
+                <ul className="mt-1">
                   {/* Keyed by the row's own id, never its caption: two rows
                       can print one string, and 93 of TCS's 379 unmapped
                       records do. */}
                   {u.items.map((item) => (
-                    <li
-                      key={item.id}
-                      style={{ fontSize: "var(--text-xs)", color: "var(--ink-soft)" }}
-                    >
+                    <li key={item.id} className="text-xs text-fg-muted">
                       {item.label}
                     </li>
                   ))}
