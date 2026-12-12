@@ -1,6 +1,8 @@
 # FDI frontend redesign: plan
 
-Status: **approved 2026-12-12; Phase 1 done.** This plan follows the findings in [AUDIT.md](AUDIT.md).
+Status: **approved 2026-12-12; Phases 1 and 2 done.** This plan follows the findings in [AUDIT.md](AUDIT.md).
+
+Phase 2 as built: below 1024px the sidebar stays an icon rail rather than becoming an overlay; the top-bar search opens the command palette (one search surface), and `/` focuses the page's own search field when it has one. Signed-in screens are photographed with `node scripts/shots/run.mjs`, which answers every API call from fixtures, so screenshots need no credentials.
 
 Phase 1 as built differs from the text below in three ways:
 

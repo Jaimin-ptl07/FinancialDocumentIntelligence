@@ -568,246 +568,58 @@ body {
   color: var(--state-failed-fg);
 }
 
-/* ---------------------------------------------------------------------------
-   The app shell (components/shell/AuthGate -> Spine + Breadcrumbs). A
-   collapsible left rail of exactly four sections; a breadcrumb bar; a
-   content column that may host a right-hand Drawer. Expanded at >= 1024px,
-   glyphs-only on a tablet (768-1023px) unless the analyst expands it, a
-   scrolling top bar on a phone.
+/* ------------------------------------------------------------------------
+   Shell (ADR-0028). The sidebar is 240px, or a 56px icon rail: by the
+   analyst's saved choice (data-rail on <html>, stamped before first paint),
+   else by width -- a rail below 1280px. `rail-collapsed:` is the variant
+   components use for "while the sidebar is a rail".
    ------------------------------------------------------------------------ */
 
-.app-shell {
-  display: flex;
-  flex-direction: column;
-  min-height: 100vh;
+@custom-variant rail-collapsed {
+  html[data-rail="collapsed"] & {
+    @slot;
+  }
+  @media (max-width: 1279px) {
+    html:not([data-rail]) & {
+      @slot;
+    }
+  }
 }
 
-.app-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
+.sidebar {
+  transition: width var(--dur-base) var(--ease-out);
 }
 
-.app-chrome {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  min-height: var(--chrome-h);
-  padding: 0 var(--sp-8);
-  background: var(--leaf);
-  border-bottom: 1px solid var(--rule-soft);
+/* The command palette (cmdk draws the parts; these dress them). */
+.cmdk-panel {
+  position: fixed;
+  top: 14vh;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(40rem, calc(100vw - 2rem));
+  z-index: var(--z-dialog);
+  background: var(--surface-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
 }
 
-.breadcrumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--sp-2);
+/* The field is the only thing in the palette that takes text, and the
+   highlighted row shows where Enter goes: no second focus mark. */
+[cmdk-input]:focus-visible {
+  outline: none;
+}
+
+[cmdk-list] {
+  max-height: min(30rem, 62vh);
+}
+
+[cmdk-group-heading] {
+  padding: var(--sp-2) var(--sp-3) var(--sp-1);
   font-size: var(--text-xs);
-  color: var(--ink-soft);
-}
-
-.breadcrumbs li + li::before {
-  content: "/";
-  margin-right: var(--sp-2);
-  color: var(--ink-faint);
-}
-
-.breadcrumbs a:hover {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.breadcrumbs [aria-current="page"] {
-  color: var(--ink);
   font-weight: var(--weight-medium);
-}
-
-.spine {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  background: var(--leaf);
-  border-bottom: var(--hairline);
-  z-index: var(--z-rail);
-}
-
-.spine-brand {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5);
-}
-
-.spine-nav {
-  display: flex;
-  gap: var(--sp-1);
-  overflow-x: auto;
-  padding: 0 var(--sp-3) var(--sp-3);
-}
-
-.spine-nav > li {
-  flex: none;
-}
-
-.spine-link {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  white-space: nowrap;
-  padding: var(--sp-2) var(--sp-3);
-  margin-bottom: 2px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  color: var(--ink-soft);
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
-}
-
-.spine-link:hover {
-  background: var(--leaf-2);
-  color: var(--ink);
-}
-
-.spine-link[aria-current="page"] {
-  background: var(--leaf-2);
-  color: var(--ink);
-  font-weight: var(--weight-semibold);
-
-}
-
-.spine-glyph {
-  display: inline-flex;
-  justify-content: center;
-  width: 1.25rem;
-  flex: none;
-  font-family: var(--font-data);
-}
-
-.spine-workspace {
-  padding: var(--sp-2) var(--sp-5) var(--sp-3);
-}
-
-.spine-foot {
-  display: none;
-}
-
-.spine-collapse {
-  display: none;
-}
-
-@media (min-width: 768px) {
-  .app-shell {
-    flex-direction: row;
-  }
-
-  .spine {
-    position: sticky;
-    top: 0;
-    height: 100vh;
-    width: var(--rail-w);
-    flex-shrink: 0;
-    border-bottom: none;
-    border-right: var(--hairline);
-    transition: width 150ms ease;
-  }
-
-  .spine-brand {
-    padding: var(--sp-6) var(--sp-5) var(--sp-5);
-  }
-
-  .spine-nav {
-    display: block;
-    overflow-x: visible;
-    padding: var(--sp-2) var(--sp-3);
-  }
-
-  .spine-foot {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-2);
-    margin-top: auto;
-    padding: var(--sp-4) var(--sp-3);
-    border-top: 1px solid var(--rule-soft);
-  }
-
-  .spine-collapse {
-    display: inline-flex;
-  }
-
-  /* Collapsed: glyphs only. Labels stay in the DOM as visually hidden text,
-     so every link keeps its accessible name. */
-  .spine[data-collapsed="true"] {
-    width: var(--rail-w-collapsed);
-  }
-
-  .spine[data-collapsed="true"] .spine-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
-  .spine[data-collapsed="true"] .spine-hide-collapsed {
-    display: none;
-  }
-
-  .spine[data-collapsed="true"] .spine-brand {
-    justify-content: center;
-    padding: var(--sp-4) var(--sp-2);
-  }
-
-  .spine[data-collapsed="true"] .spine-nav,
-  .spine[data-collapsed="true"] .spine-foot {
-    padding-left: var(--sp-2);
-    padding-right: var(--sp-2);
-  }
-
-  .spine[data-collapsed="true"] .spine-link,
-  .spine[data-collapsed="true"] .spine-foot .btn {
-    justify-content: center;
-    padding-left: 0;
-    padding-right: 0;
-  }
-}
-
-/* A tablet starts collapsed until the analyst chooses (data-collapsed is
-   absent while no choice is saved). */
-@media (min-width: 768px) and (max-width: 1023px) {
-  .spine:not([data-collapsed]) {
-    width: var(--rail-w-collapsed);
-  }
-
-  .spine:not([data-collapsed]) .spine-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-  }
-
-  .spine:not([data-collapsed]) .spine-hide-collapsed {
-    display: none;
-  }
-
-  .spine:not([data-collapsed]) .spine-brand {
-    justify-content: center;
-    padding: var(--sp-4) var(--sp-2);
-  }
-
-  .spine:not([data-collapsed]) .spine-link,
-  .spine:not([data-collapsed]) .spine-foot .btn {
-    justify-content: center;
-    padding-left: 0;
-    padding-right: 0;
-  }
+  color: var(--text-tertiary);
 }
 
 /* The viewer stacks below the width where two useful columns fit. */

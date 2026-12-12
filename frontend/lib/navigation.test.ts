@@ -1,10 +1,23 @@
 import { describe, expect, it } from "vitest";
 
-import { ADMIN_SECTIONS, SECTIONS, breadcrumbsFor, isActive, sectionOf } from "./navigation";
+import { ADMIN_SECTIONS, NAV_GROUPS, SECTIONS, breadcrumbsFor, isActive, navGroupsFor, sectionOf } from "./navigation";
 
 describe("navigation", () => {
-  it("has exactly four sections", () => {
+  it("has the four sections every analyst sees", () => {
     expect(SECTIONS.map((s) => s.label)).toEqual(["Companies", "Research", "Schemas & Extraction", "Audit log"]);
+  });
+
+  it("groups them by what the analyst is doing", () => {
+    expect(NAV_GROUPS.map((g) => [g.label, g.items.map((s) => s.label)])).toEqual([
+      ["Analyze", ["Companies", "Research"]],
+      ["Data", ["Schemas & Extraction", "Audit log"]],
+      ["Configure", ["Prompts & models"]],
+    ]);
+  });
+
+  it("gives an analyst no Configure group, and an admin all three", () => {
+    expect(navGroupsFor(false).map((g) => g.label)).toEqual(["Analyze", "Data"]);
+    expect(navGroupsFor(true).map((g) => g.label)).toEqual(["Analyze", "Data", "Configure"]);
   });
 
   it("matches a section by path segment, not by prefix", () => {

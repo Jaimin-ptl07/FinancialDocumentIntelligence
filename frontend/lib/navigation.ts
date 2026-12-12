@@ -1,28 +1,45 @@
-/** The app's four sections (#82, ADR-0017) and the breadcrumb trail for any
- *  path under them. Pure data and functions, so the rail, the breadcrumbs
- *  and their tests agree on one list. */
+/** The app's navigation (ADR-0028): three groups named by what the analyst
+ *  is doing -- Analyze, Data, Configure -- and the breadcrumb trail for any
+ *  path under them. Pure data and functions, so the sidebar, the command
+ *  palette, the breadcrumbs and their tests agree on one list. */
+
+import { Building2, History, type LucideIcon, MessagesSquare, SlidersHorizontal, TableProperties } from "lucide-react";
 
 export interface Section {
   href: string;
   label: string;
-  /** Drawn in the collapsed rail; the label stays as hidden text. */
-  glyph: string;
+  /** Drawn beside the label, and alone in the collapsed rail. */
+  icon: LucideIcon;
 }
 
-/** Exactly four. Named by what the analyst does there. */
+export interface NavGroup {
+  label: string;
+  items: readonly Section[];
+  /** Shown to admins only (the sidebar asks lib/llmRegistry). */
+  adminOnly?: boolean;
+}
+
+/** What every analyst sees, in order. */
 export const SECTIONS: readonly Section[] = [
-  { href: "/companies", label: "Companies", glyph: "▦" },
-  { href: "/research", label: "Research", glyph: "◎" },
-  { href: "/schemas", label: "Schemas & Extraction", glyph: "▤" },
-  { href: "/audit", label: "Audit log", glyph: "☰" },
+  { href: "/companies", label: "Companies", icon: Building2 },
+  { href: "/research", label: "Research", icon: MessagesSquare },
+  { href: "/schemas", label: "Schemas & Extraction", icon: TableProperties },
+  { href: "/audit", label: "Audit log", icon: History },
 ] as const;
 
-/** Sections only an admin sees, drawn after the four (the rail asks
- *  lib/llmRegistry `useRegistryAccess`). Not counted among the four: an
- *  analyst's navigation is unchanged. */
+/** Sections only an admin sees. */
 export const ADMIN_SECTIONS: readonly Section[] = [
-  { href: "/prompts", label: "Prompts & models", glyph: "¶" },
+  { href: "/prompts", label: "Prompts & models", icon: SlidersHorizontal },
 ] as const;
+
+export const NAV_GROUPS: readonly NavGroup[] = [
+  { label: "Analyze", items: [SECTIONS[0], SECTIONS[1]] },
+  { label: "Data", items: [SECTIONS[2], SECTIONS[3]] },
+  { label: "Configure", items: ADMIN_SECTIONS, adminOnly: true },
+] as const;
+
+/** The groups a user sees: an analyst's navigation has no Configure group. */
+export const navGroupsFor = (isAdmin: boolean) => NAV_GROUPS.filter((g) => isAdmin || !g.adminOnly);
 
 /** `/schemas` must not light up for a path that merely starts with the same
  *  letters (`/schemasx`), only for itself and what is under it. */
@@ -48,7 +65,7 @@ export interface Crumb {
 /** The labels of a Company's own pages (components/companies/CompanyShell).
  *  Its Filings are the Company page itself; `reports/[docId]` opens one. The
  *  Extraction and Research-reports pages are no longer tabs (#83) but still
- *  answer at their addresses until #86/#87 and #84 move them. */
+ *  answer at their addresses. */
 const COMPANY_PAGES: Record<string, string> = {
   reports: "Filings",
   financials: "Financials",
