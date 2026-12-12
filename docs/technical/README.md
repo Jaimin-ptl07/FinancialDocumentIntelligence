@@ -23,7 +23,7 @@ Domain terms (Company, Report, Observation, Financial fact, Claim, Evidence, Age
 | 3 | [03-backend.md](03-backend.md) | The modular monolith (13 modules, import-linter contracts); FastAPI/Celery entry points; the stage framework and caching; stage catalog; facts; retrieval; agent runtime and supervisor; extraction; LLMOps |
 | 4 | [04-data-stores.md](04-data-stores.md) | Postgres tables and the Alembic chain, MinIO key layout and artifact shapes, the Milvus collection, the Postgres structure graph, LangGraph checkpoints |
 | 5 | [05-api.md](05-api.md) | HTTP endpoints (159 operations, 112 under `/api/v1`) grouped by area, auth, and conventions |
-| 6 | [06-frontend.md](06-frontend.md) | The four sections (Companies, Research, Schemas & Extraction, Audit log) plus admin Prompts & models; components, `lib/` data layer, SSE, design system "Monochrome Ledger v2", tests |
+| 6 | [06-frontend.md](06-frontend.md) | Routes grouped as Analyze (Companies, Research), Data (Schemas & Extraction, Audit log) and admin-only Configure (Prompts & models); the app shell, command palette and shortcuts; components, `lib/` data layer, SSE; the "quiet precision" design system (ADR-0028); tests, screenshots and axe checks |
 | 7 | [07-setup-and-operations.md](07-setup-and-operations.md) | Prerequisites, first-time setup, env vars, compose files and port remaps, first user, tests and gates, CI, scripts, known caveats |
 
 ## The system in six lines

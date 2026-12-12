@@ -34,7 +34,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [0014](adr/0014-company-centric-frontend-fetch-sse-generated-types.md) | Company-centric frontend; fetch-based SSE; generated API types |
 | [0015](adr/0015-agent-observability-otel-to-sentry-release-checks.md) | Agent observability: OpenTelemetry to Sentry; eval suites are release checks |
 | [0016](adr/0016-agent-worker-queues-stay-shared-until-measured.md) | Agent worker queues stay shared until a measurement says otherwise |
-| [0017](adr/0017-four-section-navigation-and-design-system-v2.md) | Four-section navigation and design system v2 |
+| [0017](adr/0017-four-section-navigation-and-design-system-v2.md) | Four-section navigation and design system v2 (palette, type and navigation parts superseded by 0028) |
 | [0018](adr/0018-audit-events-append-only-same-transaction.md) | Audit events are append-only and written in the same transaction |
 | [0019](adr/0019-research-chat-streams-only-policy-passed-answers.md) | Research chat streams only policy-passed answers |
 | [0020](adr/0020-upload-into-a-company-is-an-assertion-checked-against-the-cin.md) | Uploading into a Company is an assertion, checked against the CIN |
@@ -45,6 +45,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [0025](adr/0025-prompts-and-models-are-versioned-in-fdi-gated-by-eval-and-admin.md) | Prompts and models are versioned in FDI, gated by an eval and an admin |
 | [0026](adr/0026-structure-graph-lives-in-postgres.md) | The structure graph lives in Postgres (Neo4j removed) |
 | [0027](adr/0027-modular-monolith-by-business-module.md) | The backend is a modular monolith packaged by business module |
+| [0028](adr/0028-quiet-precision-design-system-and-grouped-navigation.md) | Quiet precision: one accent, semantic tokens, grouped navigation |
 
 ## `technical/`: code-level reference
 
@@ -82,6 +83,18 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [`release-checklist.md`](operations/release-checklist.md) | What to run before a release (eval suites, failure matrix) |
 | [`llm-observability.md`](operations/llm-observability.md) | The self-hosted Langfuse stack: setup, retention, the registry workflow |
 | [`failure-matrix/`](operations/failure-matrix/) | Measured fault-injection results (S10) |
+
+## `redesign/`: the frontend redesign
+
+The 2026-12 "quiet precision" redesign of the frontend (ADR-0028, PR #159):
+
+| Document | Covers |
+|---|---|
+| [`AUDIT.md`](redesign/AUDIT.md) | The Phase 0 audit of the frontend before the redesign |
+| [`PLAN.md`](redesign/PLAN.md) | The phased plan, the backend asks, and how it was built (§7, "As built") |
+| [`screenshots/`](redesign/screenshots/) | Screenshots of the redesigned screens by phase, in both themes |
+
+For how the frontend works now, see [`technical/06-frontend.md`](technical/06-frontend.md) and [`frontend/README.md`](../frontend/README.md).
 
 ## `groundtruth/`: evaluation data
 

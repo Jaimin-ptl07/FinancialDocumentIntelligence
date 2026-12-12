@@ -72,7 +72,11 @@ Console scripts (`[project.scripts]`): `fdi-admin`, `fdi-mirror`, `fdi-companies
 | `react` / `react-dom` | 19.2.4 (pinned) | 19.2.4 | UI runtime |
 | `@tanstack/react-query` | ^5 | 5.101.3 | All server state: caching, polling, mutations |
 | `pdfjs-dist` | ^4 | 4.10.38 | PDF rendering + provenance overlay coordinate space |
-| `clsx` | ^2 | 2.1.1 | Declared but has no imports in `app/`, `components/`, `lib/` |
+| `radix-ui` | ^1.8.4 | 1.8.4 | Unstyled menus, popovers and tooltips: focus management, typeahead, arrow keys (ADR-0028) |
+| `cmdk` | ^1.1.1 | 1.1.1 | Command palette and combobox (ADR-0028) |
+| `lucide-react` | ^1.90.0 | 1.90.0 | Icons (ADR-0028) |
+| `tailwind-merge` | ^3.7.3 | 3.7.3 | Lets a later utility class win over an earlier one of the same kind (`components/ui/cn.ts`) |
+| `clsx` | ^2 | 2.1.1 | Joins conditional class names, with `tailwind-merge`, in `components/ui/cn.ts` |
 
 devDependencies (locked): `tailwindcss` + `@tailwindcss/postcss` 4.3.3 · `typescript`
 5.9.3 · `eslint` 9.39.5 + `eslint-config-next` 16.2.10 (flat config) · `vitest` 3.2.7 +
@@ -187,3 +191,7 @@ Credentials live only in `.env` (gitignored); `.env.example` carries placeholder
 - **Next.js**: the dev compose runs the dev server (`pnpm dev`, `docker/frontend.Dockerfile`);
   production uses a standalone build (`docker/frontend.prod.Dockerfile`, `node server.js`)
   behind Caddy with the API same-origin at `/api`.
+- **Tokens, Tailwind and borrowed behaviour, no component kit** (ADR-0028): primitives
+  are written in `frontend/components/ui/` with Tailwind utilities that can only name a
+  design token; Radix and cmdk supply keyboard and focus behaviour only. A styled kit or
+  shadcn's generator was rejected because it brings its own tokens and stock palette.

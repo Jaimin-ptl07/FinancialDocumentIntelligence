@@ -2,7 +2,7 @@
 
 > Part of the FDI technical documentation set ([index](README.md)). This document is the
 > narrative map: what the system is, how a Report flows through it, and why it is built
-> the way it is. Regenerated 2026-12-12 from `main` (94a1104). Domain terms (Company,
+> the way it is. Regenerated 2026-12-12 from `main` (94a1104); frontend sections updated for the redesign at 046cec4. Domain terms (Company,
 > Report, Observation, Financial fact, Claim, Evidence, ...) are defined in
 > [`CONTEXT.md`](../../CONTEXT.md); this document uses them in that sense.
 
@@ -258,9 +258,10 @@ Built as a sequence of spec → plan → TDD sub-projects (`docs/superpowers/spe
 | 2026-12-06 | **Stack trim, graph → Postgres** | Stack trim (#134); Neo4j removed, structure graph in Postgres (#135, ADR-0026) |
 | 2026-12-10 | **Modular monolith** | Backend reorganised into `fdi/modules/<module>/` with import-linter contracts (#141–#148, ADR-0027), with no behaviour change (route/OpenAPI/ORM/stage snapshots frozen) |
 | 2026-12-11 | **Layer 7 + fixes** | User-simulation eval (#152); concept discovery (#153), company typo tolerance (#154), Alembic drift check in CI (#155), gap-aware answers (#156), metric discovery (#157), lazy Celery config / agent-ops test flakes (#158) |
+| 2026-12-12 | **Frontend redesign** | "Quiet precision" design system and grouped navigation (ADR-0028): token-based primitives, app shell with command palette and shortcuts, redesigned Companies, Company, Research, Schemas & Extraction, Audit log, Prompts & models and sign-in screens, axe pass (#159); financial-history query parameters fixed (#160) |
 
 Current state (2026-12-12): Alembic head `0039_structure_graph`; 159 HTTP operations
-(112 under `/api/v1`); 23 registered stages; 4 Celery tasks; 9 console scripts; 27 ADRs.
+(112 under `/api/v1`); 23 registered stages; 4 Celery tasks; 9 console scripts; 28 ADRs.
 
 Historical measurements (recorded in `docs/architecture/pipeline-end-to-end.md` §13 and
 the FOG phase plans; not re-measured for this document): hybrid retrieval recall 91.3%
@@ -344,7 +345,7 @@ Full detail: [02-tech-stack.md](02-tech-stack.md).
 - **[03-backend.md](03-backend.md)** — modules, stage framework, stage catalog, agents, facts
 - **[04-data-stores.md](04-data-stores.md)** — Postgres/MinIO/Milvus schemas, artifact shapes
 - **[05-api.md](05-api.md)** — HTTP endpoints
-- **[06-frontend.md](06-frontend.md)** — the four sections, components, design system
+- **[06-frontend.md](06-frontend.md)** — routes, app shell, components, design system
 - **[07-setup-and-operations.md](07-setup-and-operations.md)** — setup, env, compose, tests, gates
 
 Project docs kept current by the project's own process:

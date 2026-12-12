@@ -116,8 +116,8 @@ docker compose -f docker/compose.yml --env-file .env exec api fdi-admin grant-ad
 ### 5. Process your first Report
 
 1. Open http://localhost:3000 and sign in.
-2. Go to **Companies**, choose **Create company**, and enter the name and CIN.
-3. Open the Company, choose **Add filing**, and upload an annual-report PDF. Processing starts on its own; the Company's Filings list shows its progress.
+2. Go to **Companies**, choose **Add company**, and enter the name and CIN.
+3. Open the Company, choose **Upload report**, and upload an annual-report PDF. Processing starts on its own; the Company's **Reports** tab shows its progress.
 4. Once processing finishes, open **Financials** for the facts, or **Research** to ask questions such as *"Compare TCS and Reliance Industries revenue from operations in FY2024-25"*.
 
 The API listens on http://localhost:8000. Only `/auth/*`, `/health` and `/ready` are public; every other route needs `Authorization: Bearer <access token>` from `POST /auth/login`. Interactive API docs (Swagger UI, ReDoc) are deliberately not served. The OpenAPI document is generated offline (see [`backend/README.md`](backend/README.md)).
@@ -207,7 +207,7 @@ Why `PYTHONUTF8=1`: on Windows, `lint-imports` crashes on cp1252 output and exit
 | 2026-07 → 09 | **Ingestion platform** (SP-1 … SP-16): walking skeleton, Azure DI OCR, structural intelligence, AST and graph, ontology, embeddings and hybrid retrieval, the Financial Object Graph. |
 | 2026-10 → 11 | **Agent system** (S1–S10, [`docs/architecture/2026-11-21-agent-system-design.md`](docs/architecture/2026-11-21-agent-system-design.md)): S1 benchmark baseline, Company registry, dynamic extraction, unified retrieval, Financial facts, agent runtime, supervisor, specialists, frontend, hardening. |
 | 2026-11 | **UX redesign** (epic #90): four sections, Companies & Filings, Research chat, schema builder, Extraction runs, Audit log. |
-| 2026-12 | **LLMOps** phase 1 (tracing, epic #107) and phase 2 (prompt/model registry, epic #124).<br>**Structure graph moved** from Neo4j to Postgres (ADR-0026).<br>**Modular-monolith restructure** (ADR-0027).<br>**Layer 7** user-simulation evaluation.<br>**Fixes from that evaluation's live run:** concept and metric lookup, misspelled company names, gap-aware answers. |
+| 2026-12 | **LLMOps** phase 1 (tracing, epic #107) and phase 2 (prompt/model registry, epic #124).<br>**Structure graph moved** from Neo4j to Postgres (ADR-0026).<br>**Modular-monolith restructure** (ADR-0027).<br>**Layer 7** user-simulation evaluation.<br>**Fixes from that evaluation's live run:** concept and metric lookup, misspelled company names, gap-aware answers.<br>**Frontend redesign** ("quiet precision", ADR-0028, PR #159): a token-based design system, a grouped sidebar with command palette and keyboard shortcuts, and redesigned screens. |
 
 Issues and epics are tracked in GitHub Issues.
 

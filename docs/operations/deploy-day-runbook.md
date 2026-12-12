@@ -354,7 +354,7 @@ Milvus and the Postgres structure graph — rather than only serving mirrored re
 
 - [ ] Log in at `https://DOMAIN` with your operator account.
 - [ ] Upload the Public filing chosen in §0: **Companies** → open (or create) its Company →
-      **Add filing**. Processing starts on its own. Watch its stages progress until every
+      **Reports** → **Upload report**. Processing starts on its own. Watch its stages progress until every
       stage — including `ocr`, `semantic`, `embedding`, `index`, `graph_load` and `fog_reason` —
       shows done.
       A failed stage shows its error; the correlation id it carries finds the same failure in
@@ -415,8 +415,8 @@ Run it as an **Invitee** would, in a private browser window, after everything ab
 
 - [ ] **Login** — `https://DOMAIN` redirects to the login page; a wrong password is refused; the
       Invitee credentials get in.
-- [ ] **Upload** — add a small Public filing PDF to a Company (**Add filing**); it appears in
-      that Company's Filings.
+- [ ] **Upload** — add a small Public filing PDF to a Company (**Reports** → **Upload report**); it appears in
+      that Company's Reports tab.
 - [ ] **Job completes** — its pipeline stages reach done; **Read figures** on its report view moves
       queued → running → succeeded.
 - [ ] **Preview loads** — the PDF preview and an artifact view open without errors.

@@ -226,11 +226,11 @@ admin sees everyone's Audit events and the `/prompts` registry screen.
 Then, with the `ui` profile up:
 
 1. Open http://localhost:3000 and sign in at `/login`.
-2. **Companies → Create company**: name, CIN (21 characters), sector.
-3. On the Company page, **Add filing**: drop the annual-report PDF, check the Fiscal year
+2. **Companies → Add company**: name, CIN (21 characters), sector.
+3. On the Company page, **Upload report**: drop the annual-report PDF, check the Fiscal year
    and report type, upload. The upload (`POST /api/v1/companies/{id}/reports`) starts
    processing automatically; the drawer shows stage progress.
-4. When processing finishes, open the Report from Filings, or ask about it in Research.
+4. When processing finishes, open the Report from the Company's Reports tab, or ask about it in Research.
 
 Processing needs the Azure credentials (OCR, classification, FOG mapping) and Milvus for
 the vector index. Health checks: `GET /health` and `GET /ready`.
@@ -257,7 +257,7 @@ uv run --directory backend pytest tests/integration -q     # Docker; takes a lon
 ```
 
 Use `uv run --directory backend` (not `--project`) so tools pick up their config from
-`backend/`. Frontend tests: see [06-frontend](06-frontend.md) §7.
+`backend/`. Frontend tests, including the mocked screenshot and axe script: see [06-frontend](06-frontend.md) §8.
 
 ---
 
