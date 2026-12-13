@@ -60,17 +60,18 @@ async def test_every_research_tool_is_read_only_and_named_as_the_design_names_it
         "resolve_company", "search_company_documents", "search_document_sections",
         "search_financial_tables", "get_document_page", "get_table_details",
         "get_note_references", "inspect_evidence", "find_concepts", "get_financial_fact",
-        "compare_concept_across_reports"}
+        "calculate_metric", "calculate_formula", "compare_concept_across_reports"}
     assert {t.write_class for t in reg.tools.values()} == {WriteClass.READ_ONLY}
-    assert {t.name for t in reg.for_specialist(VERIFICATION)} < names | {"calculate_metric"}
+    assert {t.name for t in reg.for_specialist(VERIFICATION)} < names
 
 
-def test_s7s_stopgap_is_gone_metrics_belong_to_analytics() -> None:
-    """Story 28: once the Analytics agent is registered, the Research agent
-    no longer calculates Metrics; Verification still recomputes to reconcile."""
-    assert "calculate_metric" not in _names(RESEARCH)
-    assert "calculate_metric" in _names(ANALYTICS)
-    assert "calculate_metric" in _names(VERIFICATION)
+def test_every_role_that_states_figures_can_compute_them() -> None:
+    """Story 28 moved Metrics to the Analytics agent, but a lookup ("TCS's
+    net profit margin") runs one Research task, which then answered with the
+    margin's inputs (F-AN-6): the Research agent computes through FDI's tools
+    again. Verification still recomputes to reconcile."""
+    for specialist in (RESEARCH, ANALYTICS, VERIFICATION):
+        assert {"calculate_metric", "calculate_formula"} <= _names(specialist)
 
 
 def test_each_specialist_has_exactly_its_role_s_tools() -> None:
@@ -81,10 +82,11 @@ def test_each_specialist_has_exactly_its_role_s_tools() -> None:
         "list_extraction_schemas", "get_extraction_schema", "add_extraction_field",
         "plan_extraction", "run_extraction", "get_extracted_values"}
     assert _names(ANALYTICS) == {
-        "list_metrics", "calculate_metric", "find_concepts", "get_financial_fact",
-        "compare_concept_across_reports", "get_table_details", "inspect_evidence"}
+        "list_metrics", "calculate_metric", "calculate_formula", "find_concepts",
+        "get_financial_fact", "compare_concept_across_reports", "get_table_details",
+        "inspect_evidence"}
     assert _names(COMPARISON) == {
-        "compare", "list_metrics", "find_concepts", "get_financial_fact",
+        "compare", "list_metrics", "find_concepts", "get_financial_fact", "calculate_formula",
         "compare_concept_across_reports",
         "resolve_company", "search_company_documents", "search_financial_tables",
         "get_table_details", "inspect_evidence"}

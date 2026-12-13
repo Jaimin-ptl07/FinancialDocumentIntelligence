@@ -354,7 +354,7 @@ async def test_analytics_computes_explains_and_saves_into_the_session(
     reconciled = {ch["check"]: ch["passed"] for ch in figures[0]["checks"]}
     assert reconciled["reconciliation"] is True  # FDI recomputed the Metric
     assert run.result["research_session_id"] == session_id
-    # The Research agent no longer calculates; the Analytics agent did.
+    # The Analytics agent calculated.
     assert {i.tool for i in await _invocations(session_factory, run_id)} == {
         "calculate_metric"}
     async with session_factory() as s:

@@ -29,6 +29,7 @@ retrieval logic of their own:
     find_concepts                 S5 FinancialFactService.find_concepts
     get_financial_fact            S5 FinancialFactService.fact
     calculate_metric              S5 FinancialFactService.calculate
+    calculate_formula             S5 FinancialFactService.fact + agents' formula arithmetic
     compare_concept_across_reports S5 FinancialFactService.history
 
 Report text in a result is DATA: the agent's prompt says so, and the runtime
@@ -46,6 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.agents.domain.formula import Formula, Operand, Term, evaluate, render
 from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS, tool_message_content
 from fdi.modules.agents.domain.runtime import WriteClass
 from fdi.modules.companies import CompanyRegistry
@@ -664,7 +666,20 @@ async def _calculate_metric(args: BaseModel, env: ToolEnv) -> ToolResult:
     except FinancialFactsError as exc:
         return ToolResult({"error": str(exc)})
     evidence = sorted({fact_evidence_id(i.fact) for r in results for i in r.inputs})
-    return ToolResult({"results": [{
+    gaps: list[dict[str, object]] = []
+    for r in results:
+        for reason in r.reasons:
+            missing = _missing_input(reason)
+            if missing is None:
+                continue
+            concept, fiscal_year = missing
+            _fact, gap, _checks = await env.facts().fact(
+                company_id=r.company_id, concept=concept, fiscal_year=fiscal_year,
+                basis=r.basis)
+            if gap is not None:
+                gaps.append(_gap_body(r.company_id, gap.concept, gap.fiscal_year, gap.basis,
+                                      gap.reason.value))
+    return ToolResult({"gaps": gaps, "results": [{
         "metric": r.metric, "company_id": r.company_id, "fiscal_year": r.fiscal_year,
         "basis": r.basis,
         "status": r.status.value, "value": dec(r.value), "unit": r.unit,
@@ -673,6 +688,85 @@ async def _calculate_metric(args: BaseModel, env: ToolEnv) -> ToolResult:
                     "value": dec(i.fact.selected.value), "unit": i.fact.selected.unit.label,
                     "evidence_id": fact_evidence_id(i.fact)} for i in r.inputs],
     } for r in results], "evidence_ids": evidence}, tuple(evidence))
+
+
+def _missing_input(reason: str) -> tuple[str, str] | None:
+    """(Concept, Fiscal year) of a Metric's `missing_input:<name>:<C1|C2> <FY>`
+    reason -- its first candidate Concept -- or None for any other reason."""
+    kind, _, rest = reason.partition(":")
+    concepts, _, fiscal_year = rest.partition(":")[2].rpartition(" ")
+    if kind != "missing_input" or not concepts or " " in concepts or not fiscal_year:
+        return None
+    return concepts.split("|")[0], fiscal_year
+
+
+def _gap_body(company_id: str, concept: str, fiscal_year: str, basis: str,
+              reason: str) -> dict[str, object]:
+    return {"company_id": company_id, "concept": concept, "fiscal_year": fiscal_year,
+            "basis": basis, "reason": reason}
+
+
+class FormulaTermArgs(Args):
+    concept: _Tag = Field(description="an exact taxonomy tag (see find_concepts)")
+    fiscal_year: _FY
+    basis: _Basis = "consolidated"
+    company_id: _Id | None = Field(default=None, description="default: the run's Company")
+    sign: Literal["+", "-"] = "+"
+
+
+class CalculateFormulaArgs(Args):
+    numerator: list[FormulaTermArgs] = Field(
+        min_length=1, max_length=10,
+        description="the terms to add (sign +) or subtract (sign -)")
+    denominator: list[FormulaTermArgs] = Field(
+        default_factory=list, max_length=10,
+        description="terms to divide by; empty for a sum or difference")
+    percent: bool = Field(default=False, description="a ratio x 100")
+
+
+async def _calculate_formula(args: BaseModel, env: ToolEnv) -> ToolResult:
+    a = CalculateFormulaArgs.model_validate(args)
+    terms: list[list[Term]] = [[], []]
+    for side, given in ((0, a.numerator), (1, a.denominator)):
+        for g in given:
+            company = g.company_id or env.company_id
+            if company is None:
+                return ToolResult({"error": "no Company: resolve_company first, or pass "
+                                            "company_id in every term"})
+            if (refused := await unknown_concept(env, g.concept)) is not None:
+                return refused
+            terms[side].append(Term(g.concept, company, g.fiscal_year, g.basis,
+                                    -1 if g.sign == "-" else 1))
+    formula = Formula(numerator=tuple(terms[0]), denominator=tuple(terms[1]),
+                      percent=a.percent)
+    operands: dict[tuple[str, str, str, str], Operand | None] = {}
+    inputs: list[dict[str, object]] = []
+    gaps: list[dict[str, object]] = []
+    for t in formula.terms:
+        if t.key in operands:
+            continue
+        fact, gap, _checks = await env.facts().fact(
+            company_id=t.company_id, concept=t.concept, fiscal_year=t.fiscal_year,
+            basis=t.basis)
+        if fact is None or fact.value is None:
+            operands[t.key] = None
+            if gap is not None:
+                gaps.append(_gap_body(t.company_id, gap.concept, gap.fiscal_year, gap.basis,
+                                      gap.reason.value))
+            continue
+        operands[t.key] = Operand(fact.value, fact.unit)
+        inputs.append({"concept": t.concept, "company_id": t.company_id,
+                       "fiscal_year": t.fiscal_year, "basis": t.basis,
+                       "value": dec(fact.value), "unit": fact.unit.label,
+                       "evidence_id": fact_evidence_id(fact)})
+    result = evaluate(formula, operands)
+    evidence = [str(i["evidence_id"]) for i in inputs]
+    return ToolResult({
+        "status": "ok" if result.value is not None else "not_computable",
+        "metric": render(formula), "value": dec(result.value), "unit": result.unit,
+        "reasons": list(result.reasons), "inputs": inputs, "gaps": gaps,
+        "evidence_ids": evidence,
+    }, tuple(evidence))
 
 
 class CompareConceptArgs(Args):
@@ -723,7 +817,7 @@ def reported_gaps(tool: str, arguments: Mapping[str, object],
     basis = str(arguments.get("basis") or "consolidated")
     if tool == "get_financial_fact":
         raw = [result.get("gap")] if result.get("fact") is None else []
-    elif tool == "compare_concept_across_reports":
+    elif tool in ("compare_concept_across_reports", "calculate_metric", "calculate_formula"):
         gaps = result.get("gaps")
         raw = list(gaps) if isinstance(gaps, list) else []
     else:
@@ -737,7 +831,9 @@ def reported_gaps(tool: str, arguments: Mapping[str, object],
         if not (isinstance(concept, str) and isinstance(fiscal_year, str)
                 and isinstance(reason, str)):
             continue
-        out.append(ReportedGap(company_id=company_id, concept=concept,
+        owner = g.get("company_id")
+        out.append(ReportedGap(company_id=owner if isinstance(owner, str) else company_id,
+                               concept=concept,
                                fiscal_year=fiscal_year,
                                basis=str(g.get("basis") or basis), reason=reason))
     return out
@@ -751,9 +847,11 @@ _FACTS: Final = frozenset({RESEARCH, VERIFICATION, ANALYTICS, COMPARISON})
 _HISTORY: Final = frozenset({RESEARCH, ANALYTICS, COMPARISON})
 _RESOLVE: Final = frozenset({RESEARCH, COMPARISON})
 _CROSS_DOCUMENT: Final = frozenset({RESEARCH, COMPARISON})
-# S7's stopgap -- the Research agent computing Metrics -- is gone: Metric
-# arithmetic is the Analytics agent's; Verification recomputes to reconcile.
-_METRICS: Final = frozenset({ANALYTICS, VERIFICATION})
+# FDI computes every derived figure; Verification recomputes to reconcile.
+# The Research agent computes too (F-AN-6): a lookup ("TCS's net profit
+# margin") runs ONE Research task, which, unable to compute, answered with
+# the margin's inputs. The Analytics agent still owns multi-Metric analysis.
+_METRICS: Final = frozenset({RESEARCH, ANALYTICS, VERIFICATION})
 
 
 def research_registry() -> ToolRegistry:
@@ -800,9 +898,17 @@ def research_registry() -> ToolRegistry:
          "operations, PATR profit after tax); find any other tag with find_concepts.",
          GetFinancialFactArgs, _get_financial_fact, _FACTS),
         ("calculate_metric",
-         "Compute a Metric (e.g. net_profit_margin, revenue_growth, operating_margin, "
-         "current_ratio) exactly, from FDI's Financial facts. Never do arithmetic yourself.",
+         "Compute a Metric exactly, from FDI's Financial facts. Never do arithmetic "
+         "yourself. Metrics: " + ", ".join(sorted(CATALOGUE)) + ". A result that is not "
+         "computable names its missing inputs.",
          CalculateMetricArgs, _calculate_metric, _METRICS),
+        ("calculate_formula",
+         "Compute any other sum, difference or ratio of Financial facts exactly (total "
+         "income less total expenses, a total across Companies, one line's share of "
+         "another): signed terms, optionally divided by more terms, optionally as a "
+         "percent. Use calculate_metric for a Metric it names. Claim the result with "
+         "`metric` and `value` exactly as returned. Never do arithmetic yourself.",
+         CalculateFormulaArgs, _calculate_formula, _FACTS),
         ("compare_concept_across_reports",
          "One Concept (an exact taxonomy tag; see find_concepts) across every Fiscal year "
          "the Company's Reports cover, oldest first.",
