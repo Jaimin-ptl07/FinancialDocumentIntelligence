@@ -88,6 +88,12 @@ class Scope(BaseModel):
         return not (self.company_id or self.doc_keys or self.doc_ids or self.fiscal_years)
 
 
+# The Evidence kinds whose cited notes `RetrievalService.note_references`
+# follows: a line itself, or what names a line -- a table (all its lines), a
+# cell (its row's line), a fact (the line its value was read from).
+NOTE_REFERENCE_KINDS: frozenset[EvidenceKind] = frozenset({
+    EvidenceKind.LINE_ITEM, EvidenceKind.TABLE, EvidenceKind.TABLE_CELL, EvidenceKind.FACT})
+
 StructuralTargetKind = Literal["statement", "note", "table", "page", "section", "references"]
 
 

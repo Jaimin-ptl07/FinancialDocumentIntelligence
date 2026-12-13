@@ -85,6 +85,7 @@ from fdi.modules.retrieval.domain import evidence_context as ctxv
 from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
 from fdi.modules.retrieval.ports.vector import VectorStore
 from fdi.modules.retrieval.services.evidence import (
+    NOTE_REFERENCE_KINDS,
     EvidencePackage,
     InspectedEvidence,
     PathOutcome,
@@ -517,7 +518,7 @@ class RetrievalService:
         refs_targets = [t for t in request.targets if t.target == "references"]
         doc_targets = [t for t in request.targets if t.target != "references"]
         for t in refs_targets:
-            out.extend(await self._follow_references(cast(str, t.evidence_id)))
+            out.extend(await self.note_references(cast(str, t.evidence_id)))
         if doc_targets:
             if not reports:
                 if not out:
@@ -564,21 +565,49 @@ class RetrievalService:
             return []
         return [e]
 
-    async def _follow_references(self, line_item_id: str) -> list[Evidence]:
-        ref = parse_evidence_id(line_item_id)
-        if ref is None or ref.kind is not EvidenceKind.LINE_ITEM:
+    async def note_references(self, evidence_id: str) -> list[Evidence]:
+        """The notes cited (FOG REFERENCES) by the statement or note line(s)
+        an Evidence id names: a line_item is that line; a table, every line
+        read from it; a table_cell, its row's line; a fact, the line its value
+        was read from (F-TL-3: agents hold table and fact ids far more often
+        than line ids). Each note once, in line order, its links led by the
+        lines citing it. [] for any other kind, an unknown Report or lines
+        that cite nothing. Total: a bad id never raises."""
+        ref = parse_evidence_id(evidence_id)
+        if ref is None or ref.kind not in NOTE_REFERENCE_KINDS:
             return []
         doc = await DocumentRepository(self._session).get_many([ref.doc_id])
         if ref.doc_id not in doc:
             return []
         r = _report_meta(doc[ref.doc_id])
+        if ref.kind is EvidenceKind.FACT:
+            fact = await self._inspect_fact(r, ref)
+            line = fact.context.get("line_item") if fact is not None else None
+            ref = parse_evidence_id(line) if isinstance(line, str) else None
+            if ref is None:
+                return []
         fog = await self._artifacts.get(r.doc_id, "fog_objects") or {}
-        basis = cast(str, ref.basis)
+        lines: list[tuple[str, str]] = []  # (basis, line-item FOG id), in line order
+        if ref.kind is EvidenceKind.LINE_ITEM:
+            lines.append((cast(str, ref.basis), cast(str, ref.fog_id)))
+        else:  # a table, or one cell of it (its grid row is the line's source_row)
+            for basis in ctxv.fog_bases(fog):
+                items = [i for i in ctxv.line_items(fog, basis)
+                         if i.get("table_index") == ref.index and isinstance(i.get("id"), str)
+                         and (ref.row is None or i.get("source_row") == ref.row)]
+                items.sort(key=lambda i: (str(i.get("parent")), _row_order(i)))
+                lines.extend((basis, str(i["id"])) for i in items)
+        cited_by: dict[tuple[str, str], list[str]] = {}
+        for basis, line_fog_id in lines:
+            line_ref = ref_for_fog_node(r.doc_id, line_fog_id)
+            for target in ctxv.references_from(fog, basis, line_fog_id):
+                cited_by.setdefault((basis, target), []).extend(
+                    [line_ref.id] if line_ref is not None else [])
         out = []
-        for target in ctxv.references_from(fog, basis, cast(str, ref.fog_id)):
+        for (basis, target), citers in cited_by.items():
             note = ctxv.note_by_id(fog, basis, target)
             if note is not None and (e := await self._note_evidence(r, basis, note)) is not None:
-                out.append(replace(e, links=(line_item_id, *e.links)))
+                out.append(replace(e, links=(*citers, *e.links)))
         return out
 
     # -- Evidence builders (shared by retrieve and inspect) ------------------
@@ -829,6 +858,11 @@ class RetrievalService:
             "line_item": li.id if li is not None else None,
             "table": line.context.get("table") if line is not None else "",
         })
+
+
+def _row_order(item: Mapping[str, object]) -> int:
+    row = item.get("row_index")
+    return row if isinstance(row, int) and not isinstance(row, bool) else 0
 
 
 def _observation_evidence(
