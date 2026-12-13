@@ -22,7 +22,10 @@ from fdi.modules.facts.domain.fog.statements import (
     FaceRow,
     StatementTable,
     describe_footing,
+    face_group,
     find_statement_tables,
+    governing_entity,
+    names_another_entity,
     note_windows,
     parse_face_table,
     table_rows,
@@ -183,7 +186,10 @@ def _discard_key(entry: Mapping[str, object]) -> tuple[str, str, int]:
 
 
 def build_statement_index(
-    ocr: Mapping[str, object], basis_artifact: Mapping[str, object]
+    ocr: Mapping[str, object],
+    basis_artifact: Mapping[str, object],
+    *,
+    issuer_name: str = "",
 ) -> dict[str, object]:
     """Locate every statement face, per basis region, by table CONTENT.
 
@@ -205,39 +211,68 @@ def build_statement_index(
     explicit statement -- "this span carries no statements" -- rather than a
     silence a reader has to interpret.
 
+    A FACE HEADED BY ANOTHER ENTITY IS NOT THE ISSUER'S. `issuer_name` is the
+    Report's issuer as the `issuer` stage read it; a candidate whose heading
+    names a different company (a subsidiary's statements reproduced in the
+    report, RIL p144-146) is excluded and recorded in `foreign`. An empty
+    `issuer_name` excludes nothing.
+
+    A FACE IS EVERY TABLE IT IS PRINTED AS. `table_index` is the face's first
+    table and `continuation_indices` the rest (`face_group`), so a face OCR
+    split in two -- RIL's P&L body and its EPS block -- is read whole.
+
     Total: never raises on any input shape."""
     tables = _tables_of(ocr)
     paragraphs = _paragraphs_of(ocr)
 
     chosen: dict[tuple[str, str], dict[str, object]] = {}
     discarded: list[dict[str, object]] = []
+    foreign: list[dict[str, object]] = []
     region_bodies: list[dict[str, object]] = []
+
+    def index_of(table: Mapping[str, object]) -> int:
+        # Identity, NOT equality: `list.index` compares with `==`, and two
+        # structurally identical tables on different pages would both resolve
+        # to the first one's index -- silently pointing every LineItem at the
+        # wrong table.
+        return next((i for i, t in enumerate(tables) if t is table), -1)
 
     for bounded in _bounded_regions(basis_artifact, paragraphs):
         basis, lo, hi = bounded.basis, bounded.page_lo, bounded.page_hi
         found_here = 0
         for statement in STATEMENT_ANCHORS:
-            found = find_statement_tables(tables, statement, lo, hi)
+            found: list[StatementTable] = []
+            for candidate in find_statement_tables(tables, statement, lo, hi):
+                entity = governing_entity(paragraphs, candidate.table)
+                if names_another_entity(entity, issuer_name):
+                    foreign.append({
+                        "basis": basis,
+                        "statement": statement,
+                        "page": candidate.page,
+                        "table_index": index_of(candidate.table),
+                        "entity": entity,
+                    })
+                else:
+                    found.append(candidate)
             if not found:
                 continue
             best = _best_candidate(found, statement)
-            # Identity, NOT equality: `list.index` compares with `==`, and two
-            # structurally identical tables on different pages would both
-            # resolve to the first one's index -- silently pointing every
-            # LineItem at the wrong table.
-            table_index = next(
-                (i for i, t in enumerate(tables) if t is best.table), -1
-            )
-            if table_index < 0:  # pragma: no cover - find_ returns our own tables
+            group = face_group(tables, index_of(best.table), paragraphs)
+            if not group:  # pragma: no cover - find_ returns our own tables
                 continue
             found_here += 1
-            rows = parse_face_table(best.table)
+            rows = [
+                row for i in group
+                if isinstance(part := tables[i], Mapping)
+                for row in parse_face_table(part)
+            ]
             entry: dict[str, object] = {
                 "id": f"st:{basis}:{statement}",
                 "statement": statement,
                 "basis": basis,
                 "page": best.page,
-                "table_index": table_index,
+                "table_index": group[0],
+                "continuation_indices": group[1:],
                 "anchor_score": best.score,
                 "footing": describe_footing(rows, statement),
             }
@@ -259,6 +294,9 @@ def build_statement_index(
         chosen.values(), key=lambda s: (str(s["basis"]), str(s["statement"]))
     )
     discarded.sort(key=_discard_key)
+    foreign.sort(key=_discard_key)
+    # v6: `foreign` lists the faces excluded because their heading names
+    # another entity; every statement carries `continuation_indices`.
     # v5: bumped alongside the FOG schema_version (kind on every LineItem).
     # v3: `regions` is new -- the scanned spans, the raw basis spans they were
     # narrowed from, and the face count each yielded. `region_bodies` follows the
@@ -266,9 +304,10 @@ def build_statement_index(
     # v2 added `discarded`, and chose a face once per (basis, statement) across
     # every region rather than once per region.
     return {
-        "schema_version": 5,
+        "schema_version": 6,
         "statements": statements,
         "discarded": discarded,
+        "foreign": foreign,
         "regions": region_bodies,
     }
 
@@ -425,13 +464,20 @@ def face_line_items(
         page = stmt.get("page")
         if not isinstance(stmt_id, str) or not isinstance(table_index, int):
             continue
-        if not (0 <= table_index < len(tables)):
-            continue
-        table = tables[table_index]
-        if not isinstance(table, Mapping):
-            continue
+        raw_continuations = stmt.get("continuation_indices")
+        parts = [table_index] + [
+            i for i in (raw_continuations if isinstance(raw_continuations, list) else [])
+            if isinstance(i, int) and not isinstance(i, bool)
+        ]
+        # One ordinal across every table of the face: `line_item_id` hashes on
+        # it, and restarting per table would mint the same id twice.
+        face_rows = [
+            (part, row) for part in parts
+            if 0 <= part < len(tables) and isinstance(table := tables[part], Mapping)
+            for row in parse_face_table(table)
+        ]
 
-        for row_index, row in enumerate(parse_face_table(table)):
+        for row_index, (part, row) in enumerate(face_rows):
             item = LineItem(
                 id=line_item_id(stmt_id, row_index),
                 parent=stmt_id,
@@ -442,7 +488,7 @@ def face_line_items(
                 current=row.current,
                 prior=row.prior,
                 page=page if isinstance(page, int) else 0,
-                table_index=table_index,
+                table_index=part,
                 row_index=row_index,
                 source_row=row.source_row,
                 kind=classify_quantity(row.label, row.current),

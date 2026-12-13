@@ -82,6 +82,7 @@
   ],
   "statement_index": [
     "basis",
+    "issuer",
     "ocr",
     "structure"
   ],

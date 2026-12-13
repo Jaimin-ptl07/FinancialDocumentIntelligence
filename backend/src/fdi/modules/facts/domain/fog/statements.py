@@ -179,6 +179,134 @@ def find_statement_tables(
     return out
 
 
+# WHOSE STATEMENT IS THIS -- MEASURED ON RIL FY2025-26 (F-FA-1)
+# --------------------------------------------------------------
+# RIL's report reproduces the consolidated statements of two subsidiaries on
+# PDF pages 144-146, each half-page headed by the subsidiary's name
+# ("Reliance Retail Ventures Limited", "Jio Platforms Limited"). They are
+# complete Schedule III faces that foot, and they outscored RIL's own face, so
+# every RIL consolidated P&L fact was a subsidiary's. Content cannot tell them
+# apart; the heading that names the entity can. A heading names an entity when
+# it carries a legal form -- "Consolidated Financial Statements" and TCS's
+# "TATA CONSULTANCY SERVICES" running header name none.
+_HEADING_ROLES = ("pageHeader", "title", "sectionHeading")
+_LEGAL_FORM = re.compile(
+    r"\b(?:limited|ltd|llp|plc|inc|incorporated|corporation|corp|llc|gmbh|pte)\b",
+    re.IGNORECASE,
+)
+
+
+def _entity_key(name: str) -> str:
+    """A company name folded for comparison: case, punctuation, "&" and the
+    "Ltd"/"Limited" spellings no longer distinguish two printings of it."""
+    text = re.sub(r"[^a-z0-9]+", " ", name.lower().replace("&", " and "))
+    text = re.sub(r"\bltd\b", "limited", text)
+    return " ".join(text.split())
+
+
+def _headings(paragraphs: Sequence[object]) -> list[tuple[int, int, str, str]]:
+    """(page, offset, role, text) of every heading-role paragraph, in offset order."""
+    out: list[tuple[int, int, str, str]] = []
+    for para in paragraphs:
+        if not isinstance(para, Mapping):
+            continue
+        role = para.get("role")
+        page, offset = _page_of(para), _span_offset(para)
+        if role in _HEADING_ROLES and page is not None and offset is not None:
+            out.append((page, offset, str(role), _content(para)))
+    out.sort(key=lambda h: h[1])
+    return out
+
+
+def governing_entity(
+    paragraphs: Sequence[object], table: Mapping[str, object]
+) -> str:
+    """The entity named by the headings above `table` on its page, or "".
+
+    Nearest first, and never past the page header that opens the table's
+    (half-)page: a two-up spread prints the LEFT page's headings, then the
+    right page's header, then the right page's tables. Running footers are not
+    headings -- RIL's own name sits in the footer of the very half-page that
+    precedes a subsidiary's header."""
+    page, offset = _page_of(table), _span_offset(table)
+    if page is None or offset is None:
+        return ""
+    above = [h for h in _headings(paragraphs) if h[0] == page and h[1] < offset]
+    for _, _, role, text in reversed(above):
+        if _LEGAL_FORM.search(text):
+            return text
+        if role == "pageHeader":
+            break
+    return ""
+
+
+def names_another_entity(entity: str, issuer_name: str) -> bool:
+    """Does a heading naming `entity` belong to someone other than the issuer?
+
+    False when either is unknown: with nothing to compare, a face is never
+    excluded -- losing the issuer's statement is worse than not checking."""
+    own = " ".join(_LEGAL_FORM.sub(" ", _entity_key(issuer_name)).split())
+    if not entity or not own:
+        return False
+    return f" {own} " not in f" {_entity_key(entity)} "
+
+
+_PARENTHETICAL = re.compile(r"\([^)]*\)")
+
+
+def _header_signature(table: Mapping[str, object]) -> tuple[tuple[int, str], ...]:
+    """The table's first row as (column, text) pairs; () when it prints nothing.
+
+    Parentheticals are dropped: the unit caption "(₹ in crore)" is printed over
+    the first part of a face only (RIL standalone P&L, p59)."""
+    rows = table_rows(table)
+    if not rows:
+        return ()
+    first = rows[min(rows)]
+    signature = tuple(
+        (c, " ".join(_PARENTHETICAL.sub(" ", first[c]).split())) for c in sorted(first)
+    )
+    return signature if any(text for _, text in signature) else ()
+
+
+def face_group(
+    tables: Sequence[object], index: int, paragraphs: Sequence[object]
+) -> list[int]:
+    """`index` and the tables printing the SAME face with it, in table order.
+
+    MEASURED ON RIL FY2025-26: OCR splits RIL's consolidated P&L (p101) into the
+    body and a continuation holding attribution and EPS, and its balance sheet
+    (p100) into assets and equity-and-liabilities. Read alone, the face loses
+    every line of the other part. A continuation is the adjacent table on the
+    same page that repeats the face's column header row, with no heading
+    between the two -- a heading starts a different statement (p145 prints one
+    subsidiary's P&L and another's balance sheet side by side)."""
+    if not (0 <= index < len(tables)):
+        return []
+    headings = _headings(paragraphs)
+
+    def linked(a: int, b: int) -> bool:
+        first, second = tables[a], tables[b]
+        if not isinstance(first, Mapping) or not isinstance(second, Mapping):
+            return False
+        page = _page_of(first)
+        lo, hi = _span_offset(first), _span_offset(second)
+        if page is None or page != _page_of(second) or lo is None or hi is None:
+            return False
+        signature = _header_signature(first)
+        if not signature or signature != _header_signature(second):
+            return False
+        return not any(lo < h[1] < hi for h in headings)
+
+    start = index
+    while start > 0 and linked(start - 1, start):
+        start -= 1
+    end = index
+    while end + 1 < len(tables) and linked(end, end + 1):
+        end += 1
+    return list(range(start, end + 1))
+
+
 @dataclass(frozen=True)
 class FaceRow:
     """One face row: what it says, where its detail lives, and what it is worth.

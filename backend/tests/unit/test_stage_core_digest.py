@@ -104,10 +104,15 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # Bodies unchanged -- MEASURED on both TCS Reports' OCR (881 tables,
     # 37,822 cells): every FaceRow and every parsed amount identical -- so
     # these three digests moved and no version did.
-    "fog_objects": (6, "da845ba15a402bdb"),
+    # F-FA-1 (RIL subsidiary faces): `build_statement_index` excludes a face
+    # headed by another entity and reads a face split over several tables
+    # whole (`face_group`); `face_line_items` reads every part. statement_index
+    # v5 and fog_objects v7 bodies change; `build_note_index` is untouched, so
+    # note_index's digest moved and its version did not.
+    "fog_objects": (7, "cabf981bdcb3e6af"),
     "fog_reason": (4, "b44b6b4a96bfbdec"),  # S4: fact_claims added; reason() body unchanged
-    "note_index": (3, "b86a3739dcd30aee"),
-    "statement_index": (4, "75a460adb8091768"),
+    "note_index": (3, "fcdaf1fe3166a730"),
+    "statement_index": (5, "884c02b9277497e4"),
 }
 
 
