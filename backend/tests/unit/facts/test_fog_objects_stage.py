@@ -164,7 +164,7 @@ def test_the_stage_is_registered_with_the_right_deps():
     # `ocr` is DECLARED because the stage reads it: `run.py` builds input_hash
     # from declared deps only, so an undeclared read sits outside the cache key.
     assert stage.deps == ("ocr", "statement_index", "note_index", "structure")
-    assert stage.version == 6
+    assert stage.version == 7
 
 
 def test_the_dag_resolves_and_orders_fog_objects_after_its_indices():

@@ -53,9 +53,13 @@ _BASIS: dict[str, object] = {
     "regions": [{"basis": "consolidated", "start_page": 100, "end_page": 200}],
 }
 
+_ISSUER: dict[str, object] = {"issuer_name": "Example Limited"}
+
 
 async def test_the_three_stages_chain_into_a_populated_fog():
-    artifacts: dict[str, object] = {"ocr": _OCR, "structure": {}, "basis": _BASIS}
+    artifacts: dict[str, object] = {
+        "ocr": _OCR, "structure": {}, "basis": _BASIS, "issuer": _ISSUER,
+    }
 
     async def read(_doc_id: str, stage: str) -> object:
         return artifacts[stage]
@@ -80,7 +84,9 @@ async def test_a_second_run_produces_a_byte_identical_body():
     ordering leaking into the body breaks it silently -- and `==` cannot see
     either, so this asserts the CANONICAL BYTES that are actually stored and
     hashed, plus a node order fixed here rather than by the implementation."""
-    artifacts: dict[str, object] = {"ocr": _OCR, "structure": {}, "basis": _BASIS}
+    artifacts: dict[str, object] = {
+        "ocr": _OCR, "structure": {}, "basis": _BASIS, "issuer": _ISSUER,
+    }
 
     async def read(_doc_id: str, stage: str) -> object:
         return artifacts[stage]

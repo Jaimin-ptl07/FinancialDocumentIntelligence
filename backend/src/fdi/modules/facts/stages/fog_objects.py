@@ -19,6 +19,8 @@ from fdi.modules.facts.domain.fog.build import build_fog
 
 class FogObjectsStage:
     name = "fog_objects"
+    # v7: a face's continuation tables contribute LineItems (each carrying its
+    # own `table_index`), and a face headed by another entity yields none.
     # v6: every LineItem body carries `section_path` -- the chain of captions
     # above the row (outermost first), not just the nearest one.
     # v5: every LineItem body carries `kind` -- the quantity kind
@@ -28,7 +30,7 @@ class FogObjectsStage:
     # diagnostics gain `refs_beyond_bound` / `regions_without_statements`.
     # v2: LineItem bodies carry `source_row`, and a basis with several regions
     # no longer mints duplicate ids. The body shape is part of the cache key.
-    version = 6
+    version = 7
     deps: tuple[str, ...] = ("ocr", "statement_index", "note_index", "structure")
 
     async def run(self, ctx: StageContext) -> object:
