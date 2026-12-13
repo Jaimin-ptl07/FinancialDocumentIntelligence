@@ -5,13 +5,17 @@ a Company x Concept x Fiscal year x basis and why -- and which Fiscal years and
 bases FDI holds for that Company, instead of only "could not verify". The gaps
 are read from the run's recorded tool calls (state never holds tool results),
 named from the scope's Companies and the taxonomy's Concepts, and rendered by
-the answer policy (`fdi.modules.agents.domain.answer_policy`)."""
+the answer policy (`fdi.modules.agents.domain.answer_policy`).
+
+When no tool reported a gap, the scope still says why (F-AN-4): the Fiscal
+years and basis the question asked for that the Company's Reports do not
+cover (`scope_gaps`)."""
 
 from collections.abc import Iterable, Mapping
 from typing import Any, Protocol
 
 from fdi.modules.agents import ReportedGap, reported_gaps
-from fdi.modules.agents.domain.answer_policy import AnswerGap, Holding
+from fdi.modules.agents.domain.answer_policy import AnswerGap, Holding, Missing
 from fdi.modules.research.supervisor.scope import single_company
 from fdi.modules.research.supervisor.state import SupervisorState, as_list, as_map
 
@@ -78,6 +82,30 @@ def answer_gaps(gaps: Iterable[ReportedGap], state: SupervisorState,
             companies.append(g.company_id)
     holdings = [Holding(company=names[c], fiscal_years=_held(scope, c)) for c in companies]
     return stated, holdings
+
+
+def scope_gaps(state: SupervisorState) -> tuple[list[Missing], list[Holding]]:
+    """For each named Company in scope: the asked Fiscal years its Reports do
+    not cover, or cover without the asked basis, and what FDI holds for it. A
+    Report whose bases are unknown is not said to lack one."""
+    scope = state.get("scope") or {}
+    basis = scope.get("basis")
+    asked = [fy for fy in as_list(scope.get("fiscal_years")) if isinstance(fy, str)]
+    missing: list[Missing] = []
+    holdings: list[Holding] = []
+    for c in as_list(scope.get("companies")):
+        company_id, name = as_map(c).get("company_id"), as_map(c).get("name")
+        if not (isinstance(company_id, str) and isinstance(name, str) and name):
+            continue
+        held = _held(scope, company_id)
+        bases = dict(held)
+        for fy in asked:
+            if fy not in bases:
+                missing.append(Missing(name, fy))
+            elif isinstance(basis, str) and basis and bases[fy] and basis not in bases[fy]:
+                missing.append(Missing(name, fy, basis))
+        holdings.append(Holding(company=name, fiscal_years=held))
+    return missing, holdings
 
 
 def _held(scope: Mapping[str, object], company_id: str

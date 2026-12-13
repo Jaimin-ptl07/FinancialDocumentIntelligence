@@ -10,9 +10,12 @@ reaches the Invitee. Unverified Claims are listed separately, labelled, with
 the reason they did not verify.
 
 When nothing verified, the deterministic answer states the gaps the fact tools
-reported -- what FDI does not hold, and why -- and the Fiscal years and bases
-it does hold for the Company (#140). Those state absence, never a value: they
-carry no figure, and fiscal-year labels are not figures.
+reported -- what FDI does not hold, and why -- or, when no tool reported one,
+the asked Fiscal years and bases FDI holds no Report of, and the Fiscal years
+and bases it does hold for the Company (#140, F-AN-4). An out-of-scope question
+is refused with why the Reports cannot answer it (F-AN-4). Those state
+absence, never a value: they carry no figure, and fiscal-year labels are not
+figures.
 """
 
 import re
@@ -115,20 +118,59 @@ def holding_sentence(holding: Holding) -> str:
     return f"FDI holds {listed} for {holding.company}."
 
 
+@dataclass(frozen=True)
+class Missing:
+    """A Fiscal year the question asked about that FDI holds no Report of for
+    a Company, or -- with `basis` -- whose Report has no statements on that
+    basis. Read from the run's scope, not from a tool (F-AN-4)."""
+
+    company: str
+    fiscal_year: str
+    basis: str = ""
+
+
+def missing_sentence(missing: Missing) -> str:
+    if missing.basis:
+        return (f"{missing.company}'s {missing.fiscal_year} Report has no "
+                f"{missing.basis} statements.")
+    return f"FDI holds no Report of {missing.company} for {missing.fiscal_year}."
+
+
+# Why a question is out of scope, said plainly (F-AN-4): the Reports are what
+# Companies reported for past years -- not forecasts, prices or advice.
+_OUT_OF_SCOPE: Final = (
+    "FDI answers from the filed annual Reports it holds: what Companies reported for "
+    "past Fiscal years. It does not forecast future results, hold live market data such "
+    "as a share price, or give investment advice, so this question is not one the "
+    "Reports can answer.")
+
+
+def out_of_scope_answer(missing: Sequence[Missing] = (),
+                        holdings: Sequence[Holding] = ()) -> str:
+    """The refusal of an out-of-scope question: why the Reports cannot answer
+    it, the asked Fiscal years FDI holds no Report for, and what it holds for
+    the Companies the question names -- absence, never a value."""
+    lines = [missing_sentence(m) for m in missing] + [holding_sentence(h) for h in holdings]
+    return _OUT_OF_SCOPE + ("\n\n" + "\n".join(lines) if lines else "")
+
+
 def render_answer(verified: Sequence[Claim], *, lead: str = "",
                   gaps: Sequence[AnswerGap] = (),
+                  missing: Sequence[Missing] = (),
                   holdings: Sequence[Holding] = ()) -> str:
     """The deterministic answer: the verified Claims, one per line, each with
     its citation markers. Used when the model's answer broke the policy, or
     when no model may write one. With no verified Claim it states the gaps the
-    fact tools reported and what FDI holds (#140) -- absence, never a value --
-    or, with no gap reported, that FDI could not verify an answer."""
+    fact tools reported, the Fiscal years and bases the scope asked for that FDI
+    holds no Report of, and what FDI holds (#140, F-AN-4) -- absence, never a
+    value -- or, with neither gap nor missing year, that FDI could not verify an
+    answer."""
     if not verified:
         head = lead + "\n\n" if lead else ""
-        if gaps:
-            lines = [gap_sentence(g) for g in gaps] + [holding_sentence(h) for h in holdings]
-            return head + "\n".join(lines)
-        return head + "FDI could not verify an answer to this question from the Reports."
+        said = [gap_sentence(g) for g in gaps] + [missing_sentence(m) for m in missing]
+        lines = (said or ["FDI could not verify an answer to this question from the "
+                          "Reports."]) + [holding_sentence(h) for h in holdings]
+        return head + "\n".join(lines)
     lines = [lead] if lead else []
     for i, c in enumerate(verified, 1):
         lines.append(f"- {c.text} [{i}]")

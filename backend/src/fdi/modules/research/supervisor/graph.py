@@ -31,8 +31,10 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
   more research round when the budget allows.
 * `synthesize` writes the answer from verified Claims only, and the answer
   policy (`fdi.modules.agents.domain.answer_policy`) rejects any unverified figure in it.
-  With no verified Claim it states the gaps the fact tools reported and what
-  FDI holds for the Company (`supervisor.gaps`, #140).
+  With no verified Claim it states the gaps the fact tools reported -- else
+  the asked Fiscal years and basis the scope's Reports lack -- and what FDI
+  holds for the Company (`supervisor.gaps`, #140, F-AN-4). An out-of-scope
+  question is refused with why, and what FDI holds for the Companies it names.
 * `record` saves the run's Findings, Evidence snapshots and Metric /
   comparison results into its Research session -- idempotent by key.
 * `report` writes the Research report a reporting task asked for, from the
@@ -82,8 +84,10 @@ from fdi.modules.agents import (
 from fdi.modules.agents.domain.answer_policy import (
     AnswerGap,
     Holding,
+    Missing,
     enforce,
     not_verified_section,
+    out_of_scope_answer,
     render_answer,
     unverified_figures,
 )
@@ -129,7 +133,7 @@ from fdi.modules.research.domain.findings import TaskOutput, assemble_findings
 from fdi.modules.research.repository import ResearchRepository
 from fdi.modules.research.services.reports import ReportWriter
 from fdi.modules.research.services.sessions import ResearchService
-from fdi.modules.research.supervisor.gaps import answer_gaps, run_gaps
+from fdi.modules.research.supervisor.gaps import answer_gaps, run_gaps, scope_gaps
 from fdi.modules.research.supervisor.output import (
     Understanding,
     data_tool_message,
@@ -371,9 +375,8 @@ class SupervisorGraph:
         u = state.get("understanding") or {}
         hint = state.get("hint") or {}
         if intent == Intent.OUT_OF_SCOPE.value:
-            return {"outcome": {"kind": "refusal", "text": (
-                "FDI answers questions from the filed Reports it holds; this question is "
-                "not one the Reports can answer.")}}
+            return {"outcome": {"kind": "refusal",
+                                "text": await self._out_of_scope(ctx, state)}}
         if intent == Intent.NEEDS_CLARIFICATION.value and u.get("clarification"):
             return {"outcome": {"kind": "clarification", "text": str(u["clarification"])}}
 
@@ -454,6 +457,36 @@ class SupervisorGraph:
                              "fdi.scope.reports": len(as_list(resolved["reports"])),
                              "fdi.scope.restricted": bool(pinned_views)})
         return {"scope": resolved}
+
+    async def _out_of_scope(self, ctx: RunContext, state: SupervisorState) -> str:
+        """Why the Reports cannot answer the question, and -- for the Companies
+        it names, each resolved exactly (never a guess, never outside a pinned
+        scope) -- the asked Fiscal years FDI holds no Report of and what it
+        holds (F-AN-4)."""
+        u = state.get("understanding") or {}
+        pinned = {c for c in as_list((state.get("hint") or {}).get("company_ids"))
+                  if isinstance(c, str)}
+        names = [n for n in as_list(u.get("company_names")) if isinstance(n, str)]
+        companies: list[dict[str, object]] = []
+        reports: list[dict[str, object]] = []
+        if names:
+            async with ctx.session() as s:
+                registry = CompanyRegistry(s, ctx.deps.store)
+                for name in names[:3]:
+                    found = (await registry.resolve_company(name)).company
+                    if (found is None or (pinned and found.id not in pinned)
+                            or any(c["company_id"] == found.id for c in companies)):
+                        continue
+                    companies.append({"company_id": found.id, "name": found.name})
+                    reports += [{"fiscal_year": r.fiscal_year, "bases": list(r.bases_present),
+                                 "company_id": found.id}
+                                for r in await registry.company_reports(found.id)]
+                await s.rollback()
+        missing, holdings = scope_gaps({"scope": {
+            "companies": companies, "reports": reports,
+            "fiscal_years": fiscal_years(as_list(u.get("fiscal_years")))}})
+        # Registry names and Fiscal-year labels only: no value is stated.
+        return out_of_scope_answer(missing, holdings)
 
     # ------------------------------------------------------------ plan
 
@@ -967,19 +1000,22 @@ class SupervisorGraph:
         # name may carry digits), are not claims FDI makes.
         allowed = [*figures_in(state["question"]), *figures_in(lead)]
         # Nothing verified: the answer states the gaps the fact tools
-        # reported and what FDI holds (#140) -- absence, never a value.
-        gaps, holdings = await self._gaps(ctx, state) if not verified else ([], [])
+        # reported -- else the asked years and basis FDI holds no Report of
+        # (F-AN-4) -- and what FDI holds (#140): absence, never a value.
+        gaps, missing, holdings = (await self._gaps(ctx, state) if not verified
+                                   else ([], [], []))
         # The guardrail's verdict on the model's prose (O2): one
         # `answer.policy` span.
         with tracing.span("answer.policy") as policy_span:
             offending = 0
             if text is None:
-                policy_text = render_answer(verified, lead=lead, gaps=gaps, holdings=holdings)
+                policy_text = render_answer(verified, lead=lead, gaps=gaps, missing=missing,
+                                            holdings=holdings)
                 replaced = False
-                if gaps and unverified_figures(policy_text, verified, allowed):
+                if (gaps or missing or holdings) and unverified_figures(
+                        policy_text, verified, allowed):
                     # A name carrying digits: the policy admits no figure,
                     # so the gaps are not stated.
-                    gaps = []
                     policy_text = render_answer(verified, lead=lead)
             else:
                 outcome = enforce(text, verified, lead=lead, allowed=allowed)
@@ -1005,16 +1041,22 @@ class SupervisorGraph:
         }, "stop_reason": stop_reason}
 
     async def _gaps(self, ctx: RunContext, state: SupervisorState
-                    ) -> tuple[list[AnswerGap], list[Holding]]:
+                    ) -> tuple[list[AnswerGap], list[Missing], list[Holding]]:
         """The gaps the run's fact-tool calls reported, named, and what FDI
-        holds for their Companies (#140)."""
+        holds for their Companies (#140) -- or, when no tool reported one FDI
+        can name, the asked Fiscal years and basis the scope's Reports do not
+        cover, and what FDI holds for the scope's Companies (F-AN-4)."""
         reported = run_gaps(await ctx.invocations(), state)
-        if not reported:
-            return [], []
-        async with ctx.session() as s:
-            concepts = await FinancialFactService(session=s, store=ctx.deps.store).concepts()
-            await s.rollback()
-        return answer_gaps(reported, state, {tag: c.name for tag, c in concepts.items()})
+        if reported:
+            async with ctx.session() as s:
+                concepts = await FinancialFactService(session=s, store=ctx.deps.store).concepts()
+                await s.rollback()
+            gaps, holdings = answer_gaps(reported, state,
+                                         {tag: c.name for tag, c in concepts.items()})
+            if gaps:
+                return gaps, [], holdings
+        missing, holdings = scope_gaps(state)
+        return [], missing, holdings
 
     async def _stream_answer(self, ctx: RunContext, state: SupervisorState, kind: str,
                              text: str) -> None:

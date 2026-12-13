@@ -176,3 +176,59 @@ def test_holdings_are_stated_even_for_a_company_with_no_reports() -> None:
                                              reason="no_report")],
                          holdings=[Holding(company="ACME", fiscal_years=())])
     assert "FDI holds no Reports of ACME." in text
+
+
+# --- why, when no tool reported a gap, and out of scope (F-AN-4) ------------
+
+
+def test_a_year_or_basis_the_scope_asked_for_and_fdi_lacks_is_said_with_what_it_holds(
+) -> None:
+    from fdi.modules.agents.domain.answer_policy import Holding, Missing, render_answer
+
+    tcs = Holding(company="TCS", fiscal_years=(("FY2024-25", ("consolidated",)),
+                                               ("FY2025-26", ("consolidated",))))
+    text = render_answer([], lead="Scope -- Company: TCS.",
+                         missing=[Missing(company="TCS", fiscal_year="FY2027-28"),
+                                  Missing(company="TCS", fiscal_year="FY2025-26",
+                                          basis="standalone")],
+                         holdings=[tcs])
+    assert "could not verify" not in text
+    assert "FDI holds no Report of TCS for FY2027-28." in text
+    assert "TCS's FY2025-26 Report has no standalone statements." in text
+    assert "FDI holds FY2024-25 (consolidated) and FY2025-26 (consolidated) for TCS." in text
+    assert unverified_figures(text, []) == []
+
+
+def test_with_nothing_missing_it_could_not_verify_but_still_says_what_fdi_holds() -> None:
+    from fdi.modules.agents.domain.answer_policy import Holding, render_answer
+
+    text = render_answer([], holdings=[Holding(company="TCS", fiscal_years=(
+        ("FY2025-26", ("consolidated",)),))])
+    assert "could not verify" in text
+    assert "FDI holds FY2025-26 (consolidated) for TCS." in text
+
+
+def test_a_tool_reported_gap_is_stated_before_anything_the_scope_lacks() -> None:
+    from fdi.modules.agents.domain.answer_policy import AnswerGap, Missing, render_answer
+
+    text = render_answer([], gaps=[AnswerGap(company="TCS", concept="Revenue",
+                                             fiscal_year="FY2027-28", basis="consolidated",
+                                             reason="no_report")],
+                         missing=[Missing(company="TCS", fiscal_year="FY2027-28")])
+    assert text.index("No consolidated Revenue") < text.index("FDI holds no Report of TCS")
+
+
+def test_out_of_scope_says_why_and_what_fdi_holds_never_a_figure() -> None:
+    from fdi.modules.agents.domain.answer_policy import Holding, Missing, out_of_scope_answer
+
+    text = out_of_scope_answer(
+        missing=[Missing(company="TCS", fiscal_year="FY2029-30")],
+        holdings=[Holding(company="TCS", fiscal_years=(("FY2025-26", ("consolidated",)),))])
+    # The limitation: historical Reports only -- no forecasts, no live market data.
+    assert "forecast" in text and "live market data" in text and "share price" in text
+    assert "FDI holds no Report of TCS for FY2029-30." in text
+    assert "FDI holds FY2025-26 (consolidated) for TCS." in text
+    assert unverified_figures(text, []) == []
+    # A question naming no Company still gets the limitation.
+    bare = out_of_scope_answer()
+    assert "forecast" in bare and "FDI holds" not in bare
