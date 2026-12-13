@@ -57,7 +57,8 @@ The deterministic figure checks are `supervisor.verification`.
 import asyncio
 import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, date, datetime
 from typing import Any
 
 import structlog
@@ -140,7 +141,14 @@ from fdi.modules.research.supervisor.output import (
     fiscal_years,
     report_kind,
 )
+from fdi.modules.research.supervisor.periods import (
+    carried_scope,
+    current_fiscal_year,
+    latest_years,
+    resolve_fiscal_years,
+)
 from fdi.modules.research.supervisor.scope import (
+    clarification_settled,
     no_reports,
     outside_scope,
     scope_line,
@@ -201,8 +209,12 @@ class SupervisorGraph:
 
     name = SUPERVISOR_GRAPH
 
-    def __init__(self, registry: ToolRegistry | None = None) -> None:
+    def __init__(self, registry: ToolRegistry | None = None,
+                 today: Callable[[], date] | None = None) -> None:
         self._registry = registry or agent_registry()
+        # Relative periods ("last financial year") are read against this
+        # date, never the model's own clock (F-AN-7).
+        self._today = today or (lambda: datetime.now(UTC).date())
         self._writer = ReportWriter(self._registry)
 
     # ------------------------------------------------------------ submit-time
@@ -280,11 +292,19 @@ class SupervisorGraph:
             stop = await ctx.guard("step")
             if stop is not None:
                 return {"stop_reason": stop.value}
+            today = self._today()
+            carried = as_map((state.get("memory") or {}).get("scope"))
             user = json.dumps({"question": state["question"],
+                               "today": today.isoformat(),
+                               "current_fiscal_year": current_fiscal_year(today),
                                "conversation": state.get("memory", {}).get("messages", []),
                                "known_scope": {k: v for k, v in (state.get("hint") or {}).items()
                                                if k in ("company_id", "company_ids",
-                                                        "fiscal_years", "basis") and v}},
+                                                        "fiscal_years", "basis") and v},
+                               # F-AN-8: what the previous answer was about.
+                               "previous_scope": {k: v for k, v in carried.items()
+                                                  if k in ("company_names", "fiscal_years",
+                                                           "basis") and v}},
                               ensure_ascii=False)
             body = await self._ask_json(ctx, ctx.prompt("understand"), user,
                                         operation=Operation.UNDERSTAND, step=0,
@@ -354,6 +374,8 @@ class SupervisorGraph:
                 rows = await ConversationRepository(s).recent_messages(
                     conversation_id, before_run=ctx.run_id, limit=40)
                 memory = assemble_memory([(m.role, m.text, m.claims or []) for m in rows]).body()
+                # F-AN-8: the previous answer's scope, a follow-up's default.
+                memory["scope"] = carried_scope([(m.role, m.scope) for m in rows])
             if isinstance(session_id, str):
                 found = await ResearchService(s).memory(session_id)
                 known = {(c.get("text"), c.get("value"), c.get("fiscal_year"))
@@ -377,8 +399,12 @@ class SupervisorGraph:
         if intent == Intent.OUT_OF_SCOPE.value:
             return {"outcome": {"kind": "refusal",
                                 "text": await self._out_of_scope(ctx, state)}}
-        if intent == Intent.NEEDS_CLARIFICATION.value and u.get("clarification"):
-            return {"outcome": {"kind": "clarification", "text": str(u["clarification"])}}
+        # Asked only if the scope below does not settle it (F-AN-8).
+        clarification = (str(u["clarification"]) if intent == Intent.NEEDS_CLARIFICATION.value
+                         and u.get("clarification") else None)
+        carried = as_map((state.get("memory") or {}).get("scope"))
+        carried_ids = [c for c in as_list(carried.get("company_ids")) if isinstance(c, str)]
+        from_carried = False
 
         pinned = [c for c in as_list(hint.get("company_ids")) if isinstance(c, str)]
         companies: list[dict[str, object]] = []
@@ -408,6 +434,10 @@ class SupervisorGraph:
                             f"\"{name}\" is outside this conversation's scope "
                             f"({scope_names}). Add it to the scope to ask about it.")}}
                     options = inside
+                if len(options) > 1 and len(
+                        known := [o for o in options if o[0] in carried_ids]) == 1:
+                    # The Company the conversation is already about.
+                    options = known
                 if len(options) > 1:
                     listed = ", ".join(o[1] for o in options[:5])
                     return {"outcome": {"kind": "clarification", "text": (
@@ -427,13 +457,36 @@ class SupervisorGraph:
             if not companies:
                 for v in pinned_views:
                     companies.append(await entry(v.id, v.name))
+            if not companies and not pinned:
+                # A follow-up naming no Company is about the previous
+                # answer's (F-AN-8).
+                for company_id in carried_ids[:3]:
+                    view = await registry.get_company(company_id)
+                    if view is not None:
+                        companies.append(await entry(view.id, view.name))
+                        from_carried = True
             if not companies and not pinned and isinstance(hint.get("company_id"), str):
                 view = await registry.get_company(str(hint["company_id"]))
                 if view is not None:
                     companies.append(await entry(view.id, view.name))
-        years = fiscal_years([*as_list(u.get("fiscal_years")),
-                              *as_list(hint.get("fiscal_years"))])
-        basis = u.get("basis") or hint.get("basis")
+        if clarification is not None:
+            if not clarification_settled(companies=len(companies), named=bool(names),
+                                         carried=from_carried):
+                return {"outcome": {"kind": "clarification", "text": clarification}}
+            intent = Intent.LOOKUP.value
+        held = {str(c["company_id"]): (str(c["name"]), [
+            str(r["fiscal_year"]) for r in as_list(c["reports"])
+            if isinstance(r, Mapping) and r.get("fiscal_year")]) for c in companies}
+        years, period_note = resolve_fiscal_years(
+            state["question"],
+            understood=fiscal_years([*as_list(u.get("fiscal_years")),
+                                     *as_list(hint.get("fiscal_years"))]),
+            carried=fiscal_years(as_list(carried.get("fiscal_years"))),
+            held=held, today=self._today())
+        if not years and clarification is not None:
+            # The model asked for a year: read the latest Report, and say so.
+            years, period_note = latest_years(held, self._today())
+        basis = u.get("basis") or hint.get("basis") or carried.get("basis")
         first = companies[0] if companies else None
         resolved = {
             "company_id": first["company_id"] if first else None,
@@ -447,6 +500,8 @@ class SupervisorGraph:
             "reports": [r for c in companies for r in as_list(c["reports"])],
             "fiscal_years": years, "basis": basis,
         }
+        if period_note:
+            resolved["period_note"] = period_note
         await ctx.emit(event(EventType.SCOPE_RESOLVED,
                              company_id=first["company_id"] if first else None,
                              company_ids=[str(c["company_id"]) for c in companies],
@@ -456,7 +511,7 @@ class SupervisorGraph:
         tracing.set_current({"fdi.scope.companies": len(companies),
                              "fdi.scope.reports": len(as_list(resolved["reports"])),
                              "fdi.scope.restricted": bool(pinned_views)})
-        return {"scope": resolved}
+        return {"scope": resolved, "intent": intent}
 
     async def _out_of_scope(self, ctx: RunContext, state: SupervisorState) -> str:
         """Why the Reports cannot answer the question, and -- for the Companies

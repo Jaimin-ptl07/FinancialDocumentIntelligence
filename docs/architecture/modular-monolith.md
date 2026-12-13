@@ -311,7 +311,10 @@ or user message. Paths are relative to `backend/src/fdi/`.
      output models: `modules/research/supervisor/output.py`).
    - `scope` resolves Companies through `CompanyRegistry` (`modules/companies`;
      the node's readers are in `modules/research/supervisor/scope.py`); an ambiguous
-     one becomes a clarifying question.
+     one becomes a clarifying question. A follow-up naming no Company carries the
+     previous answer's scope, and relative periods ("last financial year", "the
+     year before") are read in code against today and the Company's held Fiscal
+     years (`modules/research/supervisor/periods.py`).
    - `plan` builds Agent tasks for the specialists; the plan is validated by
      `modules/agents/domain/plan.py` (helpers in `modules/research/supervisor/tasks.py`).
 8. **Specialists think and act.** In `research` each running task alternates:

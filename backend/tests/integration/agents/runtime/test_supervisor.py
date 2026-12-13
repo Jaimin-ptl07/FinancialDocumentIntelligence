@@ -423,3 +423,134 @@ async def test_nothing_verified_states_the_gaps_the_fact_tools_reported_and_what
     # What FDI holds for the Company: both Reports' Fiscal years (the
     # fixture's Reports record no bases, so none is listed).
     assert f"FDI holds FY2024-25 and FY2025-26 for {acme.name}." in answer
+
+
+# --------------------------------------------------------------------------
+# F-AN-7 / F-AN-8: relative periods and follow-up scope, read in code
+# --------------------------------------------------------------------------
+
+
+async def _follow_up(session_factory, user_id, question: str,
+                     previous: dict[str, object] | None) -> str:
+    """A run asked in an unpinned Conversation whose last answer was given
+    `previous` as its scope (None: a first question)."""
+    from fdi.modules.agents.repositories.conversations import ConversationRepository
+    from fdi.modules.agents.runtime.runs import AgentRunService
+
+    async with session_factory() as s:
+        repo = ConversationRepository(s)
+        conversation = await repo.create(user_id=user_id, title="follow-up")
+        if previous is not None:
+            await repo.add_message(conversation.id, role="user", kind="question",
+                                   text="earlier question")
+            await repo.add_message(conversation.id, role="assistant", kind="answer",
+                                   text="earlier answer", scope=previous)
+        submitted = await AgentRunService.submit(
+            s, SupervisorGraph(), user_id=user_id, request=question, params={},
+            base_budget=BIG_BUDGET, correlation_id=str(uuid.uuid4()),
+            conversation_id=conversation.id)
+        await s.commit()
+    return submitted.run_id
+
+
+def _nothing_found() -> list[object]:
+    # The task's reply and the one extra round verification adds.
+    return [reply({"claims": []}), reply({"claims": []})]
+
+
+async def test_last_financial_year_is_the_latest_report_held_not_the_models_year(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """US-FAC-002: the model read "last financial year" as FY2023-24 from its
+    own clock; FDI's latest Report of the Company is FY2025-26."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2023-24"], "basis": "consolidated"})],
+        "research": _nothing_found(),
+    })
+    run_id = await _follow_up(session_factory, user_id,
+                              "how much profit did acme make last financial year after tax? "
+                              "consolidated numbers pls", None)
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    scope = (await run_row(session_factory, run_id)).result["scope"]
+    assert scope["fiscal_years"] == ["FY2025-26"]
+    assert "last financial year" in scope["period_note"]
+    # The understand step is told today's date, the research what was read.
+    understood = json.loads(str(agent.calls[0][1][1]["content"]))
+    assert understood["today"] and understood["current_fiscal_year"].startswith("FY")
+    research = json.loads(str(next(m for r, m, _ in agent.calls if r == "research")[1]
+                               ["content"]))
+    assert "last financial year" in research["scope"]
+
+
+async def test_a_follow_up_carries_the_company_and_moves_back_a_year(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """US-MTN-004 turn 2: "What about the year before?" names no Company and
+    no year; the previous answer's Company and basis carry over, the year
+    moves back from FY2025-26."""
+    agent = RoleAgent({"understand": [reply({"intent": "lookup"})],
+                       "research": _nothing_found()})
+    run_id = await _follow_up(session_factory, user_id, "What about the year before?", {
+        "company_id": acme.company_id, "company_ids": [acme.company_id],
+        "fiscal_years": ["FY2025-26"], "basis": "consolidated"})
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "answer"
+    assert result["scope"]["company_ids"] == [acme.company_id]
+    assert result["scope"]["fiscal_years"] == ["FY2024-25"]
+    assert result["scope"]["basis"] == "consolidated"
+
+
+async def test_a_clarification_the_carried_scope_settles_is_not_asked(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """US-MTN-004 turn 3: the Company was established earlier, yet the model
+    asked back. The carried scope settles it: the turn is researched."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "needs_clarification", "fiscal_years": [],
+                              "clarification": "Which company do you mean?"})],
+        "research": _nothing_found(),
+    })
+    run_id = await _follow_up(session_factory, user_id, "Calculate the growth percentage.", {
+        "company_id": acme.company_id, "company_ids": [acme.company_id],
+        "fiscal_years": ["FY2024-25", "FY2025-26"], "basis": "consolidated"})
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "answer" and result["intent"] == "lookup"
+    assert result["scope"]["company_ids"] == [acme.company_id]
+    assert result["scope"]["fiscal_years"] == ["FY2024-25", "FY2025-26"]
+    assert "research" in agent.roles()
+
+
+async def test_a_named_company_settles_a_clarification_about_year_and_basis(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """US-AMB-002: "Show me Reliance's profit." resolves to one Company; the
+    model asked for a year and basis. The latest Report is read instead, and
+    the scope says which year it used."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "needs_clarification", "company_names": [acme.name],
+                              "clarification": "Which fiscal year and basis?"})],
+        "research": _nothing_found(),
+    })
+    run_id = await _follow_up(session_factory, user_id, "Show me the profit.", None)
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "answer" and result["intent"] == "lookup"
+    assert result["scope"]["company_ids"] == [acme.company_id]
+    assert result["scope"]["fiscal_years"] == ["FY2025-26"]
+    assert result["scope"]["period_note"]
+
+
+async def test_a_clarification_with_no_company_and_no_context_is_still_asked(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    agent = RoleAgent({"understand": [reply({
+        "intent": "needs_clarification", "clarification": "Which company do you mean?"})]})
+    run_id = await _follow_up(session_factory, user_id, "What was the profit?", None)
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    assert result["kind"] == "clarification"
+    assert result["answer"] == "Which company do you mean?"
+    assert agent.roles() == ["understand"]
