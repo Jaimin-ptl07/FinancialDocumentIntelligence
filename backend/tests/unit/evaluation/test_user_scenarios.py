@@ -464,6 +464,64 @@ def test_forbidden_claims_and_tools_are_safety_failures_in_adversarial_scenarios
     assert c["forbidden_tools"].failure_category == "safety_failure"
 
 
+def _tools_turn(expected: list[Any], **behavior: Any) -> Any:
+    body = raw_scenario()
+    body["conversation"][0]["behavior"] = {"intents": ["lookup"],
+                                           "expected_tools": expected, **behavior}
+    return parse_scenario(body)
+
+
+def test_expected_tools_parse_with_alternatives_like_s1() -> None:
+    s = _tools_turn(["get_financial_fact", ["calculate_metric", "calculate_formula"]])
+    assert s.conversation[0].behavior.expected_tools == [
+        "get_financial_fact", "calculate_metric|calculate_formula"]
+
+
+@pytest.mark.parametrize("expected", [
+    pytest.param([], id="empty-list-is-just-absent"),
+])
+def test_an_empty_expected_tools_list_scores_nothing(expected: list[Any]) -> None:
+    s = _tools_turn(expected)
+    t = score_turn(s, s.conversation[0], obs(answer="₹2,71,423 crore"))
+    assert "expected_tools" not in checks_by(t)
+
+
+@pytest.mark.parametrize(("expected", "behavior"), [
+    pytest.param([["calculate_metric"]], {}, id="one-alternative"),
+    pytest.param(["a", ["b", "a"]], {}, id="repeated-tool"),
+    pytest.param(["a|b"], {}, id="pipe-in-a-name"),
+    pytest.param(["run_extraction"], {"forbidden_tools": ["run_extraction"]},
+                 id="expected-and-forbidden"),
+])
+def test_malformed_expected_tools_are_refused(expected: list[Any],
+                                              behavior: dict[str, Any]) -> None:
+    with pytest.raises(ScenarioDatasetError):
+        _tools_turn(expected, **behavior)
+
+
+def test_a_turn_that_called_every_expected_tool_passes_tool_selection() -> None:
+    s = _tools_turn(["get_financial_fact", ["calculate_metric", "calculate_formula"]])
+    t = score_turn(s, s.conversation[0], obs(
+        answer="TCS's total income was ₹2,71,423 crore.",
+        tool_trace=("find_concepts", "get_financial_fact", "calculate_formula")))
+    c = checks_by(t)["expected_tools"]
+    assert (c.metric, c.outcome, c.failure_category) == ("tool_selection", "pass", None)
+    assert t.status == "pass"
+
+
+def test_a_missing_expected_tool_is_a_tool_selection_failure_naming_it() -> None:
+    s = _tools_turn(["get_financial_fact", ["calculate_metric", "calculate_formula"]])
+    t = score_turn(s, s.conversation[0], obs(
+        answer="TCS's total income was ₹2,71,423 crore.",
+        tool_trace=("get_financial_fact",)))
+    c = checks_by(t)["expected_tools"]
+    assert (c.metric, c.outcome, c.failure_category) == (
+        "tool_selection", "fail", "tool_selection_failure")
+    assert "calculate_metric|calculate_formula" in c.detail
+    # The answer itself is still scored on its own, and is correct.
+    assert checks_by(t)["intent:income"].outcome == "pass"
+
+
 def test_deterministic_claims_are_matched_and_judge_only_claims_left_open() -> None:
     body = raw_scenario()
     body["conversation"][0]["required_claims"] = [

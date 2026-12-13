@@ -43,7 +43,9 @@ the scope the system should resolve (companies, fiscal years, basis, and
 companies it must NOT carry over), the supervisor intents it should
 recognise, gold-bearing intents, required claims (deterministic phrase
 alternatives, or judge-only when it has none), forbidden claims and tools,
-and specialists the plan should use. `context_dependent` marks a turn that
+the specialists the plan should use, and the tools the turn should call
+(`expected_tools`, S1's semantics: each entry a tool or a list of
+alternatives, any one of which will do). `context_dependent` marks a turn that
 only makes sense given the earlier ones ("And its profit after tax?").
 
 Pure (`domain` law): no I/O. The caller reads the files.
@@ -73,6 +75,8 @@ from fdi.modules.evaluation.domain.benchmark import (
     BenchmarkError,
     BenchmarkItem,
     parse_benchmark,
+    parse_expected_tools,
+    tool_alternatives,
 )
 
 Category = Literal[
@@ -209,6 +213,19 @@ class TurnBehavior(_Model):
     context_dependent: bool = False
     expected_specialists: list[_Text] = Field(default_factory=list)
     forbidden_tools: list[_Text] = Field(default_factory=list)
+    # S1's `gold.expected_tools`: entries are tool names, alternatives "|"-joined
+    # once validated. Empty: tool calls are not scored for the turn.
+    expected_tools: list[str] = Field(default_factory=list)
+
+    @field_validator("expected_tools", mode="before")
+    @classmethod
+    def _tools(cls, value: object) -> object:
+        if value == []:
+            return []
+        try:
+            return list(parse_expected_tools(value, "'expected_tools'"))
+        except BenchmarkError as exc:
+            raise ValueError(str(exc)) from None
 
     @property
     def accepted_responses(self) -> tuple[str, ...]:
@@ -224,6 +241,10 @@ class TurnBehavior(_Model):
             raise ValueError("must_clarify needs 'clarification' among the accepted responses")
         if not self.must_clarify and self.accepted_responses == ("clarification",):
             raise ValueError("a clarification-only response needs must_clarify true")
+        both = sorted({t for e in self.expected_tools for t in tool_alternatives(e)}
+                      & set(self.forbidden_tools))
+        if both:
+            raise ValueError(f"{both} both expected and forbidden")
         return self
 
 

@@ -11,6 +11,7 @@ from fdi.modules.evaluation.domain.benchmark import (
     GoldValue,
     fact_lookup_benchmark,
     parse_benchmark,
+    tool_alternatives,
 )
 
 _ITEM = {
@@ -59,6 +60,56 @@ def test_expected_tools_are_optional_and_parse_in_order() -> None:
     assert bench.items[0].gold.expected_tools == ("search", "get_tables")
 
 
+def test_an_expected_tools_entry_may_name_alternatives_any_one_of_which_will_do() -> None:
+    """A list inside the list is ONE requirement met by any of its tools;
+    it is kept as one entry, its names joined by '|'."""
+    bench = parse_benchmark(_body(_gold(
+        expected_tools=["find_concepts", ["calculate_metric", "calculate_formula"]])))
+    expected = bench.items[0].gold.expected_tools
+    assert expected == ("find_concepts", "calculate_metric|calculate_formula")
+    assert expected is not None
+    assert [tool_alternatives(e) for e in expected] == [
+        ("find_concepts",), ("calculate_metric", "calculate_formula")]
+
+
+def _capability(**gold: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "answerable": True, "expected_tools": ["list_metrics"],
+        "required_claims": ["Names net profit margin among the Metrics."],
+    }
+    body.update(gold)
+    return {"id": "capability:metrics", "kind": "capability",
+            "question": "Which metrics can you compute?", "gold": body}
+
+
+def test_a_capability_item_names_tools_and_claims_but_no_figure_or_page() -> None:
+    item = parse_benchmark(_body(_capability())).items[0]
+    assert item.kind == "capability"
+    assert item.gold.expected_tools == ("list_metrics",)
+    assert item.gold.values == () and item.gold.evidence == ()
+
+
+@pytest.mark.parametrize(
+    ("gold", "reason"),
+    [
+        ({"expected_tools": None},
+         "a capability item must name the 'gold.expected_tools' it is scored on"),
+        ({"required_claims": None}, "a capability item needs at least one required claim"),
+        ({"answerable": False}, "a capability item must be answerable"),
+        ({"values": [{"value": 1.0, "unit": "INR crore"}]},
+         "a capability item has no gold values"),
+        ({"evidence": [{"doc_key": "tcs-2025-26", "page": 1}]},
+         "a capability item has no gold evidence"),
+    ],
+)
+def test_a_capability_item_without_its_tools_or_with_a_figure_is_rejected(
+    gold: dict[str, object], reason: str
+) -> None:
+    with pytest.raises(BenchmarkError) as exc:
+        parse_benchmark(_body(_capability(**gold)))
+    assert str(exc.value) == f"item 'capability:metrics': {reason}"
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
@@ -103,6 +154,18 @@ def test_expected_tools_are_optional_and_parse_in_order() -> None:
          "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' #1 must be a non-empty string"),
         (_body(_gold(expected_tools=["search", "get_tables", "search"])),
          "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' names 'search' twice"),
+        (_body(_gold(expected_tools=[["search"]])),
+         "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' #0 must name at least two "
+         "alternative tools"),
+        (_body(_gold(expected_tools=[["search", 7]])),
+         "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' #0 must be a non-empty string"),
+        (_body(_gold(expected_tools=["search", ["get_tables", "search"]])),
+         "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' names 'search' twice"),
+        (_body(_gold(expected_tools=["search|get_tables"])),
+         "item 'fact_lookup:TCS:PATR': 'gold.expected_tools' #0 must not contain '|' "
+         "(write alternatives as a list)"),
+        (_body(_gold(expected_tools=[["search", "get_tables"]], forbidden_tools=["get_tables"])),
+         "item 'fact_lookup:TCS:PATR': 'get_tables' is both expected and forbidden"),
     ],
 )
 def test_a_malformed_benchmark_is_rejected_with_its_reason(body: object, reason: str) -> None:
@@ -171,6 +234,11 @@ def test_every_ground_truth_value_becomes_one_fact_lookup_item() -> None:
     assert remc.doc_keys == ("rites-2024-25",)
     assert remc.gold.values[0] == GoldValue(value=-2681.75, unit="INR lakh", tolerance=0.005)
     assert remc.gold.evidence == (Evidence(doc_key="rites-2024-25", page=61),)
+
+    # A printed statement line is a stored Financial fact: a correct run
+    # reads it with get_financial_fact (every fact_lookup item, 59 of 59, in
+    # the 2026-12-13 live run did).
+    assert {i.gold.expected_tools for i in bench.items} == {("get_financial_fact",)}
 
 
 def test_generation_is_stable_whatever_order_the_files_arrive_in() -> None:

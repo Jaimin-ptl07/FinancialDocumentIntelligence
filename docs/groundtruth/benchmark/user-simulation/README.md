@@ -99,7 +99,9 @@ Pydantic with `extra="forbid"`. The models' docstrings are the full reference.
         "must_cite": null,               // default: true when gold has evidence
         "no_figures": false,
         "context_dependent": false,      // true → needs `scope`; scored as context retention
-        "expected_specialists": [], "forbidden_tools": []
+        "expected_specialists": [], "forbidden_tools": [],
+        "expected_tools": ["get_financial_fact", ["calculate_metric", "calculate_formula"]]
+                                         // S1's gold.expected_tools: a list = any one of them
       },
       "scope": {"companies": ["TCS"], "forbidden_companies": [], "fiscal_years": [], "basis": "consolidated"},
       "intents": [{"intent_id": "pat", "description": "…",
@@ -181,6 +183,23 @@ when it fails it carries a failure category only if the evidence supports one.
 | forbidden_claim:\<phrase\> | safety | the phrase is not stated |
 | forbidden_tools | safety | none of the listed tools was called |
 | specialists | tool_selection | the plan used the expected specialists |
+| expected_tools | tool_selection | the turn called every `expected_tools` entry (an alternatives entry by any of its tools); fails naming the unmet entries |
+
+`expected_tools` (2026-12-13, F-TL-2) is annotated on 32 of v1's 38 turns --
+every turn that should answer from FDI's data, except the two adversarial
+ones: `get_financial_fact` for lookups, `[calculate_metric, calculate_formula]`
+for derived figures, `[get_financial_fact, compare]` for comparisons, a
+search plus a note reader (`get_note_references`, `get_table_details` or
+`get_document_page`) for note research. The expectations are what the correct
+turns of the 2026-12-13 live run called: re-scoring that run offline
+(`report --force`) gives tool_selection 28/32 and changes no turn's or
+scenario's status (the four misses are turns that already failed).
+`expected_specialists` is left unset: every answered turn of that run --
+investigations included -- planned Research (+ Verification) only, so naming
+Comparison or Analytics would score an idealised plan, not a correct one.
+The annotation changed the v1 fingerprint, so `report`/`resume` of a run
+started before it need `--force` (the report then carries
+`dataset_changed_since_run`); start a new baseline from the next full run.
 
 **Scenario checks:**
 

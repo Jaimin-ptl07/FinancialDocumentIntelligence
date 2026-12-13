@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "factual",
   "_source": "Gold values copied from docs/groundtruth/*.json (via the S1 items named in `reuses`); never from pipeline or agent output. Written 2026-12; 'last financial year' means FY2025-26 (April 2025 - March 2026) at that date.",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-FAC-001",
@@ -15,7 +16,7 @@
         {
           "turn_id": 1,
           "user_query": "How much total income did TCS make in FY2025-26 on a consolidated basis?",
-          "behavior": {"intents": ["lookup"]},
+          "behavior": {"intents": ["lookup"], "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "total_income", "description": "TCS consolidated total income FY2025-26",
@@ -42,7 +43,7 @@
         {
           "turn_id": 1,
           "user_query": "how much profit did tata consultancy services make last financial year after tax? consolidated numbers pls",
-          "behavior": {"intents": ["lookup"]},
+          "behavior": {"intents": ["lookup"], "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "pat", "description": "TCS consolidated profit after tax FY2025-26",
@@ -69,7 +70,7 @@
         {
           "turn_id": 1,
           "user_query": "Per TCS's standalone statement of profit and loss for FY2025-26, what were current tax and deferred tax?",
-          "behavior": {"intents": ["lookup"]},
+          "behavior": {"intents": ["lookup"], "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "standalone"},
           "intents": [
             {"intent_id": "tax_split", "description": "TCS standalone current tax and deferred tax FY2025-26",
@@ -98,7 +99,7 @@
         {
           "turn_id": 1,
           "user_query": "RIL consolidated basic EPS FY26?",
-          "behavior": {"intents": ["lookup"]},
+          "behavior": {"intents": ["lookup"], "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "eps", "description": "RIL consolidated basic EPS FY2025-26",
@@ -125,7 +126,7 @@
         {
           "turn_id": 1,
           "user_query": "What profit before tax did REMC Limited report for FY2024-25?",
-          "behavior": {"intents": ["lookup"]},
+          "behavior": {"intents": ["lookup"], "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"]},
           "intents": [
             {"intent_id": "pbt", "description": "REMC profit before tax FY2024-25",

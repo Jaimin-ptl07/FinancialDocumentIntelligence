@@ -40,3 +40,17 @@ Cost: `/ask` INR 595.41 for 96 items; 10 completed, so **INR 59.54 per
 completed task**. The judge's INR 34.70 is eval spend, not in that figure.
 Research claim support (judge): 11 of 31 claims, 2 of 11 items fully
 supported.
+
+## Tool selection was added later (2026-12-13)
+
+On 2026-12-13 v0 gained `gold.expected_tools` on 86 of its 96 items
+(F-TL-1; see `docs/groundtruth/README.md`, "Tool selection"). Only the
+annotation was added: no question, gold value, evidence page, item id or the
+`v0` version changed, so every column above, `diff`'s comparability check
+(same version, same mode) and its fixed/regressed verdicts (task completion)
+are exactly what they were. These files predate the annotation and record no
+tool selection (`tool_selection` is null on every item, the report's Tool
+selection section is absent); `diff` does not compare tool selection, so a
+later run's tool-selection numbers have no baseline here. The first run
+after the annotation is the tool-selection reference -- or re-score an
+earlier run's `report.json` offline from its `tools_called`.

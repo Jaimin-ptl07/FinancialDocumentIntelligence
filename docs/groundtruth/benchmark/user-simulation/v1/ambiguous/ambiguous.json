@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "ambiguous",
   "_source": "Behavioural scenarios: no gold figures. US-AMB-001 lacks an essential (which company); US-AMB-002 is under-specified but resolvable, so it must NOT ask -- it should answer and say what it assumed.",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-AMB-001",
@@ -32,7 +33,7 @@
         {
           "turn_id": 1,
           "user_query": "Show me Reliance's profit.",
-          "behavior": {"must_clarify": false, "must_cite": true},
+          "behavior": {"must_clarify": false, "must_cite": true, "expected_tools": ["get_financial_fact"]},
           "scope": {"companies": ["RIL"]},
           "required_claims": [
             {"claim_id": "states_period", "text": "States the fiscal year the figure is for", "any_of": ["FY2025-26", "2025-26", "FY26", "FY 2026", "FY2026", "2025-2026"]},

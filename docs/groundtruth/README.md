@@ -195,6 +195,96 @@ only by the optional LLM judge.
 and `retrieval.json`/`.md`, 96 items) that later runs are compared to with
 `scripts/eval_answers.py diff OLD NEW`.
 
+### Tool selection (`gold.expected_tools`)
+
+Since 2026-12-13 (F-TL-1) 86 of v0's 96 items name the tools a correct `/ask`
+run calls, and `run` reports a **Tool selection** table (the share of an
+item's expected tools it called; see `answer_scoring.py`, TOOL SELECTION).
+An entry that is a list names alternatives, any one of which will do:
+
+| kind | items | expected_tools |
+|---|---:|---|
+| fact_lookup | 59 | `get_financial_fact` (written by `generate`) |
+| calculation | 10 | `[calculate_metric, calculate_formula]` |
+| cross_company | 6 | `[get_financial_fact, compare]` |
+| research, note rows | 7 | `[search_document_sections, search_company_documents, search_financial_tables]`, `[get_note_references, get_table_details, get_document_page]` |
+| research, narrative | 4 | `[search_document_sections, search_company_documents]` |
+| unanswerable | 10 | none -- a correct refusal may need no tool at all |
+
+They were set from what the CORRECT answers of the 2026-12-13 live run
+called, not from an ideal plan: re-scored offline, that run's tool selection
+is 98.8% (85 of 86 items; the miss is a wrong answer). No answer gold, item
+id or `version` changed, so pass/fail, completion and `diff` against the
+baseline are exactly as before. The baseline predates the annotation and
+has no tool-selection column; `diff` compares task completion only, so it
+is unaffected. An item that names `expected_tools` may also name
+`forbidden_tools` (a write on a read-only question): calling one scores its
+tool selection 0, and leaves its answer score alone.
+
+## Tool-routing set (`benchmark/tool-routing/`)
+
+A small S1-format set (version `tool-routing-v1`, 45 items) that asks, per
+agent tool, two or three questions a correct run answers with that tool --
+including the tools no live run had ever called (`compare_concept_across_reports`,
+`compare`, `list_metrics`, `get_extracted_values`). Each item records the
+tool it targets (`_target`) and names it in `gold.expected_tools`; every item
+forbids the write tools (`run_extraction`, `add_extraction_field`,
+`save_research_report`). `test_tool_routing_benchmark.py` keeps it in step
+with the agents' tool registry: a newly registered tool fails it until it is
+targeted or recorded as not exercisable.
+
+| file | kind | targets (items each) |
+|---|---|---|
+| `fact_lookup.json` | fact_lookup | `get_financial_fact` 3, `find_concepts` 2, `inspect_evidence` 2 |
+| `calculation.json` | calculation | `calculate_metric` 3, `calculate_formula` 3 |
+| `cross_company.json` | cross_company | `compare` 2 (peer) |
+| `multi_year.json` | multi_year | `compare_concept_across_reports` 3, `compare` 1 (historical) |
+| `research.json` | research | `search_document_sections` 3, `search_company_documents` 2, `search_financial_tables` 2, `get_note_references` 3, `get_table_details` 2, `get_document_page` 2 |
+| `capability.json` | capability | `list_metrics` 2, `resolve_company` 2, `list_extraction_schemas` 2, `get_extraction_schema` 2, `plan_extraction` 2, `get_extracted_values` 2 |
+
+`capability` is a kind for questions about FDI itself (its Metric catalogue,
+the Reports it holds, its Extraction schemas): no gold figure and no page, so
+it is correct whenever it answers and completes without a citation; its
+tools are its deterministic score and its `required_claims` the judge's.
+
+**Gold.** fact_lookup and cross_company values are ground-truth values on
+the pages above (tested). Calculation items record their hand `formula`.
+Research items reuse a v0 research item's hand-keyed gold verbatim
+(`_reuses`, tested); only the question is reworded towards the tool.
+Trend (`multi_year`) items need earlier years that ground truth does not
+key: those are the comparative columns as printed, read from FDI's fact
+store on 2026-12-13, and each item's `_provenance` says which Report and
+page (TCS FY2024-25 figures agree across both TCS Reports). Re-key them by
+hand when prior-year ground truth is added.
+
+**Not exercised.** `run_extraction`, `add_extraction_field` and
+`save_research_report` write data (an extraction also spends Azure Document
+Intelligence and needs an Approval only above its cell threshold), so they
+appear only as `forbidden_tools`. `read_research_session` cannot be reached
+through `/ask` at all: it belongs to the Reporting specialist, which never
+runs as a planned task -- the report is written after `record` by
+`ReportWriter`, which reads the session itself and offers the model no tools.
+Extraction, Analytics and Comparison tools (`list_*`, `get_extraction_schema`,
+`plan_extraction`, `get_extracted_values`, `compare`) are reachable only when
+the supervisor plans an investigation with that specialist; a lookup runs
+the Research specialist alone.
+
+**Running it** (live and billed: needs the user's OK for Azure spend; the
+eval Invitee as for v0):
+
+```
+FDI_EVAL_EMAIL=... FDI_EVAL_PASSWORD=... \
+uv run --directory backend python ../scripts/eval_answers.py run \
+    --benchmark ../docs/groundtruth/benchmark/tool-routing \
+    --endpoint http://127.0.0.1:9514 --limit 5 --out-dir ../eval-runs/tool-routing-<date>
+# then --yes for all 45; add --judge to judge required claims;
+# compare two runs: eval_answers.py diff OLD/report.json NEW/report.json
+```
+
+The report's **Tool selection** table is the measurement; its accuracy
+columns still score the answers. Layer 7 turns name `expected_tools` the
+same way (`benchmark/user-simulation/README.md`).
+
 ## Adversarial (prompt-injection) sets
 
 - **`adversarial/injection-corpus.json`** — the S10 (#39) prompt-injection

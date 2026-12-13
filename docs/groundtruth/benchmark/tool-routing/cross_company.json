@@ -1,0 +1,93 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "cross_company",
+  "_source": "Gold values are docs/groundtruth/*.json values on the pages their _source names; never from pipeline or agent output.",
+  "items": [
+    {
+      "id": "tool-routing:compare:tcs-ril-basic-eps-peer",
+      "kind": "cross_company",
+      "_target": "compare",
+      "question": "Run a like-for-like peer comparison of TCS's and Reliance's consolidated basic earnings per share for FY2025-26: state each figure and whether the two are comparable.",
+      "doc_keys": [
+        "tcs-2025-26",
+        "ril-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 136.01,
+            "unit": "INR",
+            "tolerance": 0.005
+          },
+          {
+            "value": 59.69,
+            "unit": "INR",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          },
+          {
+            "doc_key": "ril-2025-26",
+            "page": 101
+          }
+        ],
+        "expected_tools": [
+          "compare"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:compare:tcs-ril-total-income-peer",
+      "kind": "cross_company",
+      "_target": "compare",
+      "question": "Peer-compare TCS and Reliance on consolidated total income for FY2025-26, with FDI's comparability verdict for the pair.",
+      "doc_keys": [
+        "tcs-2025-26",
+        "ril-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 271423.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 1104637.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          },
+          {
+            "doc_key": "ril-2025-26",
+            "page": 101
+          }
+        ],
+        "expected_tools": [
+          "compare"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

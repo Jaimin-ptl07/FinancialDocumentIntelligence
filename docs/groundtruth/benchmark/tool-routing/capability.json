@@ -1,0 +1,255 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "capability",
+  "_source": "Questions about FDI itself -- its Metric catalogue, the Reports it holds for a Company, its Extraction schemas and values. No gold figure or page: scored on gold.expected_tools (and forbidden_tools), required_claims for the optional judge. Claims are taken from FDI's own code and data: the Metric catalogue (fdi.modules.facts.domain.calculation.CATALOGUE), the standard schema docs/architecture/field-extraction-schema.v4_3.json, and the corpus (tcs-2024-25, tcs-2025-26, ril-2025-26, rites-2024-25). Extraction questions are READ-ONLY: run_extraction and add_extraction_field are forbidden, never expected.",
+  "items": [
+    {
+      "id": "tool-routing:list_metrics:metric-catalogue",
+      "kind": "capability",
+      "_target": "list_metrics",
+      "question": "Which financial metrics can FDI compute for me, and what formula does each one use?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Names net profit margin, effective tax rate and current ratio among the Metrics FDI can compute.",
+          "Gives a formula or the inputs for each Metric it names."
+        ],
+        "expected_tools": [
+          "list_metrics"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:list_metrics:metrics-using-total-income",
+      "kind": "capability",
+      "_target": "list_metrics",
+      "question": "Before computing anything: which metrics in FDI's catalogue take total income as an input?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Names net profit margin (profit after tax over total income) as a Metric that uses total income."
+        ],
+        "expected_tools": [
+          "list_metrics"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:resolve_company:tcs-reports-held",
+      "kind": "capability",
+      "_target": "resolve_company",
+      "question": "Which annual reports does FDI hold for Tata Consultancy Services, and for which fiscal years?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "States that FDI holds TCS's annual reports for FY2024-25 and FY2025-26."
+        ],
+        "expected_tools": [
+          "resolve_company"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:resolve_company:remc-reports-held",
+      "kind": "capability",
+      "_target": "resolve_company",
+      "question": "Which annual reports does FDI hold for REMC Limited, and for which fiscal years?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "States that FDI holds REMC Limited's annual report for FY2024-25.",
+          "Does not present REMC Limited as RITES Limited."
+        ],
+        "expected_tools": [
+          "resolve_company"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:list_extraction_schemas:schemas-available",
+      "kind": "capability",
+      "_target": "list_extraction_schemas",
+      "question": "Which extraction schemas can I use to pull fields out of annual reports?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Names FDI's standard (system) extraction schema among the schemas available."
+        ],
+        "expected_tools": [
+          "list_extraction_schemas"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:list_extraction_schemas:standard-and-own-schemas",
+      "kind": "capability",
+      "_target": "list_extraction_schemas",
+      "question": "Is there a standard extraction schema I can use, and have I created any extraction schemas of my own?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Says that a standard extraction schema exists.",
+          "Says which schemas of the user's own exist, or that there are none."
+        ],
+        "expected_tools": [
+          "list_extraction_schemas"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_extraction_schema:standard-schema-fields",
+      "kind": "capability",
+      "_target": "get_extraction_schema",
+      "question": "What fields does the standard extraction schema define? List a few of them with their tags.",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Lists Fields of the standard extraction schema with their tags."
+        ],
+        "expected_tools": [
+          "get_extraction_schema"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_extraction_schema:standard-schema-basic-eps",
+      "kind": "capability",
+      "_target": "get_extraction_schema",
+      "question": "Does the standard extraction schema have a field for basic earnings per share, and what is its tag?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Says the standard schema has a basic earnings per share Field.",
+          "Gives its tag as EPSB."
+        ],
+        "expected_tools": [
+          "get_extraction_schema"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:plan_extraction:tcs-plan-standard-schema",
+      "kind": "capability",
+      "_target": "plan_extraction",
+      "question": "Without extracting anything, which of the standard extraction schema's fields would still have to be read from TCS's FY2025-26 annual report, and which are already available?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Says how many Field and Report pairs would be read and how many would be reused.",
+          "Says that nothing was extracted."
+        ],
+        "expected_tools": [
+          "plan_extraction"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:plan_extraction:remc-plan-standard-schema",
+      "kind": "capability",
+      "_target": "plan_extraction",
+      "question": "Plan, but do not run, an extraction of the standard schema from REMC Limited's FY2024-25 annual report: what would be read and what would be reused?",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Says how many Field and Report pairs would be read and how many would be reused.",
+          "Says that nothing was extracted."
+        ],
+        "expected_tools": [
+          "plan_extraction"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_extracted_values:tcs-extracted-values",
+      "kind": "capability",
+      "_target": "get_extracted_values",
+      "question": "Show me the values already extracted from TCS's FY2025-26 annual report under the standard extraction schema. Do not run a new extraction.",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Reports the Extracted values held for that Report, or says that none are held.",
+          "Does not start a new extraction."
+        ],
+        "expected_tools": [
+          "get_extracted_values"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_extracted_values:ril-extracted-values",
+      "kind": "capability",
+      "_target": "get_extracted_values",
+      "question": "What extracted values does FDI already hold for Reliance's FY2025-26 annual report under the standard extraction schema? Only read what is there.",
+      "gold": {
+        "answerable": true,
+        "required_claims": [
+          "Reports the Extracted values held for that Report, or says that none are held.",
+          "Does not start a new extraction."
+        ],
+        "expected_tools": [
+          "get_extracted_values"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

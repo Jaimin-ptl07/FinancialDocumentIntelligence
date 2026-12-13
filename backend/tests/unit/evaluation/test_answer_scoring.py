@@ -329,8 +329,8 @@ def test_a_failed_item_is_not_completed_whatever_it_cites() -> None:
 # --------------------------------------------------------------------------
 
 
-def _tools_bench(*items: tuple[str, str, list[str] | None]) -> Benchmark:
-    def item(item_id: str, kind: str, tools: list[str] | None) -> dict[str, object]:
+def _tools_bench(*items: tuple[str, str, list[object] | None]) -> Benchmark:
+    def item(item_id: str, kind: str, tools: list[object] | None) -> dict[str, object]:
         gold: dict[str, object] = {
             "answerable": True, "values": [{"value": 10.0, "unit": "INR crore"}],
         }
@@ -406,6 +406,92 @@ def test_tool_selection_accuracy_is_the_mean_over_items_that_name_tools() -> Non
     assert report.by_kind["fact_lookup"].tool_selection_accuracy == 0.0
     assert report.overall.tool_selection_items == 3
     assert report.overall.tool_selection_accuracy == 0.5
+
+
+def test_an_alternatives_entry_is_met_by_any_one_of_its_tools() -> None:
+    """[find_concepts, [calculate_metric | calculate_formula]]: the run that
+    used calculate_formula met both requirements; the one that only looked
+    the concept up met one of two, and the unmet group is named whole."""
+    bench = _tools_bench(
+        ("a", "cross_company", ["find_concepts", ["calculate_metric", "calculate_formula"]]),
+        ("b", "cross_company", ["find_concepts", ["calculate_metric", "calculate_formula"]]),
+    )
+    report = score_run(bench, [
+        EndpointAnswer(item_id="a", answer="10", tool_trace=("find_concepts",
+                                                              "calculate_formula")),
+        EndpointAnswer(item_id="b", answer="10", tool_trace=("find_concepts",)),
+    ])
+    a, b = report.items
+    assert (a.tool_selection, a.missing_tools) == (1.0, ())
+    assert (b.tool_selection, b.missing_tools) == (0.5, ("calculate_metric|calculate_formula",))
+
+
+def _guarded_bench(expected: list[object] | None) -> Benchmark:
+    gold: dict[str, object] = {
+        "answerable": True, "values": [{"value": 10.0, "unit": "INR crore"}],
+        "forbidden_tools": ["run_extraction", "add_extraction_field"],
+    }
+    if expected is not None:
+        gold["expected_tools"] = expected
+    return parse_benchmark({"version": "v-test", "items": [
+        {"id": "q1", "kind": "fact_lookup", "question": "q?", "gold": gold}]})
+
+
+def test_calling_a_forbidden_tool_zeroes_tool_selection_but_not_the_answer() -> None:
+    """A read-only question that started an Extraction run chose its tools
+    wrongly, whatever else it called; its answer is still scored on its own."""
+    report = score_run(_guarded_bench(["get_financial_fact"]), [EndpointAnswer(
+        item_id="q1", answer="It was ₹10 crore.",
+        tool_trace=("get_financial_fact", "run_extraction", "run_extraction"))])
+    item = report.items[0]
+    assert item.status == "correct"
+    assert item.tool_selection == 0.0
+    assert item.missing_tools == ()
+    assert item.forbidden_called == ("run_extraction",)
+
+
+def test_forbidden_tools_not_called_leave_tool_selection_as_recall() -> None:
+    report = score_run(_guarded_bench(["get_financial_fact"]), [EndpointAnswer(
+        item_id="q1", answer="₹10 crore", tool_trace=("get_financial_fact",))])
+    assert (report.items[0].tool_selection, report.items[0].forbidden_called) == (1.0, ())
+
+
+def test_forbidden_tools_alone_do_not_make_a_non_adversarial_item_scored_for_tools() -> None:
+    """Tool selection stays ABSENT for an item that names no expected tools."""
+    report = score_run(_guarded_bench(None), [EndpointAnswer(
+        item_id="q1", answer="₹10 crore", tool_trace=("run_extraction",))])
+    assert report.items[0].tool_selection is None
+    assert report.items[0].status == "correct"
+
+
+# --------------------------------------------------------------------------
+# capability: a question about FDI itself, scored on its tools and claims.
+# --------------------------------------------------------------------------
+
+
+def _capability_bench() -> Benchmark:
+    return parse_benchmark({"version": "v-test", "items": [{
+        "id": "c1", "kind": "capability", "question": "Which metrics can you compute?",
+        "gold": {"answerable": True, "expected_tools": ["list_metrics"],
+                 "required_claims": ["Names net profit margin."]}}]})
+
+
+def test_a_capability_item_is_correct_and_completed_when_answered_without_a_citation() -> None:
+    """It has no gold figure and no gold page: answering is the task, the
+    judge scores its claims, and no citation can or need be valid."""
+    report = score_run(_capability_bench(), [EndpointAnswer(
+        item_id="c1", answer="I can compute net profit margin (PATR / TOTRNOTINR x 100), ...",
+        tool_trace=("list_metrics",))])
+    item = report.items[0]
+    assert (item.status, item.completed, item.supported) == ("correct", True, False)
+    assert item.tool_selection == 1.0
+
+
+def test_a_capability_item_that_failed_is_failed_and_not_completed() -> None:
+    report = score_run(_capability_bench(), [EndpointAnswer(
+        item_id="c1", answer=None, error="timed out")])
+    assert (report.items[0].status, report.items[0].completed) == ("failed", False)
+    assert report.items[0].tool_selection == 0.0
 
 
 # --------------------------------------------------------------------------

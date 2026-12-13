@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "comparative",
   "_source": "Gold values copied from docs/groundtruth/benchmark/v0/cross_company.json (the S1 items named in `reuses`).",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-CMP-001",
@@ -15,7 +16,7 @@
         {
           "turn_id": 1,
           "user_query": "Who earned more total income in FY2025-26 on a consolidated basis, TCS or Reliance? Give me both numbers.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["get_financial_fact", "compare"]]},
           "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "both_totals", "description": "each Company's consolidated total income",
@@ -47,7 +48,7 @@
         {
           "turn_id": 1,
           "user_query": "Compare TCS's and Reliance's consolidated basic EPS for FY2025-26.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["get_financial_fact", "compare"]]},
           "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "both_eps", "description": "each Company's consolidated basic EPS",
@@ -76,7 +77,7 @@
         {
           "turn_id": 1,
           "user_query": "Compare TCS's and Reliance's consolidated total comprehensive income for FY2025-26. Which of them had negative other comprehensive income?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["get_financial_fact", "compare"]]},
           "scope": {"companies": ["TCS", "RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "both_tci", "description": "each Company's total comprehensive income",

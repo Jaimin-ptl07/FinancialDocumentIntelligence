@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "exploratory",
   "_source": "Gold values, evidence pages and judge claims copied from docs/groundtruth/benchmark/v0/research.json (the S1 items named in `reuses`), hand-keyed from the Report PDFs' own text. The 1,388 crore exceptional item is the face figure that S1 item's question states.",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-EXP-001",
@@ -15,7 +16,7 @@
         {
           "turn_id": 1,
           "user_query": "TCS's other income looks sizeable for FY2025-26. What's actually in it?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["search_document_sections", "search_company_documents", "search_financial_tables"], ["get_note_references", "get_table_details", "get_document_page"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
           "intents": [
             {"intent_id": "composition", "description": "the components of other income",
@@ -50,7 +51,7 @@
         {
           "turn_id": 1,
           "user_query": "Why was TCS's FY2025-26 consolidated tax expense lower than what the statutory tax rate would imply?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["search_document_sections", "search_company_documents", "search_financial_tables"], ["get_note_references", "get_table_details", "get_document_page"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "reconciliation", "description": "the statutory-to-actual tax reconciliation",
@@ -86,7 +87,7 @@
         {
           "turn_id": 1,
           "user_query": "Did TCS book any one-off charges in FY2025-26? What were they about?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["search_document_sections", "search_company_documents", "search_financial_tables"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"]},
           "intents": [
             {"intent_id": "one_off", "description": "the exceptional re-structuring charge and its nature",

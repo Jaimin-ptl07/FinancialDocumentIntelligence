@@ -1,0 +1,242 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "fact_lookup",
+  "_source": "Gold values are docs/groundtruth/*.json values, on the page that file's _source names; never from pipeline or agent output. REMC Limited's doc_key is the historical rites-2024-25 (REMC is not RITES).",
+  "items": [
+    {
+      "id": "tool-routing:get_financial_fact:tcs-standalone-pat",
+      "kind": "fact_lookup",
+      "_target": "get_financial_fact",
+      "question": "What was TCS's standalone profit after tax for FY2025-26?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 49096.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 253
+          }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_financial_fact:ril-consolidated-total-expenses",
+      "kind": "fact_lookup",
+      "_target": "get_financial_fact",
+      "question": "What were Reliance Industries' consolidated total expenses for FY2025-26?",
+      "doc_keys": [
+        "ril-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 981475.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "ril-2025-26",
+            "page": 101
+          }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_financial_fact:remc-total-income",
+      "kind": "fact_lookup",
+      "_target": "get_financial_fact",
+      "question": "What was REMC Limited's total income for FY2024-25?",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 14046.91,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 61
+          }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:find_concepts:tcs-profit-before-exceptional-items",
+      "kind": "fact_lookup",
+      "_target": "find_concepts",
+      "question": "What did TCS report as profit before exceptional items and tax for FY2025-26, consolidated?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 70013.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          }
+        ],
+        "expected_tools": [
+          "find_concepts",
+          "get_financial_fact"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:find_concepts:ril-share-of-associates",
+      "kind": "fact_lookup",
+      "_target": "find_concepts",
+      "question": "What was Reliance's consolidated share of profit of associates and joint ventures for FY2025-26?",
+      "doc_keys": [
+        "ril-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 144.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "ril-2025-26",
+            "page": 101
+          }
+        ],
+        "expected_tools": [
+          "find_concepts",
+          "get_financial_fact"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:inspect_evidence:tcs-basic-eps-source-row",
+      "kind": "fact_lookup",
+      "_target": "inspect_evidence",
+      "question": "What was TCS's consolidated basic earnings per share for FY2025-26? Open the evidence behind the stored figure and quote the row label it was read from.",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 136.01,
+            "unit": "INR",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          }
+        ],
+        "expected_tools": [
+          "get_financial_fact",
+          "inspect_evidence"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:inspect_evidence:remc-pbt-source-row",
+      "kind": "fact_lookup",
+      "_target": "inspect_evidence",
+      "question": "What profit before tax did REMC Limited report for FY2024-25? Inspect the evidence the stored figure comes from and say which statement and row it was printed on.",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 10162.5,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 61
+          }
+        ],
+        "expected_tools": [
+          "get_financial_fact",
+          "inspect_evidence"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

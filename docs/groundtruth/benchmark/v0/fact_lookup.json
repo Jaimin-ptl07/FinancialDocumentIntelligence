@@ -23,6 +23,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -47,6 +50,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -71,6 +77,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -95,6 +104,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -119,6 +131,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -143,6 +158,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -167,6 +185,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -191,6 +212,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -215,6 +239,9 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -239,6 +266,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -263,6 +293,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -287,6 +320,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -311,6 +347,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -335,6 +374,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -359,6 +401,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -383,6 +428,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -407,6 +455,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -431,6 +482,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -455,6 +509,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -479,6 +536,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -503,6 +563,9 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -527,6 +590,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -551,6 +617,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -575,6 +644,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -599,6 +671,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -623,6 +698,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -647,6 +725,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -671,6 +752,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -695,6 +779,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -719,6 +806,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -743,6 +833,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -767,6 +860,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -791,6 +887,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -815,6 +914,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -839,6 +941,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -863,6 +968,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -887,6 +995,9 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -911,6 +1022,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -935,6 +1049,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -959,6 +1076,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -983,6 +1103,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1007,6 +1130,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1031,6 +1157,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1055,6 +1184,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1079,6 +1211,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1103,6 +1238,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1127,6 +1265,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1151,6 +1292,9 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1175,6 +1319,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1199,6 +1346,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1223,6 +1373,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1247,6 +1400,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1271,6 +1427,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1295,6 +1454,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1319,6 +1481,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1343,6 +1508,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1367,6 +1535,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1391,6 +1562,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     },
@@ -1415,6 +1589,9 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          "get_financial_fact"
         ]
       }
     }

@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "multi_intent",
   "_source": "Gold values copied from docs/groundtruth/*.json and docs/groundtruth/benchmark/v0/calculation.json (the items named in `reuses`). US-MIN-002's residual 1,23,162 is the subtraction docs/groundtruth/RIL-FY2025-26-consolidated-profit_and_loss.json records in its `_ties` (1104637-981475=123162). Each intent is scored on its own with match 'anywhere' (S1's research rule), because a multi-intent answer's second figure is not its headline.",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-MIN-001",
@@ -15,7 +16,7 @@
         {
           "turn_id": 1,
           "user_query": "For TCS in FY2025-26 (consolidated): what was total income, what was profit after tax, and what net profit margin does that give?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": ["get_financial_fact", ["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "total_income", "description": "total income",
@@ -55,7 +56,7 @@
         {
           "turn_id": 1,
           "user_query": "Show me Reliance's FY2025-26 consolidated total income and total expenses, then tell me how much was left over after expenses.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": ["get_financial_fact", ["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["RIL"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "total_income", "description": "total income",
@@ -94,7 +95,7 @@
         {
           "turn_id": 1,
           "user_query": "Give me TCS's consolidated total assets and total liabilities at 31 March 2026, and check that they reconcile to total equity.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": ["get_financial_fact", ["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "total_assets", "description": "total assets",

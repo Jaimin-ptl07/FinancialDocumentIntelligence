@@ -75,6 +75,16 @@ an Invitee's task costs, and the judge is no part of it:
     uv run --directory backend python ../scripts/eval_answers.py run \\
         --endpoint http://localhost:9514 --limit 5 --judge --out-dir ../eval-runs
 
+TOOL ROUTING. `--benchmark ../docs/groundtruth/benchmark/tool-routing` runs
+the tool-routing set (45 items, two or three per agent tool; billed like any
+answers run). Its measurement is the report's Tool selection table: the share
+of each item's `gold.expected_tools` the run called, 0 when it called one of
+the item's `forbidden_tools` (docs/groundtruth/README.md):
+
+    uv run --directory backend python ../scripts/eval_answers.py run \\
+        --benchmark ../docs/groundtruth/benchmark/tool-routing \\
+        --endpoint http://localhost:9514 --limit 5 --out-dir ../eval-runs
+
 Exit code is always 0: this is a measurement tool, not a gate. The report it
 writes is the number.
 """
@@ -914,21 +924,28 @@ def render_tool_selection_markdown(
     lines = [
         "", "## Tool selection", "",
         "Share of an item's expected tools that /ask called (order, repeats and extra "
-        "tools ignored), averaged over the items that name expected tools; `-` where "
-        "none do.",
+        "tools ignored; `a|b` is met by either), averaged over the items that name "
+        "expected tools; `-` where none do. An item that called one of its forbidden "
+        "tools scores 0.",
         "", "| kind | items | tool selection |", "|---|---:|---:|",
     ]
     rows = [*report.by_kind.items(), ("**overall**", report.overall)]
     lines += [f"| {kind} | {s.tool_selection_items} | {pct(s.tool_selection_accuracy)} |"
               for kind, s in rows]
-    lines += ["", "| item | tool selection | missing | called |", "|---|---:|---|---|"]
+    lines += ["", "| item | tool selection | missing | forbidden called | called |",
+              "|---|---:|---|---|---|"]
+
+    def cell(names: Sequence[str]) -> str:
+        # "|" separates a markdown table's cells: an alternatives entry escapes it.
+        return ", ".join(n.replace("|", r"\|") for n in names) or "-"
+
     for i in report.items:
         if i.tool_selection is None:
             continue
         m = measured.get(i.item_id)
         called = ", ".join(m.answer.tool_trace) if m and m.answer.tool_trace else "-"
         lines.append(f"| `{i.item_id}` | {pct(i.tool_selection)} "
-                     f"| {', '.join(i.missing_tools) or '-'} | {called} |")
+                     f"| {cell(i.missing_tools)} | {cell(i.forbidden_called)} | {called} |")
     return lines
 
 
