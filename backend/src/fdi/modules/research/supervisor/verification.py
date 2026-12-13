@@ -25,6 +25,7 @@ from fdi.modules.agents.domain.claims import (
     narrative_years,
     verify_figure,
 )
+from fdi.modules.agents.domain.formula import Operand, evaluate, is_formula, parse
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import EvidenceKind, parse_evidence_id
 from fdi.modules.retrieval import InspectedEvidence, RetrievalService
@@ -115,7 +116,28 @@ async def fact_view(facts: FinancialFactService, claim: Claim) -> FactView | Non
     return FactView(value=o.value, unit=o.unit, printed=o.printed)  # type: ignore[arg-type]
 
 
+async def formula_view(facts: FinancialFactService, text: str) -> MetricView:
+    """A computed figure's formula (`calculate_formula`), recomputed from the
+    Financial facts it names -- each term carries its own Company, year and
+    basis, so a total across Companies recomputes too."""
+    formula = parse(text)
+    if formula is None:
+        return MetricView(value=None, unit="", reasons=(f"unreadable formula {text!r}",))
+    operands: dict[tuple[str, str, str, str], Operand | None] = {}
+    for t in formula.terms:
+        if t.key not in operands:
+            fact, _gap, _checks = await facts.fact(
+                company_id=t.company_id, concept=t.concept, fiscal_year=t.fiscal_year,
+                basis=t.basis)
+            operands[t.key] = (None if fact is None or fact.value is None
+                               else Operand(fact.value, fact.unit))
+    result = evaluate(formula, operands)
+    return MetricView(value=result.value, unit=result.unit, reasons=result.reasons)
+
+
 async def metric_view(facts: FinancialFactService, claim: Claim) -> MetricView | None:
+    if is_formula(claim.metric):
+        return await formula_view(facts, str(claim.metric))
     if not (claim.metric and claim.company_id and claim.fiscal_year):
         return None
     try:

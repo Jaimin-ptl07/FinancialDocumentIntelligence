@@ -63,6 +63,10 @@ def _samples(acme: Acme, schema_id: str) -> dict[str, dict[str, object]]:
                                "company_id": acme.company_id},
         "calculate_metric": {"metric": "revenue_growth", "fiscal_years": fy,
                              "company_id": acme.company_id},
+        "calculate_formula": {"numerator": [
+            {"concept": "RFOGRS", "fiscal_year": "FY2025-26", "company_id": acme.company_id},
+            {"concept": "RFOGRS", "fiscal_year": "FY2024-25", "company_id": acme.company_id,
+             "sign": "-"}]},
         "compare_concept_across_reports": {"concept": "RFOGRS", "company_id": acme.company_id},
         "list_extraction_schemas": {},
         "get_extraction_schema": {"schema_id": schema_id},
