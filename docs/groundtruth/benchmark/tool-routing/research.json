@@ -1,0 +1,584 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "research",
+  "_source": "Every item reuses a hand-keyed v0 research item's gold verbatim (named in _reuses): values, evidence page and required claims keyed from the Report's own page text, never from pipeline or agent output. Only the question is reworded, to point at one tool.",
+  "items": [
+    {
+      "id": "tool-routing:search_document_sections:tcs-mdna-attrition-learning",
+      "kind": "research",
+      "_target": "search_document_sections",
+      "question": "Search the text sections of TCS's FY2025-26 annual report: what does its Management Discussion and Analysis say about employee attrition and learning in FY 2026?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:talent_retention_and_learning",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 13.7,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 55
+          }
+        ],
+        "required_claims": [
+          "The 13.7% figure is voluntary attrition in IT services.",
+          "Associates completed a total of 69 million learning hours in FY 2026.",
+          "Learning intensity rose 25% year-on-year to 120 hours per associate per year."
+        ],
+        "expected_tools": [
+          "search_document_sections"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_document_sections:ril-mdna-segment-ebitda",
+      "kind": "research",
+      "_target": "search_document_sections",
+      "question": "Search the text of Reliance's FY2025-26 annual report: according to its Management Discussion and Analysis, which segment's EBITDA declined year-on-year, by how much, and why?",
+      "doc_keys": [
+        "ril-2025-26"
+      ],
+      "_reuses": "research:RIL-FY2025-26-consolidated:segment_ebitda_decline",
+      "gold": {
+        "answerable": true,
+        "evidence": [
+          {
+            "doc_key": "ril-2025-26",
+            "page": 5
+          }
+        ],
+        "required_claims": [
+          "The Oil and Gas segment's EBITDA declined, by 10.1% year-on-year.",
+          "The decline was in line with natural decline in production in the KG D6 block.",
+          "Softer gas prices also contributed to the decline."
+        ],
+        "expected_tools": [
+          "search_document_sections"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_document_sections:remc-directors-report-income-decline",
+      "kind": "research",
+      "_target": "search_document_sections",
+      "question": "Search the text of REMC Limited's FY2024-25 Directors' Report: why did total income and profit before tax fall compared with FY2023-24?",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "_reuses": "research:REMC-FY2024-25-unknown:income_decline_reasons",
+      "gold": {
+        "answerable": true,
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 7
+          }
+        ],
+        "required_claims": [
+          "Generation from the Jaisalmer Wind Power Plant was reduced.",
+          "RE-RTC bids were non-responsive because the expected CTUIL connectivity period was beyond the bid timelines for project execution."
+        ],
+        "expected_tools": [
+          "search_document_sections"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_company_documents:tcs-final-dividend",
+      "kind": "research",
+      "_target": "search_company_documents",
+      "question": "Search across all of TCS's annual reports in FDI: what final dividend did the Board propose for the year ended March 31, 2026, and what cash outflow would it result in?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:final_dividend_proposed",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 31.0,
+            "unit": "INR",
+            "tolerance": 0.005
+          },
+          {
+            "value": 11216.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 238
+          }
+        ],
+        "required_claims": [
+          "The Board of Directors proposed the final dividend on April 9, 2026.",
+          "The dividend is subject to the approval of shareholders at the Annual General Meeting."
+        ],
+        "expected_tools": [
+          "search_company_documents"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_company_documents:tcs-restructuring",
+      "kind": "research",
+      "_target": "search_company_documents",
+      "question": "Search across TCS's annual reports for its re-structuring expenses shown under exceptional items in FY2025-26: what were they, and how much was utilized during the year?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:restructuring_exceptional_item",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 1268.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 237
+          }
+        ],
+        "required_claims": [
+          "The Group announced re-structuring initiatives in July 2025.",
+          "The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible.",
+          "They are presented as exceptional items because of their size, nature or occurrence."
+        ],
+        "expected_tools": [
+          "search_company_documents"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_financial_tables:tcs-tax-reconciliation-table",
+      "kind": "research",
+      "_target": "search_financial_tables",
+      "question": "Search TCS's FY2025-26 financial tables for the income-tax reconciliation: how does it get from tax at the statutory rate to the reported tax expense?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:tax_rate_reconciliation",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 25.17,
+            "unit": "percent",
+            "tolerance": 0.005
+          },
+          {
+            "value": 16481.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 1878.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 221
+          }
+        ],
+        "required_claims": [
+          "Expected income tax expense is computed at the Indian statutory income tax rate.",
+          "Tax pertaining to prior years reduced the reported tax expense below the expected amount.",
+          "Tax on income at different rates increased the tax expense."
+        ],
+        "expected_tools": [
+          "search_financial_tables"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:search_financial_tables:ril-tax-reconciliation-table",
+      "kind": "research",
+      "_target": "search_financial_tables",
+      "question": "Search Reliance's FY2025-26 financial tables for the taxation reconciliation: how does it reconcile tax at the applicable rate to current and deferred tax, and what effective tax rate does it report?",
+      "doc_keys": [
+        "ril-2025-26"
+      ],
+      "_reuses": "research:RIL-FY2025-26-consolidated:tax_rate_reconciliation",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 25.168,
+            "unit": "percent",
+            "tolerance": 0.0005
+          },
+          {
+            "value": 22.37,
+            "unit": "percent",
+            "tolerance": 0.005
+          },
+          {
+            "value": 30997.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "ril-2025-26",
+            "page": 111
+          }
+        ],
+        "required_claims": [
+          "Additional allowances / deductions were the largest item reducing the current tax provision below the computed tax.",
+          "Utilisation of carried forward losses also reduced the current tax provision.",
+          "The deferred tax provision arose mainly from incremental deferred tax liability on property, plant and equipment and other intangible assets."
+        ],
+        "expected_tools": [
+          "search_financial_tables"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_note_references:tcs-other-income-note",
+      "kind": "research",
+      "_target": "get_note_references",
+      "question": "Follow the note reference on the 'Other income' line of TCS's FY2025-26 consolidated statement of profit and loss: what does that note say other income consists of?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:other_income_note",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 3854.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 2059.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 211
+          }
+        ],
+        "required_claims": [
+          "Interest income is the largest component of other income.",
+          "Interest on financial assets carried at fair value through OCI is the largest component of interest income.",
+          "Net foreign exchange was a loss in FY2025-26, against a gain in FY2024-25."
+        ],
+        "expected_tools": [
+          "get_note_references"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_note_references:ril-other-income-note",
+      "kind": "research",
+      "_target": "get_note_references",
+      "question": "Follow the note that the 'Other income' line of Reliance's FY2025-26 consolidated statement of profit and loss refers to: what does it consist of?",
+      "doc_keys": [
+        "ril-2025-26"
+      ],
+      "_reuses": "research:RIL-FY2025-26-consolidated:other_income_note",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 13302.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 9100.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "ril-2025-26",
+            "page": 115
+          }
+        ],
+        "required_claims": [
+          "Interest is the largest component of other income.",
+          "Interest on bank deposits is the largest component of interest income.",
+          "Dividend income rose sharply from FY2024-25."
+        ],
+        "expected_tools": [
+          "get_note_references"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_note_references:remc-other-income-note",
+      "kind": "research",
+      "_target": "get_note_references",
+      "question": "Open the note referenced by the 'Other income' line of REMC Limited's FY2024-25 statement of profit and loss: what does it consist of?",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "_reuses": "research:REMC-FY2024-25-unknown:other_income_note",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 544.35,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          },
+          {
+            "value": 91.81,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 79
+          }
+        ],
+        "required_claims": [
+          "Interest earned on deposits with banks is the largest component of other income.",
+          "Rental income is a component of other income.",
+          "Miscellaneous income includes sale of tender documents, penalties or compensation received, and profit on sale of fixed assets."
+        ],
+        "expected_tools": [
+          "get_note_references"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_table_details:remc-revenue-note-table",
+      "kind": "research",
+      "_target": "get_table_details",
+      "question": "Show every row of the table in the note behind REMC Limited's FY2024-25 revenue from operations: what is it made of?",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "_reuses": "research:REMC-FY2024-25-unknown:revenue_from_operations_note",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 13052.99,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          },
+          {
+            "value": 1348.45,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 79
+          }
+        ],
+        "required_claims": [
+          "Consultancy fee is the larger revenue stream, ahead of power generation (sale of electrical energy).",
+          "Consultancy fee is reported net of Goods and Services Tax.",
+          "Both consultancy fee and sale of electrical energy include an unbilled revenue component."
+        ],
+        "expected_tools": [
+          "get_table_details"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_table_details:tcs-tax-reconciliation-rows",
+      "kind": "research",
+      "_target": "get_table_details",
+      "question": "Show TCS's FY2025-26 consolidated income-tax reconciliation table in full, every row and column, and say what moves the tax expense away from the statutory rate.",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:tax_rate_reconciliation",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 25.17,
+            "unit": "percent",
+            "tolerance": 0.005
+          },
+          {
+            "value": 16481.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 1878.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 221
+          }
+        ],
+        "required_claims": [
+          "Expected income tax expense is computed at the Indian statutory income tax rate.",
+          "Tax pertaining to prior years reduced the reported tax expense below the expected amount.",
+          "Tax on income at different rates increased the tax expense."
+        ],
+        "expected_tools": [
+          "get_table_details"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_document_page:tcs-page-55-attrition",
+      "kind": "research",
+      "_target": "get_document_page",
+      "question": "Read page 55 of TCS's FY2025-26 annual report: what does it say about attrition and learning hours in FY 2026?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "_reuses": "research:TCS-FY2025-26-consolidated:talent_retention_and_learning",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 13.7,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 55
+          }
+        ],
+        "required_claims": [
+          "The 13.7% figure is voluntary attrition in IT services.",
+          "Associates completed a total of 69 million learning hours in FY 2026.",
+          "Learning intensity rose 25% year-on-year to 120 hours per associate per year."
+        ],
+        "expected_tools": [
+          "get_document_page"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:get_document_page:remc-page-7-income-decline",
+      "kind": "research",
+      "_target": "get_document_page",
+      "question": "Read page 7 of REMC Limited's FY2024-25 annual report (its Directors' Report): why did total income and profit before tax decrease?",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "_reuses": "research:REMC-FY2024-25-unknown:income_decline_reasons",
+      "gold": {
+        "answerable": true,
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 7
+          }
+        ],
+        "required_claims": [
+          "Generation from the Jaisalmer Wind Power Plant was reduced.",
+          "RE-RTC bids were non-responsive because the expected CTUIL connectivity period was beyond the bid timelines for project execution."
+        ],
+        "expected_tools": [
+          "get_document_page"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "multi_year",
+  "_source": "FY2025-26 (and REMC FY2024-25) values are docs/groundtruth/*.json values. Earlier years are NOT in docs/groundtruth/ (it keys the current column only): they are the comparative / prior-Report columns as printed on the statement face, read from FDI's fact store (financial_observation, source graph_face) on 2026-12-13 and listed with their pages in each item's _provenance. Re-key them by hand when prior-year ground truth is added.",
+  "items": [
+    {
+      "id": "tool-routing:compare_concept_across_reports:tcs-consolidated-pat-trend",
+      "kind": "multi_year",
+      "_target": "compare_concept_across_reports",
+      "question": "Show TCS's consolidated profit after tax for every fiscal year FDI holds, oldest first, one figure per year.",
+      "doc_keys": [
+        "tcs-2024-25",
+        "tcs-2025-26"
+      ],
+      "_provenance": "49454: docs/groundtruth TCS consolidated P&L p167. 48797 (FY2024-25): printed as tcs-2024-25 p181 current column AND tcs-2025-26 p167 comparative column (agree). 46099 (FY2023-24): tcs-2024-25 p181 comparative column only.",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 46099.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 48797.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 49454.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2024-25",
+            "page": 181
+          },
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          }
+        ],
+        "expected_tools": [
+          "compare_concept_across_reports"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:compare_concept_across_reports:tcs-consolidated-basic-eps-trend",
+      "kind": "multi_year",
+      "_target": "compare_concept_across_reports",
+      "question": "How has TCS's consolidated basic earnings per share moved across all the fiscal years in its Reports? Give each year's figure, oldest first.",
+      "doc_keys": [
+        "tcs-2024-25",
+        "tcs-2025-26"
+      ],
+      "_provenance": "136.01: docs/groundtruth TCS consolidated P&L p167. 134.19 (FY2024-25): tcs-2024-25 p181 current AND tcs-2025-26 p167 comparative (agree). 125.88 (FY2023-24): tcs-2024-25 p181 comparative only.",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 125.88,
+            "unit": "INR",
+            "tolerance": 0.005
+          },
+          {
+            "value": 134.19,
+            "unit": "INR",
+            "tolerance": 0.005
+          },
+          {
+            "value": 136.01,
+            "unit": "INR",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2024-25",
+            "page": 181
+          },
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          }
+        ],
+        "expected_tools": [
+          "compare_concept_across_reports"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:compare_concept_across_reports:remc-total-income-trend",
+      "kind": "multi_year",
+      "_target": "compare_concept_across_reports",
+      "question": "Trace REMC Limited's total income across every fiscal year its Reports cover, oldest first.",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "_provenance": "14046.91: docs/groundtruth REMC P&L p61. 15328.09 (FY2023-24): rites-2024-25 p61 comparative column (the same page ground truth was keyed from).",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 15328.09,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          },
+          {
+            "value": 14046.91,
+            "unit": "INR lakh",
+            "tolerance": 0.005
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 61
+          }
+        ],
+        "expected_tools": [
+          "compare_concept_across_reports"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:compare:tcs-standalone-total-income-historical",
+      "kind": "multi_year",
+      "_target": "compare",
+      "question": "Use FDI's historical comparison to compare TCS's standalone total income for FY2024-25 and FY2025-26, oldest first, and say whether the two years are comparable.",
+      "doc_keys": [
+        "tcs-2024-25",
+        "tcs-2025-26"
+      ],
+      "_provenance": "230974: docs/groundtruth TCS standalone P&L p253. 224495 (FY2024-25): tcs-2025-26 p253 comparative AND tcs-2024-25 current column (agree; the fact store records the tcs-2024-25 page as 253 -- re-check that page by hand when keying).",
+      "gold": {
+        "answerable": true,
+        "values": [
+          {
+            "value": 224495.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          },
+          {
+            "value": 230974.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2024-25",
+            "page": 253
+          },
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 253
+          }
+        ],
+        "expected_tools": [
+          "compare"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

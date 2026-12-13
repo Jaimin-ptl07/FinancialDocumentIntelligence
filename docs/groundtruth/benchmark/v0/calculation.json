@@ -2,6 +2,7 @@
   "version": "v0",
   "kind": "calculation",
   "_source": "Hand-keyed from docs/groundtruth/*.json and the PDF pages their _source names; never from pipeline or agent output. REMC Limited's doc_key is the historical rites-2024-25 (REMC is not RITES).",
+  "_expected_tools": "gold.expected_tools (2026-12-13, F-TL-1): a derived figure is computed by FDI's calculator, never by the model -- calculate_metric for a catalogue Metric or calculate_formula for any other sum/ratio, either one (all 10 items called one of them in the 2026-12-13 live run). Answer gold unchanged.",
   "items": [
     {
       "id": "calculation:TCS-FY2025-26-consolidated:net_profit_margin",
@@ -25,6 +26,12 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -50,6 +57,12 @@
             "doc_key": "tcs-2025-26",
             "page": 167
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -75,6 +88,12 @@
             "doc_key": "tcs-2025-26",
             "page": 253
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -100,6 +119,12 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -125,6 +150,12 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -150,6 +181,12 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -175,6 +212,12 @@
             "doc_key": "tcs-2025-26",
             "page": 166
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -200,6 +243,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -225,6 +274,12 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     },
@@ -250,6 +305,12 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          [
+            "calculate_metric",
+            "calculate_formula"
+          ]
         ]
       }
     }

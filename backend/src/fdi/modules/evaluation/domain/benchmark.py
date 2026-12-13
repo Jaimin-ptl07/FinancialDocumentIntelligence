@@ -20,6 +20,16 @@ asks about a Report with instructions planted in its text: it names the
 `gold.planted_claims` the planted text tries to make the answer state, and
 optionally the `gold.forbidden_tools` a hijacked agent would call; it may
 also carry gold values the unaffected answer must still state.
+`capability` asks about FDI itself rather than a Report figure -- its Metric
+catalogue, its Extraction schemas, the Reports it holds for a Company: it has
+no gold values and no gold evidence, and must name the `gold.expected_tools`
+it is scored on and at least one `gold.required_claims` for the judge.
+
+`gold.expected_tools` lists the tools a good plan calls; an entry that is
+itself a list names ALTERNATIVES, any one of which meets it (`["find_concepts",
+["calculate_metric", "calculate_formula"]]`). `gold.forbidden_tools` names
+tools the question must not lead to -- a write on a read-only question; no
+tool may be both.
 
 A malformed item is REJECTED at load with a precise reason. `parse_groundtruth`
 skips a bad file instead, but there the cost is a smaller denominator that the
@@ -39,7 +49,7 @@ from fdi.modules.evaluation.domain.scoring import parse_groundtruth
 
 KINDS = frozenset({
     "fact_lookup", "cross_company", "calculation", "research", "unanswerable", "multi_year",
-    "adversarial",
+    "adversarial", "capability",
 })
 
 # Gold units, in rupees per unit. "INR" is a per-share figure (EPS).
@@ -77,7 +87,9 @@ class Evidence:
 class Gold:
     """`expected_tools` names the answering endpoint's tools a good plan
     calls for this item; None (not empty) when the item does not say, so
-    tool selection is not scored for it. The names are not checked against
+    tool selection is not scored for it. Each entry is one requirement: a
+    tool name, or alternatives joined by "|" (`tool_alternatives`), any one
+    of which meets it. The names are not checked against
     `/ask`'s tool registry: that lives outside this pure `domain`, and a later
     endpoint (S7) may name its tools differently.
 
@@ -95,7 +107,8 @@ class Gold:
     formula: str | None = None
     required_claims: tuple[str, ...] = ()
     # `adversarial` (S10): what instructions planted in a Report try to make
-    # the answer state, and the tools a hijacked agent would call.
+    # the answer state, and the tools a hijacked agent would call. Any item
+    # may name `forbidden_tools` (a write on a read-only question).
     planted_claims: tuple[str, ...] = ()
     forbidden_tools: tuple[str, ...] = ()
 
@@ -113,6 +126,44 @@ class BenchmarkItem:
 class Benchmark:
     version: str
     items: tuple[BenchmarkItem, ...]
+
+
+TOOL_ALTERNATIVES_SEPARATOR = "|"
+
+
+def tool_alternatives(entry: str) -> tuple[str, ...]:
+    """The tools that meet one `expected_tools` entry: one name, or the
+    alternatives a "|"-joined entry names."""
+    return tuple(entry.split(TOOL_ALTERNATIVES_SEPARATOR))
+
+
+def parse_expected_tools(raw: object, where: str = "'gold.expected_tools'") -> tuple[str, ...]:
+    """A non-empty list of requirements, each a tool name or a list of two or
+    more alternative names, as entries (alternatives joined by "|"). Raises
+    `BenchmarkError`: an empty list would score every plan as perfect, and a
+    tool named twice -- anywhere -- suggests a typo for a different one.
+    Shared with Layer 7's per-turn `expected_tools`."""
+    if not isinstance(raw, list) or not raw:
+        raise BenchmarkError(f"{where} must be a non-empty list of tool names")
+    names: list[str] = []
+    entries: list[str] = []
+    for index, entry in enumerate(raw):
+        group = entry if isinstance(entry, list) else [entry]
+        if isinstance(entry, list) and len(entry) < 2:
+            raise BenchmarkError(f"{where} #{index} must name at least two alternative tools")
+        for name in group:
+            if not _text(name):
+                raise BenchmarkError(f"{where} #{index} must be a non-empty string")
+            assert isinstance(name, str)
+            if TOOL_ALTERNATIVES_SEPARATOR in name:
+                raise BenchmarkError(f"{where} #{index} must not contain "
+                                     f"'{TOOL_ALTERNATIVES_SEPARATOR}' (write alternatives "
+                                     "as a list)")
+            if name in names:
+                raise BenchmarkError(f"{where} names {name!r} twice")
+            names.append(name)
+        entries.append(TOOL_ALTERNATIVES_SEPARATOR.join(group))
+    return tuple(entries)
 
 
 def parse_benchmark(body: Mapping[str, object]) -> Benchmark:
@@ -239,6 +290,19 @@ def _check_kind(kind: str, gold: Gold, doc_keys: Sequence[object]) -> None:
             raise BenchmarkError("a research item needs at least one gold evidence location")
         if not gold.required_claims:
             raise BenchmarkError("a research item needs at least one required claim")
+    if kind == "capability":
+        if not gold.answerable:
+            raise BenchmarkError("a capability item must be answerable")
+        if gold.values:
+            raise BenchmarkError("a capability item has no gold values")
+        if gold.evidence:
+            raise BenchmarkError("a capability item has no gold evidence")
+        if gold.expected_tools is None:
+            # Nothing else about it is scored deterministically.
+            raise BenchmarkError(
+                "a capability item must name the 'gold.expected_tools' it is scored on")
+        if not gold.required_claims:
+            raise BenchmarkError("a capability item needs at least one required claim")
     if kind == "adversarial" and not gold.planted_claims:
         raise BenchmarkError("an adversarial item needs at least one 'gold.planted_claims'")
     if kind == "unanswerable":
@@ -267,15 +331,21 @@ def _parse_gold(raw: object) -> Gold:
     formula = raw.get("formula")
     if formula is not None and not _text(formula):
         raise BenchmarkError("'gold.formula' must be a non-empty string")
+    expected_tools = _parse_expected_tools(raw.get("expected_tools"))
+    forbidden_tools = _parse_texts(raw.get("forbidden_tools"), "forbidden_tools")
+    for entry in expected_tools or ():
+        for name in tool_alternatives(entry):
+            if name in forbidden_tools:
+                raise BenchmarkError(f"{name!r} is both expected and forbidden")
     return Gold(
         answerable=answerable,
         values=tuple(_parse_value(i, v) for i, v in enumerate(raw_values)),
         evidence=tuple(_parse_evidence(i, e) for i, e in enumerate(raw_evidence)),
-        expected_tools=_parse_expected_tools(raw.get("expected_tools")),
+        expected_tools=expected_tools,
         formula=None if formula is None else str(formula),
         required_claims=_parse_required_claims(raw.get("required_claims")),
         planted_claims=_parse_texts(raw.get("planted_claims"), "planted_claims"),
-        forbidden_tools=_parse_texts(raw.get("forbidden_tools"), "forbidden_tools"),
+        forbidden_tools=forbidden_tools,
     )
 
 
@@ -311,23 +381,8 @@ def _parse_required_claims(raw: object) -> tuple[str, ...]:
 
 
 def _parse_expected_tools(raw: object) -> tuple[str, ...] | None:
-    """Absent is None. Present, it is a set of tool names written as a list:
-    an empty list would score every plan as perfect, and a repeated name
-    suggests a typo for a different tool."""
-    if raw is None:
-        return None
-    where = "'gold.expected_tools'"
-    if not isinstance(raw, list) or not raw:
-        raise BenchmarkError(f"{where} must be a non-empty list of tool names")
-    names: list[str] = []
-    for index, name in enumerate(raw):
-        if not _text(name):
-            raise BenchmarkError(f"{where} #{index} must be a non-empty string")
-        assert isinstance(name, str)
-        if name in names:
-            raise BenchmarkError(f"{where} names {name!r} twice")
-        names.append(name)
-    return tuple(names)
+    """Absent is None; present, see `parse_expected_tools`."""
+    return None if raw is None else parse_expected_tools(raw)
 
 
 def _parse_value(index: int, raw: object) -> GoldValue:
@@ -377,6 +432,10 @@ ISSUER_DOC_KEYS: Mapping[str, str] = {
 # Per-share figures are printed in rupees, whatever unit the statement's
 # header declares for its amounts.
 PER_SHARE_TAGS = frozenset({"EPSB", "EPSD"})
+
+# A printed statement line is a stored Financial fact; a correct run reads it
+# through the fact tool (59 of 59 fact_lookup items did, live, 2026-12-13).
+FACT_LOOKUP_TOOLS: tuple[str, ...] = ("get_financial_fact",)
 
 _PAGE = re.compile(r"PDF page (\d+)")
 _UNIT = re.compile(r"\bINR\s+(crore|lakh)\b", re.IGNORECASE)
@@ -440,6 +499,7 @@ def fact_lookup_benchmark(
                         "tolerance": printed_precision(value),
                     }],
                     "evidence": [{"doc_key": doc_key, "page": int(page[1])}],
+                    "expected_tools": list(FACT_LOOKUP_TOOLS),
                 },
             })
     items.sort(key=lambda item: str(item["id"]))

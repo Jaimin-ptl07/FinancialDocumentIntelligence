@@ -325,7 +325,7 @@ benchmarks and the load test. These are release checks (ADR-0015,
 | Script | Purpose |
 |---|---|
 | `score_pipeline.py` | Score an extraction record, `fog_reason` artifact (`--reasoning`) or stored facts (`--facts`) against `docs/groundtruth/`. A measurement, never a gate |
-| `eval_answers.py` | `/ask` benchmark: `generate`, `run`, `diff` (v0 baseline in `docs/groundtruth/benchmark/v0/baseline/`; adversarial set in `docs/groundtruth/benchmark/adversarial`) |
+| `eval_answers.py` | `/ask` benchmark: `generate`, `run`, `diff` (v0 baseline in `docs/groundtruth/benchmark/v0/baseline/`; adversarial set in `docs/groundtruth/benchmark/adversarial`; tool-routing set in `docs/groundtruth/benchmark/tool-routing`, see `docs/groundtruth/README.md`) |
 | `eval_user_scenarios.py` | Layer 7 user simulation through the Conversations API (`validate`, `dry-run`, run) over `docs/groundtruth/benchmark/user-simulation/` |
 | `failure_matrix.py` | Fault-injection scenarios from `backend/tests/harness`; `run` and `report` (needs Docker, no Azure) |
 | `agent_load_test.py` | Concurrent agent runs against a live stack: latency, ingestion delay, queue depth |

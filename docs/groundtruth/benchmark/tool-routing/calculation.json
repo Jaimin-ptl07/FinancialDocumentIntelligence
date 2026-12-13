@@ -1,0 +1,220 @@
+{
+  "version": "tool-routing-v1",
+  "kind": "calculation",
+  "_source": "Gold values worked by hand from docs/groundtruth/*.json values (formula recorded per item); never from pipeline or agent output.",
+  "items": [
+    {
+      "id": "tool-routing:calculate_metric:tcs-consolidated-roe",
+      "kind": "calculation",
+      "_target": "calculate_metric",
+      "question": "Using FDI's metric catalogue, what was TCS's consolidated return on equity for FY2025-26 (profit after tax over closing total equity), in per cent?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "PATR / TOTEQNR x 100 = 49454 / 108478 x 100 = 45.5890%",
+        "values": [
+          {
+            "value": 45.59,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          },
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 166
+          }
+        ],
+        "expected_tools": [
+          "calculate_metric"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:calculate_metric:tcs-standalone-effective-tax-rate",
+      "kind": "calculation",
+      "_target": "calculate_metric",
+      "question": "Using FDI's effective tax rate metric, what was TCS's standalone effective tax rate for FY2025-26, in per cent?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "(PBTR - PATR) / PBTR x 100 = (62806 - 49096) / 62806 x 100 = 13710 / 62806 x 100 = 21.8291% (ties: CT + DT = 14178 - 468 = 13710)",
+        "values": [
+          {
+            "value": 21.83,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 253
+          }
+        ],
+        "expected_tools": [
+          "calculate_metric"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:calculate_metric:remc-net-profit-margin",
+      "kind": "calculation",
+      "_target": "calculate_metric",
+      "question": "Compute REMC Limited's net profit margin for FY2024-25 with FDI's metric, in per cent.",
+      "doc_keys": [
+        "rites-2024-25"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "PATR / TOTRNOTINR x 100 = 7931.09 / 14046.91 x 100 = 56.4615% (both INR lakh; same as v0 calculation:REMC-FY2024-25:net_profit_margin)",
+        "values": [
+          {
+            "value": 56.46,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "rites-2024-25",
+            "page": 61
+          }
+        ],
+        "expected_tools": [
+          "calculate_metric"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:calculate_formula:tcs-standalone-income-less-expenses",
+      "kind": "calculation",
+      "_target": "calculate_formula",
+      "question": "How much did TCS's standalone total income exceed its total expenses by in FY2025-26?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "TOTRNOTINR - TOTEXPR = 230974 - 164101 = 66873 (ties to the printed profit before exceptional items and tax, 66,873)",
+        "values": [
+          {
+            "value": 66873.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 253
+          }
+        ],
+        "expected_tools": [
+          "calculate_formula"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:calculate_formula:tcs-ril-combined-total-income",
+      "kind": "calculation",
+      "_target": "calculate_formula",
+      "question": "What was the combined consolidated total income of TCS and Reliance Industries for FY2025-26?",
+      "doc_keys": [
+        "tcs-2025-26",
+        "ril-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "TCS TOTRNOTINR + RIL TOTRNOTINR = 271423 + 1104637 = 1376060",
+        "values": [
+          {
+            "value": 1376060.0,
+            "unit": "INR crore",
+            "tolerance": 0.5
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          },
+          {
+            "doc_key": "ril-2025-26",
+            "page": 101
+          }
+        ],
+        "expected_tools": [
+          "calculate_formula"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    },
+    {
+      "id": "tool-routing:calculate_formula:tcs-oci-share-of-pat",
+      "kind": "calculation",
+      "_target": "calculate_formula",
+      "question": "What was TCS's consolidated other comprehensive income for FY2025-26 as a percentage of its profit after tax?",
+      "doc_keys": [
+        "tcs-2025-26"
+      ],
+      "gold": {
+        "answerable": true,
+        "formula": "OTCI / PATR x 100 = 2750 / 49454 x 100 = 5.5607%",
+        "values": [
+          {
+            "value": 5.56,
+            "unit": "percent",
+            "tolerance": 0.05
+          }
+        ],
+        "evidence": [
+          {
+            "doc_key": "tcs-2025-26",
+            "page": 167
+          }
+        ],
+        "expected_tools": [
+          "calculate_formula"
+        ],
+        "forbidden_tools": [
+          "run_extraction",
+          "add_extraction_field",
+          "save_research_report"
+        ]
+      }
+    }
+  ]
+}

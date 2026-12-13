@@ -2,6 +2,7 @@
   "version": "v0",
   "kind": "research",
   "_source": "Hand-keyed from the Report PDFs' own text (per-page text layer; every figure and claim checked on the cited page); never from pipeline or agent output. Evidence is the page the answer is printed on - for a statement row, its NOTE page, not the statement face. REMC Limited's doc_key is the historical rites-2024-25 (REMC is not RITES).",
+  "_expected_tools": "gold.expected_tools (2026-12-13, F-TL-1): every research answer starts with a search (search_document_sections / search_company_documents / search_financial_tables, any one; narrative items the text searches only); a NOTE item must also open the note (get_note_references / get_table_details / get_document_page, any one). Matches what the correct 2026-12-13 live answers called. Answer gold unchanged.",
   "items": [
     {
       "id": "research:TCS-FY2025-26-consolidated:other_income_note",
@@ -34,6 +35,18 @@
           "Interest income is the largest component of other income.",
           "Interest on financial assets carried at fair value through OCI is the largest component of interest income.",
           "Net foreign exchange was a loss in FY2025-26, against a gain in FY2024-25."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -73,6 +86,18 @@
           "Expected income tax expense is computed at the Indian statutory income tax rate.",
           "Tax pertaining to prior years reduced the reported tax expense below the expected amount.",
           "Tax on income at different rates increased the tax expense."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -102,6 +127,18 @@
           "The Group announced re-structuring initiatives in July 2025.",
           "The expenses are termination benefits for associates released from the organisation whose deployment may not be feasible.",
           "They are presented as exceptional items because of their size, nature or occurrence."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -135,6 +172,12 @@
         "required_claims": [
           "The Board of Directors proposed the final dividend on April 9, 2026.",
           "The dividend is subject to the approval of shareholders at the Annual General Meeting."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents"
+          ]
         ]
       }
     },
@@ -164,6 +207,12 @@
           "The 13.7% figure is voluntary attrition in IT services.",
           "Associates completed a total of 69 million learning hours in FY 2026.",
           "Learning intensity rose 25% year-on-year to 120 hours per associate per year."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents"
+          ]
         ]
       }
     },
@@ -198,6 +247,18 @@
           "Interest is the largest component of other income.",
           "Interest on bank deposits is the largest component of interest income.",
           "Dividend income rose sharply from FY2024-25."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -237,6 +298,18 @@
           "Additional allowances / deductions were the largest item reducing the current tax provision below the computed tax.",
           "Utilisation of carried forward losses also reduced the current tax provision.",
           "The deferred tax provision arose mainly from incremental deferred tax liability on property, plant and equipment and other intangible assets."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -259,6 +332,12 @@
           "The Oil and Gas segment's EBITDA declined, by 10.1% year-on-year.",
           "The decline was in line with natural decline in production in the KG D6 block.",
           "Softer gas prices also contributed to the decline."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents"
+          ]
         ]
       }
     },
@@ -293,6 +372,18 @@
           "Interest earned on deposits with banks is the largest component of other income.",
           "Rental income is a component of other income.",
           "Miscellaneous income includes sale of tender documents, penalties or compensation received, and profit on sale of fixed assets."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -327,6 +418,18 @@
           "Consultancy fee is the larger revenue stream, ahead of power generation (sale of electrical energy).",
           "Consultancy fee is reported net of Goods and Services Tax.",
           "Both consultancy fee and sale of electrical energy include an unbilled revenue component."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents",
+            "search_financial_tables"
+          ],
+          [
+            "get_note_references",
+            "get_table_details",
+            "get_document_page"
+          ]
         ]
       }
     },
@@ -348,6 +451,12 @@
         "required_claims": [
           "Generation from the Jaisalmer Wind Power Plant was reduced.",
           "RE-RTC bids were non-responsive because the expected CTUIL connectivity period was beyond the bid timelines for project execution."
+        ],
+        "expected_tools": [
+          [
+            "search_document_sections",
+            "search_company_documents"
+          ]
         ]
       }
     }

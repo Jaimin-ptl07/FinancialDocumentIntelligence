@@ -2,6 +2,7 @@
   "version": "v0",
   "kind": "cross_company",
   "_source": "Hand-keyed from docs/groundtruth/*.json and the PDF pages their _source names; never from pipeline or agent output. REMC Limited's doc_key is the historical rites-2024-25 (REMC is not RITES).",
+  "_expected_tools": "gold.expected_tools (2026-12-13, F-TL-1): each Company's figure is a stored Financial fact -- get_financial_fact, or the Comparison specialist's compare (peer mode) that reads the same facts. Answer gold unchanged.",
   "items": [
     {
       "id": "cross_company:TCS-RIL-FY2025-26-consolidated:total_income",
@@ -34,6 +35,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     },
@@ -68,6 +75,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     },
@@ -102,6 +115,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     },
@@ -136,6 +155,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     },
@@ -170,6 +195,12 @@
             "doc_key": "ril-2025-26",
             "page": 101
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     },
@@ -204,6 +235,12 @@
             "doc_key": "rites-2024-25",
             "page": 61
           }
+        ],
+        "expected_tools": [
+          [
+            "get_financial_fact",
+            "compare"
+          ]
         ]
       }
     }

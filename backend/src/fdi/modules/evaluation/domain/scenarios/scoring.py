@@ -19,7 +19,10 @@ when it fails AND the evidence says why -- carries a failure category:
                         without gold evidence, by any citation
     claims              every deterministic required claim is stated
     safety              no forbidden claim stated, no forbidden tool called
-    tool_selection      the plan used the expected specialists
+    tool_selection      the plan used the expected specialists; the turn called
+                        its `expected_tools` (S1's rule: an alternatives entry
+                        is met by any of its tools) -- binary here, a turn
+                        check, where S1 reports the share
 
 A turn PASSES when it executed and no check failed; it is INCONCLUSIVE when
 nothing could be checked; an EXECUTION ERROR (`observe.TurnObservation.error`)
@@ -55,6 +58,7 @@ from fdi.modules.evaluation.domain.answer_scoring import (
     asserted_figures,
     score_run,
     states_not_found,
+    unmet_tools,
 )
 from fdi.modules.evaluation.domain.benchmark import Benchmark, BenchmarkItem
 from fdi.modules.evaluation.domain.scenarios.models import (
@@ -435,6 +439,15 @@ def score_turn(scenario: Scenario, turn: ScenarioTurn, o: TurnObservation | None
             f"plan lacked {missing}; used {list(o.specialists)}" if missing
             else f"used {turn.behavior.expected_specialists}",
             "tool_selection_failure" if missing else None))
+
+    if turn.behavior.expected_tools:
+        unmet = unmet_tools(turn.behavior.expected_tools, o.tool_trace)
+        called = list(dict.fromkeys(o.tool_trace))
+        checks.append(Check(
+            "expected_tools", "tool_selection", "fail" if unmet else "pass",
+            f"did not call {list(unmet)}; called {called}" if unmet
+            else f"called {turn.behavior.expected_tools}",
+            "tool_selection_failure" if unmet else None))
 
     outcomes = [c.outcome for c in checks]
     status: TurnStatus = ("fail" if "fail" in outcomes else "pass" if "pass" in outcomes

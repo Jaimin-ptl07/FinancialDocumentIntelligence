@@ -2,6 +2,7 @@
   "version": "v1",
   "category": "analytical",
   "_source": "Gold values and formulas copied from docs/groundtruth/benchmark/v0/calculation.json (the S1 items named in `reuses`), which were hand-derived from docs/groundtruth/*.json. Input-fact claims are the printed face values the formula uses.",
+  "_expected_tools": "behavior.expected_tools (2026-12-13, F-TL-2): the tools a correct turn calls, S1's rule -- each entry a tool or a list of alternatives, any one of which will do. Set from what the correct turns of the 2026-12-13 live run called; no answer gold changed.",
   "scenarios": [
     {
       "scenario_id": "US-ANA-001",
@@ -15,7 +16,7 @@
         {
           "turn_id": 1,
           "user_query": "Work out TCS's consolidated net profit margin for FY2025-26 as profit after tax over total income.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "margin", "description": "net profit margin = PAT / total income",
@@ -47,7 +48,7 @@
         {
           "turn_id": 1,
           "user_query": "Recompute TCS's consolidated effective tax rate for FY2025-26 from the face of the P&L: total tax expense over profit before tax.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "etr", "description": "effective tax rate = (CT + DT) / PBT",
@@ -79,7 +80,7 @@
         {
           "turn_id": 1,
           "user_query": "Is TCS comfortably liquid? Give me its consolidated current ratio at 31 March 2026.",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["TCS"], "fiscal_years": ["FY2025-26"], "basis": "consolidated"},
           "intents": [
             {"intent_id": "current_ratio", "description": "current assets / current liabilities",
@@ -114,7 +115,7 @@
         {
           "turn_id": 1,
           "user_query": "What share of REMC's FY2024-25 total income ended up as profit after tax?",
-          "behavior": {"intents": ["lookup", "investigation"]},
+          "behavior": {"intents": ["lookup", "investigation"], "expected_tools": [["calculate_metric", "calculate_formula"]]},
           "scope": {"companies": ["REMC"], "fiscal_years": ["FY2024-25"]},
           "intents": [
             {"intent_id": "margin", "description": "PAT / total income",

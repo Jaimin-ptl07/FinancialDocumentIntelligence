@@ -441,7 +441,24 @@ def test_the_markdown_summary_has_a_tool_selection_table_with_absent_kinds_dashe
     assert "| fact_lookup | 0 | - |" in section
     assert "| research | 1 | 50.0% |" in section
     assert "| **overall** | 1 | 50.0% |" in section
-    assert "| `r1` | 50.0% | get_tables | search, document_structure |" in section
+    assert "| `r1` | 50.0% | get_tables | - | search, document_structure |" in section
+
+
+def test_the_markdown_tool_table_names_alternatives_and_forbidden_tools_called() -> None:
+    bench = Benchmark(version="v-test", items=(replace(
+        _ITEM, id="g1", gold=replace(
+            _ITEM.gold, expected_tools=("get_financial_fact", "calculate_metric|calculate_formula"),
+            forbidden_tools=("run_extraction",))),))
+    answer = EndpointAnswer(item_id="g1", answer="₹2,71,423 crore",
+                            tool_trace=("get_financial_fact", "run_extraction"))
+    measured = {"g1": MeasuredAnswer(answer=answer, cost=ItemCost("g1", "k", 1.0, None),
+                                     job_id=None)}
+    report = score_run(bench, [answer])
+    section = render_markdown(report, {}, measured, _NO_COST).split("## Tool selection")[1]
+    assert ("| `g1` | 0.0% | calculate_metric\\|calculate_formula | run_extraction "
+            "| get_financial_fact, run_extraction |") in section
+    body = json.loads(dump(report_json(report, {}, measured, _NO_COST)))
+    assert body["items"][0]["forbidden_called"] == ["run_extraction"]
 
 
 def test_the_markdown_summary_has_no_tool_selection_section_when_no_item_names_tools() -> None:
