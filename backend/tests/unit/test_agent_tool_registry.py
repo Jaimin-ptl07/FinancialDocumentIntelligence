@@ -192,3 +192,73 @@ def test_schemas_are_closed_objects(specialist: str, schema_name: str) -> None:
                   if s["function"]["name"] == schema_name)  # type: ignore[index]
     params = schema["function"]["parameters"]  # type: ignore[index]
     assert isinstance(params, Mapping) and params["additionalProperties"] is False
+
+
+# --- get_note_references: the Evidence ids a model actually passes (F-TL-3) --
+
+_DOC = "a411b2fd-05e1-4a12-b2da-134009dd4a9d"
+
+
+async def test_note_references_of_a_table_id_follow_its_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Live eval 2026-12-13: 20 of 32 calls passed a TABLE (or fact) id and
+    failed with a raw StructuralTarget ValidationError. A table, a cell and a
+    fact id now resolve to the notes their lines cite."""
+    from fdi.modules.retrieval.services.unified import RetrievalService
+
+    asked: list[str] = []
+
+    async def note_references(self: RetrievalService, evidence_id: str) -> list[object]:
+        asked.append(evidence_id)
+        return []
+
+    monkeypatch.setattr(RetrievalService, "note_references", note_references, raising=False)
+    ids = (f"{_DOC}:t96", f"{_DOC}:t96:r3:c1", f"{_DOC}:fact:standalone:RFOGRS",
+           f"{_DOC}:li:st:standalone:profit_and_loss:r4")
+    for evidence_id in ids:
+        out = await research_registry().call(
+            RESEARCH, "get_note_references",
+            {"evidence_id": evidence_id, "doc_id": None, "note_ref": None}, _env())
+        assert out.error is None, out.error
+        assert out.result["evidence"] == []
+    assert asked == list(ids)
+
+
+@pytest.mark.parametrize("evidence_id", [
+    f"{_DOC}:s12", f"{_DOC}:p40", f"{_DOC}:note:standalone:2.17", "not-an-id"])
+async def test_note_references_refuses_other_ids_with_a_usable_error(evidence_id: str) -> None:
+    out = await research_registry().call(
+        RESEARCH, "get_note_references", {"evidence_id": evidence_id}, _env())
+    assert out.error is not None
+    assert "ValidationError" not in out.error
+    assert "line_item" in out.error and "table" in out.error and "fact" in out.error
+    assert "note_ref" in out.error
+
+
+async def test_note_references_of_a_big_table_stay_bounded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from fdi.modules.agents.domain.responses import TOOL_RESULT_MAX_CHARS
+    from fdi.modules.facts.domain.evidence import Evidence, EvidenceKind, ReportMeta
+    from fdi.modules.retrieval.services.unified import RetrievalService
+
+    report = ReportMeta(doc_id=_DOC, doc_key="rites-2024-25", version=1)
+    notes = [Evidence(evidence_id=f"{_DOC}:note:standalone:{n}", kind=EvidenceKind.NOTE,
+                      report=report, content="x" * 5_000,
+                      links=tuple(f"{_DOC}:li:st:standalone:profit_and_loss:r{r}"
+                                  for r in range(3)))
+             for n in range(30)]
+
+    async def note_references(self: RetrievalService, evidence_id: str) -> list[Evidence]:
+        return notes
+
+    monkeypatch.setattr(RetrievalService, "note_references", note_references, raising=False)
+    out = await research_registry().call(
+        RESEARCH, "get_note_references", {"evidence_id": f"{_DOC}:t96"}, _env())
+    assert out.error is None
+    assert len(out.result["evidence"]) == 12  # type: ignore[arg-type]
+    assert out.result["omitted_notes"] == 18
+    assert len(json.dumps(out.result)) < TOOL_RESULT_MAX_CHARS

@@ -61,11 +61,13 @@ from fdi.modules.facts.domain.evidence import (
     RetrievalPath,
     evidence_body,
     fact_ref,
+    parse_evidence_id,
 )
 from fdi.modules.facts.domain.financial_facts import Column, Concept, FinancialFact
 from fdi.modules.facts.domain.metric_search import search_metrics
 from fdi.modules.facts.domain.projection import line_item_evidence_id
 from fdi.modules.retrieval import (
+    NOTE_REFERENCE_KINDS,
     EmbeddingClient,
     RetrievalRequest,
     RetrievalService,
@@ -549,27 +551,45 @@ async def _inspect_evidence(args: BaseModel, env: ToolEnv) -> ToolResult:
 
 class GetNoteReferencesArgs(Args):
     evidence_id: _EvidenceId | None = Field(
-        default=None, description="a statement or note line_item Evidence id")
+        default=None, description="a line_item, table, table_cell or fact Evidence id")
     doc_id: _Id | None = None
     # A printed note number ("24", "2.1(a)", "4A"). S10: identifier-shaped
     # only -- the tool-security suite refuses path, SQL and template shapes.
     note_ref: Annotated[str, StringConstraints(
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9.()_-]{0,31}$")] | None = None
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9.()_-]{0,31}$")] | None = Field(
+        default=None, description="the printed note number only, e.g. '24' or '2.1(a)'")
+
+
+# A table's lines can cite many notes; each comes back with up to
+# EVIDENCE_CONTENT_CHARS of text, so the result stays under TOOL_RESULT_MAX_CHARS.
+MAX_NOTE_REFERENCES: Final = 12
+
+_NOTE_REFERENCES_USAGE = (
+    "give evidence_id as a line_item, table, table_cell or fact Evidence id (a table "
+    "follows every line in it; get_table_details or inspect_evidence show a table's "
+    "line_item ids), or give doc_id and note_ref (the printed note number, e.g. '24'); "
+    "to read a note Evidence id itself, use inspect_evidence")
 
 
 async def _get_note_references(args: BaseModel, env: ToolEnv) -> ToolResult:
     a = GetNoteReferencesArgs.model_validate(args)
     if a.evidence_id:
-        target = StructuralTarget(target="references", evidence_id=a.evidence_id)
-        scope = Scope()
+        ref = parse_evidence_id(a.evidence_id)
+        if ref is None or ref.kind not in NOTE_REFERENCE_KINDS:
+            kind = "a malformed Evidence id" if ref is None else f"a {ref.kind.value} id"
+            return ToolResult({"error": f"{a.evidence_id!r} is {kind}: {_NOTE_REFERENCES_USAGE}"})
+        found = await env.retrieval().note_references(a.evidence_id)
     elif a.doc_id and a.note_ref:
-        target = StructuralTarget(target="note", note_ref=a.note_ref)
-        scope = Scope(doc_ids=(a.doc_id,))
+        pkg = await env.retrieval().retrieve(RetrievalRequest(
+            targets=(StructuralTarget(target="note", note_ref=a.note_ref),),
+            scope=Scope(doc_ids=(a.doc_id,)), paths=(RetrievalPath.STRUCTURAL,)))
+        found = list(pkg.evidence)
     else:
-        return ToolResult({"error": "give a line_item evidence_id, or a doc_id and note_ref"})
-    pkg = await env.retrieval().retrieve(RetrievalRequest(
-        targets=(target,), scope=scope, paths=(RetrievalPath.STRUCTURAL,)))
-    return _evidence_result(pkg.evidence)
+        return ToolResult({"error": _NOTE_REFERENCES_USAGE})
+    if len(found) > MAX_NOTE_REFERENCES:
+        return _evidence_result(found[:MAX_NOTE_REFERENCES],
+                                omitted_notes=len(found) - MAX_NOTE_REFERENCES)
+    return _evidence_result(found)
 
 
 class FindConceptsArgs(Args):
@@ -881,8 +901,9 @@ def research_registry() -> ToolRegistry:
          "A table (or one cell) in full: every row and column header, by Evidence id.",
          GetTableDetailsArgs, _get_table_details, _INSPECT),
         ("get_note_references",
-         "The notes a statement line refers to (by its line_item Evidence id), or one note "
-         "by doc_id and note_ref.",
+         "The notes a statement line cites, by Evidence id: a line_item (that line), a "
+         "table (every line in it), a table_cell (its row's line) or a fact (the line it "
+         "was read from); or one note by doc_id and note_ref (the printed note number).",
          GetNoteReferencesArgs, _get_note_references, _RESEARCH_ONLY),
         ("inspect_evidence", "Any Evidence id with its full context.",
          InspectEvidenceArgs, _inspect_evidence, _INSPECT),

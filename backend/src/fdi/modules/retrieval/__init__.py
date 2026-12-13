@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     )
     from fdi.modules.retrieval.services.erase import register_erase_hooks
     from fdi.modules.retrieval.services.evidence import (
+        NOTE_REFERENCE_KINDS,
         InspectedEvidence,
         RetrievalRequest,
         Scope,
@@ -63,6 +64,7 @@ _EXPORTS: dict[str, str] = {
     "entity_timeline": "fdi.modules.retrieval.services.entities",
     "register_erase_hooks": "fdi.modules.retrieval.services.erase",
     "InspectedEvidence": "fdi.modules.retrieval.services.evidence",
+    "NOTE_REFERENCE_KINDS": "fdi.modules.retrieval.services.evidence",
     "RetrievalRequest": "fdi.modules.retrieval.services.evidence",
     "Scope": "fdi.modules.retrieval.services.evidence",
     "StructuralTarget": "fdi.modules.retrieval.services.evidence",
@@ -98,6 +100,7 @@ __all__ = [
     "GraphStore",
     "VectorStore",
     # services
+    "NOTE_REFERENCE_KINDS",
     "InspectedEvidence",
     "RetrievalRequest",
     "RetrievalService",

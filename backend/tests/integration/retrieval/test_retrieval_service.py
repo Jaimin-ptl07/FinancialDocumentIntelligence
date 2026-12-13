@@ -8,7 +8,7 @@ One Company, ACME, with:
 Each processed Report has a consolidated P&L table (p2), a standalone
 passage (p3), an unlabelled narrative passage (p1), a note 23 "Other income"
 (p5) that the P&L's "Other income" line cites, and a FOG mapping of revenue
-to AUTOPL001.
+to AUTOPL001 and other income to AUTOPL002.
 
 Tests assert what Evidence comes back for a request, never which store was
 called in which order."""
@@ -132,9 +132,12 @@ def _fog(revenue: float) -> dict[str, object]:
 
 def _mapping() -> dict[str, object]:
     li = "li:st:consolidated:profit_and_loss:r0"
+    other = "li:st:consolidated:profit_and_loss:r1"
     return {"bases": {"consolidated": {
-        "edges": [{"type": "MAPS_TO", "source": li, "target": "AUTOPL001"}],
-        "proof": [{"line_item": li, "method": "lexical", "score": 1.0}],
+        "edges": [{"type": "MAPS_TO", "source": li, "target": "AUTOPL001"},
+                  {"type": "MAPS_TO", "source": other, "target": "AUTOPL002"}],
+        "proof": [{"line_item": li, "method": "lexical", "score": 1.0},
+                  {"line_item": other, "method": "lexical", "score": 1.0}],
     }}}
 
 
@@ -425,6 +428,37 @@ async def test_statement_line_follows_to_its_note(session_factory, store, corpus
     assert note.content == NOTE_TEXT and line in note.links
     assert inspected is not None
     assert inspected.context["references"] == [f"{doc}:note:consolidated:23"]
+
+
+async def test_note_references_follow_a_table_cell_fact_or_line(
+    session_factory, store, corpus
+) -> None:
+    """F-TL-3: the agent names a table (or a cell, or a fact) more often than
+    a line. A table follows every line it holds, a cell its row's line, a fact
+    the line it was read from; each note once, linked to the lines citing it."""
+    c, vs, emb = corpus
+    doc = c.docs["2026v2"]
+    line = f"{doc}:li:st:consolidated:profit_and_loss:r1"
+    async with session_factory() as s:
+        service = _service(s, store, vs, emb)
+        table = await service.note_references(f"{doc}:t0")
+        cell = await service.note_references(f"{doc}:t0:r2:c1")
+        by_line = await service.note_references(line)
+        fact = await service.note_references(f"{doc}:fact:consolidated:AUTOPL002")
+        revenue = [await service.note_references(i) for i in (
+            f"{doc}:t0:r1:c2", f"{doc}:fact:consolidated:AUTOPL001")]  # cites note 22: absent
+        nothing = [await service.note_references(i) for i in (
+            f"{doc}:t9", f"{doc}:t1", f"{uuid.uuid4()}:t0", f"{doc}:fact:consolidated:NOPE",
+            f"{doc}:s0", f"{doc}:p2", "junk",
+        )]
+    [note] = table
+    assert note.evidence_id == f"{doc}:note:consolidated:23"
+    assert note.content == NOTE_TEXT and note.links[0] == line
+    assert note.links[1:] == (f"{doc}:t1",)  # the note's own table follows its citers
+    for found in (cell, by_line, fact):
+        assert [e.evidence_id for e in found] == [note.evidence_id]
+    assert revenue == [[], []]
+    assert nothing == [[]] * 7
 
 
 async def test_statement_target_returns_the_whole_table(session_factory, store, corpus) -> None:
