@@ -337,7 +337,7 @@ class ScenarioRunner:
         while True:
             r = await self._client.post(path, json=dict(body), headers=dict(headers or {}),
                                         timeout=max(POST_TIMEOUT, self._client.timeout.read or 0))
-            if r.status_code != 429 or self._clock() >= deadline:
+            if r.status_code != 429 or self._clock() >= deadline or _is_spend_cap(r):
                 return r
             attempt += 1
             active = _active_job_ids(r)
@@ -548,6 +548,16 @@ class ScenarioRunner:
                            usage=judged.usage)
         await self._journal.append("turn_judged", scenario_id=scenario.scenario_id,
                                    judgement=judgement_to_json(j))
+
+
+def _is_spend_cap(r: httpx.Response) -> bool:
+    """A 429 for the Invitee's daily spend cap: its Retry-After is the time to
+    the UTC reset (hours), so waiting would stall the run silently."""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, Mapping) and body.get("reason") == "daily_cost_cap"
 
 
 def _active_job_ids(r: httpx.Response) -> list[str]:

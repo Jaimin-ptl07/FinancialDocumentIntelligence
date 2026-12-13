@@ -253,6 +253,26 @@ async def test_a_slot_still_busy_at_the_deadline_fails_the_item() -> None:
     assert answer.error is not None and "429" in answer.error
 
 
+async def test_a_spent_daily_cap_fails_the_item_at_once_not_after_the_reset() -> None:
+    """A 429 for the daily spend cap is not a busy slot: nothing frees up
+    until the UTC day resets, so the item fails with the server's reason at
+    once instead of waiting -- and later items fail fast the same way."""
+    posts: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return httpx.Response(
+            429, headers={"Retry-After": "79000"},
+            json={"detail": "Daily spend limit reached", "reason": "daily_cost_cap"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert len(posts) == 1
+    assert answer.error is not None and "Daily spend limit" in answer.error
+
+
 async def test_a_transient_poll_error_keeps_polling_the_running_job() -> None:
     """The job keeps running whatever happens to one GET: a read timeout on
     a poll is retried, not scored as the item's failure."""

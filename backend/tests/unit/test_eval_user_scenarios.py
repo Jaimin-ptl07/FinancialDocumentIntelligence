@@ -90,6 +90,10 @@ class FakeApi:
             body = json.loads(request.content)
             self.posts.append((m[1], body, dict(request.headers)))
             failure = self.message_failures.pop(0) if self.message_failures else None
+            if failure == "daily_cost_cap":
+                return httpx.Response(429, headers={"Retry-After": "79000"},
+                                      json={"detail": "Daily spend limit reached",
+                                            "reason": "daily_cost_cap"})
             if isinstance(failure, int):
                 return httpx.Response(failure, json={"detail": "busy",
                                                      "active_job_ids": self.active_job_ids})
@@ -240,6 +244,18 @@ def test_an_unadmitted_429_is_retried(tmp_path: Path) -> None:
     state = _run(api, tmp_path, [scenario_body()])
     assert state["US-MTN-901"].observed[1].executed
     assert sum(1 for _, b, _ in api.posts if b["message"] == Q1) == 2
+
+
+def test_a_spent_daily_cap_is_an_error_at_once_not_a_sleep_until_reset(
+        tmp_path: Path) -> None:
+    """The daily-cap 429's Retry-After is the time to the UTC reset (~hours):
+    honouring it stalls the run silently. The turn fails with the reason."""
+    api = FakeApi()
+    api.message_failures = ["daily_cost_cap"]
+    state = _run(api, tmp_path, [scenario_body()])
+    o = state["US-MTN-901"].observed[1]
+    assert not o.executed and "Daily spend limit" in (o.error or "")
+    assert sum(1 for _, b, _ in api.posts if b["message"] == Q1) == 1
 
 
 def test_a_timed_out_turn_is_cancelled_and_reported_as_an_error(tmp_path: Path) -> None:

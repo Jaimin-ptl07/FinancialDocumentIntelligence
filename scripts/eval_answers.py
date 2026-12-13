@@ -99,6 +99,13 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import fdi.infrastructure.db.models_registry  # noqa: F401 -- every mapper, so judge usage rows insert
+from fdi.core.config import Settings
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.evaluation.domain.answer_scoring import (
     EndpointAnswer,
     EvalReport,
@@ -134,9 +141,6 @@ from fdi.modules.evaluation.domain.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.shared.llm.call import CallMeta, Operation
-from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
-from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
 from fdi.modules.evaluation.domain.retrieval_scoring import (
     RetrievalHit,
     RetrievalReport,
@@ -145,16 +149,12 @@ from fdi.modules.evaluation.domain.retrieval_scoring import (
     scorable,
     score_retrieval,
 )
-from fdi.modules.agents.ports import AgentClient
-from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
-from fdi.core.config import Settings
-from fdi.infrastructure.db.engine import make_engine, make_session_factory
-import fdi.infrastructure.db.models_registry  # noqa: F401 -- every mapper, so judge usage rows insert
-from fdi.modules.documents import RegistryRepository
+from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
 from fdi.modules.usage import UsagePrices
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.observability import tracing
 from fdi.observability.tracing import setup_process_tracing
+from fdi.shared.llm.call import CallMeta, Operation
+from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
 
 ROOT = Path(__file__).resolve().parents[1]
 GT_DIR = ROOT / "docs" / "groundtruth"
@@ -271,6 +271,16 @@ class MeasuredAnswer:
     judge_trace_id: str | None = None
 
 
+def _is_spend_cap(r: httpx.Response) -> bool:
+    """A 429 for the Invitee's daily spend cap, not a busy slot: nothing frees
+    up until the UTC reset, so it fails the item instead of being waited out."""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, Mapping) and body.get("reason") == "daily_cost_cap"
+
+
 class AskJobAdapter:
     """Answers a benchmark item through today's `/ask`: submit, poll
     `GET /jobs/{id}`, read `/jobs/{id}/result`, and normalise the response
@@ -385,7 +395,8 @@ class AskJobAdapter:
                 submitted = await self._client.post("/ask", json={"question": item.question})
             except httpx.HTTPError as exc:
                 return http_failure(exc), None, ()
-            if submitted.status_code != 429 or self._clock() >= slot_deadline:
+            if (submitted.status_code != 429 or self._clock() >= slot_deadline
+                    or _is_spend_cap(submitted)):
                 break
             await self._sleep(self._poll_interval)
         if submitted.status_code != 202:
