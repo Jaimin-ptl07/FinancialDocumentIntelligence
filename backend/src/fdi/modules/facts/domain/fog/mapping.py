@@ -355,14 +355,24 @@ _QUALIFIERS: tuple[tuple[str, str], ...] = (
     ("current", "current"),
 )
 
+# "Non Current", "Non-current", "Noncurrent": one qualifier, three spellings.
+_NON_CURRENT_SPELLING = re.compile(r"\bnon[\s-]*current\b")
+
 
 def _qualifier(text: str) -> str:
     """The period qualifier `text` asserts, or "".
 
     "non-current" is tested FIRST and wins: it CONTAINS "current", so testing
     in the other order would label every non-current concept "current" and
-    invert the disambiguation this exists to provide."""
-    key = text.lower()
+    invert the disambiguation this exists to provide.
+
+    The spelling is normalised first. MEASURED on the v4.3 taxonomy: NCINVT
+    "Non Current Inventories" and TOTNCINV "Total Non Current Investments" are
+    spelled without the hyphen, so they read as CURRENT and a Current-assets
+    section CONFIRMED them -- TCS's current "Inventories" (29) became NCINVT
+    and its current "Investments" (33,770) TOTNCINV, on both bases (#66
+    follow-up, live eval 2026-12-13)."""
+    key = _NON_CURRENT_SPELLING.sub("non-current", text.lower())
     for needle, name in _QUALIFIERS:
         if needle in key:
             return name
@@ -443,6 +453,26 @@ def _same_concept(a: str, b: str) -> bool:
     return stripped.lower() == b.strip().lower()
 
 
+def _declared_twin(candidate: ConceptCandidate, derived: ConceptCandidate) -> bool:
+    """Is `candidate` the reported twin `derived` was declared with?
+
+    By name (`_same_concept`), or by the schema's own declaration: a concept
+    named "... (as reported ...)" whose `classified_as` is the derived tag.
+    MEASURED on TCS: INVT, "Inventories (as reported on the face)", shares the
+    alias "inventories" with the derived TOTINVT ("Total Inventories"), but
+    the names differ by more than the parenthetical, so the printed face line
+    landed on the COMPUTED slot and INVT was never a fact. `classified_as`
+    alone is not enough: it also marks a COMPONENT rolling into a total
+    ("Fixed deposits with banks" -> CINV), which is no twin."""
+    if _same_concept(candidate.name, derived.name):
+        return True
+    return (
+        bool(candidate.classified_as)
+        and candidate.classified_as == derived.tag
+        and "as reported" in candidate.name.lower()
+    )
+
+
 # The gap an "(as reported)" suffix costs: its derived twin matches by NAME
 # (1.0) while it matches by ALIAS (0.95). Wide enough to cross that, narrow
 # enough that a token-overlap guess never qualifies.
@@ -485,7 +515,7 @@ def _prefer_reported(
     extracted = tuple(c for c in candidates if c.origin != "derived")
     if not extracted:
         return hit, method, score
-    twins = tuple(c for c in extracted if _same_concept(c.name, hit.name))
+    twins = tuple(c for c in extracted if _declared_twin(c, hit))
     if not twins:
         return hit, method, score
     alt_hit, alt_method, alt_score = lexical_match(label, twins)
@@ -622,6 +652,54 @@ def resolve_lexical(unit: MapUnit) -> dict[str, Resolution]:
     return out
 
 
+# A row printing BOTH figures of a basic/diluted pair -- "Earnings per equity
+# share :- Basic and diluted", "... - Basic & Diluted" -- states one value for
+# two concepts.
+_COMBINED_PAIR: tuple[str, str] = ("basic", "diluted")
+
+
+def combined_rows(
+    unit: MapUnit, resolved: Mapping[str, Resolution]
+) -> dict[str, Resolution]:
+    """`{row_id: Resolution}` for the SECOND concept a combined row states.
+
+    A row maps to ONE concept, so a "Basic and diluted" EPS row resolved to
+    EPSB left EPSD empty. MEASURED (#66 follow-up, live eval 2026-12-13):
+    diluted EPS was never a fact for TCS (both bases) or REMC, while basic
+    EPS was. When the issuer reports the two as one figure, the figure IS
+    both -- so a row whose label names both words, resolved to the concept
+    named for one, also states the unit's concept named for the other
+    ("Basic earnings per share" <-> "Diluted earnings per share").
+
+    The twin is found by NAME in the unit's own candidates, never invented,
+    and is never claimed when another row of the unit already holds it -- a
+    separately printed diluted line wins. Same method and score as the row's
+    own resolution: it is the same evidence. Total."""
+    first, second = _COMBINED_PAIR
+    by_name = {normalize(c.name): c for c in unit.candidates}
+    by_tag = {c.tag: c for c in unit.candidates}
+    taken = {r.tag for r in resolved.values()}
+    out: dict[str, Resolution] = {}
+    for row_id in row_ids(unit):
+        resolution = resolved.get(row_id)
+        if resolution is None:
+            continue
+        words = set(normalize(resolution.label).split())
+        concept = by_tag.get(resolution.tag)
+        if concept is None or not {first, second} <= words:
+            continue
+        name = f" {normalize(concept.name)} "
+        for have, want in ((first, second), (second, first)):
+            if f" {have} " in name:
+                twin = by_name.get(name.replace(f" {have} ", f" {want} ").strip())
+                if twin is not None and twin.tag not in taken:
+                    out[row_id] = Resolution(
+                        resolution.label, twin.tag, resolution.method, resolution.score)
+                    taken.add(twin.tag)
+                break
+    return out
+
+
 def resolve_from_memory(
     unit: MapUnit, store: MemoryStore
 ) -> dict[str, Resolution]:
@@ -734,6 +812,8 @@ def units_from_fog(
 def mapping_edges(
     resolutions: Mapping[str, Mapping[str, Resolution]],
     region: Mapping[str, object],
+    *,
+    also: Mapping[str, Mapping[str, Resolution]] | None = None,
 ) -> tuple[list[Edge], list[dict[str, object]]]:
     """`MAPS_TO` edges plus the proof record behind each.
 
@@ -743,30 +823,36 @@ def mapping_edges(
     item ids. A resolution naming a line item this region does not hold is
     dropped: an edge to a node that is not in the graph looks like
     navigation and leads nowhere. Both outputs are sorted -- they reach an
-    artifact body. Total."""
+    artifact body. Total.
+
+    `also` is a SECOND resolution per row, keyed the same way: the other
+    concept a combined row states (`combined_rows`). It yields its own edge
+    and proof record."""
     by_parent = _items_by_parent(region)
     edges: list[Edge] = []
     proof: list[dict[str, object]] = []
 
+    extra = also or {}
     for unit_id in sorted(resolutions):
         per_item = resolutions[unit_id]
+        second = extra.get(unit_id, {})
         for item in by_parent.get(unit_id, []):
             item_id = item.get("id")
             if not isinstance(item_id, str):
                 continue
-            resolution = per_item.get(item_id)
-            if resolution is None:
-                continue
             label = str(item.get("label", ""))
-            edges.append(Edge("MAPS_TO", item_id, resolution.tag))
-            proof.append({
-                "line_item": item_id,
-                "unit": unit_id,
-                "label": label,
-                "tag": resolution.tag,
-                "method": resolution.method,
-                "score": round(float(resolution.score), 4),
-            })
+            for resolution in (per_item.get(item_id), second.get(item_id)):
+                if resolution is None:
+                    continue
+                edges.append(Edge("MAPS_TO", item_id, resolution.tag))
+                proof.append({
+                    "line_item": item_id,
+                    "unit": unit_id,
+                    "label": label,
+                    "tag": resolution.tag,
+                    "method": resolution.method,
+                    "score": round(float(resolution.score), 4),
+                })
 
     edges.sort(key=lambda e: (e.source, e.target))
     proof.sort(key=lambda p: (str(p["line_item"]), str(p["tag"])))
