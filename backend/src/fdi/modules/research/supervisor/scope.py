@@ -135,4 +135,16 @@ def scope_line(state: SupervisorState) -> str:
     if covered:
         parts.append(f"Fiscal years: {', '.join(str(y) for y in covered)}")
     parts.append(f"Basis: {basis}" if basis else "Basis: as each figure states")
+    if scope.get("period_note"):
+        # How a relative period ("last financial year") was read (F-AN-7).
+        parts.append(f"Period: {scope['period_note']}")
     return "Scope -- " + "; ".join(parts) + "."
+
+
+def clarification_settled(*, companies: int, named: bool, carried: bool) -> bool:
+    """Whether the scope already answers a clarification the model asked for
+    (F-AN-8): a Company the turn named resolved, or the previous turn's carried
+    over, or exactly one pinned. A year or basis left open is not a reason to
+    ask -- the scope reads the latest Report and the answer states what it
+    used. No Company, or several pinned and none named, still asks."""
+    return companies > 0 and (named or carried or companies == 1)
