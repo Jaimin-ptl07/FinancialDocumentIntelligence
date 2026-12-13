@@ -337,7 +337,7 @@ class ScenarioRunner:
         while True:
             r = await self._client.post(path, json=dict(body), headers=dict(headers or {}),
                                         timeout=max(POST_TIMEOUT, self._client.timeout.read or 0))
-            if r.status_code != 429 or self._clock() >= deadline:
+            if r.status_code != 429 or self._clock() >= deadline or _is_spend_cap(r):
                 return r
             attempt += 1
             active = _active_job_ids(r)
@@ -548,6 +548,16 @@ class ScenarioRunner:
                            usage=judged.usage)
         await self._journal.append("turn_judged", scenario_id=scenario.scenario_id,
                                    judgement=judgement_to_json(j))
+
+
+def _is_spend_cap(r: httpx.Response) -> bool:
+    """A 429 for the Invitee's daily spend cap: its Retry-After is the time to
+    the UTC reset (hours), so waiting would stall the run silently."""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, Mapping) and body.get("reason") == "daily_cost_cap"
 
 
 def _active_job_ids(r: httpx.Response) -> list[str]:
@@ -762,6 +772,10 @@ async def _execute(args: argparse.Namespace, run_dir: Path, ds: ScenarioDataset,
         print("refused: this run calls a billed endpoint; pass --limit N or --yes",
               file=sys.stderr)
         return 1
+    # FDI_EVAL_* leave the environment before --judge builds Settings, which
+    # rejects every FDI_ variable it does not know; the flags keep them.
+    if (credentials := take_eval_credentials(args)) is not None:
+        args.email, args.password = credentials
     judge = _judge_for(args, str(meta["run_id"]))
     if isinstance(judge, str):
         print(f"refused: --judge cannot run here: {judge}", file=sys.stderr)

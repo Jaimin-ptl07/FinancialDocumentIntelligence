@@ -99,6 +99,13 @@ import httpx
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+import fdi.infrastructure.db.models_registry  # noqa: F401 -- every mapper, so judge usage rows insert
+from fdi.core.config import Settings
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
+from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
+from fdi.modules.agents.ports import AgentClient
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.evaluation.domain.answer_scoring import (
     EndpointAnswer,
     EvalReport,
@@ -134,9 +141,6 @@ from fdi.modules.evaluation.domain.judge import (
     parse_judgement,
     summarise_judgements,
 )
-from fdi.shared.llm.call import CallMeta, Operation
-from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
-from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
 from fdi.modules.evaluation.domain.retrieval_scoring import (
     RetrievalHit,
     RetrievalReport,
@@ -145,15 +149,12 @@ from fdi.modules.evaluation.domain.retrieval_scoring import (
     scorable,
     score_retrieval,
 )
-from fdi.modules.agents.ports import AgentClient
-from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
-from fdi.core.config import Settings
-from fdi.infrastructure.db.engine import make_engine, make_session_factory
-from fdi.modules.documents import RegistryRepository
+from fdi.modules.research.domain.report_diff import ReportDiff, diff_reports
 from fdi.modules.usage import UsagePrices
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.observability import tracing
 from fdi.observability.tracing import setup_process_tracing
+from fdi.shared.llm.call import CallMeta, Operation
+from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_inr
 
 ROOT = Path(__file__).resolve().parents[1]
 GT_DIR = ROOT / "docs" / "groundtruth"
@@ -270,6 +271,16 @@ class MeasuredAnswer:
     judge_trace_id: str | None = None
 
 
+def _is_spend_cap(r: httpx.Response) -> bool:
+    """A 429 for the Invitee's daily spend cap, not a busy slot: nothing frees
+    up until the UTC reset, so it fails the item instead of being waited out."""
+    try:
+        body = r.json()
+    except ValueError:
+        return False
+    return isinstance(body, Mapping) and body.get("reason") == "daily_cost_cap"
+
+
 class AskJobAdapter:
     """Answers a benchmark item through today's `/ask`: submit, poll
     `GET /jobs/{id}`, read `/jobs/{id}/result`, and normalise the response
@@ -375,10 +386,19 @@ class AskJobAdapter:
         def http_failure(exc: httpx.HTTPError) -> EndpointAnswer:
             return failed(f"{type(exc).__name__}: {exc}")
 
-        try:
-            submitted = await self._client.post("/ask", json={"question": item.question})
-        except httpx.HTTPError as exc:
-            return http_failure(exc), None, ()
+        # /ask admits one job per Invitee: a 429 means an earlier item's job
+        # still holds the slot. Wait for it (up to this item's timeout) rather
+        # than fail, so one slow job cannot cascade into a run of failures.
+        slot_deadline = self._clock() + self._timeout
+        while True:
+            try:
+                submitted = await self._client.post("/ask", json={"question": item.question})
+            except httpx.HTTPError as exc:
+                return http_failure(exc), None, ()
+            if (submitted.status_code != 429 or self._clock() >= slot_deadline
+                    or _is_spend_cap(submitted)):
+                break
+            await self._sleep(self._poll_interval)
         if submitted.status_code != 202:
             return failed(f"POST /ask returned {submitted.status_code}: {submitted.text}"), None, ()
         job_id = str(submitted.json()["job_id"])
@@ -396,7 +416,15 @@ class AskJobAdapter:
     ) -> tuple[EndpointAnswer, tuple[str, ...]]:
         deadline = self._clock() + self._timeout
         while True:
-            polled = await self._client.get(f"/jobs/{job_id}")
+            try:
+                polled = await self._client.get(f"/jobs/{job_id}")
+            except httpx.TransportError:
+                # The job runs on whatever happens to one GET: retry the poll
+                # until the deadline instead of failing a job still at work.
+                if self._clock() >= deadline:
+                    raise
+                await self._sleep(self._poll_interval)
+                continue
             if polled.status_code != 200:
                 return failed(f"GET /jobs/{job_id} returned {polled.status_code}"), ()
             job = polled.json()
@@ -597,13 +625,19 @@ class AzureJudge:
     async def _record(self, usage: LlmCallUsage, meta: CallMeta,
                       error_kind: str | None = None) -> None:
         """One judge call in the usage ledger -- a `failed` row with
-        `error_kind` when the model-call policy gave up on it."""
-        async with self._sessions() as session:
-            await RegistryRepository(session).record_llm_call(
-                str(uuid.uuid4()), usage=usage, meta=meta, source=self.SOURCE,
-                correlation_id=self._run_id, error_kind=error_kind,
-            )
-            await session.commit()
+        `error_kind` when the model-call policy gave up on it. Bookkeeping
+        only: a failed write is reported, never raised -- it must not cost
+        the run its answered items."""
+        try:
+            async with self._sessions() as session:
+                await RegistryRepository(session).record_llm_call(
+                    str(uuid.uuid4()), usage=usage, meta=meta, source=self.SOURCE,
+                    correlation_id=self._run_id, error_kind=error_kind,
+                )
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- a ledger failure never fails the judge
+            print(f"warning: judge usage not recorded: {type(exc).__name__}: {exc}",
+                  file=sys.stderr)
 
     async def judge(
         self, item: BenchmarkItem, answer: str, evidence: Sequence[str]

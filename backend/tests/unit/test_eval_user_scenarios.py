@@ -90,6 +90,10 @@ class FakeApi:
             body = json.loads(request.content)
             self.posts.append((m[1], body, dict(request.headers)))
             failure = self.message_failures.pop(0) if self.message_failures else None
+            if failure == "daily_cost_cap":
+                return httpx.Response(429, headers={"Retry-After": "79000"},
+                                      json={"detail": "Daily spend limit reached",
+                                            "reason": "daily_cost_cap"})
             if isinstance(failure, int):
                 return httpx.Response(failure, json={"detail": "busy",
                                                      "active_job_ids": self.active_job_ids})
@@ -240,6 +244,18 @@ def test_an_unadmitted_429_is_retried(tmp_path: Path) -> None:
     state = _run(api, tmp_path, [scenario_body()])
     assert state["US-MTN-901"].observed[1].executed
     assert sum(1 for _, b, _ in api.posts if b["message"] == Q1) == 2
+
+
+def test_a_spent_daily_cap_is_an_error_at_once_not_a_sleep_until_reset(
+        tmp_path: Path) -> None:
+    """The daily-cap 429's Retry-After is the time to the UTC reset (~hours):
+    honouring it stalls the run silently. The turn fails with the reason."""
+    api = FakeApi()
+    api.message_failures = ["daily_cost_cap"]
+    state = _run(api, tmp_path, [scenario_body()])
+    o = state["US-MTN-901"].observed[1]
+    assert not o.executed and "Daily spend limit" in (o.error or "")
+    assert sum(1 for _, b, _ in api.posts if b["message"] == Q1) == 1
 
 
 def test_a_timed_out_turn_is_cancelled_and_reported_as_an_error(tmp_path: Path) -> None:
@@ -433,3 +449,31 @@ def test_the_curated_v1_dataset_covers_the_taxonomy() -> None:
     assert all(s.review.status == "reviewed" for s in ds.scenarios)
     # Re-parsing the same bodies is stable (the fingerprint a run records).
     assert load_dataset("v1").fingerprint == ds.fingerprint
+
+
+def test_eval_credentials_leave_the_environment_before_the_judge_loads_settings(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """`Settings` (which --judge builds) rejects every FDI_ variable it does
+    not know, so FDI_EVAL_* must be gone before the judge is built -- else a
+    judged run is refused outright."""
+    import argparse
+
+    import eval_user_scenarios as l7
+
+    monkeypatch.setenv("FDI_EVAL_EMAIL", "eval@x")
+    monkeypatch.setenv("FDI_EVAL_PASSWORD", "pw")
+    seen: dict[str, object] = {}
+
+    def fake_judge(args: argparse.Namespace, run_id: str) -> str:
+        seen["env"] = "FDI_EVAL_EMAIL" in l7.os.environ
+        seen["creds"] = (args.email, args.password)
+        return "stop here"
+
+    monkeypatch.setattr(l7, "_judge_for", fake_judge)
+    args = argparse.Namespace(yes=True, limit=None, judge=True, email=None, password=None)
+
+    code = asyncio.run(l7._execute(args, tmp_path, None, [], {"run_id": "r"}, {}))  # type: ignore[arg-type]
+
+    assert code == 1
+    assert seen == {"env": False, "creds": ("eval@x", "pw")}

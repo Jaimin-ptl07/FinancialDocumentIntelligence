@@ -210,6 +210,94 @@ def _fake_stack(capsys: pytest.CaptureFixture[str], printed_before_ask: list[str
     return httpx.MockTransport(handle)
 
 
+async def test_a_busy_slot_is_waited_for_not_scored_as_a_failure() -> None:
+    """/ask admits one job per Invitee: a 429 means the previous item's job
+    still holds the slot, so the item waits and resubmits instead of failing
+    -- one slow job must not cascade into a run of 429 failures."""
+    posts: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/ask":
+            posts.append(1)
+            if len(posts) < 3:
+                return httpx.Response(429, json={"detail": "You already have 1 job(s) running"})
+            return httpx.Response(202, json={"job_id": "j1"})
+        if request.url.path == "/jobs/j1":
+            return httpx.Response(200, json={"status": "succeeded"})
+        if request.url.path == "/jobs/j1/result":
+            return httpx.Response(200, json={"answer": "ok", "citations": [], "tool_trace": []})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert answer.error is None
+    assert len(posts) == 3
+
+
+async def test_a_slot_still_busy_at_the_deadline_fails_the_item() -> None:
+    now = [0.0]
+
+    async def tick(seconds: float) -> None:
+        now[0] += 10.0
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"detail": "busy"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=1.0, timeout=30.0,
+                                     sleep=tick, clock=lambda: now[0]).answer(_ITEM)
+
+    assert answer.error is not None and "429" in answer.error
+
+
+async def test_a_spent_daily_cap_fails_the_item_at_once_not_after_the_reset() -> None:
+    """A 429 for the daily spend cap is not a busy slot: nothing frees up
+    until the UTC day resets, so the item fails with the server's reason at
+    once instead of waiting -- and later items fail fast the same way."""
+    posts: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        posts.append(1)
+        return httpx.Response(
+            429, headers={"Retry-After": "79000"},
+            json={"detail": "Daily spend limit reached", "reason": "daily_cost_cap"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert len(posts) == 1
+    assert answer.error is not None and "Daily spend limit" in answer.error
+
+
+async def test_a_transient_poll_error_keeps_polling_the_running_job() -> None:
+    """The job keeps running whatever happens to one GET: a read timeout on
+    a poll is retried, not scored as the item's failure."""
+    polls: list[int] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/ask":
+            return httpx.Response(202, json={"job_id": "j1"})
+        if request.url.path == "/jobs/j1":
+            polls.append(1)
+            if len(polls) == 1:
+                raise httpx.ReadTimeout("slow", request=request)
+            return httpx.Response(200, json={"status": "succeeded"})
+        if request.url.path == "/jobs/j1/result":
+            return httpx.Response(200, json={"answer": "ok", "citations": [], "tool_trace": []})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle),
+                                 base_url="http://t") as http:
+        answer = await AskJobAdapter(http, poll_interval=0.0).answer(_ITEM)
+
+    assert answer.error is None
+    assert len(polls) == 2
+
+
 async def test_the_ask_adapter_normalises_todays_citation_shape() -> None:
     """The wire shape is AskCitationView: every key present, most of them
     null for any one tool's citation."""
@@ -863,3 +951,43 @@ async def test_the_conversation_adapter_asks_through_a_new_conversation_and_read
     assert m.evidence  # the cited tool result reaches the judge
     assert seen[:2] == [("POST", "/api/v1/conversations"),
                         ("POST", "/api/v1/conversations/conv1/messages")]
+
+
+async def test_a_usage_ledger_failure_never_loses_the_judgement() -> None:
+    """The ledger write is bookkeeping: when it raises (no database, an
+    unmapped model), the judge still returns its verdicts -- a live run lost
+    every answered item to one such error."""
+    from eval_answers import AzureJudge
+
+    from fdi.core.config import Settings
+    from fdi.modules.agents.domain.responses import AgentResponse
+    from fdi.modules.agents.ports import FakeAgentClient
+    from fdi.modules.evaluation.domain.benchmark import parse_benchmark
+    from fdi.shared.llm.pricing import LlmCallUsage
+    from tests.conftest import TEST_SIGNING_SECRET
+
+    item = parse_benchmark({"version": "v-test", "items": [{
+        "id": "research:acme:r0", "kind": "research", "question": "What does the note say?",
+        "gold": {"answerable": True, "evidence": [{"doc_key": "acme-2025-26", "page": 31}],
+                 "required_claims": ["Interest is the largest component."]},
+    }]}).items[0]
+    reply = json.dumps({"claims": [{"index": 0, "supported": True, "reason": "note 26"}]})
+    client = FakeAgentClient([AgentResponse(content=reply, usage=LlmCallUsage(
+        model="gpt-4o", input_tokens=4_000, output_tokens=100, duration_ms=900,
+    ))])
+
+    def broken_sessions() -> Any:
+        raise RuntimeError("Foreign key ... could not find table 'app_user'")
+
+    settings = Settings(
+        database_url="postgresql+asyncpg://u:p@h:5432/db",
+        broker_url="amqp://guest:guest@h:5672/%2F", result_backend="redis://h:6379/0",
+        s3_endpoint="h:9000", s3_access_key="ak", s3_secret_key="sk",
+        auth_secret=TEST_SIGNING_SECRET, gpt_deployment="judge-dep",
+    )
+    judge = AzureJudge(settings, client, "run-1", sessions=broken_sessions)  # type: ignore[arg-type]
+
+    judged = await judge.judge(item, "Interest is the largest component.", ['{"rows": []}'])
+
+    assert [v.supported for v in judged.judgement.verdicts] == [True]
+    assert judged.usage is not None
