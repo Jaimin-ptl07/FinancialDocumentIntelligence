@@ -262,7 +262,10 @@ def test_the_stage_is_registered_with_the_right_deps():
     # v9 drops the GROSS twin of a shared name on a statement face.
     # v10 emits each unmapped row's line_item.
     # v11 bounds a statement face's candidates by its statement (#66).
-    assert stage.version == 11
+    # v12 reads "Non Current" names as non-current, gives a derived concept's
+    #     declared "as reported" twin the hit, and maps a "basic and diluted"
+    #     row to both EPS concepts (#66 follow-up).
+    assert stage.version == 12
 
 
 def test_the_dag_orders_fog_mapping_after_fog_objects():
@@ -445,3 +448,54 @@ def test_the_PL_face_never_SHOWS_the_model_a_cash_flow_concept():
     )
     assert _tag_of(body, "li:pbt") is None
     assert "CFPBT" not in client.calls[0][1]
+
+
+# Issue #66 follow-up (live eval 2026-12-13, F-FA-2): TCS and REMC print basic
+# and diluted EPS on ONE row; the model placed it on EPSB and EPSD was never a
+# fact. The concepts are the v4.3 taxonomy's own.
+_SCHEMA_EPS = {
+    "modules": [{
+        "module_id": "profit_and_loss", "statement": "profit_and_loss",
+        "retrieval_units": [{"unit_id": "RU_PL", "fields": [
+            {"tag": "EPS", "field_name": "Earnings per share", "origin": "extracted",
+             "fields": [
+                {"tag": "EPSB", "field_name": "Basic earnings per share",
+                 "origin": "extracted", "data_type": "decimal",
+                 "note_aliases": ["earnings per equity share basic and diluted",
+                                  "earnings per share"]},
+                {"tag": "EPSD", "field_name": "Diluted earnings per share",
+                 "origin": "extracted", "data_type": "decimal",
+                 "note_aliases": ["earnings per equity share basic and diluted"]},
+             ]},
+        ]}],
+    }]
+}
+
+_FOG_EPS = {
+    "doc_id": "doc-eps",
+    "bases": {"consolidated": {
+        "statements": [{"id": "st:consolidated:profit_and_loss",
+                        "statement": "profit_and_loss"}],
+        "notes": [],
+        "line_items": [
+            {"id": "li:eps", "parent": "st:consolidated:profit_and_loss",
+             "origin": "face", "kind": "per_share", "current": 136.01,
+             "label": "Earnings per equity share :- Basic and diluted (\u20b9)"},
+        ],
+        "edges": [],
+    }},
+    "diagnostics": {},
+}
+
+
+def test_a_basic_and_diluted_eps_row_becomes_BOTH_facts():
+    from fdi.modules.facts.domain.fog.reason import facts_from_mapping
+    from fdi.modules.facts.stages.fog_mapping import build_mapping
+
+    body = build_mapping(_FOG_EPS, _SCHEMA_EPS,
+                         client=FakeExtractorClient([{"1": "EPSB"}]), store=None)
+    proof = body["bases"]["consolidated"]["proof"]  # type: ignore[index]
+    assert sorted(p["tag"] for p in proof) == ["EPSB", "EPSD"]
+    facts = facts_from_mapping(_FOG_EPS, body, basis="consolidated")
+    assert facts["EPSB"] == 136.01
+    assert facts["EPSD"] == 136.01

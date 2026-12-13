@@ -727,3 +727,177 @@ def test_a_cash_flow_tax_expense_add_back_is_not_taxes_paid():
     got = resolve_lexical(unit)
     assert got.get("Tax expense") is None or got["Tax expense"].tag != "CFTAX"
     assert got["Income taxes paid (net of refunds)"].tag == "CFTAX"
+
+
+# Issue #66 follow-up (live eval 2026-12-13, F-FA-2): TCS's "Inventories" (29,
+# under Current assets) became NCINVT -- "Non Current Inventories" -- and the
+# current "Investments" (33,770) became TOTNCINV, "Total Non Current
+# Investments". The taxonomy spells those names "Non Current" with no hyphen,
+# so `_qualifier` read them as CURRENT and the section CONFIRMED them.
+def _cq(tag: str, name: str, aliases: tuple[str, ...] = (), origin: str = "extracted",
+        classified_as: str = "") -> ConceptCandidate:
+    return ConceptCandidate(
+        tag=tag, name=name, field_path=f"bs.{tag}", depth=1, origin=origin,
+        aliases=aliases, statement="assets", classified_as=classified_as,
+    )
+
+
+def test_a_non_current_name_spelled_without_a_hyphen_is_not_current():
+    unit = MapUnit(
+        unit_id="st", kind="face", title="BS", labels=("Inventories",),
+        candidates=(_cq("NCINVT", "Non Current Inventories"),),
+        sections=(("Current assets",),),
+    )
+    assert resolve_lexical(unit) == {}
+
+
+def test_a_current_investments_row_is_not_total_NON_CURRENT_investments():
+    cands = (
+        _cq("TOTNCINV", "Total Non Current Investments",
+            ("non-current investments", "investments"), "derived"),
+        _cq("CINV", "Current Investments (Net)", ("current investments", "investments")),
+    )
+    unit = MapUnit(
+        unit_id="st", kind="face", title="BS", labels=("Investments",),
+        candidates=cands, sections=(("Current assets", "Financial assets"),),
+    )
+    assert resolve_lexical(unit)["Investments"].tag == "CINV"
+
+
+def test_the_face_inventories_line_takes_its_DECLARED_as_reported_twin():
+    """INVT, "Inventories (as reported on the face)", declares itself the
+    reported counterpart of the derived TOTINVT (`classified_as`). Both carry
+    the alias "inventories" and TOTINVT is declared first, so the printed
+    face line landed on the COMPUTED slot and INVT stayed empty."""
+    cands = (
+        _cq("NCINVT", "Non Current Inventories"),
+        _cq("TOTINVT", "Total Inventories", ("inventories",), "derived"),
+        _cq("INVT", "Inventories (as reported on the face)", ("inventories",),
+            classified_as="TOTINVT"),
+    )
+    unit = MapUnit(
+        unit_id="st", kind="face", title="BS", labels=("Inventories",),
+        candidates=cands, sections=(("Current assets",),),
+    )
+    assert resolve_lexical(unit)["Inventories"].tag == "INVT"
+
+
+def test_a_component_classified_under_a_derived_total_is_not_its_twin():
+    """`classified_as` alone also marks a COMPONENT ("Fixed deposits with
+    banks" -> CINV); only a concept that names itself "as reported" is the
+    derived concept's twin."""
+    cands = (
+        _cq("TOTINVT", "Total Inventories", ("inventories",), "derived"),
+        _cq("OTINV", "Other inventories", ("inventories",), classified_as="TOTINVT"),
+    )
+    unit = MapUnit(unit_id="st", kind="face", title="BS",
+                   labels=("Inventories",), candidates=cands)
+    assert resolve_lexical(unit)["Inventories"].tag == "TOTINVT"
+
+
+def test_the_standard_schema_maps_TCS_current_assets_lines():
+    """The same rows against the v4.3 standard schema itself."""
+    import json
+    from pathlib import Path
+
+    from fdi.modules.facts.domain.fog.concepts import all_concepts
+    from fdi.modules.facts.domain.fog.mapping import candidates_for_statement
+
+    standard = Path(__file__).resolve().parents[4] / "docs" / "architecture" / \
+        "field-extraction-schema.v4_3.json"
+    schema = json.loads(standard.read_text(encoding="utf-8"))
+    unit = MapUnit(
+        unit_id="st:consolidated:balance_sheet", kind="face", title="Balance sheet",
+        labels=("Inventories", "Investments"),
+        candidates=candidates_for_statement("balance_sheet", all_concepts(schema)),
+        sections=(("Current assets",), ("Current assets", "Financial assets")),
+        item_ids=("li:inv", "li:cinv"),
+    )
+    got = resolve_lexical(unit)
+    assert got["li:inv"].tag == "INVT"
+    assert got["li:cinv"].tag == "CINV"
+
+
+# Issue #66 follow-up (F-FA-2): diluted EPS (EPSD) was never a fact for TCS or
+# REMC. Both print ONE row for both figures -- "Earnings per equity share :-
+# Basic and diluted" / "Earning Per Share ... - Basic & Diluted" -- and a row
+# maps to ONE concept, so the model placed it on EPSB and EPSD stayed empty.
+_EPS_CANDS = (
+    _c("EPSB", "Basic earnings per share",
+       ("earnings per equity share basic and diluted", "earnings per share")),
+    _c("EPSD", "Diluted earnings per share",
+       ("earnings per equity share basic and diluted",)),
+)
+
+
+def _eps_unit(*labels: str) -> MapUnit:
+    return MapUnit(
+        unit_id="st", kind="face", title="P&L", labels=labels,
+        candidates=_EPS_CANDS, kinds=tuple("per_share" for _ in labels),
+        item_ids=tuple(f"li:{i}" for i in range(len(labels))),
+    )
+
+
+def test_a_basic_and_diluted_row_also_states_diluted_eps():
+    from fdi.modules.facts.domain.fog.mapping import combined_rows
+
+    unit = _eps_unit("Earnings per equity share :- Basic and diluted (\u20b9)")
+    resolved = {"li:0": Resolution(unit.labels[0], "EPSB", "llm", 0.0)}
+    got = combined_rows(unit, resolved)
+    assert got["li:0"].tag == "EPSD"
+    assert got["li:0"].method == "llm"
+
+
+def test_an_ampersand_basic_and_diluted_row_states_both_too():
+    """REMC: "Earning Per Share (Equity Share of Rs 10/- Each) - Basic & Diluted"."""
+    from fdi.modules.facts.domain.fog.mapping import combined_rows
+
+    unit = _eps_unit("Earning Per Share (Equity Share of 10/- Each) - Basic & Diluted")
+    resolved = {"li:0": Resolution(unit.labels[0], "EPSD", "llm", 0.0)}
+    assert combined_rows(unit, resolved)["li:0"].tag == "EPSB"
+
+
+def test_a_basic_only_row_states_nothing_more():
+    from fdi.modules.facts.domain.fog.mapping import combined_rows
+
+    unit = _eps_unit("Basic earnings per share")
+    resolved = {"li:0": Resolution(unit.labels[0], "EPSB", "llm", 0.0)}
+    assert combined_rows(unit, resolved) == {}
+
+
+def test_a_separately_printed_diluted_row_is_never_overridden():
+    from fdi.modules.facts.domain.fog.mapping import combined_rows
+
+    unit = _eps_unit("EPS - basic and diluted", "Diluted EPS")
+    resolved = {
+        "li:0": Resolution(unit.labels[0], "EPSB", "llm", 0.0),
+        "li:1": Resolution(unit.labels[1], "EPSD", "llm", 0.0),
+    }
+    assert combined_rows(unit, resolved) == {}
+
+
+def test_a_combined_row_adds_a_twin_only_the_unit_offers():
+    from fdi.modules.facts.domain.fog.mapping import combined_rows
+
+    unit = MapUnit(
+        unit_id="st", kind="face", title="P&L",
+        labels=("Basic and diluted EPS",), candidates=_EPS_CANDS[:1],
+        item_ids=("li:0",),
+    )
+    resolved = {"li:0": Resolution(unit.labels[0], "EPSB", "llm", 0.0)}
+    assert combined_rows(unit, resolved) == {}
+
+
+def test_mapping_edges_emit_the_second_concept_a_combined_row_states():
+    region = {
+        "statements": [], "notes": [],
+        "line_items": [{"id": "li:eps", "parent": "st", "origin": "face",
+                        "label": "EPS - Basic and diluted", "current": 136.01}],
+        "edges": [],
+    }
+    resolutions = {"st": {"li:eps": Resolution("EPS", "EPSB", "llm", 0.0)}}
+    also = {"st": {"li:eps": Resolution("EPS", "EPSD", "llm", 0.0)}}
+    edges, proof = mapping_edges(resolutions, region, also=also)
+    assert [(e.source, e.target) for e in edges] == [
+        ("li:eps", "EPSB"), ("li:eps", "EPSD")]
+    assert [p["tag"] for p in proof] == ["EPSB", "EPSD"]

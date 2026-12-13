@@ -64,6 +64,11 @@ class ConceptCandidate:
     # statement restates P&L captions verbatim, so a name alone cannot tell
     # CFPBT ("Profit before tax") from PBTR.
     statement: str = ""
+    # The schema's `classified_as`: the concept this one rolls into. With an
+    # "(as reported ...)" name it DECLARES the reported twin of a derived
+    # concept -- INVT, "Inventories (as reported on the face)", for TOTINVT
+    # (fdi.modules.facts.domain.fog.mapping's `_prefer_reported`).
+    classified_as: str = ""
 
     def describe(self) -> str:
         """One line for a mapping prompt: the tag, its name, its report-side
@@ -177,6 +182,7 @@ def _tagged_descendants(
             sr_no = child.get("sr_no")
             aliases = _alias_list(child)
             definition = child.get("definition")
+            classified_as = child.get("classified_as")
             out.append(
                 ConceptCandidate(
                     tag=tag,
@@ -188,6 +194,7 @@ def _tagged_descendants(
                     aliases=aliases,
                     definition=definition if isinstance(definition, str) else "",
                     statement=statement,
+                    classified_as=classified_as if isinstance(classified_as, str) else "",
                 )
             )
         out.extend(_tagged_descendants(child, depth + 1, statement))

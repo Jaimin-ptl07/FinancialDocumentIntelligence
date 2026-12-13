@@ -93,7 +93,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # RF.1 (the restructure's final review) repointed the stage's module docstring at
     # the extractor submodule that holds `_record_llm_usage` (`...extractor.prompting`).
     # Docstring only: re-recorded, no body changed, no version bumped.
-    "fog_mapping": (11, "569b0d9b1a532900"),
+    # v12 (#66 follow-up, F-FA-2): "Non Current" names read as non-current,
+    # a derived concept's declared "as reported" twin takes its hit (INVT),
+    # and a "Basic and diluted" EPS row maps to EPSD as well as EPSB.
+    "fog_mapping": (12, "3cd69c84bc0422ec"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

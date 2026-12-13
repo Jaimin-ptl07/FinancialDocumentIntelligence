@@ -47,6 +47,7 @@ from fdi.modules.facts.domain.fog.mapping import (
     MapUnit,
     Resolution,
     build_map_prompt,
+    combined_rows,
     mapping_edges,
     read_map_reply,
     resolve_from_memory,
@@ -225,6 +226,8 @@ def build_mapping(
             basis=basis,
         )
         resolutions: dict[str, dict[str, Resolution]] = {}
+        # The second concept a combined row states ("Basic and diluted" EPS).
+        also: dict[str, dict[str, Resolution]] = {}
         # row id -> (label, why). Keyed by ROW, not by label: two rows can
         # share one caption ("Lease liabilities" under both Non-current and
         # Current liabilities), and a label key would let one row's reason
@@ -239,13 +242,14 @@ def build_mapping(
                 unit, client=client, store=store, usage=usage, prompt=prompt, model=model
             )
             resolutions[unit.unit_id] = resolved
+            also[unit.unit_id] = combined_rows(unit, resolved)
             calls += made
             billed_calls += billed
             dropped_candidates += dropped
             for row_id, label in unmapped_labels(unit, resolved):
                 unmapped.setdefault(row_id, (label, reason or "no_candidate"))
 
-        edges, proof = mapping_edges(resolutions, region)
+        edges, proof = mapping_edges(resolutions, region, also=also)
         tally = {"memory": 0, "lexical": 0, "llm": 0}
         for record in proof:
             # `resolve_lexical` qualifies its method as "lexical:name" or
@@ -336,7 +340,11 @@ def build_mapping(
         # v8: a statement FACE's candidates are bounded by its statement
         # (cash flow vs everything else), so `proof` changes for any face
         # row a cross-statement concept used to win (#66).
-        "schema_version": 8,
+        # v9: "Non Current" concept names read as non-current, a derived
+        # concept's declared "as reported" twin takes its hit, and a "basic
+        # and diluted" row carries a second proof record for the other EPS
+        # concept (#66 follow-up).
+        "schema_version": 9,
         "doc_id": str(fog.get("doc_id", "")) if isinstance(fog, Mapping) else "",
         "schema": {
             "face_concepts": len(face_candidates),
@@ -365,7 +373,11 @@ class FogMappingStage:
     #      (#66: the P&L's "PROFIT BEFORE TAX" had resolved to CFPBT). A
     #      token-overlap guess the excluded concepts beat or tied goes to the
     #      model rather than resolving lexically.
-    version = 11
+    # v12: "Non Current" names are non-current (TCS's current Inventories had
+    #      become NCINVT), a derived concept's DECLARED "as reported" twin
+    #      takes its hit (INVT over TOTINVT), and a "Basic and diluted" EPS
+    #      row maps to EPSD as well as EPSB (#66 follow-up, F-FA-2).
+    version = 12
     deps: tuple[str, ...] = ("fog_objects",)
 
     async def run(self, ctx: StageContext) -> object:
