@@ -63,3 +63,27 @@ def test_gaps_are_named_and_paired_with_what_fdi_holds_for_the_company() -> None
 
 def test_no_gap_means_nothing_to_state() -> None:
     assert answer_gaps([], SCOPE, {}) == ([], [])
+
+
+def test_the_scope_names_the_years_and_basis_fdi_holds_no_report_for() -> None:
+    from fdi.modules.agents.domain.answer_policy import Missing
+    from fdi.modules.research.supervisor.gaps import scope_gaps
+
+    state: SupervisorState = {"scope": {
+        **SCOPE["scope"], "fiscal_years": ["FY2027-28", "FY2025-26", "FY2024-25"],
+        "basis": "standalone"}}
+    missing, holdings = scope_gaps(state)
+    assert missing == [
+        Missing("Reliance Industries Limited", "FY2027-28"),
+        # FY2025-26's Report covers only consolidated statements.
+        Missing("Reliance Industries Limited", "FY2025-26", "standalone"),
+    ]
+    assert holdings == [Holding("Reliance Industries Limited", (
+        ("FY2024-25", ("consolidated", "standalone")), ("FY2025-26", ("consolidated",))))]
+
+
+def test_a_scope_with_no_company_lacks_nothing_it_can_name() -> None:
+    from fdi.modules.research.supervisor.gaps import scope_gaps
+
+    assert scope_gaps({"scope": {"fiscal_years": ["FY2027-28"]}}) == ([], [])
+    assert scope_gaps({}) == ([], [])

@@ -271,6 +271,29 @@ async def test_out_of_scope_is_said_plainly(session_factory, make_runtime, user_
     await _runtime(make_runtime, agent).execute(run_id, 1)
     result = (await run_row(session_factory, run_id)).result
     assert result["kind"] == "refusal" and result["claims"] == []
+    assert "not one the Reports can answer" in result["answer"]
+    assert "FDI holds" not in result["answer"]  # it names no Company
+
+
+async def test_a_forecast_is_refused_with_why_and_what_fdi_holds(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """F-AN-4: a forecast got only "not one the Reports can answer". The
+    refusal now says the Reports hold reported results, not forecasts, that
+    FDI holds no Report for the asked year, and which years it does hold."""
+    agent = RoleAgent({"understand": [reply({
+        "intent": "out_of_scope", "company_names": [acme.name],
+        "fiscal_years": ["FY2029-30"]})]})
+    run_id = await _submit(session_factory, user_id,
+                           f"What will {acme.name}'s revenue be in FY2029-30?")
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    result = (await run_row(session_factory, run_id)).result
+    answer = result["answer"]
+    assert result["kind"] == "refusal" and result["claims"] == []
+    assert "does not forecast" in answer
+    assert f"FDI holds no Report of {acme.name} for FY2029-30." in answer
+    assert f"FDI holds FY2024-25 and FY2025-26 for {acme.name}." in answer
+    assert agent.roles() == ["understand"]  # nothing researched
 
 
 async def test_budget_exhaustion_answers_inconclusively_never_with_a_guess(
