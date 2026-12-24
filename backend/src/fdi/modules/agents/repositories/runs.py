@@ -18,9 +18,9 @@ import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import Row, and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -66,7 +66,7 @@ class Claim:
 
 @dataclass(frozen=True)
 class Progress:
-    """What the runtime reads back each time it renews its lease."""
+    """What the runtime reads back when it renews its lease, or checks it."""
 
     cancel_requested: bool
     steps: int
@@ -75,6 +75,25 @@ class Progress:
     input_tokens: int
     output_tokens: int
     started_at: datetime | None
+
+
+_PROGRESS = (
+    AgentRunRow.cancel_requested_at, AgentRunRow.steps, AgentRunRow.dispatches,
+    AgentRunRow.tool_calls, AgentRunRow.input_tokens, AgentRunRow.output_tokens,
+    AgentRunRow.started_at,
+)
+
+
+def _progress(run_id: str, row: Row[Any] | None) -> Progress:
+    """No row: this worker no longer holds the run."""
+    if row is None:
+        raise LeaseLost(run_id)
+    return Progress(
+        cancel_requested=row.cancel_requested_at is not None, steps=row.steps,
+        dispatches=row.dispatches, tool_calls=row.tool_calls,
+        input_tokens=row.input_tokens, output_tokens=row.output_tokens,
+        started_at=row.started_at,
+    )
 
 
 class AgentRunRepository:
@@ -266,20 +285,18 @@ class AgentRunRepository:
             .where(AgentRunRow.id == run_id, AgentRunRow.lease_token == lease_token,
                    AgentRunRow.status == RunStatus.RUNNING.value)
             .values(**values)
-            .returning(
-                AgentRunRow.cancel_requested_at, AgentRunRow.steps, AgentRunRow.dispatches,
-                AgentRunRow.tool_calls, AgentRunRow.input_tokens, AgentRunRow.output_tokens,
-                AgentRunRow.started_at,
-            )
+            .returning(*_PROGRESS)
         )).first()
-        if row is None:
-            raise LeaseLost(run_id)
-        return Progress(
-            cancel_requested=row.cancel_requested_at is not None, steps=row.steps,
-            dispatches=row.dispatches, tool_calls=row.tool_calls,
-            input_tokens=row.input_tokens, output_tokens=row.output_tokens,
-            started_at=row.started_at,
-        )
+        return _progress(run_id, row)
+
+    async def progress(self, run_id: str, lease_token: str) -> Progress:
+        """What `renew` returns, without renewing: a plain read, so it needs
+        no commit and waits on no lock. Raises `LeaseLost` as `renew` does."""
+        return _progress(run_id, (await self._s.execute(
+            select(*_PROGRESS)
+            .where(AgentRunRow.id == run_id, AgentRunRow.lease_token == lease_token,
+                   AgentRunRow.status == RunStatus.RUNNING.value)
+        )).first())
 
     async def finish(
         self, run_id: str, lease_token: str, *, status: RunStatus,
