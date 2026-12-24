@@ -10,6 +10,7 @@ from typing import cast
 
 import pytest
 from pydantic import BaseModel
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.agents.domain.runtime import WriteClass
@@ -153,3 +154,71 @@ async def test_a_search_whose_store_failed_says_so_instead_of_finding_nothing(
     status = "ok"
     out = await agent_registry().call(RESEARCH, tool, args, _env())
     assert "paths" not in out.result  # nothing to report: the result is unchanged
+
+
+def _dropped_connection() -> DBAPIError:
+    return DBAPIError("SELECT 1", {}, Exception("connection was closed"),
+                      connection_invalidated=True)
+
+
+@pytest.mark.parametrize("error", [ConnectionResetError("reset"), _dropped_connection()])
+async def test_a_read_that_lost_its_connection_is_tried_once_more(error: Exception) -> None:
+    calls: list[int] = []
+
+    async def flaky(args: BaseModel, env: ToolEnv) -> ToolResult:
+        calls.append(1)
+        if len(calls) == 1:
+            raise error
+        return ToolResult({"ok": True})
+
+    env = _env()
+    out = await _registry(flaky).call(RESEARCH, "probe", {}, env)
+    assert out.error is None and out.result == {"ok": True}
+    assert len(calls) == 2
+    assert cast(_Session, env.session).rollbacks == 1  # the retry starts clean
+
+
+async def test_a_store_that_stays_down_fails_after_the_one_retry() -> None:
+    calls: list[int] = []
+
+    async def down(args: BaseModel, env: ToolEnv) -> ToolResult:
+        calls.append(1)
+        raise ConnectionRefusedError("refused")
+
+    out = await _registry(down).call(RESEARCH, "probe", {}, _env())
+    assert out.error == "tool 'probe' failed: ConnectionRefusedError: refused"
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(("error", "write_class"), [
+    (ValueError("bad"), WriteClass.READ_ONLY),
+    (TimeoutError("slow"), WriteClass.READ_ONLY),
+    (DBAPIError("SELECT 1", {}, Exception("syntax error")), WriteClass.READ_ONLY),
+    (ConnectionResetError("reset"), WriteClass.CONTROLLED_WRITE)])
+async def test_nothing_else_is_retried_and_a_write_never_is(
+    error: Exception, write_class: WriteClass,
+) -> None:
+    calls: list[int] = []
+
+    async def fails(args: BaseModel, env: ToolEnv) -> ToolResult:
+        calls.append(1)
+        raise error
+
+    out = await _registry(fails, write_class=write_class).call(RESEARCH, "probe", {}, _env())
+    assert out.error is not None
+    assert len(calls) == 1
+
+
+async def test_the_retry_shares_the_call_s_time_limit() -> None:
+    calls: list[int] = []
+
+    async def drops_then_hangs(args: BaseModel, env: ToolEnv) -> ToolResult:
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError("reset")
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    out = await _registry(drops_then_hangs, timeout_s=0.1).call(RESEARCH, "probe", {}, _env())
+    assert "timed out" in str(out.error)
+    assert len(calls) == 2

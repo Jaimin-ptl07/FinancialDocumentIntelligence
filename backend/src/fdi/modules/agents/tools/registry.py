@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
@@ -339,7 +340,16 @@ class ToolRegistry:
         limit = asyncio.timeout(tool.timeout_s)
         try:
             async with limit:
-                result = await tool.run(args, env)
+                try:
+                    result = await tool.run(args, env)
+                except Exception as exc:
+                    if tool.write_class is not WriteClass.READ_ONLY or not _lost_connection(exc):
+                        raise
+                    # Once, within the same limit. A read is safe to repeat;
+                    # a write may have landed before its connection dropped.
+                    log.warning("agent_tool.retried", tool=name, error=repr(exc))
+                    await env.session.rollback()
+                    result = await tool.run(args, env)
         except Exception as exc:  # noqa: BLE001 -- a failed tool is a result, not a crash
             if isinstance(exc, TimeoutError) and limit.expired():
                 log.warning("agent_tool.timed_out", tool=name, timeout_s=tool.timeout_s)
@@ -352,6 +362,13 @@ class ToolRegistry:
             return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: {exc}"},
                                validated, tool.write_class)
         return ToolOutcome(result.data, validated, tool.write_class, result.evidence_ids)
+
+
+def _lost_connection(exc: Exception) -> bool:
+    """A dependency dropped or refused the connection. Milvus and MinIO calls
+    are already retried by their clients; this is mostly Postgres."""
+    return isinstance(exc, ConnectionError) or (
+        isinstance(exc, DBAPIError) and exc.connection_invalidated)
 
 
 def eval_refusal(name: str) -> str:
