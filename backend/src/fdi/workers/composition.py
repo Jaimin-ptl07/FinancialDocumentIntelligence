@@ -43,7 +43,7 @@ from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
-from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_store_client
 from fdi.modules.agents import prompts as agent_prompts
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.ports import AgentClient
@@ -110,12 +110,7 @@ ALL_PROMPTS: tuple[Prompt, ...] = (
 
 
 def make_minio(settings: Settings) -> Minio:
-    return Minio(
-        settings.s3_endpoint,
-        access_key=settings.s3_access_key,
-        secret_key=settings.s3_secret_key,
-        secure=settings.s3_secure,
-    )
+    return build_store_client(settings)
 
 
 @dataclass(frozen=True)

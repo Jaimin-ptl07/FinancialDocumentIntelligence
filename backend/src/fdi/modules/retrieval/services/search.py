@@ -25,6 +25,7 @@ S4: these channels are the Retrieval service's hybrid path
 by the store, built by fdi.modules.facts.domain.evidence.scope_filter_expression from resolved
 ids and closed vocabularies only."""
 
+import asyncio
 from collections.abc import Mapping
 from typing import cast
 
@@ -168,8 +169,11 @@ async def vector_search(
     expression = await _scope_filter(session, filters)
     if expression is None:
         return []
-    [vector] = embedder.embed([query])
-    hits = vector_store.search(vector, k, filter=expression)
+    # Both are synchronous (CPU, gRPC): on a thread, so a slow or unreachable
+    # Milvus stalls this search and not the event loop -- the lease heartbeat
+    # and every parallel task run on it.
+    [vector] = await asyncio.to_thread(embedder.embed, [query])
+    hits = await asyncio.to_thread(vector_store.search, vector, k, filter=expression)
     docs = await _docs_for(session, [str(h["id"]).split(":", 1)[0] for h in hits])
     return build_vector_results(
         cast(list[Mapping[str, object]], hits), docs,
@@ -194,7 +198,8 @@ async def bm25_search(
     expression = await _scope_filter(session, filters)
     if expression is None:
         return []
-    hits = vector_store.search_text(query.strip(), k, filter=expression)
+    hits = await asyncio.to_thread(
+        vector_store.search_text, query.strip(), k, filter=expression)
     docs = await _docs_for(session, [str(h["id"]).split(":", 1)[0] for h in hits])
     return build_vector_results(
         cast(list[Mapping[str, object]], hits), docs,

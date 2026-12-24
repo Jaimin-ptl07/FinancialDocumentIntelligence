@@ -12,14 +12,17 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI
-from minio import Minio
 from redis.asyncio import Redis
 
 from fdi.core.config import get_settings
 from fdi.core.logging import configure_logging
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
-from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_presign_client
+from fdi.infrastructure.storage.artifact_store import (
+    ArtifactStore,
+    build_presign_client,
+    build_store_client,
+)
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
 from fdi.modules.documents import REGISTRY, DagResolver
@@ -49,12 +52,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(settings.log_level)
 
     engine = make_engine(settings.database_url)
-    client = Minio(
-        settings.s3_endpoint,
-        access_key=settings.s3_access_key,
-        secret_key=settings.s3_secret_key,
-        secure=settings.s3_secure,
-    )
+    client = build_store_client(settings)
     # A SECOND client, used ONLY to sign download URLs for the browser's view of
     # the store (see build_presign_client).
     presign_client = build_presign_client(settings)

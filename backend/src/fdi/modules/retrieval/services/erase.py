@@ -6,6 +6,7 @@ where the delete always ran: after the artifact prefixes, before the
 Postgres row, inside the caller's transaction.
 """
 
+import asyncio
 from typing import cast
 
 from fdi.modules.companies import EraseContext, ReportEraseHook, ReportEraseHooks
@@ -17,7 +18,7 @@ async def delete_vectors(ctx: EraseContext) -> None:
     (the optional `vector` profile)."""
     vector_store = ctx.services.get("vector_store")
     if vector_store is not None:
-        cast(VectorStore, vector_store).delete_document(ctx.doc_id)
+        await asyncio.to_thread(cast(VectorStore, vector_store).delete_document, ctx.doc_id)
 
 
 def register_erase_hooks(hooks: ReportEraseHooks) -> None:

@@ -11,14 +11,44 @@ propagate into to_thread, so correlation IDs survive.
 import asyncio
 import io
 import json
+import os
 from datetime import timedelta
 from typing import Any
 
+import certifi
+import urllib3
 from minio import Minio
 
 from fdi.core.config import Settings
 from fdi.observability import tracing
 from fdi.shared.serialization import canonical_json
+
+# Per socket operation, not per object. The SDK's default is 5 minutes with 5
+# retries: a store that accepts and never answers held a caller for 30. Two
+# reads of this length outlast an agent tool's 60 s, so the tool reports a
+# timeout rather than a missing artifact.
+S3_CONNECT_TIMEOUT_S = 5.0
+S3_READ_TIMEOUT_S = 30.0
+
+
+def build_store_client(settings: Settings) -> Minio:
+    """The client the API and the workers read and write artifacts with.
+    Refused connections and 5xx are retried as the SDK does by default; a read
+    that timed out is retried once."""
+    return Minio(
+        settings.s3_endpoint,
+        access_key=settings.s3_access_key,
+        secret_key=settings.s3_secret_key,
+        secure=settings.s3_secure,
+        http_client=urllib3.PoolManager(
+            timeout=urllib3.Timeout(connect=S3_CONNECT_TIMEOUT_S, read=S3_READ_TIMEOUT_S),
+            maxsize=10,
+            cert_reqs="CERT_REQUIRED",
+            ca_certs=os.environ.get("SSL_CERT_FILE") or certifi.where(),
+            retries=urllib3.Retry(total=5, read=1, backoff_factor=0.2,
+                                  status_forcelist=[500, 502, 503, 504]),
+        ),
+    )
 
 
 def build_presign_client(settings: Settings) -> Minio:

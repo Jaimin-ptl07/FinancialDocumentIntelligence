@@ -23,6 +23,7 @@ then companies' `POST /entities/resolve`, then `rt_router`
 then research's `/ask` and extraction's `/extract/document` ..
 `/schema/validate`. The route table keeps its order."""
 
+import asyncio
 from collections.abc import Mapping
 from typing import cast
 
@@ -133,8 +134,8 @@ async def search(
     # non-None.
     assert embedder is not None
     assert vector_store is not None
-    [vector] = embedder.embed([body.query])
-    hits = vector_store.search(vector, body.k)
+    [vector] = await asyncio.to_thread(embedder.embed, [body.query])
+    hits = await asyncio.to_thread(vector_store.search, vector, body.k)
     return SearchResultsView(
         results=[
             SearchResultView(

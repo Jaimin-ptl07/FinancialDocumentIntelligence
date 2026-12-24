@@ -38,6 +38,8 @@ through numpy's `tolist()` -- same discipline as MilvusVectorStore
 (fdi/modules/retrieval/infrastructure/milvus.py), no blanket ignore needed.
 """
 
+import threading
+
 from fastembed import TextEmbedding
 
 from fdi.core.config import Settings
@@ -53,11 +55,14 @@ class BgeEmbeddingClient:
     def __init__(self, model: str) -> None:
         self.model = model
         self._impl: TextEmbedding | None = None
+        # Queries embed on threads: parallel first calls load the model once.
+        self._load = threading.Lock()
 
     def _get_impl(self) -> TextEmbedding:
-        if self._impl is None:
-            self._impl = TextEmbedding(model_name=self.model)
-        return self._impl
+        with self._load:
+            if self._impl is None:
+                self._impl = TextEmbedding(model_name=self.model)
+            return self._impl
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         impl = self._get_impl()
