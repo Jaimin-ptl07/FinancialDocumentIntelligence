@@ -23,6 +23,7 @@ from fdi.infrastructure.storage.artifact_store import (
     build_presign_client,
     build_store_client,
 )
+from fdi.infrastructure.storage.parsed_cache import process_cache
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
 from fdi.modules.documents import REGISTRY, DagResolver
@@ -61,7 +62,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.session_factory = make_session_factory(engine)
     app.state.minio = client
     app.state.artifact_store = ArtifactStore(
-        client, bucket=settings.s3_bucket, presign_client=presign_client
+        client, bucket=settings.s3_bucket, presign_client=presign_client,
+        cache=process_cache(),
     )
     # Bucket creation was previously lazy -- only /health's s3 probe or a
     # worker's first task happened to call ensure_bucket(). On a fresh

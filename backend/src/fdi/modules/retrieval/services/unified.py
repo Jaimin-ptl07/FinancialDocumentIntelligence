@@ -125,7 +125,8 @@ def _report_meta(d: Document) -> ReportMeta:
 
 class _Artifacts:
     """Per-call artifact reads, each (doc, stage) read at most once. A read
-    failure is "no artifact" (`read_artifact` never raises)."""
+    failure is "no artifact" (`read_artifact` never raises). Bodies come from
+    the process cache: nothing here may change one."""
 
     def __init__(self, session: AsyncSession, store: ArtifactStore) -> None:
         self._repo = RegistryRepository(session)
@@ -135,7 +136,8 @@ class _Artifacts:
     async def get(self, doc_id: str, stage: str) -> Mapping[str, object] | None:
         key = (doc_id, stage)
         if key not in self._cache:
-            self._cache[key] = await read_artifact(self._repo, self._store, doc_id, stage)
+            self._cache[key] = await read_artifact(
+                self._repo, self._store, doc_id, stage, shared=True)
         return self._cache[key]
 
     async def processed(self, doc_id: str, stage: str) -> bool:

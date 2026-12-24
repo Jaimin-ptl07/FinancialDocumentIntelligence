@@ -44,6 +44,7 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.embeddings.bge import BgeEmbeddingClient
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.storage.artifact_store import ArtifactStore, build_store_client
+from fdi.infrastructure.storage.parsed_cache import process_cache
 from fdi.modules.agents import prompts as agent_prompts
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.ports import AgentClient
@@ -177,7 +178,8 @@ async def task_runtime(
     engine = make_engine(database_url)
     try:
         store = ArtifactStore(client or make_minio(settings),
-                              bucket=store_bucket or settings.s3_bucket)
+                              bucket=store_bucket or settings.s3_bucket,
+                              cache=process_cache())
         if ensure_bucket:
             await store.ensure_bucket()
         session_factory = make_session_factory(engine)

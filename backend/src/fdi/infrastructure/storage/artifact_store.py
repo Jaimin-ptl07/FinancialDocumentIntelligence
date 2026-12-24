@@ -20,6 +20,7 @@ import urllib3
 from minio import Minio
 
 from fdi.core.config import Settings
+from fdi.infrastructure.storage.parsed_cache import ParsedArtifactCache
 from fdi.observability import tracing
 from fdi.shared.serialization import canonical_json
 
@@ -83,10 +84,12 @@ def build_presign_client(settings: Settings) -> Minio:
 
 class ArtifactStore:
     def __init__(
-        self, client: Minio, bucket: str, *, presign_client: Minio | None = None
+        self, client: Minio, bucket: str, *, presign_client: Minio | None = None,
+        cache: ParsedArtifactCache | None = None,
     ) -> None:
         self._client = client
         self._bucket = bucket
+        self._cache = cache
         # Presigning embeds the signing client's endpoint in the URL. `client` is built
         # for the in-network address (minio:9000), which a browser cannot resolve.
         # `presign_client`, when supplied, is built for a host-reachable address and is
@@ -145,6 +148,15 @@ class ArtifactStore:
 
     async def get_json(self, key: str) -> Any:
         return json.loads(await self.get_raw(key))
+
+    async def get_artifact(self, key: str, version: str | None) -> Any:
+        """A stage artifact, from the process cache when there is one. The
+        result is shared: never change it. `version` is the stage run's
+        output hash -- a stage re-run after its artifact was deleted writes
+        new content under the same key, which must not read as the old."""
+        if self._cache is None or version is None:
+            return await self.get_json(key)
+        return await self._cache.get((self._bucket, key, version), lambda: self.get_raw(key))
 
     async def exists(self, key: str) -> bool:
         """True iff an object exists at key. stat_object raises S3Error(NoSuchKey) when absent."""
