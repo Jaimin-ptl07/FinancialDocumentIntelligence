@@ -29,7 +29,11 @@ async def held(session_factory, make_runtime, user_id):  # type: ignore[no-untyp
             "WHERE id = :id"), {"id": run_id})
         await s.commit()
         run = await s.get(AgentRunRow, run_id)
-    return service._deps, run
+    yield service._deps, run
+    # The database is shared: left running, this run would go stale and be
+    # swept by a later test.
+    await _set(session_factory, run_id, "status = 'cancelled', lease_token = NULL, "
+                                        "heartbeat_at = NULL")
 
 
 async def _set(session_factory, run_id: str, assignment: str) -> None:  # type: ignore[no-untyped-def]
