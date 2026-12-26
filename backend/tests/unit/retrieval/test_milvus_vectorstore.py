@@ -32,7 +32,7 @@ def test_milvus_store_creates_collection_then_upserts(monkeypatch: pytest.Monkey
             calls["uri"] = uri
             self._exists = False
 
-        def has_collection(self, collection_name: str) -> bool:
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
             calls["has_collection_name"] = collection_name
             return self._exists
 
@@ -46,7 +46,7 @@ def test_milvus_store_creates_collection_then_upserts(monkeypatch: pytest.Monkey
             calls["create_collection"] = kwargs
             self._exists = True
 
-        def describe_collection(self, name: str) -> dict[str, object]:
+        def describe_collection(self, name: str, **kw: object) -> dict[str, object]:
             return {"fields": [{"name": n} for n in ("id", "basis", "kind")]}
 
         def upsert(self, **kwargs: object) -> None:
@@ -108,7 +108,7 @@ def test_milvus_store_skips_empty_upsert(monkeypatch: pytest.MonkeyPatch) -> Non
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, name: str) -> bool:
+        def has_collection(self, name: str, **kw: object) -> bool:
             touched.append("has_collection")
             return False
 
@@ -131,7 +131,7 @@ def test_milvus_store_search_returns_empty_when_collection_missing(
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, name: str) -> bool:
+        def has_collection(self, name: str, **kw: object) -> bool:
             return False
 
     monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
@@ -179,7 +179,7 @@ def test_ensure_collection_declares_bm25_function_and_sparse_index(
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, collection_name: str) -> bool:
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
             return False
 
         def create_schema(self, **kw: object) -> _FakeSchema:
@@ -245,10 +245,10 @@ def test_search_text_passes_raw_text_and_explicit_output_fields(
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, collection_name: str) -> bool:
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
             return True
 
-        def describe_collection(self, name: str) -> dict[str, object]:
+        def describe_collection(self, name: str, **kw: object) -> dict[str, object]:
             return {"fields": [{"name": "basis"}, {"name": "kind"}]}
 
         def search(self, **kw: object) -> list[list[dict[str, object]]]:
@@ -278,7 +278,7 @@ def test_search_text_missing_collection_returns_empty(
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, collection_name: str) -> bool:
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
             return False
 
     monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
@@ -297,10 +297,10 @@ def test_a_pre_v3_collection_is_refused_with_the_fix_in_the_message(
         def __init__(self, uri: str) -> None:
             pass
 
-        def has_collection(self, collection_name: str) -> bool:
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
             return True
 
-        def describe_collection(self, name: str) -> dict[str, object]:
+        def describe_collection(self, name: str, **kw: object) -> dict[str, object]:
             return {"fields": [{"name": "id"}, {"name": "text"}]}
 
     monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
@@ -322,3 +322,38 @@ def test_delete_document_refuses_a_non_id(monkeypatch: pytest.MonkeyPatch) -> No
     store = vs.MilvusVectorStore(uri="http://h:19530", collection="c", dim=4)
     with pytest.raises(ValueError, match="not a document id"):
         store.delete_document('x" or doc_id != "')
+
+
+def test_every_read_carries_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pymilvus waits for ever without one: a paused Milvus hung a search
+    until it was unpaused (measured 2026-12-24)."""
+    timeouts: dict[str, object] = {}
+
+    class _FakeClient:
+        def __init__(self, uri: str) -> None:
+            pass
+
+        def has_collection(self, collection_name: str, **kw: object) -> bool:
+            timeouts["has_collection"] = kw.get("timeout")
+            return True
+
+        def describe_collection(self, name: str, **kw: object) -> dict[str, object]:
+            timeouts["describe_collection"] = kw.get("timeout")
+            return {"fields": [{"name": "basis"}, {"name": "kind"}]}
+
+        def search(self, **kw: object) -> list[list[dict[str, object]]]:
+            timeouts[f"search:{kw['anns_field']}"] = kw.get("timeout")
+            return [[]]
+
+        def get_collection_stats(self, name: str, **kw: object) -> dict[str, object]:
+            timeouts["get_collection_stats"] = kw.get("timeout")
+            return {"row_count": 0}
+
+    monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
+    store = vs.MilvusVectorStore(uri="http://x", collection="c", dim=4)
+    store.search([0.0] * 4, 5)
+    store.search_text("q", 5)
+    store.count()
+    assert timeouts == dict.fromkeys(
+        ["has_collection", "describe_collection", "search:vector", "search:sparse",
+         "get_collection_stats"], vs.READ_TIMEOUT_S)

@@ -52,6 +52,12 @@ class CollectionSchemaError(RuntimeError):
 # is a validation bound, not an allocation.
 _TEXT_MAX_LENGTH = 65535
 
+# Every read is bounded: without a timeout pymilvus waits for ever on a server
+# that accepts and does not answer. It is also pymilvus's retry budget -- a
+# refused or dropped call is retried until it is spent. Writes (ingestion) are
+# not bounded here: a flush may legitimately take long.
+READ_TIMEOUT_S = 15.0
+
 
 class MilvusVectorStore:
     """VectorStore backed by Milvus (does I/O)."""
@@ -69,7 +75,7 @@ class MilvusVectorStore:
         -- Milvus cannot add either to a live collection. That is why this
         moved off the simple create_collection(dimension=...) form, and why
         the collection name is versioned in config rather than mutated."""
-        if self._client.has_collection(self._collection):
+        if self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             self._check_schema()
             return
 
@@ -117,7 +123,8 @@ class MilvusVectorStore:
         reindex. Checked once per process."""
         if self._schema_checked:
             return
-        described = self._client.describe_collection(self._collection)
+        described = self._client.describe_collection(
+            self._collection, timeout=READ_TIMEOUT_S)
         fields = described.get("fields", []) if isinstance(described, Mapping) else []
         names = {
             str(f.get("name")) for f in fields if isinstance(f, Mapping)
@@ -171,7 +178,7 @@ class MilvusVectorStore:
     def search(
         self, vector: list[float], k: int, *, filter: str = ""
     ) -> list[dict[str, object]]:
-        if not self._client.has_collection(self._collection):
+        if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             # Nothing has been indexed yet -- the same state FakeVectorStore
             # represents as an empty `_items` dict, not an error. Design
             # spec sec 2.8: fake and real must agree here explicitly.
@@ -186,6 +193,7 @@ class MilvusVectorStore:
                 limit=k,
                 filter=filter,
                 output_fields=_OUTPUT_FIELDS,
+                timeout=READ_TIMEOUT_S,
             ))
             tracing.set_attributes(s, {"fdi.hits": len(hits)})
             return hits
@@ -196,7 +204,7 @@ class MilvusVectorStore:
         """BM25 full-text search. `data` is RAW TEXT: Milvus tokenizes it with
         the collection's analyzer and scores against the sparse field
         server-side. No client-side embedding, no tokenization here."""
-        if not self._client.has_collection(self._collection):
+        if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             return []
         self._check_schema()
         with tracing.span("milvus.search", {"fdi.store": "milvus", "fdi.operation": "bm25",
@@ -208,6 +216,7 @@ class MilvusVectorStore:
                 limit=k,
                 filter=filter,
                 output_fields=_OUTPUT_FIELDS,
+                timeout=READ_TIMEOUT_S,
             ))
             tracing.set_attributes(s, {"fdi.hits": len(hits)})
             return hits
@@ -225,9 +234,10 @@ class MilvusVectorStore:
         `int(...)` wrapper is what turns that `Any` into a statically-typed
         `int` for mypy --strict's `warn_return_any`, not a runtime no-op.
         """
-        if not self._client.has_collection(self._collection):
+        if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             return 0
-        stats = self._client.get_collection_stats(self._collection)
+        stats = self._client.get_collection_stats(
+            self._collection, timeout=READ_TIMEOUT_S)
         return int(stats["row_count"])
 
     def delete_document(self, doc_id: str) -> None:
@@ -235,7 +245,7 @@ class MilvusVectorStore:
         # that is not a plain document id rather than quote-escape it.
         if not _DOC_ID_RE.fullmatch(doc_id):
             raise ValueError(f"not a document id: {doc_id!r}")
-        if not self._client.has_collection(self._collection):
+        if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             return
         self._client.delete(collection_name=self._collection, filter=f'doc_id == "{doc_id}"')
 

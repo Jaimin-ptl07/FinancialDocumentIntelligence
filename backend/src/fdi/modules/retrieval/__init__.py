@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from fdi.modules.retrieval.services.erase import register_erase_hooks
     from fdi.modules.retrieval.services.evidence import (
         NOTE_REFERENCE_KINDS,
+        EvidencePackage,
         InspectedEvidence,
         RetrievalRequest,
         Scope,
@@ -65,6 +66,7 @@ _EXPORTS: dict[str, str] = {
     "register_erase_hooks": "fdi.modules.retrieval.services.erase",
     "InspectedEvidence": "fdi.modules.retrieval.services.evidence",
     "NOTE_REFERENCE_KINDS": "fdi.modules.retrieval.services.evidence",
+    "EvidencePackage": "fdi.modules.retrieval.services.evidence",
     "RetrievalRequest": "fdi.modules.retrieval.services.evidence",
     "Scope": "fdi.modules.retrieval.services.evidence",
     "StructuralTarget": "fdi.modules.retrieval.services.evidence",
@@ -102,6 +104,7 @@ __all__ = [
     # services
     "NOTE_REFERENCE_KINDS",
     "InspectedEvidence",
+    "EvidencePackage",
     "RetrievalRequest",
     "RetrievalService",
     "Scope",

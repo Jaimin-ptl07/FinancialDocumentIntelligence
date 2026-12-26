@@ -15,7 +15,8 @@ from fdi.modules.documents.repositories.registry import RegistryRepository
 
 
 async def read_artifact(
-    repo: RegistryRepository, store: ArtifactStore, doc_id: str, stage: str
+    repo: RegistryRepository, store: ArtifactStore, doc_id: str, stage: str,
+    *, shared: bool = False,
 ) -> Mapping[str, object] | None:
     """The latest `stage` artifact for `doc_id`, or None -- same read path as
     the GET /documents/{id}/artifacts/{stage} route.
@@ -29,11 +30,16 @@ async def read_artifact(
     degrades to "no artifact" rather than aborting the whole corpus scan over
     one document. Same isolate-one-failure posture as `routes._probe`: a scan
     over many independently-produced artifacts should not let one bad object
-    sink every other document's resolution."""
+    sink every other document's resolution.
+
+    `shared`: the caller only reads the body, so it may get the process
+    cache's copy (`ArtifactStore.get_artifact`)."""
     run = await repo.latest_completed_run(doc_id, stage)
     if run is None or run.artifact_key is None:
         return None
     try:
-        return cast(Mapping[str, object], await store.get_json(run.artifact_key))
+        body = (await store.get_artifact(run.artifact_key, run.output_hash) if shared
+                else await store.get_json(run.artifact_key))
+        return cast(Mapping[str, object], body)
     except Exception:
         return None

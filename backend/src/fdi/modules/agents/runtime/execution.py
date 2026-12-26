@@ -132,12 +132,14 @@ class RunContext:
     async def guard(self, next_step: str, *, task_tool_calls: int = 0) -> StopReason | None:
         """Before a step: is the lease still ours, was the run cancelled, is
         there budget left? Raises on the first two; returns the stop reason
-        (or None) for the third, which the graph turns into a partial answer."""
+        (or None) for the third, which the graph turns into a partial answer.
+
+        It only reads: the step it lets through writes (`emit`, `record_*`),
+        which renews the lease, and `LeaseKeeper` renews it in between."""
         if self.keeper is not None:
             self.keeper.check()
         async with self.session() as s:
-            progress = await AgentRunRepository(s).renew(self.run_id, self._token)
-            await s.commit()
+            progress = await AgentRunRepository(s).progress(self.run_id, self._token)
         if progress.cancel_requested:
             raise RunCancelled(self.run_id)
         usage = Usage(steps=progress.steps, dispatches=progress.dispatches,

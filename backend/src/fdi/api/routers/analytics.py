@@ -9,6 +9,7 @@ chunk count is retrieval's vector store -- no one module owns the screen.
 keeps its order.
 """
 
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter
@@ -92,7 +93,8 @@ async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> Analyt
     registry = RegistryRepository(session)
     stages = await registry.stage_throughput()
     outcomes = await registry.document_outcome_counts()
-    chunk_count = vector_store.count() if vector_store is not None else 0
+    chunk_count = (await asyncio.to_thread(vector_store.count)
+                   if vector_store is not None else 0)
 
     settings = get_settings()
     prices = UsagePrices.from_settings(settings)

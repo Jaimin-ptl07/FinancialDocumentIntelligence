@@ -36,6 +36,7 @@ Report text in a result is DATA: the agent's prompt says so, and the runtime
 wraps every tool result in a labelled data block before the model sees it.
 """
 
+import asyncio
 import json
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -44,6 +45,7 @@ from typing import TYPE_CHECKING, Annotated, Final, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
@@ -69,6 +71,7 @@ from fdi.modules.facts.domain.projection import line_item_evidence_id
 from fdi.modules.retrieval import (
     NOTE_REFERENCE_KINDS,
     EmbeddingClient,
+    EvidencePackage,
     RetrievalRequest,
     RetrievalService,
     Scope,
@@ -94,6 +97,11 @@ REPORTING: Final = "reporting"
 # a table, bounded so one search cannot flood the conversation.
 EVIDENCE_CONTENT_CHARS: Final = 1_500
 MAX_K: Final = 20
+
+# How long one tool call may run (S10: half the default 120 s lease). Long
+# enough for the slowest healthy search, so hitting it means a store is not
+# answering; the model gets an error result and the run goes on.
+TOOL_TIMEOUT_SECONDS: Final = 60.0
 
 _Id = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 _FY = Annotated[str, StringConstraints(pattern=r"^FY\d{4}(-\d{2})?$")]
@@ -187,6 +195,8 @@ class RegisteredTool:
     run: Executor
     # For a controlled write: decides per call whether it needs an Approval.
     gate: GateCheck | None = None
+    # None: unbounded here, because its own steps are (`run_extraction`).
+    timeout_s: float | None = TOOL_TIMEOUT_SECONDS
 
     @property
     def schema(self) -> dict[str, object]:
@@ -327,14 +337,38 @@ class ToolRegistry:
             if gated:
                 return ToolOutcome({"error": f"tool {name!r} needs the Invitee's Approval"},
                                    validated, WriteClass.CONSEQUENTIAL_WRITE)
+        limit = asyncio.timeout(tool.timeout_s)
         try:
-            result = await tool.run(args, env)
+            async with limit:
+                try:
+                    result = await tool.run(args, env)
+                except Exception as exc:
+                    if tool.write_class is not WriteClass.READ_ONLY or not _lost_connection(exc):
+                        raise
+                    # Once, within the same limit. A read is safe to repeat;
+                    # a write may have landed before its connection dropped.
+                    log.warning("agent_tool.retried", tool=name, error=repr(exc))
+                    await env.session.rollback()
+                    result = await tool.run(args, env)
         except Exception as exc:  # noqa: BLE001 -- a failed tool is a result, not a crash
+            if isinstance(exc, TimeoutError) and limit.expired():
+                log.warning("agent_tool.timed_out", tool=name, timeout_s=tool.timeout_s)
+                await env.session.rollback()
+                return ToolOutcome(
+                    {"error": f"tool {name!r} timed out after {tool.timeout_s:g} s"},
+                    validated, tool.write_class)
             log.warning("agent_tool.failed", tool=name, error=repr(exc))
             await env.session.rollback()
             return ToolOutcome({"error": f"tool {name!r} failed: {type(exc).__name__}: {exc}"},
                                validated, tool.write_class)
         return ToolOutcome(result.data, validated, tool.write_class, result.evidence_ids)
+
+
+def _lost_connection(exc: Exception) -> bool:
+    """A dependency dropped or refused the connection. Milvus and MinIO calls
+    are already retried by their clients; this is mostly Postgres."""
+    return isinstance(exc, ConnectionError) or (
+        isinstance(exc, DBAPIError) and exc.connection_invalidated)
 
 
 def eval_refusal(name: str) -> str:
@@ -363,7 +397,8 @@ def _error_kind(error: str | None) -> str | None:
     if error is None:
         return None
     for prefix, kind in (("unknown tool", "unknown_tool"), ("invalid arguments", "invalid"),
-                         ("needs the Invitee's Approval", "needs_approval")):
+                         ("needs the Invitee's Approval", "needs_approval"),
+                         ("timed out after", "timeout")):
         if error.startswith(prefix) or prefix in error:
             return kind
     if "is not available to the" in error:
@@ -477,6 +512,15 @@ async def _search_company_documents(args: BaseModel, env: ToolEnv) -> ToolResult
         {"path": p.path, "status": p.status, "reason": p.reason} for p in pkg.paths])
 
 
+def _degraded(pkg: EvidencePackage) -> dict[str, object]:
+    """The paths' outcomes when one failed: without them a store that is down
+    reads as a search that found nothing."""
+    if not any(p.status == "degraded" for p in pkg.paths):
+        return {}
+    return {"paths": [{"path": p.path, "status": p.status, "reason": p.reason}
+                      for p in pkg.paths]}
+
+
 class SearchDocumentSectionsArgs(Args):
     query: _Query
     doc_id: _Id
@@ -488,7 +532,7 @@ async def _search_document_sections(args: BaseModel, env: ToolEnv) -> ToolResult
     scope = Scope(doc_ids=(a.doc_id,), kinds=(EvidenceKind.PASSAGE,))
     pkg = await env.retrieval().retrieve(RetrievalRequest(
         query=a.query, scope=scope, k=a.k, paths=(RetrievalPath.HYBRID,)))
-    return _evidence_result(pkg.evidence[: a.k])
+    return _evidence_result(pkg.evidence[: a.k], **_degraded(pkg))
 
 
 class SearchFinancialTablesArgs(Args):
@@ -510,7 +554,7 @@ async def _search_financial_tables(args: BaseModel, env: ToolEnv) -> ToolResult:
         "bases": _bases(a.basis),
         "kinds": (EvidenceKind.TABLE, EvidenceKind.TABLE_CELL)})
     pkg = await env.retrieval().retrieve(RetrievalRequest(query=a.query, scope=scope, k=a.k))
-    return _evidence_result(pkg.evidence[: a.k])
+    return _evidence_result(pkg.evidence[: a.k], **_degraded(pkg))
 
 
 class GetDocumentPageArgs(Args):

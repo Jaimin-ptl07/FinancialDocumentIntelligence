@@ -367,7 +367,8 @@ def extraction_tools() -> list[RegisteredTool]:
                        "Extract the schema's Fields (or field_ids) from the Reports: only "
                        "missing or stale pairs are read; fresh ones are reused. Returns the "
                        "values and which need the Invitee's review.",
-                       RunArgs, write, _ONLY, _run_extraction, gate=_run_gate),
+                       RunArgs, write, _ONLY, _run_extraction, gate=_run_gate,
+                       timeout_s=None),
         RegisteredTool("get_extracted_values",
                        "The current Extracted values of a schema's Fields in the Reports.",
                        PlanArgs, read, _ONLY, _get_values),
