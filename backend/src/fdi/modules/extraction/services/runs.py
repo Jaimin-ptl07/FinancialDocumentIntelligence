@@ -392,6 +392,7 @@ class ExtractionService:
         items = await self._repo.run_items(run.id)
         reads = await self._repo.reads_by_ids(i.read_id for i in items if i.read_id)
         reviews = await self._repo.latest_reviews(reads)
+        corrections = await self._repo.latest_corrections(reads)
         by_cell = {(i.doc_id, i.field_id): i for i in items}
         rows: list[ReportRow] = []
         for report in await self._repo.run_reports(run.id):
@@ -402,7 +403,8 @@ class ExtractionService:
                 item = by_cell.get((report.doc_id, f.field_id))
                 read = reads.get(item.read_id) if item and item.read_id else None
                 values[f.field_id] = value_view(
-                    f, read, reviews.get(read.id) if read else None, view.review_threshold
+                    f, read, reviews.get(read.id) if read else None, view.review_threshold,
+                    correction=corrections.get(read.id) if read else None,
                 )
             rows.append(await self._row(report.doc_id, fields, values))
         return ResultTable(schema_id=view.schema_id,
@@ -488,6 +490,7 @@ class ExtractionService:
             if current is None or (current.status == "failed" and r.status != "failed"):
                 best[r.field_id] = r
         reviews = await self._repo.latest_reviews(r.id for r in best.values())
+        corrections = await self._repo.latest_corrections(r.id for r in best.values())
         values: dict[str, ValueView] = {}
         for f in extracted:
             read = best.get(f.field_id)
@@ -498,7 +501,7 @@ class ExtractionService:
             ))
             values[f.field_id] = value_view(
                 f, read, reviews.get(read.id) if read else None, view.review_threshold,
-                stale=stale,
+                stale=stale, correction=corrections.get(read.id) if read else None,
             )
         row = await self._row(doc_id, list(view.fields), values)
         return ResultTable(schema_id=view.schema_id, version=view.summary.version,
@@ -608,6 +611,29 @@ class ExtractionService:
         there is no value to put in its place: the Field reads as having no
         value). The value as read is never touched; the review is recorded
         beside it with who and when."""
+        read, f, threshold = await self.check_review(read_id, action=action, value=value)
+        review = await self._repo.add_review(
+            read_id=read_id, action=action,
+            value=value if action == "corrected" else None, note=note, user_id=self._user,
+        )
+        return value_view(f or _unknown_field(read), read, review, threshold)
+
+    async def reviewed_value(self, read_id: str) -> ValueView:
+        """One Extracted value as it stands, with a correction that waits."""
+        read = await self._repo.get_read(read_id)
+        if read is None:
+            raise ReadNotFound(f"extracted value {read_id} not found")
+        f, threshold = await self._definition_of(read)
+        return value_view(
+            f or _unknown_field(read), read,
+            (await self._repo.latest_reviews([read_id])).get(read_id), threshold,
+            correction=(await self._repo.latest_corrections([read_id])).get(read_id),
+        )
+
+    async def check_review(
+        self, read_id: str, *, action: str, value: object
+    ) -> tuple[FieldRead, FieldDefinition | None, float]:
+        """Raise unless this review could be recorded now."""
         read = await self._repo.get_read(read_id)
         if read is None:
             raise ReadNotFound(f"extracted value {read_id} not found")
@@ -628,14 +654,7 @@ class ExtractionService:
                 problems = validate_value(value, f)
                 if problems:
                     raise RunRejected("; ".join(problems))
-        review = await self._repo.add_review(
-            read_id=read_id, action=action,
-            value=value if action == "corrected" else None, note=note, user_id=self._user,
-        )
-        if f is None:
-            f = FieldDefinition(field_id=read.field_id, name=read.field_id,
-                                data_type="text", instructions="")
-        return value_view(f, read, review, threshold)
+        return read, f, threshold
 
     async def read_history(self, read_id: str) -> list[ReviewView]:
         if await self._repo.get_read(read_id) is None:
@@ -661,3 +680,8 @@ class ExtractionService:
             return None, 0.0
         field_row, threshold = row
         return field_from_mapping(field_row.definition, field_id=field_row.field_id), threshold
+
+
+def _unknown_field(read: FieldRead) -> FieldDefinition:
+    return FieldDefinition(field_id=read.field_id, name=read.field_id,
+                           data_type="text", instructions="")

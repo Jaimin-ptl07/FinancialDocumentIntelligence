@@ -98,6 +98,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     usage_ledger: UsageLedgerFactory = UsageRepository  # mypy checks the fit
     app.state.usage_ledger = usage_ledger
     app.state.extractor_client = AzureOpenAIExtractorClient.from_settings(settings)
+    app.state.corrections_need_permission = settings.atlas_endpoint is not None
     app.state.extraction_schema_path = settings.extraction_schema_path
     app.state.extraction_run_max_reports = settings.extraction_run_max_reports
     # S3: a fresh database gets the FDI standard Extraction schema (version 1)

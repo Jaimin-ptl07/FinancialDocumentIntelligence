@@ -970,6 +970,10 @@ export interface paths {
          * @description Accept or correct one Extracted value. The value as read is never
          *     changed; the review is recorded beside it with who and when. A value
          *     only a draft run read is a 409: a dry run is never reviewed.
+         *
+         *     With Atlas configured (ADR-0029), a correction takes effect only once
+         *     Atlas allows it: this answers 202 with the value unchanged and the request
+         *     in `correction`, where a refusal and its reason appear too.
          */
         post: operations["review_value_api_v1_extracted_values__read_id__review_post"];
         delete?: never;
@@ -2691,6 +2695,33 @@ export interface components {
             schema_id: string;
             /** Version */
             version?: number | null;
+        };
+        /**
+         * CorrectionOut
+         * @description A correction that is not in effect.
+         */
+        CorrectionOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Note */
+            note: string;
+            /** Reason */
+            reason: string | null;
+            /**
+             * Status
+             * @description waiting: Atlas has not allowed it yet, for example because an approver has to decide; refused: it will never take effect, see `reason`.
+             * @enum {string}
+             */
+            status: "waiting" | "refused";
+            /** User Id */
+            user_id: string;
+            /** Value */
+            value: unknown;
         };
         /** DerivationIn */
         DerivationIn: {
@@ -4728,6 +4759,7 @@ export interface components {
             basis: string | null;
             /** Confidence */
             confidence: number | null;
+            correction?: components["schemas"]["CorrectionOut"] | null;
             /** Derived From */
             derived_from: string[];
             /** Error */

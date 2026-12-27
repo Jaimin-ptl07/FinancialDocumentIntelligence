@@ -65,6 +65,7 @@ export const ACTION_LABELS: Readonly<Record<string, string>> = {
   "extraction_run.started": "Started an Extraction run",
   "extraction_run.retried": "Retried an Extraction run",
   "extracted_value.reviewed": "Reviewed an Extracted value",
+  "extracted_value.correction_requested": "Asked to correct an Extracted value",
   "llm_registry.draft_saved": "Saved a prompt or model draft",
   "llm_registry.code_draft": "Drafted a prompt changed in code",
   "llm_registry.draft_discarded": "Replaced a draft with a code change",

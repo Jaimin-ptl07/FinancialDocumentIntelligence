@@ -48,6 +48,8 @@ dependencies = [
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-httpx>=0.66b2",
     "xlsxwriter>=3.2",
+    # Permission for corrections (ADR-0029). Not on PyPI yet: see tool.uv.sources.
+    "atlas-sdk",
     "opentelemetry-exporter-otlp-proto-http>=1.30",
 ]
 
@@ -61,6 +63,10 @@ dev = [
     "import-linter>=2.13",
     "testcontainers[postgres,minio,rabbitmq,redis]==4.14.2",
 ]
+
+[tool.uv.sources]
+# An archive, not `git`: the image build has no git. One exact commit of Atlas.
+atlas-sdk = { url = "https://github.com/Jaimin-ptl07/Atlas/archive/f2ab5f77bd763b1c54d2619899d02c26000cd184.tar.gz", subdirectory = "packages/python-sdk" }
 
 [build-system]
 requires = ["hatchling"]

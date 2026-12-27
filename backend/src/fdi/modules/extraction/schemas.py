@@ -469,6 +469,20 @@ class ReviewOut(BaseModel):
     created_at: datetime
 
 
+class CorrectionOut(BaseModel):
+    """A correction that is not in effect."""
+
+    id: str
+    value: object
+    note: str
+    user_id: str
+    status: Literal["waiting", "refused"] = Field(
+        description="waiting: Atlas has not allowed it yet, for example because an approver "
+                    "has to decide; refused: it will never take effect, see `reason`.")
+    reason: str | None
+    created_at: datetime
+
+
 class ValueOut(BaseModel):
     field_id: str
     status: str
@@ -480,6 +494,7 @@ class ValueOut(BaseModel):
     provenance: dict[str, object]
     problems: list[str]
     review: ReviewOut | None
+    correction: CorrectionOut | None = None
     derived_from: list[str]
     missing_inputs: list[str]
     error: str | None

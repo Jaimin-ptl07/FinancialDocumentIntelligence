@@ -46,6 +46,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [0026](adr/0026-structure-graph-lives-in-postgres.md) | The structure graph lives in Postgres (Neo4j removed) |
 | [0027](adr/0027-modular-monolith-by-business-module.md) | The backend is a modular monolith packaged by business module |
 | [0028](adr/0028-quiet-precision-design-system-and-grouped-navigation.md) | Quiet precision: one accent, semantic tokens, grouped navigation |
+| [0029](adr/0029-corrections-need-permission-from-atlas.md) | Corrections of Extracted values need permission from Atlas (pilot, off by default) |
 
 ## `technical/`: code-level reference
 
@@ -78,6 +79,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 
 | Document | Covers |
 |---|---|
+| [`atlas-corrections.md`](operations/atlas-corrections.md) | Corrections that need approval in Atlas: turning it on, stuck ones, testing |
 | [`laptop-stack.md`](operations/laptop-stack.md) | Running on a laptop: the overlay, memory measurements, WSL2 settings |
 | [`deploy-day-runbook.md`](operations/deploy-day-runbook.md) | Production deploy with `docker/compose.prod.yml` behind Caddy |
 | [`release-checklist.md`](operations/release-checklist.md) | What to run before a release (eval suites, failure matrix) |

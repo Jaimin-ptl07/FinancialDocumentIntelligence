@@ -19,5 +19,13 @@ def get_extraction_schema_path(request: Request) -> str:
     return path
 
 
+def corrections_need_permission(request: Request) -> bool:
+    """Whether Atlas is configured; if not, corrections take effect at once
+    (ADR-0029)."""
+    needed: bool = request.app.state.corrections_need_permission
+    return needed
+
+
+CorrectionsNeedPermissionDep = Annotated[bool, Depends(corrections_need_permission)]
 ExtractorClientDep = Annotated[ExtractorClient | None, Depends(get_extractor_client)]
 ExtractionSchemaPathDep = Annotated[str, Depends(get_extraction_schema_path)]

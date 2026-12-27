@@ -19,7 +19,7 @@ from fdi.modules.extraction.domain.compare import Change
 from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
 from fdi.modules.extraction.domain.schema.hashing import resolve_group, to_field_spec
 from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
-from fdi.modules.extraction.models import ExtractionRun, FieldRead, ValueReview
+from fdi.modules.extraction.models import ExtractionRun, FieldRead, ValueCorrection, ValueReview
 from fdi.modules.extraction.services.extractor.orchestrator import EngineField
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.extraction.services.schema_values import VersionView, snapshot_view
@@ -72,6 +72,20 @@ class ReviewView:
 
 
 @dataclass(frozen=True)
+class CorrectionView:
+    """A correction that is not in effect: Atlas has not allowed it yet
+    (`waiting`), or it was refused (ADR-0029)."""
+
+    id: str
+    value: object
+    note: str
+    user_id: str
+    status: str
+    reason: str | None
+    created_at: datetime
+
+
+@dataclass(frozen=True)
 class ValueView:
     """One Field's value in one Report, as an Invitee sees it."""
 
@@ -85,6 +99,7 @@ class ValueView:
     provenance: Mapping[str, object]
     problems: tuple[str, ...]
     review: ReviewView | None
+    correction: CorrectionView | None = None
     derived_from: tuple[str, ...] = ()
     missing_inputs: tuple[str, ...] = ()
     error: str | None = None
@@ -289,6 +304,18 @@ def review_view(r: ValueReview | None) -> ReviewView | None:
                       created_at=r.created_at)
 
 
+def correction_view(
+    c: ValueCorrection | None, review: ValueReview | None
+) -> CorrectionView | None:
+    """None once it is in effect, or a later review has replaced a refused one."""
+    if c is None or c.status == "applied":
+        return None
+    if c.status == "refused" and review is not None and review.created_at > c.created_at:
+        return None
+    return CorrectionView(id=c.id, value=c.value, note=c.note, user_id=c.user_id,
+                          status=c.status, reason=c.reason, created_at=c.created_at)
+
+
 def value_view(
     f: FieldDefinition,
     read: FieldRead | None,
@@ -296,6 +323,7 @@ def value_view(
     threshold: float,
     *,
     stale: bool = False,
+    correction: ValueCorrection | None = None,
 ) -> ValueView:
     if read is None:
         return ValueView(field_id=f.field_id, status=NOT_EXTRACTED, value=None,
@@ -317,6 +345,7 @@ def value_view(
         confidence=read.confidence, basis=read.basis, read_id=read.id,
         provenance=dict(read.provenance or {}), problems=problems,
         review=review_view(review), error=read.error, read_at=read.created_at, stale=stale,
+        correction=correction_view(correction, review),
     )
 
 

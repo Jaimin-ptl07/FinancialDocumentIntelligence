@@ -262,3 +262,14 @@ def test_schema_path_reports_the_primary_candidate_when_nothing_exists(
 
     first = tmp_path / "a.json"
     assert _first_existing(first, tmp_path / "b.json") == first
+
+
+def test_half_an_atlas_configuration_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It must not silently mean that corrections need no approval (ADR-0029)."""
+    for key, value in REQUIRED.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("FDI_ATLAS_ENDPOINT", "https://atlas.example.com")
+    with pytest.raises(ValidationError, match="FDI_ATLAS_API_KEY"):
+        Settings()
+    monkeypatch.setenv("FDI_ATLAS_API_KEY", "key")
+    assert Settings().atlas_endpoint == "https://atlas.example.com"
