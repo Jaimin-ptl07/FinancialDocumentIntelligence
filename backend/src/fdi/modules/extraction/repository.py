@@ -33,6 +33,7 @@ from fdi.modules.extraction.models import (
     ExtractionSchemaDraft,
     ExtractionSchemaVersion,
     FieldRead,
+    ValueCorrection,
     ValueReview,
     authoritative_read,
 )
@@ -449,6 +450,57 @@ class ExtractionRepository:
                 .distinct(ValueReview.read_id)
             )
         ).scalars().all()
+        return {r.read_id: r for r in rows}
+
+    async def lock_read(self, read_id: str) -> None:
+        """Until the transaction ends, nobody else can add a review or a
+        correction of this read (their foreign key needs the row)."""
+        await self._s.execute(
+            select(FieldRead.id).where(FieldRead.id == read_id).with_for_update())
+
+    # -- corrections that Atlas has to allow (ADR-0029) -------------------
+
+    async def add_correction(
+        self, *, read_id: str, base_review_id: str | None, value: object, note: str,
+        user_id: str, request: dict[str, object],
+    ) -> ValueCorrection:
+        row = ValueCorrection(
+            id=_new_id(), read_id=read_id, base_review_id=base_review_id, value=value,
+            note=note, user_id=user_id, request=request, status="waiting", epoch=0,
+        )
+        self._s.add(row)
+        await self._s.flush()
+        return row
+
+    async def correction(self, correction_id: str, *, lock: bool = False
+                         ) -> ValueCorrection | None:
+        stmt = select(ValueCorrection).where(ValueCorrection.id == correction_id)
+        if lock:
+            stmt = stmt.with_for_update()
+        return (await self._s.execute(stmt)).scalar_one_or_none()
+
+    async def waiting_corrections(self, *, limit: int) -> list[str]:
+        """The ones not looked at for longest first."""
+        return list((await self._s.execute(
+            select(ValueCorrection.id).where(ValueCorrection.status == "waiting")
+            .order_by(ValueCorrection.checked_at.asc().nulls_first(), ValueCorrection.created_at)
+            .limit(limit)
+        )).scalars())
+
+    async def mark_checked(self, correction_id: str) -> None:
+        await self._s.execute(update(ValueCorrection).where(ValueCorrection.id == correction_id)
+                              .values(checked_at=func.clock_timestamp()))
+
+    async def latest_corrections(self, read_ids: Iterable[str]) -> dict[str, ValueCorrection]:
+        ids = list(set(read_ids))
+        if not ids:
+            return {}
+        rows = (await self._s.execute(
+            select(ValueCorrection).where(ValueCorrection.read_id.in_(ids))
+            .order_by(ValueCorrection.read_id, ValueCorrection.created_at.desc(),
+                      ValueCorrection.id)
+            .distinct(ValueCorrection.read_id)
+        )).scalars()
         return {r.read_id: r for r in rows}
 
     async def reviews_of(self, read_id: str) -> list[ValueReview]:

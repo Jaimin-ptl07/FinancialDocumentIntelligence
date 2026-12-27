@@ -74,6 +74,27 @@ describe("ValueCell", () => {
     await waitFor(() => expect(bodies).toEqual([{ action: "corrected", value: 260000, note: "" }]));
   });
 
+  it("names a correction that waits, and offers no second one", () => {
+    const correction = {
+      id: "c-1", value: 260000, note: "", user_id: "u-1", status: "waiting" as const, reason: null,
+      created_at: "2026-12-27T00:00:00Z",
+    };
+    cell({ ...doubtful, correction });
+    expect(screen.getByText("2,67,021")).toBeInTheDocument();
+    expect(screen.getByText("Correction to 2,60,000 is waiting for approval")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Accept|Correct|Reject) / })).toBeNull();
+  });
+
+  it("says why a correction was refused, and lets it be corrected again", () => {
+    const correction = {
+      id: "c-1", value: 260000, note: "", user_id: "u-1", status: "refused" as const,
+      reason: "Page 84 says otherwise.", created_at: "2026-12-27T00:00:00Z",
+    };
+    cell({ ...doubtful, correction });
+    expect(screen.getByText("Correction to 2,60,000 was refused: Page 84 says otherwise.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Correct Revenue, FY2025-26" })).toBeInTheDocument();
+  });
+
   it("keeps the value as read visible beside a correction", () => {
     cell({ ...doubtful, status: "corrected", value: 260000, value_as_read: 267021 });
     expect(screen.getByText("2,60,000")).toBeInTheDocument();

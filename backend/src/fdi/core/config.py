@@ -284,6 +284,11 @@ class Settings(BaseSettings):
     # like every FDI_ var it is injected at runtime and never baked in.
     sentry_dsn: str | None = None
 
+    # Atlas (ADR-0029): with both set, correcting an Extracted value needs
+    # Atlas's permission. Unset: a correction takes effect at once.
+    atlas_endpoint: str | None = None
+    atlas_api_key: str | None = None
+
     # LLM observability O3 (ADR-0024): the self-hosted Langfuse that LLM
     # traces (with content) are exported to over OTLP. All optional: with any
     # of host/public key/secret key unset the exporter is off and nothing
@@ -434,6 +439,13 @@ class Settings(BaseSettings):
             dotenv_settings,
             file_secret_settings,
         )
+
+    @model_validator(mode="after")
+    def _atlas_is_whole(self) -> "Settings":
+        # Half a configuration must not silently mean "no approval needed".
+        if (self.atlas_endpoint is None) != (self.atlas_api_key is None):
+            raise ValueError("set both FDI_ATLAS_ENDPOINT and FDI_ATLAS_API_KEY, or neither")
+        return self
 
     @model_validator(mode="after")
     def _reject_unknown_fdi_env_vars(self) -> "Settings":

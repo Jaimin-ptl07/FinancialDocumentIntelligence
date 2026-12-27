@@ -265,6 +265,50 @@ class ValueReview(Base):
     )
 
 
+class ValueCorrection(Base):
+    """An Invitee's request to correct one read, until Atlas allows or refuses
+    it (ADR-0029). `review_id` is set in the transaction that adds the review,
+    so it proves whether the correction happened."""
+
+    __tablename__ = "value_correction"
+    __table_args__ = (
+        CheckConstraint("status IN ('waiting','applied','refused')",
+                        name="ck_value_correction_status"),
+        CheckConstraint("(status = 'applied') = (review_id IS NOT NULL)",
+                        name="ck_value_correction_applied"),
+        Index("ix_value_correction_read_created", "read_id", "created_at"),
+        # At most one correction of a read waits at a time.
+        Index("uq_value_correction_waiting", "read_id", unique=True,
+              postgresql_where=text("status = 'waiting'")),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    read_id: Mapped[str] = mapped_column(
+        ForeignKey("field_read.id", ondelete="CASCADE"), nullable=False
+    )
+    # The review the Invitee saw; another one since makes this request stale.
+    base_review_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    user_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"), nullable=False)
+    # What the approver sees. Stored, because Atlas refuses a changed request.
+    request: Mapped[dict[str, object]] = mapped_column(JSONB, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="waiting")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Raised when a lookup finds nothing: whoever started before may not apply it.
+    epoch: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    action_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    review_id: Mapped[str | None] = mapped_column(
+        ForeignKey("value_review.id", ondelete="CASCADE"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    checked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class ExtractionRunItem(Base):
     """What one run did for one Field x Report, and why (the plan's reason)."""
 

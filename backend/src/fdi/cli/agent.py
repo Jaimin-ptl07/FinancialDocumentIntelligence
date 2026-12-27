@@ -37,6 +37,8 @@
   `outbox_event` row; every few ticks it re-owes work whose worker was lost
   (a run or job `running` under a stale lease) and purges the checkpoints of
   runs finished longer ago than `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`.
+  With Atlas configured it also finishes corrections of Extracted values:
+  approved ones take effect, lost outcomes are looked up (ADR-0029).
   `--once` does one of each and exits (tests, cron, an operator nudge).
   SIGTERM/SIGINT finish the current tick, then exit 0.
 * `purge-checkpoints` runs the retention purge once. A run's own record,
@@ -79,6 +81,8 @@ from pathlib import Path
 from typing import Any
 
 import structlog
+from atlas import Atlas
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings, get_settings
 from fdi.core.logging import configure_logging
@@ -97,6 +101,10 @@ from fdi.modules.agents.runtime.ops import (
     check_alerts,
     spend_report,
     summarise_activity,
+)
+from fdi.modules.extraction.services.corrections import (
+    atlas_from_settings,
+    settle_corrections,
 )
 from fdi.modules.identity.repository import UserRepository
 from fdi.modules.jobs import OutboxPublisher, OutboxRepository, publish_pending, sweep_stale
@@ -121,6 +129,8 @@ log = structlog.get_logger(__name__)
 SWEEP_EVERY_TICKS = 5
 PURGE_EVERY_SECONDS = 3600.0
 ALERT_EVERY_SECONDS = 60.0
+# How soon an approved correction takes effect.
+CORRECTIONS_EVERY_SECONDS = 5.0
 
 
 async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
@@ -165,6 +175,17 @@ def health_report(alerts: Sequence[Alert]) -> tuple[list[str], int]:
     return lines, 1 if problems else 0
 
 
+async def _settle_corrections_forever(
+    factory: "async_sessionmaker[AsyncSession]", atlas: Atlas
+) -> None:
+    while True:
+        try:
+            await settle_corrections(factory, atlas)
+        except Exception as exc:  # noqa: BLE001 -- must outlive a DB blip
+            log.error("corrections.settle_failed", error=repr(exc))
+        await asyncio.sleep(CORRECTIONS_EVERY_SECONDS)
+
+
 async def _relay(settings: Settings, *, once: bool) -> None:
     # Say which broker this process publishes to, rather than inheriting the
     # one fdi.workers.app froze at its first conf read (see fdi.lifespan).
@@ -172,6 +193,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
     run_agent_task.app.conf.result_backend = settings.result_backend
     publisher = OutboxPublisher(agent_run=run_agent_task, api_job=run_job_task)
     engine = make_engine(settings.database_url)
+    atlas = atlas_from_settings(settings)
+    corrections: asyncio.Task[None] | None = None
     stopping = asyncio.Event()
     if not once:
         loop = asyncio.get_running_loop()
@@ -181,6 +204,11 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                 loop.add_signal_handler(sig, stopping.set)
     try:
         factory = make_session_factory(engine)
+        if atlas is not None:
+            # Its own task: a slow Atlas must not hold up the queue.
+            corrections = asyncio.create_task(
+                settle_corrections(factory, atlas) if once
+                else _settle_corrections_forever(factory, atlas))
         tick = 0
         last_purge = 0.0
         last_alert = 0.0
@@ -207,6 +235,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
             except Exception as exc:  # noqa: BLE001 -- a relay must outlive a DB blip
                 log.error("outbox.relay_tick_failed", error=repr(exc))
             if once:
+                if corrections is not None:
+                    await corrections
                 return
             tick += 1
             with contextlib.suppress(TimeoutError):
@@ -215,6 +245,12 @@ async def _relay(settings: Settings, *, once: bool) -> None:
             backlog = await OutboxRepository(s).backlog()
         log.info("outbox.relay_stopped", backlog=backlog)
     finally:
+        if corrections is not None:
+            # Cut off anywhere, a correction is finished by the next relay.
+            corrections.cancel()
+            await asyncio.gather(corrections, return_exceptions=True)
+        if atlas is not None:
+            await atlas.aclose()
         await engine.dispose()
 
 

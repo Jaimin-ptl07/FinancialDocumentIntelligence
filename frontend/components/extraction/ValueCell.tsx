@@ -6,7 +6,9 @@
  *  and the value as read stays visible beside a correction, so the review is
  *  auditable at a glance. Review is optimistic: the grid shows the decision
  *  at once (in the query `cacheKey` names) and rolls back if the API
- *  refuses it. `reviewBlocked` turns review off -- a draft run's values are
+ *  refuses it. A correction may need an approver first (ADR-0029): until then
+ *  the value stays as it is, with the correction named under it.
+ *  `reviewBlocked` turns review off -- a draft run's values are
  *  a dry run and are never reviewed (ADR-0023). */
 
 import { type QueryKey, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -51,7 +53,8 @@ export function ValueCell({
   const status = statusOf(value.status);
   const corrected = value.status === "corrected";
   const reviewed = value.status === "accepted" || corrected || value.status === "rejected";
-  const canReview = Boolean(value.read_id) && !reviewBlocked && !reviewed
+  const correction = value.correction ?? null;
+  const canReview = Boolean(value.read_id) && !reviewBlocked && !reviewed && correction?.status !== "waiting"
     && (status.review || (reviewAll && value.status !== "derived"));
 
   const review = useMutation({
@@ -123,6 +126,13 @@ export function ValueCell({
       ) : (
         <span className="text-xs text-fg-subtle">{status.label}</span>
       )}
+      {correction ? (
+        <span className={cn("max-w-56 text-right text-xs", correction.status === "waiting" ? "text-fg-muted" : "text-negative")}>
+          {correction.status === "waiting"
+            ? `Correction to ${formatValue(correction.value)} is waiting for approval`
+            : `Correction to ${formatValue(correction.value)} was refused${correction.reason ? `: ${correction.reason}` : ""}`}
+        </span>
+      ) : null}
       {canReview && !editing ? (
         // A value waiting for review shows its actions; any other value
         // offers them on the row's hover or on focus, so the grid stays calm.

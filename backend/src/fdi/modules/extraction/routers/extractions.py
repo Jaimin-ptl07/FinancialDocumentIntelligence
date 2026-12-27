@@ -33,9 +33,9 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 
 from fdi.infrastructure.db.engine import SessionDep
-from fdi.modules.audit import audited, company_of_read, record_audit, schema_name
+from fdi.modules.audit import audited, record_audit, schema_name
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.extraction.dependencies import ExtractorClientDep
+from fdi.modules.extraction.dependencies import CorrectionsNeedPermissionDep, ExtractorClientDep
 from fdi.modules.extraction.domain.schema.definitions import SchemaInputError
 from fdi.modules.extraction.schemas import (
     ColumnOut,
@@ -44,6 +44,7 @@ from fdi.modules.extraction.schemas import (
     CompareOut,
     CompareReportOut,
     CompareValueOut,
+    CorrectionOut,
     ExtractionIn,
     PlanCellOut,
     PlanOut,
@@ -59,11 +60,17 @@ from fdi.modules.extraction.schemas import (
     RunSummaryOut,
     ValueOut,
 )
+from fdi.modules.extraction.services.corrections import (
+    CorrectionWaiting,
+    record_review_audit,
+    request_correction,
+)
 from fdi.modules.extraction.services.runs import ExtractionService
 from fdi.modules.extraction.services.schema_values import SchemaNotFound, VersionNotFound
 from fdi.modules.extraction.services.views import (
     CompareValue,
     CompareView,
+    CorrectionView,
     DraftValue,
     NothingToRetry,
     PlanView,
@@ -147,12 +154,21 @@ def _review_out(r: ReviewView | None) -> ReviewOut | None:
                      created_at=r.created_at)
 
 
+def _correction_out(c: CorrectionView | None) -> CorrectionOut | None:
+    if c is None:
+        return None
+    return CorrectionOut(id=c.id, value=c.value, note=c.note, user_id=c.user_id,
+                         status="waiting" if c.status == "waiting" else "refused",
+                         reason=c.reason, created_at=c.created_at)
+
+
 def _value_out(v: ValueView) -> ValueOut:
     return ValueOut(
         field_id=v.field_id, status=v.status, value=v.value, value_as_read=v.value_as_read,
         confidence=v.confidence, basis=v.basis, read_id=v.read_id,
         provenance=dict(v.provenance), problems=list(v.problems),
-        review=_review_out(v.review), derived_from=list(v.derived_from),
+        review=_review_out(v.review), correction=_correction_out(v.correction),
+        derived_from=list(v.derived_from),
         missing_inputs=list(v.missing_inputs), error=v.error, read_at=v.read_at,
         stale=v.stale,
     )
@@ -190,7 +206,7 @@ async def _call[T](op: Callable[[], Awaitable[T]]) -> T:
     except (RunNotFound, ReportNotFound, ReadNotFound, SchemaNotFound,
             VersionNotFound) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from None
-    except (NothingToRetry, DraftValue) as exc:
+    except (NothingToRetry, DraftValue, CorrectionWaiting) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except (RunRejected, SchemaInputError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -472,27 +488,33 @@ async def report_extracted_values(
 
 
 @router.post("/extracted-values/{read_id}/review", response_model=ValueOut)
-@audited("extracted_value.reviewed")
+@audited("extracted_value.reviewed", "extracted_value.correction_requested")
 async def review_value(
-    read_id: str, payload: ReviewIn, request: Request, session: SessionDep,
-    user_id: CurrentUserDep,
+    read_id: str, payload: ReviewIn, request: Request, response: Response,
+    session: SessionDep, user_id: CurrentUserDep,
+    needs_permission: CorrectionsNeedPermissionDep,
 ) -> ValueOut:
     """Accept or correct one Extracted value. The value as read is never
     changed; the review is recorded beside it with who and when. A value
-    only a draft run read is a 409: a dry run is never reviewed."""
+    only a draft run read is a 409: a dry run is never reviewed.
+
+    With Atlas configured (ADR-0029), a correction takes effect only once
+    Atlas allows it: this answers 202 with the value unchanged and the request
+    in `correction`, where a refusal and its reason appear too."""
     service = _service(request, session, user_id)
+    if needs_permission and payload.action == "corrected":
+        await _call(lambda: request_correction(
+            session, service, read_id, value=payload.value, note=payload.note,
+            user_id=user_id))
+        await session.commit()
+        response.status_code = status.HTTP_202_ACCEPTED
+        return _value_out(await _call(lambda: service.reviewed_value(read_id)))
     value = await _call(lambda: service.review(
         read_id, action=payload.action, value=payload.value, note=payload.note
     ))
-    record_audit(
-        session, action="extracted_value.reviewed", path=AuditPath.EXTRACTION,
-        subject_type="extracted_value", subject_id=read_id,
-        company_id=await company_of_read(session, read_id), user_id=user_id,
-        actor_kind=ActorKind.USER,
-        summary=f"{payload.action} an "
-                f"Extracted value",
-        details={"review": payload.action, "value": payload.value, "note": payload.note},
-    )
+    await record_review_audit(
+        session, read_id, action=payload.action, value=payload.value, note=payload.note,
+        user_id=user_id)
     await session.commit()
     return _value_out(value)
 
