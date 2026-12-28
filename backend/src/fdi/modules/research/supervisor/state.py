@@ -54,6 +54,11 @@ EXTRA_RESEARCH_ROUNDS: Final = 1
 # verification task and the extra round need dispatches too).
 MAX_PLANNED_TASKS: Final = 5
 
+# The most Company names read from one turn, and from a question merged from
+# several (#139): a name there may stand beside the ones it replaced.
+MAX_NAMES: Final = 3
+MAX_MERGED_NAMES: Final = 6
+
 # A task's iteration cap above its tool budget: room to report findings.
 FINISH_ITERATIONS: Final = 2
 
@@ -121,7 +126,11 @@ class TaskState(TypedDict, total=False):
 
 
 class SupervisorState(TypedDict, total=False):
+    # What the run is about: the request as typed, or -- when it answers or
+    # corrects earlier turns -- the one question they make together (#139),
+    # with how it was merged in `turn` (`supervisor.question.Turn`).
     question: str
+    turn: dict[str, Any]
     memory: dict[str, object]
     hint: dict[str, object]
     intent: str

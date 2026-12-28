@@ -42,6 +42,11 @@ def _shift(label: str, years: int) -> str | None:
     return f"FY{start}-{(start + 1) % 100:02d}"
 
 
+def states_period(text: str) -> bool:
+    """Whether `text` itself names a Fiscal year or a relative period."""
+    return any(p.search(text) for p in (_EXPLICIT, _BEFORE, _LATEST))
+
+
 def resolve_fiscal_years(
     question: str, *, understood: Sequence[str], carried: Sequence[str],
     held: Mapping[str, tuple[str, Sequence[str]]], today: date,
