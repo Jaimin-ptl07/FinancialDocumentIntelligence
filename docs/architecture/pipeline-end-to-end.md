@@ -155,9 +155,12 @@ scheduling — all of that is
    * Root stage (`deps == ()`): `sha256(document.checksum)`.
    * Derived stage: `sha256("\n".join(dep output_hashes))`.
    * *Multi-dep race guard:* a stage with N deps gets dispatched once per
-     finishing predecessor. If not every dep is recorded yet, it returns `[]`
-     and does nothing — the dep that finishes **last** re-dispatches it and
-     that call proceeds. This is by design, not a bug.
+     finishing predecessor. If any dep is not *current* (never ran, or
+     something above it finished since it last ran: `DagResolver.unsettled`,
+     #175), it returns `[]` and does nothing — the dep that finishes **last**
+     re-dispatches it and that call proceeds. The `run.py` module docstring
+     holds the argument that this delivery always comes. The body reads
+     exactly the dep artifacts its key was computed from.
 2. **Derive the artifact key:**
    `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json`
 3. **Record a `stage_run` row** (status `running`).
@@ -185,8 +188,11 @@ anything, because `embedding` artifacts stayed cached.
 
 * `GET /docs/{doc_id}/stale` — `DagResolver.stale()` compares recorded run facts
   against current stage versions and expected input hashes. Pure; reads no blobs.
-* `POST /docs/{doc_id}/reprocess?from=<stage>` — dispatches exactly that stage;
-  successors chain themselves.
+* `POST /docs/{doc_id}/reprocess?from=<stage>` — dispatches that stage;
+  successors chain themselves. If a stage it depends on is not current (its last
+  re-run failed, say), that one is dispatched too, else the chain would wait for
+  it forever (`DagResolver.repairs`). An upstream *version bump* alone is not
+  such a case: the older artifact is used until that stage is reprocessed.
 
 ### 2.4 Celery discipline (`workers/tasks.py`)
 
