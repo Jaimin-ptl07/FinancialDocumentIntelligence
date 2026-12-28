@@ -106,6 +106,17 @@ class Submitted:
     outbox_id: str
 
 
+@dataclass(frozen=True)
+class _Pin:
+    """The versions read for a run before its claim, to be stored by it."""
+
+    stored: Mapping[str, object] | None  # `agent_run.versions` it was read for
+    versions: PinnedVersions
+    record: Mapping[str, object] | None  # what to store; None keeps `stored`
+    job_kind: str | None
+    error: str | None = None  # why the run is rejected
+
+
 class AgentRunService:
     def __init__(self, deps: RuntimeDeps) -> None:
         self._deps = deps
@@ -311,6 +322,9 @@ class AgentRunService:
     async def _execute(self, run_id: str, dispatch_version: int) -> str:
         token = str(uuid.uuid4())
         deps = self._deps
+        # Before the claim, never inside it (#174): a registry read that
+        # stalls must not hold the run's row locks.
+        pin = await self._read_pin(run_id)
         async with deps.session_factory() as s:
             repo = AgentRunRepository(s)
             claim = await repo.claim(run_id, dispatch_version, lease_token=token,
@@ -322,6 +336,12 @@ class AgentRunService:
                 return claim.reason
             run = claim.run
             assert run is not None
+            if pin is None or run.versions != pin.stored:
+                # Another delivery claimed the run, stored its pin and was
+                # lost while this one read its own: start over from that pin.
+                await s.rollback()
+                log.info("agent_run.pinned_elsewhere", run_id=run_id)
+                return await self._execute(run_id, dispatch_version)
             tasks = await repo.tasks(run_id)
             task_id = tasks[0].id if tasks else None
             if claim.resumed:
@@ -335,23 +355,16 @@ class AgentRunService:
                         task.id, task.specialist, task.description))
                     await repo.append_event(run_id, event(
                         EventType.AGENT_STARTED, agent=task.specialist, task_id=task.id))
-            job_kind: str | None = None
             if run.api_job_id:
-                jobs = JobRepository(s)
-                job = await jobs.get(run.api_job_id)
-                job_kind = job.kind if job is not None else None
-                await jobs.mark_running(run.api_job_id)
-            pin_error: str | None = None
-            try:
-                pinned = await self._pin(s, run, job_kind)
-            except RunRejected as exc:
-                pinned, pin_error = code_versions(self._deps.prompts), str(exc)
+                await JobRepository(s).mark_running(run.api_job_id)
+            if pin.record is not None:
+                run.versions = dict(pin.record)  # with the lease, or not at all
             await s.commit()
 
         log.info("agent_run.claimed", run_id=run_id, dispatch_version=dispatch_version,
                  resumed=claim.resumed, graph=run.graph)
-        if pin_error is not None:
-            await self._finish_failed(run, token, task_id, pin_error)
+        if pin.error is not None:
+            await self._finish_failed(run, token, task_id, pin.error)
             return "failed"
         try:
             spec = self._spec(run.graph)
@@ -369,8 +382,8 @@ class AgentRunService:
                 LeaseKeeper(renew, interval=renewal_interval(deps.lease_seconds)) as keeper,
                 deps.checkpointer() as saver,
             ):
-                ctx = RunContext(deps, run, token, task_id, keeper, pinned=pinned,
-                                 eval_run=job_kind == LLM_EVAL_JOB)
+                ctx = RunContext(deps, run, token, task_id, keeper, pinned=pin.versions,
+                                 eval_run=pin.job_kind == LLM_EVAL_JOB)
                 # S10: the model-call policy's retries spend this run's budget.
                 bound = current_retry_budget()
                 if bound is not None:
@@ -418,10 +431,26 @@ class AgentRunService:
             raise
         return await self._finish_done(run, token, task_id, outcome)
 
-    async def _pin(self, session: AsyncSession, run: AgentRunRow,
-                   job_kind: str | None) -> PinnedVersions:
+    async def _read_pin(self, run_id: str) -> _Pin | None:
+        """`_pin` for the run as it is now, with no session open while the
+        registry is read. None: there is no such run (the claim says so)."""
+        async with self._deps.session_factory() as s:
+            run = await AgentRunRepository(s).get(run_id)
+            if run is None:
+                return None
+            job = await JobRepository(s).get(run.api_job_id) if run.api_job_id else None
+        stored, job_kind = run.versions, job.kind if job is not None else None
+        try:
+            pinned = await self._pin(run, job_kind)
+        except RunRejected as exc:
+            return _Pin(stored, code_versions(self._deps.prompts), None, job_kind, str(exc))
+        record = None if stored is not None and _is_pin_record(stored) \
+            else {**pinned.as_record(), "graph": run.graph}
+        return _Pin(stored, pinned, record, job_kind)
+
+    async def _pin(self, run: AgentRunRow, job_kind: str | None) -> PinnedVersions:
         """The versions this run uses for its whole life (spec sec 5.2),
-        resolved in the claim's transaction and stored on it.
+        resolved before its claim, which stores them (`_execute`).
 
         A run that pinned before (a resume, a redelivery) re-pins from its
         stored record -- the exact versions, never what is live now. A new run
@@ -446,14 +475,13 @@ class AgentRunService:
                     pinned = await registry.pin_with_overrides(overrides)
                 except ValueError as exc:
                     raise RunRejected(f"invalid llm_overrides: {exc}") from exc
-                except Exception as exc:  # noqa: BLE001 -- a DB error must not escape the claim
+                except Exception as exc:  # noqa: BLE001 -- a DB error rejects the run
                     raise RunRejected(
                         "the prompt and model registry could not be read for llm_overrides: "
                         f"{type(exc).__name__}: {exc}") from exc
         if pinned is None:
             pinned = (code_versions(self._deps.prompts) if registry is None
                       else await registry.pin())
-        run.versions = {**pinned.as_record(), "graph": run.graph}
         return pinned
 
     # ------------------------------------------------------------- finishing
@@ -633,7 +661,7 @@ async def _quality(repo: AgentRunRepository, run_id: str, task_id: str | None,
 
 
 def _is_pin_record(versions: Mapping[str, object]) -> bool:
-    """A pin stored at claim (`PinnedVersions.as_record()`); a run finished
+    """A pin stored by the claim (`PinnedVersions.as_record()`); a run finished
     before the registry stored only its prompts and model names."""
     return isinstance(versions.get("prompts"), Mapping) and \
         isinstance(versions.get("models"), Mapping) and "hashes" in versions

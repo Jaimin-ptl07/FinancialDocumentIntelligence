@@ -295,10 +295,11 @@ or user message. Paths are relative to `backend/src/fdi/`.
    catalogue, the prompt catalogue `ALL_PROMPTS`) and calls
    `AgentRunService.execute`.
 6. **Run.** `AgentRunService._execute` (`modules/agents/runtime/runs.py`)
-   claims the run's lease, pins prompt and model versions (llmops registry),
-   asks the graph spec to `build` its LangGraph `StateGraph`, and runs it with
-   the Postgres checkpointer (thread id = run id), so a killed run resumes at
-   its last step. Every node gets a `RunContext`
+   pins prompt and model versions (llmops registry), claims the run's lease and
+   stores the pin in that one transaction (the registry is never read while the
+   run's row is locked), asks the graph spec to `build` its LangGraph
+   `StateGraph`, and runs it with the Postgres checkpointer (thread id = run
+   id), so a killed run resumes at its last step. Every node gets a `RunContext`
    (`modules/agents/runtime/execution.py`): model calls (`complete`), tool-call
    records, events, budget and cancellation checks (`guard`), Approvals.
 7. **Supervisor graph.** The spec is
