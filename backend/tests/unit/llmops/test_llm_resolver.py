@@ -2,7 +2,7 @@
 versions, a code fallback that is never a draft, overrides only on request."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
@@ -85,7 +85,8 @@ class FakeSource:
 _ORIG_LIVE_PROMPTS = FakeSource.live_prompts
 
 
-def _make(refresh: float = 30.0) -> tuple[LlmRegistry, SimpleNamespace]:
+def _make(refresh: float = 30.0, read_timeout: float = 10.0
+          ) -> tuple[LlmRegistry, SimpleNamespace]:
     state = SimpleNamespace(
         reads=0, fail=False,
         prompts=[_prompt_row(NAME, 3, "live text"),
@@ -98,7 +99,7 @@ def _make(refresh: float = 30.0) -> tuple[LlmRegistry, SimpleNamespace]:
     async def factory() -> AsyncIterator[Any]:
         yield object()
 
-    reg = LlmRegistry(factory, refresh_seconds=refresh,
+    reg = LlmRegistry(factory, refresh_seconds=refresh, read_timeout=read_timeout,
                       fallback=fallback_versions(_settings(), ALL_PROMPTS),
                       source_factory=lambda _s: FakeSource(state))
     return reg, state
@@ -538,3 +539,84 @@ async def test_no_settings_drift_when_live_matches_settings() -> None:
     with capture_logs() as logs:
         await reg.pin()
     assert not [e for e in logs if e["event"] == "llm_registry.settings_drift"]
+
+
+# --- a registry read that never answers (#174) ---------------------------
+
+
+def _hanging(read_timeout: float) -> tuple[LlmRegistry, SimpleNamespace]:
+    """A registry whose reads hang while `state.hang` is set, and whose
+    clean-up after a cancelled read hangs until `state.cleanup` is."""
+    reg, state = _make(read_timeout=read_timeout)
+    state.hang, state.cancelled, state.cleanup = True, 0, asyncio.Event()
+    state.cleanup.set()
+    sessions = reg._sessions
+
+    @asynccontextmanager
+    async def factory() -> AsyncIterator[Any]:
+        if state.hang:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                state.cancelled += 1
+                await state.cleanup.wait()
+        async with sessions() as session:
+            yield session
+
+    reg._sessions = factory
+    return reg, state
+
+
+async def _answers[T](call: Coroutine[Any, Any, T]) -> T:
+    """`call`'s own answer or error; fails when it is still hanging."""
+    task = asyncio.ensure_future(call)
+    done, _ = await asyncio.wait({task}, timeout=5)
+    if not done:
+        task.cancel()
+        pytest.fail("the registry read is still hanging")
+    return task.result()
+
+
+async def test_a_hanging_read_is_an_outage_within_the_bound() -> None:
+    reg, state = _hanging(read_timeout=0.05)
+    # The second caller waits on the lock the hung read holds.
+    first, second = await asyncio.gather(_answers(reg.pin()), _answers(reg.pin()))
+    code = next(p for p in ALL_PROMPTS if p.name == NAME)
+    for pinned in (first, second):
+        assert pinned.source == "code_fallback" and pinned.prompt(NAME) == code
+    assert state.cancelled == 1  # the read was given up, not left running
+    state.hang, reg._retry_after = False, 0.0
+    assert (await _answers(reg.pin())).prompt(NAME).text == "live text"
+
+
+async def test_a_hanging_read_never_falls_back_for_overrides() -> None:
+    reg, _state = _hanging(read_timeout=0.05)
+    with pytest.raises(TimeoutError):
+        await _answers(reg.pin_with_overrides(Overrides({NAME: "d-prompt"}, {})))
+
+
+async def test_a_hanging_repin_serves_the_outage_fallback() -> None:
+    reg, state = _hanging(read_timeout=0.05)
+    state.hang = False
+    record = (await reg.pin()).as_record()
+    state.hang = True
+    pinned = await _answers(reg.pin_from_record(record))
+    assert pinned.source == "code_fallback" and NAME in pinned.off_seed_prompts
+
+
+async def test_a_read_whose_clean_up_hangs_too_is_still_bounded() -> None:
+    """A dead connection: the driver's own clean-up after the cancelled read
+    waits for a Postgres that never answers, so it must not be waited for."""
+    reg, state = _hanging(read_timeout=0.05)
+    state.hang = False
+    record = (await reg.pin()).as_record()
+    state.hang = True
+    reg.on_notify()
+    state.cleanup.clear()
+    try:
+        assert (await _answers(reg.pin())).source == "stale_cache"
+        assert (await _answers(reg.pin_from_record(record))).source == "code_fallback"
+        with pytest.raises(TimeoutError):
+            await _answers(reg.pin_with_overrides(Overrides({NAME: "d-prompt"}, {})))
+    finally:
+        state.cleanup.set()
