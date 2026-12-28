@@ -108,6 +108,22 @@ def test_compose_runs_each_pool_on_its_own_queue() -> None:
     assert 'command: ["fdi-agent", "relay"]' in compose
 
 
+def test_compose_services_come_back_after_a_crash_or_a_recreate() -> None:
+    """#173: Milvus and etcd stayed down after a crash. RabbitMQ keeps its
+    queues under its hostname, which Docker otherwise makes up anew for every
+    container: each recreate started an empty broker beside the old data."""
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[3] / "docker" / "compose.yml").read_text(
+        encoding="utf-8")
+    rabbitmq = compose[compose.index("\n  rabbitmq:"):compose.index("\n  migrate:")]
+    etcd = compose[compose.index("\n  etcd:"):compose.index("\n  milvus:")]
+    milvus = compose[compose.index("\n  milvus:"):compose.index("\n  frontend:")]
+    assert "\n    hostname: rabbitmq\n" in rabbitmq
+    assert "\n    restart: unless-stopped\n" in etcd
+    assert "\n    restart: unless-stopped\n" in milvus
+
+
 def test_task_discovery_is_deferred_not_forced() -> None:
     """`force=True` is not a stronger version of this call. It is a circular import.
 

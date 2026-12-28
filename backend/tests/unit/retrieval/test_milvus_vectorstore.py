@@ -28,7 +28,7 @@ def test_milvus_store_creates_collection_then_upserts(monkeypatch: pytest.Monkey
             self.indexes.append({"field_name": field_name, **kw})
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             calls["uri"] = uri
             self._exists = False
 
@@ -62,8 +62,6 @@ def test_milvus_store_creates_collection_then_upserts(monkeypatch: pytest.Monkey
     monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
 
     store = vs.MilvusVectorStore(uri="http://h:19530", collection="fdi_sections", dim=4)
-    assert calls["uri"] == "http://h:19530"
-
     receipt = store.upsert(
         [
             {
@@ -105,7 +103,7 @@ def test_milvus_store_skips_empty_upsert(monkeypatch: pytest.MonkeyPatch) -> Non
     touched: list[str] = []
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, name: str, **kw: object) -> bool:
@@ -128,7 +126,7 @@ def test_milvus_store_search_returns_empty_when_collection_missing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, name: str, **kw: object) -> bool:
@@ -176,7 +174,7 @@ def test_ensure_collection_declares_bm25_function_and_sparse_index(
             self.indexes.append({"field_name": field_name, **kw})
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, collection_name: str, **kw: object) -> bool:
@@ -242,7 +240,7 @@ def test_search_text_passes_raw_text_and_explicit_output_fields(
     seen: dict[str, object] = {}
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, collection_name: str, **kw: object) -> bool:
@@ -275,7 +273,7 @@ def test_search_text_missing_collection_returns_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, collection_name: str, **kw: object) -> bool:
@@ -294,7 +292,7 @@ def test_a_pre_v3_collection_is_refused_with_the_fix_in_the_message(
     import fdi.modules.retrieval.infrastructure.milvus as vs
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, collection_name: str, **kw: object) -> bool:
@@ -315,7 +313,7 @@ def test_delete_document_refuses_a_non_id(monkeypatch: pytest.MonkeyPatch) -> No
     import fdi.modules.retrieval.infrastructure.milvus as vs
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
     monkeypatch.setattr(vs, "MilvusClient", _FakeClient)
@@ -330,7 +328,7 @@ def test_every_read_carries_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     timeouts: dict[str, object] = {}
 
     class _FakeClient:
-        def __init__(self, uri: str) -> None:
+        def __init__(self, uri: str, **kw: object) -> None:
             pass
 
         def has_collection(self, collection_name: str, **kw: object) -> bool:

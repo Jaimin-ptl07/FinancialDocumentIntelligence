@@ -10,9 +10,9 @@ import uuid
 from collections.abc import Iterator
 
 import pytest
-from pymilvus.exceptions import MilvusException
 
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
+from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
 
 pytestmark = pytest.mark.milvus
 
@@ -49,7 +49,8 @@ def store() -> Iterator[MilvusVectorStore]:
     collection = f"test_bm25_{uuid.uuid4().hex[:8]}"
     try:
         store = MilvusVectorStore(uri=_MILVUS_URI, collection=collection, dim=4)
-    except MilvusException as exc:  # pragma: no cover - environment-dependent
+        store.count()  # it connects on first use
+    except VectorStoreUnreachable as exc:  # pragma: no cover - environment-dependent
         pytest.skip(f"Milvus unreachable at {_MILVUS_URI}: {exc}")
     try:
         yield store

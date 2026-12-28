@@ -13,6 +13,11 @@ import structlog
 
 from fdi.core.config import get_settings
 
+# Importing pymilvus loads the nearest .env into os.environ. When a test is the
+# first to import it, that happens after `_isolate_fdi_env` below cleared FDI_*, and
+# the test runs against the developer's own settings.
+os.environ["PYTHON_DOTENV_DISABLED"] = "1"
+
 # The fault-injection harness's `scenario` fixture and report (#15 / S10).
 pytest_plugins = ["tests.harness.plugin"]
 

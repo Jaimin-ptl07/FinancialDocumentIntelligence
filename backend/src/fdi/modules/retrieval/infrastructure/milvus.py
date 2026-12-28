@@ -15,14 +15,19 @@ crosses this module's boundary is rebuilt into an explicitly-typed dict by
 hand, never returned raw, so mypy --strict's warn_return_any has nothing to
 catch here; no blanket ignore is needed."""
 
+import contextlib
+import functools
 import re
-from collections.abc import Mapping
-from typing import cast
+import threading
+import time
+from collections.abc import Callable, Mapping
+from typing import Concatenate, cast
 
 import structlog
 from pymilvus import DataType, Function, FunctionType, MilvusClient
 
 from fdi.core.config import Settings
+from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
 from fdi.observability import tracing
 
 log = structlog.get_logger(__name__)
@@ -58,15 +63,90 @@ _TEXT_MAX_LENGTH = 65535
 # not bounded here: a flush may legitimately take long.
 READ_TIMEOUT_S = 15.0
 
+# A connect to a server that is down blocks for all of CONNECT_TIMEOUT_S, so
+# after one fails, calls fail at once for RECONNECT_SECONDS before the next try.
+CONNECT_TIMEOUT_S = 5.0
+RECONNECT_SECONDS = 15.0
+
+
+def _reconnecting[**P, R](
+    call: Callable[Concatenate["MilvusVectorStore", P], R],
+) -> Callable[Concatenate["MilvusVectorStore", P], R]:
+    """A store call that names an outage as one, and leaves no dead client behind."""
+
+    @functools.wraps(call)
+    def wrapper(self: "MilvusVectorStore", /, *args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return call(self, *args, **kwargs)
+        except CollectionSchemaError:  # ours: Milvus did answer
+            raise
+        except Exception as exc:
+            if self._drop_dead_client():
+                log.warning("vectorstore.connection_lost", uri=self._uri, error=repr(exc))
+                raise VectorStoreUnreachable("Milvus stopped answering") from exc
+            raise
+
+    return wrapper
+
 
 class MilvusVectorStore:
-    """VectorStore backed by Milvus (does I/O)."""
+    """VectorStore backed by Milvus (does I/O).
+
+    It connects on the first call, not when built (#173): the API builds its
+    store once, in the lifespan, so a Milvus that was down at that moment stayed
+    unused until the API restarted. While Milvus is down every call raises
+    `VectorStoreUnreachable`.
+
+    Reconnecting is ours to do as well. MEASURED with pymilvus 3.0: when a
+    connected Milvus stays down past the client's own retries, the client closes
+    its channel, and every later call fails even after Milvus is back."""
 
     def __init__(self, *, uri: str, collection: str, dim: int) -> None:
-        self._client = MilvusClient(uri=uri)
+        self._uri = uri
+        self._connected: MilvusClient | None = None
+        self._connecting = threading.Lock()
+        self._retry_at = 0.0
         self._collection = collection
         self._dim = dim
         self._schema_checked = False
+
+    @property
+    def _client(self) -> MilvusClient:
+        connected = self._connected  # read once: another thread may drop it
+        if connected is not None:
+            return connected
+        with self._connecting:  # calls run on threads: one connects, the rest wait
+            if self._connected is None:
+                if time.monotonic() < self._retry_at:
+                    raise VectorStoreUnreachable("Milvus is unreachable")
+                try:
+                    self._connected = MilvusClient(
+                        uri=self._uri, timeout=CONNECT_TIMEOUT_S,
+                        dedicated=True,  # a shared one would hand back the closed channel
+                    )
+                except Exception as exc:
+                    self._retry_at = time.monotonic() + RECONNECT_SECONDS
+                    log.warning("vectorstore.unreachable", uri=self._uri, error=repr(exc),
+                                effect="retrieval degrades; the FOG path is unaffected")
+                    raise VectorStoreUnreachable("Milvus is unreachable") from exc
+            return self._connected
+
+    def _drop_dead_client(self) -> bool:
+        """After a failed call: whether the server is gone, rather than having
+        refused the request. If it is, the next call connects afresh."""
+        client = self._connected
+        if client is None:
+            return False
+        try:
+            client.get_server_version(timeout=CONNECT_TIMEOUT_S)
+            return False
+        except Exception:  # noqa: BLE001 - however it fails, it does not answer
+            with contextlib.suppress(Exception):
+                client.close()
+            with self._connecting:
+                if self._connected is client:
+                    self._connected = None
+            return True
 
     def _ensure_collection(self) -> None:
         """Schema v2: dense vector AND a BM25 sparse vector derived from `text`.
@@ -138,6 +218,7 @@ class MilvusVectorStore:
             )
         self._schema_checked = True
 
+    @_reconnecting
     def upsert(self, items: list[Mapping[str, object]]) -> dict[str, object]:
         if not items:
             # No Milvus call at all for an empty batch -- creating a
@@ -175,6 +256,7 @@ class MilvusVectorStore:
             )
         return results
 
+    @_reconnecting
     def search(
         self, vector: list[float], k: int, *, filter: str = ""
     ) -> list[dict[str, object]]:
@@ -198,6 +280,7 @@ class MilvusVectorStore:
             tracing.set_attributes(s, {"fdi.hits": len(hits)})
             return hits
 
+    @_reconnecting
     def search_text(
         self, query: str, k: int, *, filter: str = ""
     ) -> list[dict[str, object]]:
@@ -221,6 +304,7 @@ class MilvusVectorStore:
             tracing.set_attributes(s, {"fdi.hits": len(hits)})
             return hits
 
+    @_reconnecting
     def count(self) -> int:
         """Whole-collection row count, backing `GET /analytics`'s
         `chunk_count` (RT-9: the Postgres `chunk` table is gone; Milvus is
@@ -240,6 +324,7 @@ class MilvusVectorStore:
             self._collection, timeout=READ_TIMEOUT_S)
         return int(stats["row_count"])
 
+    @_reconnecting
     def delete_document(self, doc_id: str) -> None:
         # The id is interpolated into a filter expression: refuse anything
         # that is not a plain document id rather than quote-escape it.
@@ -251,33 +336,15 @@ class MilvusVectorStore:
 
     @staticmethod
     def from_settings(settings: "Settings") -> "MilvusVectorStore | None":
-        """The configured store, or None.
-
-        UNCONFIGURED and UNREACHABLE both yield None, deliberately.
-        `MilvusClient.__init__` opens a gRPC channel and raises when the
-        server is not answering, and this runs inside the API's lifespan --
-        so a Milvus that is merely DOWN took the whole API down with it, and
-        with it every route that has nothing to do with vectors. MEASURED:
-        milvus aborted (exit 134) and the API then failed startup in a loop,
-        blocking the FOG screens, which use no vector store at all.
-
-        This codebase already holds that "an unconfigured optional backend is
-        a reportable outcome, not a KeyError" (IndexStage returns
-        `{skipped: "vector_store not configured"}`). Unreachable is the same
-        kind of fact and gets the same treatment: callers already handle None,
-        and /health still probes and reports the truth."""
+        """The configured store; None when Milvus is not configured. Whether it
+        answers is each call's concern: a Milvus that is down must neither fail
+        the API's startup (MEASURED: it aborted, exit 134, and took down every
+        route) nor read as unconfigured (`IndexStage` then recorded a skip that
+        was cached as the stage's result)."""
         if not settings.milvus_uri:
             return None
-        try:
-            return MilvusVectorStore(
-                uri=settings.milvus_uri,
-                collection=settings.milvus_collection,
-                dim=settings.embed_dim,
-            )
-        except Exception:  # noqa: BLE001 - an optional backend may not fail the app
-            log.warning(
-                "vectorstore.unreachable",
-                uri=settings.milvus_uri,
-                effect="retrieval degrades; the FOG path is unaffected",
-            )
-            return None
+        return MilvusVectorStore(
+            uri=settings.milvus_uri,
+            collection=settings.milvus_collection,
+            dim=settings.embed_dim,
+        )
