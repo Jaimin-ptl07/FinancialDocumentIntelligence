@@ -371,8 +371,10 @@ class RetrievalService:
     async def _hybrid(
         self, request: RetrievalRequest, reports: list[ReportMeta] | None, *, per_report: bool
     ) -> _PathResult:
-        if self._embedder is None or self._vector_store is None:
+        if self._vector_store is None:
             raise RuntimeError("vector store not configured")
+        if self._embedder is None and "dense" in request.channels:
+            raise RuntimeError("embedder not configured")
         scope = request.scope
         indexable = {EvidenceKind.PASSAGE, EvidenceKind.TABLE}
         kinds = [k.value for k in scope.kinds if k in indexable]
@@ -399,21 +401,22 @@ class RetrievalService:
     async def _channels(
         self, request: RetrievalRequest, query: str, filters: Mapping[str, object]
     ) -> list[dict[str, object]]:
-        assert self._embedder is not None and self._vector_store is not None
+        assert self._vector_store is not None
         channels = set(request.channels)
+        if channels == {"bm25"}:  # Milvus tokenizes the text: no embedder needed
+            return await bm25_search(
+                session=self._session, vector_store=self._vector_store,
+                query=query, k=request.k, filters=filters,
+            )
+        assert self._embedder is not None
         if channels == {"dense", "bm25"}:
             return await hybrid_search(
                 session=self._session, embedder=self._embedder,
                 vector_store=self._vector_store, query=query, k=request.k, filters=filters,
             )
-        if channels == {"dense"}:
-            return await vector_search(
-                session=self._session, embedder=self._embedder,
-                vector_store=self._vector_store, query=query, k=request.k, filters=filters,
-            )
-        return await bm25_search(
-            session=self._session, vector_store=self._vector_store,
-            query=query, k=request.k, filters=filters,
+        return await vector_search(
+            session=self._session, embedder=self._embedder,
+            vector_store=self._vector_store, query=query, k=request.k, filters=filters,
         )
 
     async def _hits_to_evidence(
