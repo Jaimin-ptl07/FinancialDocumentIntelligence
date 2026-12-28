@@ -5,8 +5,10 @@ scripted model. Never node order."""
 
 import json
 import uuid
+from collections.abc import Iterator
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import text as sa_text
 
 from fdi.modules.agents import prompts as prompts
@@ -17,6 +19,7 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
 from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
+from fdi.observability import tracing
 from fdi.shared.llm.call import Operation
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agents.runtime.supervisor_support import (
@@ -561,6 +564,15 @@ async def test_a_clarification_with_no_company_and_no_context_is_still_asked(
 # --------------------------------------------------------------------------
 
 
+@pytest.fixture
+def spans() -> Iterator[InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", sample_ratio=1.0, exporter=exporter)
+    yield exporter
+    tracing.reset_tracing()
+
+
 async def _converse(session_factory, make_runtime, user_id, conversation_id: str | None,
                     question: str, agent: RoleAgent) -> tuple[str, str]:
     """One more turn of an unpinned Conversation, posted and run as the API
@@ -589,7 +601,7 @@ def _sent(agent: RoleAgent, role: str) -> dict[str, object]:
 
 
 async def test_the_issues_conversation_is_researched_as_one_question_about_both_companies(
-    session_factory, make_runtime, user_id, store
+    session_factory, make_runtime, user_id, store, spans
 ) -> None:
     """#139 (run 96a7533f): four turns to ask one question. The last was
     researched as "sorry its reliance industries.", TCS dropped, FY2023-24
@@ -654,6 +666,10 @@ async def test_the_issues_conversation_is_researched_as_one_question_about_both_
     assert _sent(agent, "research")["question"] == merged
     # What the Invitee typed is stored, and shown, as typed.
     assert said == last and row.request == last
+    # Traced: an attribute off the allow-list fails the run once tracing is on.
+    merges = [sp.attributes["fdi.question.merged"] for sp in spans.get_finished_spans()
+              if sp.attributes and "fdi.question.merged" in sp.attributes]
+    assert merges == [False, True, True, True]
 
 
 async def test_a_new_topic_after_a_clarification_is_not_merged(
