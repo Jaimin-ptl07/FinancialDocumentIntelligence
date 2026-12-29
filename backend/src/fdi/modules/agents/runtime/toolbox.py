@@ -7,7 +7,7 @@ A `ToolBox` is the closed set one graph is given -- a model naming any
 other tool gets `execute_tool`'s structured "unknown tool" error, exactly as
 `/ask` always has.
 
-S6 ships one toolbox: the seven read-only retrieval tools of `/ask`. Write
+S6 ships one toolbox: the read-only retrieval tool of the `ask` loop. Write
 tools (controlled and consequential) arrive with the specialists in S7/S8;
 the Approval mechanism is proven now with a test-only tool.
 """
@@ -63,8 +63,7 @@ def _schema_name(schema: Mapping[str, object]) -> str:
 
 
 def retrieval_toolbox() -> ToolBox:
-    """`/ask`'s seven tools, in `TOOL_SCHEMAS` order (the order the model has
-    always seen them in), all read-only."""
+    """The `ask` loop's tools, in `TOOL_SCHEMAS` order, all read-only."""
     tools = []
     for schema in TOOL_SCHEMAS:
         name = _schema_name(schema)

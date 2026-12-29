@@ -127,8 +127,7 @@ async def test_answer_question_calls_one_real_tool_then_synthesizes_cited_answer
         AgentResponse(content=f"Total Assets were 100 (see {doc.id}:s0)."),
     ])
     async with session_factory() as s:
-        ctx = AgentContext(session=s, store=store, embedder=embedder, vector_store=vector_store,
-                            graph_store=None)
+        ctx = AgentContext(session=s, store=store, embedder=embedder, vector_store=vector_store)
         result = await answer_question(
             question=f"What were total assets, marker {marker}?",
             ctx=ctx, agent_client=fake, max_rounds=5,
@@ -151,8 +150,7 @@ async def test_answer_question_exhausts_max_rounds_gracefully(session_factory, s
     ]
     fake = FakeAgentClient(always_tool_calls)
     async with session_factory() as s:
-        ctx = AgentContext(session=s, store=store, embedder=None, vector_store=None,
-                            graph_store=None)
+        ctx = AgentContext(session=s, store=store, embedder=None, vector_store=None)
         result = await answer_question(
             question="anything", ctx=ctx, agent_client=fake, max_rounds=3,
         )
@@ -166,20 +164,19 @@ async def test_the_model_sees_a_bounded_tool_result_and_the_trace_keeps_all_of_i
 ) -> None:
     """#56: a get_tables(keyword=...) result of a million characters was fed
     back whole and re-sent every round."""
-    huge = {"tables": ["row " * 300_000]}
+    huge = {"results": ["row " * 300_000]}
 
     async def huge_result(name: str, arguments: object, *, ctx: object) -> dict[str, object]:
         return huge
 
     monkeypatch.setattr("fdi.modules.agents.runtime.ask.execute_tool", huge_result)
     fake = FakeAgentClient([
-        AgentResponse(tool_calls=[ToolCall(id="c1", name="get_tables",
-                                            arguments={"keyword": "liabilities"})]),
+        AgentResponse(tool_calls=[ToolCall(id="c1", name="search",
+                                            arguments={"query": "liabilities"})]),
         AgentResponse(content="done"),
     ])
     async with session_factory() as s:
-        ctx = AgentContext(session=s, store=store, embedder=None, vector_store=None,
-                            graph_store=None)
+        ctx = AgentContext(session=s, store=store, embedder=None, vector_store=None)
         result = await answer_question(
             question="total liabilities?", ctx=ctx, agent_client=fake, max_rounds=5,
         )
@@ -214,7 +211,7 @@ async def test_ask_records_one_llm_usage_event_per_round(
     ])
     async with session_factory() as s:
         ctx = AgentContext(session=s, store=store, embedder=embedder, vector_store=vector_store,
-                            graph_store=None, correlation_id="test-corr")
+                            correlation_id="test-corr")
         await answer_question(
             question=f"What were total assets, marker {marker}?",
             ctx=ctx, agent_client=fake, max_rounds=5,

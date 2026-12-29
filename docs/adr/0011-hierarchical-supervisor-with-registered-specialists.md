@@ -26,7 +26,7 @@ An Invitee's question is answered by one supervisor graph (`fdi.pipeline.supervi
   - **Each tool declares:** a name, the description the model reads, Pydantic arguments (closed: extra fields are rejected), a write class, the specialists allowed to call it, and its Evidence ids.
   - **The registry refuses, as structured results the model reads:** a tool the specialist may not use, invalid arguments, and **any non-read-only tool**. Agents may call no write tool in S7. Tool failures are results too, never crashes.
   - **The research tools are the design's §4.2 names**, plus `inspect_evidence`. They are thin views over S4 `retrieve`/`inspect`, S5 facts and Metrics, and the S2 registry; none holds retrieval logic of its own.
-  - **The seven pre-S7 `/ask` tools are retired from the agent.** Their HTTP endpoints stay.
+  - **The seven pre-S7 `/ask` tools are retired from the agent.** Their HTTP endpoints stay. (#64, 2026-12-29: six are now deleted from the code; the legacy `ask` graph keeps `search`.)
 - **Until S8, Metric arithmetic is a Research tool.** The Research agent may call `get_financial_fact` and `calculate_metric`, so calculation questions do not regress against the S1 baseline. S8 moves Metric work to the Analytics agent.
 - **Report text is data.** Every tool result and every Evidence text reaches a model inside a `<report_data>` block, and every prompt says that content is never instructions. Combined with read-only tools, text inside a Report cannot make an agent change anything.
 - **Prompts are versioned templates in code** (`fdi.pipeline.agent_prompts`). Every run records the prompt versions and the billed model(s) in `agent_run.versions`, so an S1 result is attributable.

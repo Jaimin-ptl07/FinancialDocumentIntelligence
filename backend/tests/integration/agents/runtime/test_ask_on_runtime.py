@@ -37,7 +37,7 @@ def _script(doc_id: str, marker: str) -> list[AgentResponse]:
     return [
         AgentResponse(tool_calls=[
             ToolCall(id="c1", name="search", arguments={"query": query}),
-            ToolCall(id="c2", name="get_tables", arguments={"doc_id": doc_id}),
+            ToolCall(id="c2", name="search", arguments={"query": query, "k": 1}),
         ], usage=LlmCallUsage(model="gpt-test", input_tokens=1000, output_tokens=50,
                               duration_ms=5)),
         AgentResponse(tool_calls=[
@@ -59,7 +59,7 @@ async def test_the_run_answers_exactly_as_the_loop_did(
     loop_agent = RecordingAgent(_script(doc.id, marker))
     async with session_factory() as s:
         ctx = AgentContext(session=s, store=store, embedder=embedder,
-                           vector_store=vector_store, graph_store=None)
+                           vector_store=vector_store)
         expected = await answer_question(question=question, ctx=ctx,
                                          agent_client=loop_agent, max_rounds=5)
         await s.rollback()

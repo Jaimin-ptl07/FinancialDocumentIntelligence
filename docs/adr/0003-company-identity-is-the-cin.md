@@ -20,5 +20,5 @@ The reason is that every other candidate key is a guess. `doc_key` is typed by a
 - Identification is a pure `core` function (`fdi.core.issuer`) materialised by a versioned `issuer` stage; the company registry (`fdi.pipeline.companies.CompanyRegistry`) is the only code that creates Companies or files Reports, and the worker, the backfill and the API all go through it.
 - A Report whose CIN cannot be chosen with confidence is left unfiled rather than filed under a guess. A Company is never created from a name alone; confirming such Reports by hand is a separate step (S2.3).
 - Existing Reports are filed by the same path as new ones (`fdi-companies backfill`), not by a hand-written data migration.
-- `doc_key` routes, tools and ground truth keep working unchanged. `resolve_entities` stays callable by today's `/ask` but is no longer an identity source.
+- `doc_key` routes, tools and ground truth keep working unchanged. `resolve_entities` stays callable by today's `/ask` but is no longer an identity source. (Since #64 no agent can call it; `POST /entities/resolve` remains.)
 - Other identifiers (NSE symbol, BSE code, ISIN) and aliases hang off the Company as secondary keys for search, never as its identity.

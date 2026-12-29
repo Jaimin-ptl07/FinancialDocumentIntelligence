@@ -432,7 +432,8 @@ LangGraph graphs run inside Celery (ADR-0008).
 - **Graph catalogue** (`M/research/graphs.py::default_graphs`): `supervisor` (serves
   `/ask`, Conversations and Research sessions), `research_report` (writes a Research
   report from a session), and the legacy single-agent `ask` loop (kept so a run queued
-  before the supervisor shipped still finishes).
+  before the supervisor shipped still finishes; its one tool is `search`, the other six
+  were retired in #64).
 
 ## 10. Supervisor and specialists
 

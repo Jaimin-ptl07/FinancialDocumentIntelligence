@@ -205,10 +205,8 @@ class JobServices:
     store: ArtifactStore
     embedder: EmbeddingClient | None
     vector_store: VectorStore | None
-    graph_store: GraphStore | None
     agent_client: AgentClient | None
     extractor_client: ExtractorClient | None
-    entity_threshold: float
     extraction_schema_path: str
     candidates: CandidateRegistry
     # The job lease (see fdi.modules.jobs.service): renewed every quarter of it.

@@ -124,8 +124,7 @@ class RunContext:
     def tool_context(self, session: AsyncSession) -> AgentContext:
         return AgentContext(
             session=session, store=self.deps.store, embedder=self.deps.embedder,
-            vector_store=self.deps.vector_store, graph_store=self.deps.graph_store,
-            default_entity_threshold=self.deps.entity_threshold,
+            vector_store=self.deps.vector_store,
             correlation_id=self.correlation_id, api_job_id=self.api_job_id,
         )
 

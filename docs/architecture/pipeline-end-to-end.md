@@ -1024,7 +1024,8 @@ Extraction runs, and the source of the 578 Concepts of the facts layer.
   is unset, `index` returns `{skipped: "vector_store not configured"}` and
   extraction retrieval finds nothing. Set `FDI_EXTRACTION_SCHEMA_PATH` if you
   want a non-default seed.
-* The structure graph's only agent reader, `document_structure`, was called 0 times in the 5 recorded runs (2026-12-05).
+* The structure graph has no agent reader: `document_structure`, called 0 times in the
+  5 recorded runs (2026-12-05), was retired in #64. The graph routes still read it.
 * Duplicate taxonomy tag `WCL` (working-capital loans at sr 1.2, Buyers Credit at
   sr 1.3) — whichever loads second is unreachable. Needs a taxonomy decision.
 * `RIL` has no note column on its P&L face at all, so note-following cannot
