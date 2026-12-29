@@ -147,7 +147,8 @@ The `supervisor` graph (`modules/research/supervisor/graph.py`) runs
   Research session/report tools.
 - `verify` checks every Claim. Figures are checked deterministically against the cited
   Evidence, the Financial facts and recomputed Metrics; qualitative Claims are judged by
-  a model on the cited text only. Failed key figures get one more research round.
+  a model on the cited text only. Text addressed to an AI is never support, and a
+  headline figure that contradicts a Financial fact is not verified (#182). Failed key figures get one more research round.
 - `synthesize` writes the answer from verified Claims only; the answer policy
   (`modules/agents/domain/answer_policy.py`, ADR-0012) rejects any unverified figure.
   When nothing verifies, the answer states the gaps the fact tools reported
