@@ -168,8 +168,10 @@ async def test_a_refused_submission_does_not_spend_quota(make_client, _alembic_a
     """A request answered 404 at submit never became a job, so it costs
     nothing -- the next real submission still fits under the cap."""
     async with make_client(jobs_per_day=1, max_concurrent_jobs=10) as client:
-        missing = await client.post("/extract/document", json={"doc_key": "no-such-key"})
-        assert missing.status_code in (404, 503)
+        missing = await client.post(
+            "/eval", json={"candidate": "no-such", "dataset": "d", "dataset_version": 1}
+        )
+        assert missing.status_code == 404
         assert (await _ask(client)).status_code == 202
 
 

@@ -5,9 +5,10 @@ and records them, so a test can assert WHICH Fields reached the model."""
 
 from __future__ import annotations
 
+import hashlib
 import re
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -20,7 +21,10 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
-from fdi.modules.extraction.domain.extractor import ExtractResult
+from fdi.modules.extraction.domain.extractor import ExtractResult, FieldSpec
+from fdi.modules.extraction.models import FieldRead
+from fdi.modules.extraction.services.extractor.orchestrator import EngineField, extract_fields
+from fdi.modules.extraction.services.extractor.prompting import ExtractContext, ExtractorClient
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
@@ -67,6 +71,27 @@ class AnsweringClient:
                            "evidence_ids": []}}
             for p in paths
         })
+
+
+def engine_field(spec: FieldSpec) -> EngineField:
+    """`spec` as the engine takes it: an identity from its path, and a
+    definition hash that moves with any part of it."""
+    identity = spec.field_path or f"{spec.unit_id}/{spec.field_name}"
+    return EngineField(
+        field_id=str(uuid.uuid5(uuid.NAMESPACE_URL, identity)),
+        definition_hash=hashlib.sha256(repr(spec).encode()).hexdigest(), spec=spec,
+    )
+
+
+async def read_fields(
+    ctx: ExtractContext, specs: Sequence[FieldSpec], client: ExtractorClient, *,
+    force: bool = False,
+) -> list[FieldRead]:
+    """`extract_fields` over plain specs: the read each now points at, in input order."""
+    fields = [engine_field(f) for f in specs]
+    results = await extract_fields(ctx=ctx, fields=fields, client=client,
+                                   forced=[f.field_id for f in fields] if force else ())
+    return [r.read for r in results]
 
 
 async def indexed_report(

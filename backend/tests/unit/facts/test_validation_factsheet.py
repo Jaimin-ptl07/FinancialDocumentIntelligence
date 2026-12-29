@@ -1,6 +1,5 @@
-"""Pure validation + factsheet orchestration."""
+"""Pure validation."""
 
-from fdi.modules.facts.domain.factsheet import build_factsheet
 from fdi.modules.facts.domain.validation import validate
 
 
@@ -39,27 +38,3 @@ def test_negative_total_flagged():
 
 def test_missing_inputs_skip_rule_no_false_failure():
     assert [x for x in validate(_v(TOTCAR=(100.0, 0.9))) if x["kind"] == "reconciliation"] == []
-
-
-def test_factsheet_merges_and_summarizes():
-    statements = [{
-        "sheet": "S", "statement": "profit_and_loss",
-        "rows": [
-            {"block_id": "PL01", "tag": "RFSP", "sr_no": "1.1", "particulars": "A",
-             "origin": "extracted", "excluded": False, "is_section_header": False},
-            {"block_id": "PL01", "tag": "OTOR", "sr_no": "1.5", "particulars": "B",
-             "origin": "extracted", "excluded": False, "is_section_header": False},
-            {"block_id": "PL01", "tag": "RFOGRS", "sr_no": None,
-             "particulars": "Total (Total of 1.1 to 1.5)", "origin": "derived",
-             "excluded": False, "is_section_header": False},
-        ],
-    }]
-    extracted = _v(RFSP=(100.0, 0.9), OTOR=(20.0, 0.8))
-    fs = build_factsheet(statements, extracted)
-    # derived subtotal is computed and merged into facts with origin derived
-    assert fs["facts"]["RFOGRS"]["value"] == 120.0
-    assert fs["facts"]["RFOGRS"]["origin"] == "derived"
-    assert fs["facts"]["RFSP"]["origin"] == "extracted"
-    assert fs["summary"]["extracted"] == 2
-    assert fs["summary"]["derived_ok"] == 1
-    assert "ratios" in fs and "validations" in fs

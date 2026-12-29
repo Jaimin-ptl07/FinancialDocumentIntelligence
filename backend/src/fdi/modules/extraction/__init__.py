@@ -2,9 +2,8 @@
 Invitee's own, their drafts and published versions -- the extraction engine that
 reads a schema's Fields from a Report (plan, reuse fresh reads, one retrieval and one
 model call per Retrieval Unit, immutable `field_read` rows), Extraction runs and the
-review of Extracted values, the configured schema DOCUMENT behind
-`POST /extract/document` and the factsheet, and the `extract` / `factsheet` /
-`extraction` API jobs. Its pure domain (the schema model and validation, Field
+review of Extracted values, the configured schema DOCUMENT the FOG stages load,
+and the `extraction` API job. Its pure domain (the schema model and validation, Field
 specs and prompts, the extraction plan, value judging, run comparison, the schema
 builder) is in `domain/`.
 

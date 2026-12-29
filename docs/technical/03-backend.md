@@ -90,7 +90,7 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 | **jobs** | API jobs, admission (`submit_job`), per-user limits, transactional outbox, leases, `StageDispatcher` | `jobs/{submission,limits,outbox,leases,dispatch,service}.py` | `api_job`, `outbox_event` |
 | **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run` |
 | **companies** | Company registry keyed by CIN (ADR-0003), name resolution, filings, Report erase, Workspaces, the `issuer` stage | `companies/services/{registry,resolution,filings,workspaces}.py`, `companies/stages/issuer.py` | `company`, `company_identifier`, `company_change`, `report_link_change`, `workspace`, `workspace_company` |
-| **facts** | Financial Object Graph (FOG) stages and rules, taxonomy and Concepts, the Financial facts projection, Metrics, comparisons, XBRL | `facts/domain/fog/`, `facts/domain/{projection,financial_facts,calculation,comparison}.py`, `facts/service.py` | `concept`, `financial_projection`, `financial_observation`, `financial_fact`, `financial_validation` |
+| **facts** | Financial Object Graph (FOG) stages and rules, taxonomy and Concepts, the Financial facts projection, Metrics, comparisons | `facts/domain/fog/`, `facts/domain/{projection,financial_facts,calculation,comparison}.py`, `facts/service.py` | `concept`, `financial_projection`, `financial_observation`, `financial_fact`, `financial_validation` |
 | **retrieval** | `RetrievalService` and Evidence, Milvus vector store, Postgres structure graph, chunk/embedding/index/graph-load stages | `retrieval/services/unified.py`, `retrieval/infrastructure/{milvus,postgres_graph}.py`, `retrieval/ports/` | `graph_node`, `graph_edge` |
 | **extraction** | Extraction schemas (system + user, versions, drafts, forks), the extractor engine, Extraction runs, value review, export | `extraction/domain/schema/`, `extraction/services/{schemas,runs,execution}.py`, `extraction/services/extractor/` | `extraction_schema`, `extraction_schema_version`, `extraction_schema_draft`, `extraction_field`, `extraction_run`, `extraction_run_report`, `extraction_run_item`, `field_read`, `value_review` |
 | **agents** | Generic agent runtime: runs, tasks, events, approvals, checkpointer, tool registry and read tools, Claims and the answer policy, prompts, Conversation storage | `agents/runtime/`, `agents/tools/`, `agents/domain/`, `agents/infrastructure/` | `agent_run`, `agent_task`, `agent_event`, `agent_approval`, `agent_tool_invocation`, `conversation`, `conversation_message` |
@@ -151,7 +151,7 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 |---|---|
 | `fdi.run_stage(doc_id, stage_name)` | `run_stage` for one stage, then enqueues each successor. After `issuer` it files the Report under its Company; after `issuer` or `fog_reason` it projects Financial facts. Both side steps log and never fail the stage. |
 | `fdi.project_facts(doc_id, force)` | Re-projects one Report's facts outside the DAG (after re-filing, a Fiscal-year correction, or a backfill). |
-| `fdi.run_job(job_id)` | One API job, dispatched by kind from `JOB_HANDLERS`: `ask`, `eval`, `llm_eval`, `extraction`, `extract`, `factsheet`, `research_report`. |
+| `fdi.run_job(job_id)` | One API job, dispatched by kind from `JOB_HANDLERS`: `ask`, `eval`, `llm_eval`, `extraction`, `research_report`. The retired kinds `extract` and `factsheet` (#62) end `failed` with a message. |
 | `fdi.run_agent(run_id, dispatch_version)` | One Agent run on the agent runtime (section 9). |
 
 - Task rules, each enforced by tests: a task is `def`, never `async def`; the
@@ -332,9 +332,9 @@ Standalone and consolidated are separate facts by construction.
   `total_lease_liabilities`, `revenue_net_of_gst`. An unknown Metric name is an error
   with `did_you_mean` suggestions (`metric_search.py`).
 - Comparisons (`facts/domain/comparison.py`): historical and peer, with comparability
-  checks (basis, unit, period end, restatement). Also `ratios.py`, `derivation.py`,
-  `validation.py`, `confidence.py`, `coverage.py`, `factsheet.py`, `xbrl.py` (the legacy
-  factsheet/XBRL job).
+  checks (basis, unit, period end, restatement). Also `validation.py`,
+  `confidence.py`, `coverage.py` and `factsheet.py` (the schema's row view), which
+  `fog_reason` uses.
 - `FinancialFactService` (`facts/service.py`): `fact`, `calculate`, `history`, used by
   the `/api/v1/companies/{id}/financial-*` and `/api/v1/analytics/*` routes and by the
   agent fact tools.
@@ -391,9 +391,10 @@ Standalone and consolidated are separate facts by construction.
   or `failed`. Draft runs are dry runs against a frozen draft snapshot whose reads are
   never authoritative until a published run reuses them (ADR-0023). Values are reviewed
   (accept / correct) and exported as CSV or XLSX.
-- **Legacy**: `POST /extract/document` and `POST /factsheet/document` queue `extract` /
-  `factsheet` jobs over the configured schema document (409 until `index` is done);
-  `GET|PUT /schema` and `POST /schema/validate` edit that document.
+- **Legacy**: `GET|PUT /schema` and `POST /schema/validate` edit the configured schema
+  document, which the FOG stages and the facts projection load. The routes that
+  extracted over it, `POST /extract/document` and `POST /factsheet/document`, were
+  retired in #62; their old jobs still list and open.
 
 ## 9. Agent runtime
 

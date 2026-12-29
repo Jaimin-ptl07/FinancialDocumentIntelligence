@@ -11,8 +11,9 @@ from fdi.infrastructure.db.base import Base
 
 
 class ApiJob(Base):
-    """One polled request to an expensive route (T5): `/ask`, document
-    extraction, factsheet generation or an eval run.
+    """One polled request to an expensive route (T5): `/ask`, an
+    Extraction run, a research report or an eval run (and, before #62 retired
+    them, a document extraction or a factsheet).
 
     `params` is the validated request the route accepted; `result` is the
     body the route used to return inline -- JSON, or, for an XBRL factsheet,

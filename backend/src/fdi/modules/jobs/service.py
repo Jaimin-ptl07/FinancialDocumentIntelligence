@@ -1,6 +1,6 @@
 """API jobs (T5): the expensive routes, run off the request.
 
-`/ask`, `/extract/document`, `/factsheet/document` and `/eval` each made many
+`/ask` and `/eval` (and two extraction routes since retired) each made many
 sequential Azure calls inside one HTTP request -- minutes long, no timeout, and
 dead the moment a proxy or browser gave up. Now the route validates what it
 can answer instantly (is the client configured? does the document exist and
@@ -53,7 +53,8 @@ log = structlog.get_logger(__name__)
 
 # The one spelling of the kind vocabulary on the Python side (the api_job
 # CHECK constraint is the database's). The registered handlers are keyed by
-# it and the jobs listing validates `?kind=` against it.
+# it and the jobs listing validates `?kind=` against it. `extract` and
+# `factsheet` are retired (#62): old jobs keep them, nothing submits one.
 JobKind = Literal["ask", "extract", "factsheet", "eval", "extraction", "research_report",
                   "llm_eval"]
 JOB_KINDS: tuple[str, ...] = get_args(JobKind)

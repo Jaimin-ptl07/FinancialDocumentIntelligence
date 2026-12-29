@@ -14,14 +14,17 @@ from fdi.modules.extraction.domain.extractor import FieldSpec
 from fdi.modules.extraction.models import FieldRead
 from fdi.modules.extraction.services.extractor.orchestrator import (
     EngineField,
-    document_engine_field,
-    extract_document,
     extract_fields,
 )
 from fdi.modules.extraction.services.extractor.prompting import ExtractContext
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
-from tests.integration.extraction_support import AnsweringClient, indexed_report
+from tests.integration.extraction_support import (
+    AnsweringClient,
+    engine_field,
+    indexed_report,
+    read_fields,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -54,7 +57,7 @@ async def _extract(session_factory, store, fakes, doc_id, specs, client, **kw):
         ctx = ExtractContext(session=s, store=store, embedder=embedder,
                              vector_store=vector_store, doc_id=doc_id, doc_key=doc.doc_key,
                              version=doc.version)
-        return await extract_document(ctx=ctx, fields=specs, client=client, **kw)
+        return await read_fields(ctx, specs, client, **kw)
 
 
 async def test_adding_one_field_extracts_only_that_field(
@@ -64,12 +67,12 @@ async def test_adding_one_field_extracts_only_that_field(
     first = await _extract(session_factory, store, fakes, report,
                            [_spec("A"), _spec("B")], client)
     assert client.calls == [["A", "B"]]
-    assert [f["value"] for f in first["fields"]] == [1000.0, 800.0]
+    assert [r.value for r in first] == [1000.0, 800.0]
 
     second = await _extract(session_factory, store, fakes, report,
                             [_spec("A"), _spec("B"), _spec("C")], client)
     assert client.calls[1:] == [["C"]], "only the new Field reaches the model"
-    assert [f["value"] for f in second["fields"]] == [1000.0, 800.0, 200.0]
+    assert [r.value for r in second] == [1000.0, 800.0, 200.0]
 
     await _extract(session_factory, store, fakes, report,
                    [_spec("A"), _spec("B"), _spec("C")], client)
@@ -94,8 +97,8 @@ async def test_force_rereads_and_keeps_the_old_read_superseded(
     client.values["A"] = 2.0
     again = await _extract(session_factory, store, fakes, report, [_spec("A")], client,
                            force=True)
-    assert again["fields"][0]["value"] == 2.0
-    field_id = document_engine_field(_spec("A")).field_id
+    assert again[0].value == 2.0
+    field_id = engine_field(_spec("A")).field_id
     async with session_factory() as s:
         reads = (await s.execute(
             select(FieldRead).where(FieldRead.doc_id == report, FieldRead.field_id == field_id)
@@ -109,8 +112,8 @@ async def test_a_failed_call_is_stored_as_failed_and_retried_next_time(
 ) -> None:
     broken = AnsweringClient(fail=lambda paths: True)
     out = await _extract(session_factory, store, fakes, report, [_spec("A")], broken)
-    assert out["fields"][0]["value"] is None
-    field_id = document_engine_field(_spec("A")).field_id
+    assert out[0].value is None
+    field_id = engine_field(_spec("A")).field_id
     async with session_factory() as s:
         read = (await s.execute(select(FieldRead).where(
             FieldRead.doc_id == report, FieldRead.field_id == field_id,
@@ -122,7 +125,7 @@ async def test_a_failed_call_is_stored_as_failed_and_retried_next_time(
     healed = AnsweringClient({"A": 5.0})
     out = await _extract(session_factory, store, fakes, report, [_spec("A")], healed)
     assert healed.calls == [["A"]], "a failed read is never served as an answer"
-    assert out["fields"][0]["value"] == 5.0
+    assert out[0].value == 5.0
 
 
 async def test_a_field_the_model_skips_is_failed_not_cached_as_absent(
@@ -141,7 +144,7 @@ async def test_a_field_the_model_skips_is_failed_not_cached_as_absent(
 
 
 async def _reads(session_factory, report: str, path: str) -> list[FieldRead]:
-    field_id = document_engine_field(_spec(path)).field_id
+    field_id = engine_field(_spec(path)).field_id
     async with session_factory() as s:
         return list((await s.execute(
             select(FieldRead).where(FieldRead.doc_id == report, FieldRead.field_id == field_id)
@@ -163,8 +166,7 @@ async def test_a_follow_up_answers_what_the_first_reply_left_out(
     specs = [_spec("A"), _spec("B"), _spec("C")]
     out = await _extract(session_factory, store, fakes, report, specs, client)
     assert client.calls == [["A", "B", "C"], ["B", "C"]]
-    assert [f["value"] for f in out["fields"]] == [1.0, 2.0, 3.0]
-    assert all("call_round" not in f["source"] for f in out["fields"])
+    assert [r.value for r in out] == [1.0, 2.0, 3.0]
     [read] = await _reads(session_factory, report, "B")
     assert read.status == "extracted" and read.provenance["call_round"] == 2
     await _extract(session_factory, store, fakes, report, specs, client)
@@ -195,12 +197,12 @@ async def test_a_forced_read_that_fails_does_not_hide_the_value_it_replaces(
     broken = AnsweringClient(fail=lambda paths: True)
     out = await _extract(session_factory, store, fakes, report, [_spec("A")], broken,
                          force=True)
-    assert out["fields"][0]["value"] is None, "this request says what this read found"
+    assert out[0].value is None, "this request says what this read found"
     reads = await _reads(session_factory, report, "A")
     assert [(r.status, r.superseded_at is None) for r in reads] == [
         ("extracted", True), ("failed", False)]
     again = await _extract(session_factory, store, fakes, report, [_spec("A")], broken)
-    assert again["fields"][0]["value"] == 230974.0
+    assert again[0].value == 230974.0
     assert len(broken.calls) == 1, "the earlier value is still fresh"
 
 
@@ -225,7 +227,7 @@ async def test_no_retrieval_is_a_failure_not_an_answer(session_factory, store, r
         ctx = ExtractContext(session=s, store=store, embedder=None, vector_store=None,
                              doc_id=report, doc_key=doc.doc_key, version=doc.version)
         [result] = await extract_fields(
-            ctx=ctx, fields=[document_engine_field(_spec("A"))], client=client
+            ctx=ctx, fields=[engine_field(_spec("A"))], client=client
         )
     assert client.calls == []
     assert result.read.status == "failed"

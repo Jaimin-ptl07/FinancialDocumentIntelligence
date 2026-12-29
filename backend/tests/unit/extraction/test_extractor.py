@@ -93,23 +93,6 @@ def test_parse_field_specs_skips_malformed_field() -> None:
     assert "Broken field" not in [s.field_name for s in specs]
 
 
-def test_parse_field_specs_module_filter_by_key() -> None:
-    specs = parse_field_specs(_schema(), module="module_3_balance_sheet")
-    assert [s.field_name for s in specs] == ["Total assets"]
-    assert specs[0].module_id == 3
-    assert specs[0].module_key == "module_3_balance_sheet"
-    assert specs[0].module_name == "Balance Sheet"
-
-
-def test_parse_field_specs_module_filter_by_name() -> None:
-    specs = parse_field_specs(_schema(), module="Company Information")
-    assert [s.field_name for s in specs] == ["Company name"]
-
-
-def test_parse_field_specs_module_filter_no_match_is_empty() -> None:
-    assert parse_field_specs(_schema(), module="no-such-module") == []
-
-
 def test_parse_field_specs_empty_or_malformed_schema_never_raises() -> None:
     assert parse_field_specs({}) == []
     assert parse_field_specs({"modules": "not-a-list"}) == []
@@ -120,7 +103,7 @@ def test_parse_field_specs_empty_or_malformed_schema_never_raises() -> None:
 
 
 def test_parse_field_specs_retrieval_query_comes_from_the_unit() -> None:
-    spec = parse_field_specs(_schema(), module="module_3_balance_sheet")[0]
+    spec = parse_field_specs(_schema())[1]
     assert spec.retrieval_query == "Standalone Balance Sheet as at the reporting date"
     assert spec.unit_id == "RU_BS"
     assert spec.unit_title == "Balance Sheet"
@@ -177,7 +160,7 @@ def test_parse_field_specs_field_with_no_query_anywhere_is_skipped() -> None:
 
 
 def test_parse_field_specs_keywords_are_aliases_then_locator_keywords() -> None:
-    spec = parse_field_specs(_schema(), module="module_3_balance_sheet")[0]
+    spec = parse_field_specs(_schema())[1]
     assert spec.keywords == ("Total assets", "TOTAL ASSETS", "balance sheet", "total assets")
 
 
@@ -233,7 +216,7 @@ def test_parse_field_specs_field_shape() -> None:
 
 def test_parse_field_specs_against_the_committed_schema_file() -> None:
     """The regression that motivated this task: the shipped v2.0 parser
-    returned [] against the committed v3.1.0 file, so POST /extract/document
+    returned [] against the committed v3.1.0 file, so the extraction route of the time
     extracted nothing at all. Reads the real file, not a fixture."""
     import json
     from pathlib import Path
@@ -245,7 +228,6 @@ def test_parse_field_specs_against_the_committed_schema_file() -> None:
     assert schema["version"] == "3.2.0"
     specs = parse_field_specs(schema)
     assert len(specs) == 190
-    assert parse_field_specs(schema, module="module_3_balance_sheet")
     assert all(s.retrieval_query.strip() for s in specs)
     assert all(s.unit_id for s in specs)
     bs_specs = [s for s in specs if s.unit_id == "RU_BS"]

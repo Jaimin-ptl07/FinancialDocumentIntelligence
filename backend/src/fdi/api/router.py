@@ -85,7 +85,7 @@ def include_routers(app: FastAPI) -> None:
     /documents/{id}, documents' stage, artifact and cost routes, retrieval's
     /search and /retrieve/vector, companies' POST /entities/resolve,
     retrieval's entity/table/retrieve/graph routes, research's /ask,
-    extraction's /extract/document .. /schema/validate, the app-level
+    extraction's /schema and /schema/validate, the app-level
     /analytics (`fdi.api.routers.analytics`), documents' /costing, and last the
     versioned API (`v1_router`). All of them carry the same access-token gate.
     """

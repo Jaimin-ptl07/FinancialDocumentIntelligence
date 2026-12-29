@@ -175,7 +175,7 @@ with dev values.
 | Azure OpenAI | `FDI_GPT_ENDPOINT`, `FDI_GPT_KEY`, `FDI_GPT_DEPLOYMENT`, `FDI_GPT_MODEL`, `FDI_GPT_API_VERSION`. Deployment/model only seed new Operations' model configs and serve a registry outage; the live model is changed in the registry (`/prompts`) |
 | Retrieval | `FDI_EMBED_MODEL`, `FDI_EMBED_DIM` (384), `FDI_MILVUS_URI` (unset ⇒ no vector index), `FDI_MILVUS_COLLECTION` (`fdi_chunks_v3`), `FDI_ENTITY_SIM_THRESHOLD` |
 | Costing | `FDI_OCR_COST_PER_PAGE_INR`, `FDI_LLM_INPUT_COST_PER_MTOK_USD`, `FDI_LLM_OUTPUT_COST_PER_MTOK_USD`, `FDI_USD_TO_INR_RATE` |
-| Schemas & eval | `FDI_EXTRACTION_SCHEMA_PATH` (legacy `/schema` seed), `FDI_STANDARD_SCHEMA_PATH` (v4.3 system schema), `FDI_BENCHMARK_DIR`, `FDI_EXTRACTION_RUN_MAX_REPORTS` (10), `FDI_EXTRACTION_MAX_FIELDS_PER_CALL` (110), `FDI_EXTRACTION_FOLLOW_UP_ROUNDS` (2) |
+| Schemas & eval | `FDI_EXTRACTION_SCHEMA_PATH` (the schema document the FOG loads; `/schema` edits it), `FDI_STANDARD_SCHEMA_PATH` (v4.3 system schema), `FDI_BENCHMARK_DIR`, `FDI_EXTRACTION_RUN_MAX_REPORTS` (10), `FDI_EXTRACTION_MAX_FIELDS_PER_CALL` (110), `FDI_EXTRACTION_FOLLOW_UP_ROUNDS` (2) |
 | Auth | `FDI_AUTH_SECRET`, `FDI_AUTH_ACCESS_TTL_SECONDS` (900), `FDI_AUTH_REFRESH_TTL_SECONDS`, `FDI_AUTH_COOKIE_PATH` (`/auth` in dev, `/api/auth` behind the edge) |
 | Limits | `FDI_RATE_LIMIT_*` (Redis URL, jobs/day 50, uploads/day 20, concurrent jobs 1, window, stale-job seconds), `FDI_DAILY_COST_CAP_INR` (500; 0 turns it off) |
 | Agent runtime | `FDI_AGENT_*` budgets, lease and time limits, checkpoint and activity retention, `FDI_AGENT_EXTRACTION_APPROVAL_CELLS`, `FDI_OUTBOX_RELAY_INTERVAL_SECONDS` |

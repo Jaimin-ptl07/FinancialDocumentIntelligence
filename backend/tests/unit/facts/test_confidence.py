@@ -1,7 +1,6 @@
 """Pure confidence calibration + triangulation (M3)."""
 
 from fdi.modules.facts.domain.confidence import calibrate, triangulate
-from fdi.modules.facts.domain.factsheet import build_factsheet
 
 
 def _facts(**kw):
@@ -55,28 +54,3 @@ def test_triangulate_conflict_flags_review():
     assert out["RFSP"]["agreement"] == "conflict"
     assert out["RFSP"]["band"] == "needs_review"
     assert out["RFSP"]["confidence"] < 0.8
-
-
-def test_factsheet_attaches_bands_and_summary():
-    statements = [{
-        "sheet": "S", "statement": "assets",
-        "rows": [
-            {"block_id": "BS01", "tag": "TOTCAR", "sr_no": None, "particulars": "CA reported",
-             "origin": "extracted", "excluded": False, "is_section_header": False},
-            {"block_id": "BS01", "tag": "X41", "sr_no": "4.1", "particulars": "x",
-             "origin": "extracted", "excluded": False, "is_section_header": False},
-            {"block_id": "BS01", "tag": "TOTA", "sr_no": None,
-             "particulars": "Total Current Assets (Total of 4.1 to 4.1)", "origin": "derived",
-             "excluded": False, "is_section_header": False},
-        ],
-    }]
-    extracted = {
-        "TOTCAR": {"value": 50.0, "confidence": 0.8},
-        "X41": {"value": 50.0, "confidence": 0.8},
-    }
-    fs = build_factsheet(statements, extracted)
-    # TOTA derived = 50 (sum of X41); reconciles with TOTCAR=50 -> boost + high
-    assert fs["facts"]["TOTA"]["value"] == 50.0
-    assert "band" in fs["facts"]["TOTCAR"]
-    assert fs["summary"]["bands"]["high"] >= 1
-    assert set(fs["summary"]["bands"]) == {"high", "needs_review", "low", "failed"}

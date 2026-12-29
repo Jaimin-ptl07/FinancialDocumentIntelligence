@@ -45,6 +45,8 @@ UX5 (#86, epic #90) merges the legacy **Extraction schema** screen (`/schema`, o
 
 ## What does not change (and why)
 
+*(Amended by #62, below: the two extraction routes are retired; the `/schema` routes stay.)*
+
 - **`POST /extract/document` and the factsheet still read the v3.2 YAML/JSON document** (`FDI_EXTRACTION_SCHEMA_PATH`, editable through `GET`/`PUT /schema`). Moving them to the standard schema in Postgres is #62. That work is blocked on #61's measurement, which needs Azure.
 - **So the legacy `GET /schema`, `PUT /schema` and `POST /schema/validate` stay on the backend, unchanged**, because that pipeline still reads the document they serve.
 - **The frontend no longer calls them.** Their client helpers are removed, and `/schema` redirects to `/schemas` (ADR-0017). They should be retired together with #62.
@@ -61,3 +63,13 @@ UX5 (#86, epic #90) merges the legacy **Extraction schema** screen (`/schema`, o
 - The `/schemas/[id]` screen is a tabbed workspace (`Editor | Versions`). #87 adds an `Extraction` tab beside them.
 - Every caller of publish must send a note. That includes tests, scripts and the agent tool (which already did).
 - Migration 0031 runs in parallel with #85's 0030. Whichever merges second re-points its `down_revision`.
+
+## Amendment (#62, 2026-12-29): the schema-document extraction routes are retired
+
+`POST /extract/document` and `POST /factsheet/document` are removed instead of being moved to the standard schema. `/api/v1/extractions` already runs the same engine over stored schemas, with versions, review and export, and the website called neither route.
+
+- **The routes answer 404**, like any unknown path. The code only they used is deleted: the document-shaped entry point of the engine, the writer of the MinIO extraction record, and the factsheet's derivation, ratios and XBRL export.
+- **History still reads.** The `extract` and `factsheet` job kinds stay in the vocabulary and in the database constraint, so old jobs list and their results open. Usage rows keep the source `extract_document`, which Extraction runs also write. No migration.
+- **A job of a retired kind that is still queued, or is redelivered, ends `failed`** with a message naming `/api/v1/extractions`. It never runs or retries.
+- **The schema document itself stays.** `fog_mapping`, `fog_reason` and the Financial facts projection load it (`load_schema`, `FDI_EXTRACTION_SCHEMA_PATH`), and its content is part of those stages' cache keys, so this change leaves their versions and keys alone.
+- **`GET`/`PUT /schema` and `POST /schema/validate` stay for now**: `PUT /schema` is how the FOG is given a tagged schema document without a redeploy. They can go once those stages read the standard schema from Postgres.

@@ -51,8 +51,8 @@ def _default_schema_path() -> Path:
 
     That failed silently, which is the damaging part: `load_schema` returns
     `({}, "seed")` for an unreadable seed, so `GET /schema` answered 200 with
-    zero modules and `POST /extract/document` extracted nothing at all, with
-    no error anywhere. The Dockerfile COPYs the file to `<WORKDIR>/docs/...`,
+    zero modules and document extraction (a route since retired) read nothing
+    at all, with no error anywhere. The Dockerfile COPYs the file to `<WORKDIR>/docs/...`,
     so cwd is the candidate that resolves in the image.
     """
     return _first_existing(
@@ -222,13 +222,11 @@ class Settings(BaseSettings):
     # (see tests/unit/test_cors.py's unlisted-origin test).
     cors_origins: list[str] = ["http://localhost:3000"]
 
-    # Extractor pipeline (schema-driven RAG field extraction, POST
-    # /extract/document). Always has a working default -- the schema ships
+    # The field-extraction schema document the FOG stages and the fact
+    # projection load (editable through /schema). Always has a working default -- the schema ships
     # in the repo -- so, like azure_di_model/embed_model, this is inert
     # config: present in the trio for discoverability/override, not because
-    # the stack needs it set to boot. No new LLM config: the extractor
-    # reuses FDI_GPT_*
-    # (fdi.modules.extraction.infrastructure.azure_extractor.AzureOpenAIExtractorClient).
+    # the stack needs it set to boot.
     # The default is computed from THIS module's own location (_REPO_ROOT
     # above), not a bare repo-root-relative string -- see backend/
     # Dockerfile's COPY of this exact file into the image's WORKDIR for the
@@ -319,8 +317,8 @@ class Settings(BaseSettings):
     # Invitee can spend on Azure. Checked when a job is submitted
     # (fdi.modules.jobs.limits). Two daily quotas, kept as Redis counters in a fixed
     # window aligned to the epoch (86400 s => resets at 00:00 UTC):
-    # submissions to the four expensive job routes (/ask, /extract/document,
-    # /factsheet/document, /eval share one quota), and uploads. Plus a cap on
+    # submissions to the expensive job routes (/ask, /eval, Extraction runs
+    # and research reports share one quota), and uploads. Plus a cap on
     # expensive jobs in flight (queued or running) at once, counted from
     # api_job itself. A job that has not changed status for
     # stale_job_seconds no longer counts, so a lost worker cannot lock an

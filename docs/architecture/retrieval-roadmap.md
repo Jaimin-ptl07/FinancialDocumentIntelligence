@@ -364,6 +364,9 @@ page/bbox where available).
 
 ## Downstream: the extractor pipeline
 
+*(As first built. `POST /extract/document` was retired in #62, 2026-12-29; the
+engine now serves `/api/v1/extractions`.)*
+
 SP-17 (2026-07-18, `docs/superpowers/specs/2026-07-18-extractor-pipeline-design.md`) builds the
 schema-driven RAG field extractor — `POST /extract/document` — directly on top of this retrieval
 layer, one level up. For each `rag_extractable` + `document_content` field in

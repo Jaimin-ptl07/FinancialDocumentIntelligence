@@ -1,138 +1,29 @@
 """Extraction's unversioned routes over the configured schema DOCUMENT (not a
-stored Extraction schema): `POST /extract/document` and `POST /factsheet/document`
-queue a job; `GET`/`PUT /schema` and `POST /schema/validate` read and edit the
-document. `fdi.api.router.include_routers` includes `router` right after
-research's `/ask` router, where these routes always sat, so the route table
-keeps its order."""
+stored Extraction schema): `GET`/`PUT /schema` and `POST /schema/validate` read
+and edit the document the FOG stages and the fact projection load.
+`fdi.api.router.include_routers` includes `router` right after research's `/ask`
+router, where these routes always sat, so the route table keeps its order."""
 
 from collections.abc import Mapping
 
 import structlog
-from fastapi import APIRouter, HTTPException, Query, Response, status
-from sqlalchemy.ext.asyncio import AsyncSession
+from fastapi import APIRouter, HTTPException
 
-from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import StoreDep
 from fdi.modules.documents.domain.schema import bump_patch_version, validate_extraction_schema
-from fdi.modules.extraction.dependencies import ExtractionSchemaPathDep, ExtractorClientDep
+from fdi.modules.extraction.dependencies import ExtractionSchemaPathDep
 from fdi.modules.extraction.domain.extractor import parse_field_specs
 from fdi.modules.extraction.schemas import (
-    ExtractRequest,
     SchemaValidateRequest,
     SchemaValidationView,
     SchemaView,
     SchemaWriteRequest,
 )
-from fdi.modules.extraction.services.extractor.orchestrator import (
-    DocumentNotFound,
-    DocumentNotIndexed,
-    indexed_document,
-)
 from fdi.modules.extraction.services.schema_store import load_schema, save_schema
-from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobAccepted, JobDispatcherDep, RateLimitsDep
-from fdi.modules.jobs import submit_job as _submit_job
-from fdi.observability.correlation import CorrelationIdDep
 
 log = structlog.get_logger(__name__)
 
 router = APIRouter()
-
-
-async def _require_indexed(session: AsyncSession, doc_key: str) -> None:
-    """Submit-time 404/409, so a request that can never succeed is refused
-    now instead of queueing a job that will only fail."""
-    try:
-        await indexed_document(session, doc_key)
-    except DocumentNotFound as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except DocumentNotIndexed as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-# --------------------------------------------------------------------------
-# SP-17: POST /extract/document -- schema-driven RAG field extraction,
-# built on the retrieval layer (RT-1..RT-8). Reads FDI_EXTRACTION_SCHEMA_
-# PATH, parses it (fdi.modules.extraction.domain.extractor.parse_field_specs, pure), resolves
-# doc_key to its latest document version ONCE (doc_id/doc_key/version all
-# thread into ExtractContext, so extract_field can scope hybrid_search by
-# {doc_key, version} directly without a per-field DocumentRepository
-# lookup), and answers every rag_extractable document_content field of the
-# given module (or the whole schema when module is omitted) via
-# fdi.modules.extraction.services.extractor.extract_document. 503s ONLY when extractor_client
-# is unconfigured -- an unconfigured embedder/vector_store degrades each
-# field's pool (fewer candidates), not the route (spec decision 10, same
-# posture as /ask's tool-level degradation).
-# --------------------------------------------------------------------------
-
-
-@router.post(
-    "/extract/document", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted
-)
-async def extract_document_route(
-    body: ExtractRequest,
-    session: SessionDep,
-    extractor_client: ExtractorClientDep,
-    dispatcher: JobDispatcherDep,
-    limits: RateLimitsDep,
-    response: Response,
-    user_id: CurrentUserDep,
-    correlation_id: CorrelationIdDep,
-) -> JobAccepted:
-    """Queue schema-driven extraction (T5). 503/404/409 are still answered
-    synchronously -- unconfigured client, unknown doc_key, pipeline not yet
-    indexed -- so only work that can succeed becomes a job."""
-    if extractor_client is None:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "extract/document is not configured: missing extractor_client "
-                "(set FDI_GPT_ENDPOINT/FDI_GPT_KEY)"
-            ),
-        )
-    await _require_indexed(session, body.doc_key)
-    return await _submit_job(
-        session, dispatcher, limits, response, user_id=user_id, kind="extract",
-        params=body.model_dump(), correlation_id=correlation_id,
-    )
-
-
-# --------------------------------------------------------------------------
-# M4 (audit surface): POST /factsheet/document -- the self-explaining,
-# self-validating Fact bundle. Runs the same extraction as /extract/document,
-# then layers the pure derivation/validation/confidence/coverage engines
-# (fdi.modules.facts.domain.factsheet.document_factsheet) and an XBRL instance on top. `format`
-# selects the payload: "json" (default) returns the full bundle; "xbrl" returns
-# the XBRL instance document as application/xml.
-# --------------------------------------------------------------------------
-
-
-@router.post(
-    "/factsheet/document", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted
-)
-async def factsheet_document_route(
-    body: ExtractRequest,
-    session: SessionDep,
-    extractor_client: ExtractorClientDep,
-    dispatcher: JobDispatcherDep,
-    limits: RateLimitsDep,
-    response: Response,
-    user_id: CurrentUserDep,
-    correlation_id: CorrelationIdDep,
-    fmt: str = Query(default="json", alias="format"),
-) -> JobAccepted:
-    """Queue a factsheet (T5). `format` is fixed at submit: the result is the
-    JSON bundle, or -- for "xbrl" -- the instance document as application/xml."""
-    if extractor_client is None:
-        raise HTTPException(
-            status_code=503,
-            detail="factsheet is not configured: missing extractor_client",
-        )
-    await _require_indexed(session, body.doc_key)
-    return await _submit_job(
-        session, dispatcher, limits, response, user_id=user_id, kind="factsheet",
-        params={**body.model_dump(), "format": fmt}, correlation_id=correlation_id,
-    )
 
 
 # --------------------------------------------------------------------------
@@ -143,8 +34,8 @@ async def factsheet_document_route(
 # that file into the image at build time, so an in-container write vanishes
 # on the next `up` -- or succeeds and leaves each replica with a private
 # schema. See fdi.modules.extraction.services.schema_store's module docstring. The on-disk file
-# stays the immutable v3.1.0 seed. POST /extract/document reads through the
-# same load_schema, so a PUT takes effect on the very next extraction.
+# stays the immutable v3.1.0 seed. The FOG stages and the fact projection read
+# through the same load_schema, so a PUT takes effect on their next run.
 # --------------------------------------------------------------------------
 
 
@@ -211,9 +102,8 @@ async def put_schema(
 
     A document that fails structural validation is refused 422 with one
     JSON-path-prefixed error per problem, and NOTHING is written: a saved
-    schema that parses to zero fields would turn POST /extract/document into
-    a silent no-op with a 200 response, which is the precise failure this
-    endpoint's own program exists to have fixed once already.
+    schema that parses to zero fields would leave the FOG stages nothing to
+    map to, silently.
     """
     current, _source = await load_schema(store=store, seed_path=schema_path)
     current_version = current.get("version")

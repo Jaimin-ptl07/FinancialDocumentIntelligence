@@ -62,13 +62,13 @@ Modules are listed low to high, matching the import-linter layering.
 | Table | Key columns / notes |
 |---|---|
 | `ocr_usage_event` | `doc_id`, `stage_run_id`, `page_count`, `azure_model`, `duration_ms`. |
-| `llm_usage_event` | `source` (CHECK, 23 values: pipeline `semantic_classify`/`fog_mapping`, legacy `extract_document`/`ask_agent`, `agent_supervisor` plus one per specialist, `eval_*` mirrors of those, `eval_judge`, `registry_test`), `model`, `input_tokens`, `output_tokens`, `duration_ms`, `status` ∈ `ok/failed`; nullable links `doc_id`, `stage_run_id`, `api_job_id`, `agent_run_id`, `agent_task_id`, `user_id`; observability columns `operation`, `prompt_name`/`prompt_version`/`prompt_hash`, `deployment`, `model_version`, `finish_reason`, `tool_calls`, `error_kind`, `trace_id`, `span_id`; `model_config_version` and `cost_usd` (migration 0034). Rows from before 0034 have no `cost_usd` and are priced at read time from Settings. |
+| `llm_usage_event` | `source` (CHECK, 23 values: pipeline `semantic_classify`/`fog_mapping`, `extract_document` (every field-extraction call), legacy `ask_agent`, `agent_supervisor` plus one per specialist, `eval_*` mirrors of those, `eval_judge`, `registry_test`), `model`, `input_tokens`, `output_tokens`, `duration_ms`, `status` ∈ `ok/failed`; nullable links `doc_id`, `stage_run_id`, `api_job_id`, `agent_run_id`, `agent_task_id`, `user_id`; observability columns `operation`, `prompt_name`/`prompt_version`/`prompt_hash`, `deployment`, `model_version`, `finish_reason`, `tool_calls`, `error_kind`, `trace_id`, `span_id`; `model_config_version` and `cost_usd` (migration 0034). Rows from before 0034 have no `cost_usd` and are priced at read time from Settings. |
 
 **jobs**
 
 | Table | Key columns / notes |
 |---|---|
-| `api_job` | Async API work. `kind` ∈ `ask/extract/factsheet/eval/extraction/research_report/llm_eval`, `status` ∈ `queued/running/succeeded/failed`, `params`/`result` (JSONB), `lease_token`, `heartbeat_at`. |
+| `api_job` | Async API work. `kind` ∈ `ask/extract/factsheet/eval/extraction/research_report/llm_eval` (`extract` and `factsheet` only on rows from before #62), `status` ∈ `queued/running/succeeded/failed`, `params`/`result` (JSONB), `lease_token`, `heartbeat_at`. |
 | `outbox_event` | Transactional outbox (ADR-0010). `topic` ∈ `agent_run/api_job`, `payload` (JSONB), `published_at`, `attempts`, `last_error`, `available_at`. Drained by `fdi-agent relay` (the `outbox-relay` service). |
 
 **documents** — Reports and the stage DAG
@@ -203,7 +203,7 @@ One bucket, `FDI_S3_BUCKET` (default `artifacts`), created at API start. Client 
 |---|---|---|
 | `documents/{sha256}.pdf` | Uploaded PDF, content-addressed | `modules/documents/services/intake.py` |
 | `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json` | One canonical-JSON body per stage execution; same key means cache hit | `modules/documents/domain/keys.py` (`artifact_key`) |
-| `extractions/{doc_id}/v{n}/{schema_hash}.json` | Legacy `/extract/document` records, keyed by the field-schema hash | `keys.py` (`extraction_key`) |
+| `extractions/{doc_id}/v{n}/{schema_hash}.json` | Old `/extract/document` records; nothing writes them since #62, erasing a Report deletes them | `modules/companies/services/filings.py` (erase) |
 | `schema/field-extraction-schema.json` | Legacy editable schema behind `GET/PUT /schema` | `modules/extraction/services/schema_store.py` |
 | `research-reports/{report_id}/report.{md,html}` | Research report exports | `modules/research/services/reports.py` |
 | `eval/{llm_eval_run_id}/report.md`, `eval/{llm_eval_run_id}/{side}/artifacts/…` | LLMOps eval report and the `fog_mapping` bodies the eval produced | `modules/evaluation/services/llm_eval/` |

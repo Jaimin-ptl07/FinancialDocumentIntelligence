@@ -131,8 +131,8 @@ def validate_extraction_schema(doc: object) -> list[str]:
 
     This is the gate on PUT /schema, and it is deliberately structural
     rather than semantic: the failure it exists to prevent is a saved schema
-    that PARSES to zero fields, which turns POST /extract/document into a
-    silent no-op with a 200 response. So it checks exactly what
+    that PARSES to zero fields, which leaves whatever reads it a silent
+    no-op. So it checks exactly what
     parse_field_specs needs -- the modules -> retrieval_units -> fields
     nesting, a non-blank unit retrieval_query, and each field's
     field_name/data_type/extraction_prompt -- plus unit_id uniqueness (unit

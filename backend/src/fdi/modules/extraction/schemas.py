@@ -1,21 +1,12 @@
 """Extraction's request and response views for the configured schema document's
-routes (`fdi.modules.extraction.routers.schema_document`) and the `extract` job's
-result (re-validated by `GET /jobs/{job_id}/result`). Also the
+routes (`fdi.modules.extraction.routers.schema_document`) and the stored result of
+a retired `extract` job (re-validated by `GET /jobs/{job_id}/result`). Also the
 `/api/v1/extraction-schemas` and `/api/v1/extractions` views."""
 
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
-
-class ExtractRequest(BaseModel):
-    doc_key: str
-    module: str | None = None
-    # When False (the default), a persisted record for this exact
-    # (doc_id, schema) pair is served as-is -- no retrieval, no LLM calls.
-    # Set True to discard it and re-run extraction from scratch.
-    force: bool = False
 
 
 class BoundingRegionView(BaseModel):

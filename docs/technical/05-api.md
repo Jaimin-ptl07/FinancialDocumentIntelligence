@@ -68,8 +68,7 @@ browser can send the refresh cookie. Exposed headers: `RateLimit-Limit`,
 Expensive work is admitted through `fdi.modules.jobs.submit_job`
 ([`jobs/submission.py`](../../backend/src/fdi/modules/jobs/submission.py)): per-user
 daily quota (Redis), a cap on jobs in flight, and the daily spend cap. The metered
-routes are `POST /ask`, `POST /eval`, `POST /extract/document`,
-`POST /factsheet/document`, `POST /api/v1/extractions` (and its `/retry`),
+routes are `POST /ask`, `POST /eval`, `POST /api/v1/extractions` (and its `/retry`),
 `POST /api/v1/conversations/{id}/messages`, `POST /api/v1/research/{id}/messages` and
 `POST /api/v1/research-reports`. Uploads (`POST /documents`,
 `POST /api/v1/companies/{id}/reports`) have their own daily quota.
@@ -102,8 +101,8 @@ frontend reads them with `fetch`, not `EventSource`, so it can send the Bearer t
 
 - `/api/v1` is the product API the Next.js frontend uses: one router module per
   resource, included on `v1_router` in `api/router.py`.
-- The 47 unversioned routes are the original pipeline, retrieval, extraction and
-  evaluation surface (`/documents`, `/retrieve`, `/ask`, `/extract/document`,
+- The 45 unversioned routes are the original pipeline, retrieval, extraction and
+  evaluation surface (`/documents`, `/retrieve`, `/ask`,
   `/schema`, `/eval`, ...). They remain, behind the same token gate, and are used by
   scripts and tests. Note `POST /documents` does **not** start processing; call
   `POST /documents/{id}/ocr`. Uploading into a Company
@@ -206,8 +205,6 @@ Listed in registration order within each group (the order FastAPI matches in).
 | Method | Path | Success | Owner | Notes |
 |---|---|---|---|---|
 | POST | `/ask` | 202 | `research/routers/ask` | queues an `ask` job that runs the supervisor graph (metered); poll `/jobs/{id}/result` |
-| POST | `/extract/document` | 202 | `extraction/routers/schema_document` | queues an `extract` job; 409 until `index` is done (metered) |
-| POST | `/factsheet/document` | 202 | `extraction/routers/schema_document` | queues a `factsheet` job, `?format=json|xbrl` (metered) |
 | GET | `/schema` | 200 | `extraction/routers/schema_document` |  |
 | PUT | `/schema` | 200 | `extraction/routers/schema_document` | optimistic concurrency on `base_version` (409 on mismatch) |
 | POST | `/schema/validate` | 200 | `extraction/routers/schema_document` |  |

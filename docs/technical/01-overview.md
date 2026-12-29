@@ -176,8 +176,8 @@ draft, and publishing carries a change note (ADR-0004, ADR-0022). An **Extractio
 reads one schema version over a set of Reports and pays only for Field × Report pairs
 that are missing or stale; a draft run is a dry run whose values never stand as FDI's
 values (ADR-0023). Extracted values can be accepted, corrected or rejected, and a run's
-results exported as CSV or XLSX. The older synchronous routes `POST /extract/document`
-and `POST /factsheet/document` (audit bundle, `?format=xbrl`) still exist.
+results exported as CSV or XLSX. The older routes `POST /extract/document` and
+`POST /factsheet/document` were retired in #62 (2026-12-29).
 
 ### 2.5 Cross-cutting: audit, usage, LLMOps, evaluation
 

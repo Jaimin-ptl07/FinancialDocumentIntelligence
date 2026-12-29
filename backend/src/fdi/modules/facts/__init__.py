@@ -3,8 +3,8 @@ statements and notes (objects, mapping, reasoning; the statement and note
 indexes), the projection of a Report into Observations and validation results,
 the Financial facts re-derived from them per Company, and the Calculation
 engine over them. Its pure domain (the FOG, fact selection, projection,
-derivation, validation, confidence, coverage, the factsheet, XBRL, ratios, the
-taxonomy, the Calculation engine and Evidence ids) is in `domain/`.
+validation, confidence, coverage, the taxonomy, the Calculation engine and
+Evidence ids) is in `domain/`.
 
 The public API of this module: what other modules use, and nothing more. Never ORM
 models, never routers (the composition root imports `router` directly). The pure

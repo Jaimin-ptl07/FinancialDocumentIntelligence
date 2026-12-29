@@ -20,7 +20,7 @@ UX6 (#87, epic #90) moves Extraction runs into the schema screen (`/schemas/[id]
 - **Draft runs share the read cache but are never authoritative.**
   - A draft run reads through the same per-Field cache. It reuses fresh reads for free, and stores its own reads under its draft definitions' hashes. Draft runs may not force re-reads, because forcing would retire a live read that published runs stand behind.
   - A read is **authoritative** (`fdi.platform.db.extraction_repository.authoritative_read`) when either:
-    - it was not made by a draft run (a published run, `POST /extract/document`, or a run since gone made it); or
+    - it was not made by a draft run (a published run, `POST /extract/document` before #62 retired it, or a run since gone made it); or
     - a run of a *published* version has used it since, which is to say adopted it.
   - Everything that feeds a value downstream filters on that rule:
     - `ExtractionService.report_values`, which serves `GET /reports/{id}/extracted-values` and the agent tools `get_extracted_values` and `run_extraction`'s reuse path;
