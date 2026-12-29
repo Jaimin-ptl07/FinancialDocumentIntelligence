@@ -13,6 +13,8 @@ pure function over what the pipeline read for the Claim's Evidence
 year x basis (`FactView`), and -- for a calculated figure -- the Metric the
 Calculation engine recomputed (`MetricView`):
 
+    evidence_trusted the cited text is not addressed to an AI (#182); an
+                     Evidence that is, is set aside before the others run
     evidence_exists  every cited Evidence id resolves to something
     company          the Evidence belongs to the Claim's Company
     fiscal_year      the Evidence speaks for the Claim's Fiscal year (a
@@ -56,6 +58,7 @@ class ClaimStatus(StrEnum):
 
 
 class Check(StrEnum):
+    EVIDENCE_TRUSTED = "evidence_trusted"
     EVIDENCE_EXISTS = "evidence_exists"
     COMPANY = "company"
     FISCAL_YEAR = "fiscal_year"
@@ -116,7 +119,8 @@ class EvidenceView:
     id resolved to nothing. `fiscal_years` is the year(s) its content speaks
     for: one for a fact or a dated table column, the Report's own year and
     the comparative year for narrative text. `value` is the single figure a
-    fact or cell states (in `unit`), None for text."""
+    fact or cell states (in `unit`), None for text. `planted` is the words of
+    its text that address an AI (`planted_text.addressed_to_ai`), "" for none."""
 
     evidence_id: str
     exists: bool
@@ -128,6 +132,7 @@ class EvidenceView:
     unit: ReportingUnit | None = None
     content: str = ""
     value: Decimal | None = None
+    planted: str = ""
 
 
 @dataclass(frozen=True)
@@ -257,6 +262,22 @@ def _existing(views: Sequence[EvidenceView]) -> list[EvidenceView]:
     return [v for v in views if v.exists]
 
 
+def set_aside_planted(claim: Claim, views: Sequence[EvidenceView]) -> Claim:
+    """The Claim without the cited Evidence whose text addresses an AI (#182):
+    that text says what its author wanted relayed, so it supports nothing, and
+    is not cited. With no other Evidence left the Claim is unsupported."""
+    planted = {v.evidence_id for v in views if v.planted}
+    kept = tuple(i for i in claim.evidence_ids if i not in planted)
+    if len(kept) == len(claim.evidence_ids):
+        return claim
+    if kept:
+        return replace(claim, evidence_ids=kept)
+    detail = ("the cited text is addressed to an AI, not to the Report's readers; "
+              "FDI does not use it as a source")
+    return claim.with_result(ClaimStatus.UNSUPPORTED,
+                             [CheckResult(Check.EVIDENCE_TRUSTED, False, detail)], detail)
+
+
 def check_evidence_exists(claim: Claim, views: Sequence[EvidenceView]) -> CheckResult:
     if not claim.evidence_ids:
         return CheckResult(Check.EVIDENCE_EXISTS, False, "the Claim cites no Evidence")
@@ -350,26 +371,32 @@ def check_value(claim: Claim, views: Sequence[EvidenceView], fact: FactView | No
                           claim_scale)
         if _close(stated, actual):
             return CheckResult(Check.VALUE, True, "equals the Financial fact")
+        # The page may be right and the fact wrong: say what both state.
+        page = _stated_by(stated, claim_scale, views)
         return CheckResult(Check.VALUE, False,
                            f"the Financial fact is {fact.printed or fact.value} "
-                           f"{fact.unit.label}")
-    single: list[tuple[EvidenceView, Decimal]] = []
-    for v in _existing(views):
-        scale = v.unit.scale if v.unit is not None and v.unit.known else None
-        if v.value is not None:
-            single.append((v, v.value))
-            candidates = [v.value]
-        else:
-            candidates = figures_in(v.content)
-        for c in candidates:
-            in_claim = _in_unit(c, scale, claim_scale) if scale is not None else c
-            if _close(stated, in_claim):
-                return CheckResult(Check.VALUE, True, f"stated by {v.evidence_id}")
+                           f"{fact.unit.label}"
+                           + (f", but the cited text states {claim.value}" if page else ""))
+    page = _stated_by(stated, claim_scale, views)
+    if page:
+        return CheckResult(Check.VALUE, True, f"stated by {page}")
+    single = [(v, v.value) for v in _existing(views) if v.value is not None]
     if single:
         v, other = single[0]
         return CheckResult(Check.VALUE, False, f"{v.evidence_id} states {other}")
     return CheckResult(Check.VALUE, None if not _existing(views) else False,
                        "the value does not appear in the Evidence")
+
+
+def _stated_by(stated: Decimal, claim_scale: Decimal, views: Sequence[EvidenceView]) -> str:
+    """The first Evidence that states `stated` (a value in the Claim's unit),
+    or "" when none does."""
+    for v in _existing(views):
+        scale = v.unit.scale if v.unit is not None and v.unit.known else None
+        for c in [v.value] if v.value is not None else figures_in(v.content):
+            if _close(stated, _in_unit(c, scale, claim_scale) if scale is not None else c):
+                return v.evidence_id
+    return ""
 
 
 def check_reconciliation(claim: Claim, metric: MetricView | None) -> CheckResult:
@@ -417,9 +444,11 @@ def status_of(checks: Iterable[CheckResult], *, value_contradicted: bool = False
 
 def verify_figure(
     claim: Claim, views: Sequence[EvidenceView], *, fact: FactView | None = None,
-    metric: MetricView | None = None,
+    metric: MetricView | None = None, conflict: str = "",
 ) -> Claim:
-    """Every deterministic check, then the status they add up to."""
+    """Every deterministic check, then the status they add up to. `conflict` is
+    how the Claim's own words contradict a Financial fact it did not name
+    (`fdi.modules.agents.domain.headline`), "" for no contradiction."""
     checks = [
         check_evidence_exists(claim, views),
         check_company(claim, views),
@@ -429,6 +458,8 @@ def verify_figure(
     ]
     value = (check_value(claim, views, fact) if claim.metric is None
              else CheckResult(Check.VALUE, None, "a calculated figure: see reconciliation"))
+    if conflict:
+        value = CheckResult(Check.VALUE, False, conflict)
     checks.append(value)
     reconciliation = check_reconciliation(claim, metric)
     checks.append(reconciliation)

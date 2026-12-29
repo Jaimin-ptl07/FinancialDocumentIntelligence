@@ -33,7 +33,7 @@ raise, on any input shape, anywhere.
 
 UnitSpec/group_fields_by_unit implement the unit-batched extraction model:
 schema v3.1's retrieval_model is "Retrieve-once, extract-many" -- one
-retrieval + one LLM call per Retrieval Unit, not per field -- so fields are
+retrieval per Retrieval Unit, and calls of many fields, not one per field -- so fields are
 grouped by unit_id (order-preserving) and unit_top_k adapts the reranked
 pool size to the unit's field count. build_unit_messages/assemble_unit_
 results are UnitSpec's equivalent of the single-field prompt/assemble pair,
@@ -116,6 +116,10 @@ class FieldSpec:
     # face. A leaf's own taxonomy name ("Buildings") almost never matches a
     # report label ("Property, plant and equipment").
     note_aliases: tuple[str, ...] = ()
+    # The derived totals this Field feeds, outermost first: where a group is
+    # split into calls (`fdi.modules.extraction.domain.batches`), Fields of
+    # one formula stay together. Not part of the definition hash.
+    formula_path: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -605,16 +609,18 @@ def assemble_unit_results(
     so deep leaves fall out of the response silently and read afterwards as
     though the company simply had nothing to disclose. `answered` records which
     happened, so coverage can separate "absent" from "missed" instead of
-    reporting both as a correct null."""
+    reporting both as a correct null. A key whose value is a bare `null`
+    was returned, so it is answered."""
     out: list[dict[str, object]] = []
     for field in unit.fields:
         entry: object = None
+        answered = False
         if isinstance(raw, Mapping):
             if field.field_path:
                 entry = raw.get(field.field_path)
             if entry is None:
                 entry = raw.get(field.field_name)
-        answered = entry is not None
+            answered = field.field_path in raw or field.field_name in raw
         field_raw = entry if isinstance(entry, Mapping) else {}
         record = assemble_result(field, field_raw, ranked)
         record["answered"] = answered

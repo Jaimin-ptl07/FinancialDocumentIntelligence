@@ -87,8 +87,14 @@ class JobRef:
     job_id: str
     correlation_id: str
     # The job's lease keeper while the handler runs: a long handler (an
-    # `llm_eval`) checks `lost` between steps and stops writing once it is.
+    # `llm_eval`) checks `lost` between steps and stops writing once it is, or
+    # lets `check()`'s `LeaseLost` out, which ends the delivery quietly.
     lease: LeaseKeeper | None = None
+
+    def check_lease(self) -> None:
+        """Raise `LeaseLost` once another worker has the job."""
+        if self.lease is not None:
+            self.lease.check()
 
 
 # A handler takes the params its route accepted, the job's services and its
@@ -166,6 +172,11 @@ async def execute_job(
                                               replace(ref, lease=keeper))
     except JobRejected as exc:
         await _record_failure(services, job_id, str(exc))
+        return
+    except LeaseLost:
+        # The handler stopped because another worker has the job: its outcome
+        # is that worker's to record.
+        log.warning("job.lease_lost", job_id=job_id)
         return
     except Exception as exc:
         await _record_failure(services, job_id, f"{type(exc).__name__}: {exc}")

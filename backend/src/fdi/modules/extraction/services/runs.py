@@ -8,7 +8,7 @@ what a run found (`run_view`, `results`), what is known for one Report
 
 Execution contract (`execute_run`), at-least-once like every job here:
 * a Report already finished by this run is skipped on redelivery;
-* reads are stored group by group by the engine, so a redelivered Report
+* reads are stored call by call by the engine, so a redelivered Report
   reuses everything the lost attempt paid for -- including its forced
   re-reads, which are not forced a second time;
 * every planned Field x Report gets one `extraction_run_item` with the
@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.modules.documents import DocumentRepository, RegistryRepository
+from fdi.modules.extraction.domain.batches import call_bounds, call_limits_of
 from fdi.modules.extraction.domain.compare import (
     CHANGES,
     CompareCell,
@@ -101,6 +102,7 @@ from fdi.modules.extraction.services.views import (
     review_view,
     run_definition,
     summarise,
+    to_engine_fields,
     value_view,
     with_derived,
 )
@@ -167,10 +169,17 @@ class ExtractionService:
         summary: dict[str, int] = {}
         for item in plan.items:
             summary[item.reason] = summary.get(item.reason, 0) + 1
+        to_read: dict[str, list[str]] = {}
+        for item in plan.to_extract():
+            to_read.setdefault(item.doc_id, []).append(item.field_id)
+        limits = call_limits_of(client)
+        bounds = [call_bounds([f.spec for f in to_engine_fields(view, ids)], limits)
+                  for ids in to_read.values()]
         return PlanView(
             schema_id=schema_id, version=None if use_draft else view.summary.version,
             cells=tuple(PlanCell(i.doc_id, i.field_id, i.action, i.reason) for i in plan.items),
             summary=summary, is_draft=use_draft,
+            model_calls=sum(b[0] for b in bounds), max_model_calls=sum(b[1] for b in bounds),
         )
 
     async def _draft_snapshot(
@@ -270,7 +279,14 @@ class ExtractionService:
         assert run.schema_version_id is not None
         version = await self._repo.version_by_id(run.schema_version_id)
         assert version is not None
-        return RetrySpec(version.schema_id, version.version, doc_ids, field_ids)
+        # Forced again only where it failed in every Report retried: forcing
+        # covers the whole new run, and a value re-read since is not paid for
+        # (nor its review retired) a second time.
+        failed_cells = {(i.doc_id, i.field_id) for i in failed}
+        forced = tuple(f for f in field_ids if f in set(run.forced_field_ids)
+                       and all((d, f) in failed_cells for d in doc_ids))
+        return RetrySpec(version.schema_id, version.version, doc_ids, field_ids,
+                         forced_field_ids=forced)
 
     def _select(
         self, view: VersionView, field_ids: Sequence[str] | None, forced: Sequence[str]

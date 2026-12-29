@@ -1,13 +1,13 @@
 """One Retrieval Unit's read: pool its context once through the Retrieval
 service's hybrid path, scope it (candidate, basis and note-follow filters),
-rerank, render table cards, and ask the model ONCE for every Field in the unit
+rerank, render table cards, and ask the model for the unit's Fields in as few
+calls as their number allows, asking again for the ones a reply leaves out
 ("Retrieve-once, extract-many"); plus the per-document artifacts a read uses
-(basis, structure, chunks, note map). Cut out of the extractor module;
-bodies verbatim."""
+(basis, structure, chunks, note map). Cut out of the extractor module."""
 
 import contextlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 
 import structlog
@@ -17,6 +17,7 @@ from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.domain.basis import page_basis
 from fdi.modules.documents.domain.provenance import resolve_evidence_regions, resolve_field_regions
 from fdi.modules.documents.domain.table_render import render_table_markdown, repair_headers
+from fdi.modules.extraction.domain.batches import call_limits_of, split_fields
 from fdi.modules.extraction.domain.extractor import (
     EXTRACT_FIELD_PROMPT,
     EXTRACT_UNIT_PROMPT,
@@ -36,6 +37,7 @@ from fdi.modules.extraction.services.extractor.prompting import (
     ExtractContext,
     ExtractorClient,
     bill_call,
+    call_client,
     pinned_call,
 )
 from fdi.modules.facts.domain.evidence import Basis, Evidence, RetrievalPath
@@ -332,27 +334,33 @@ async def extract_unit(
     chunks: Sequence[Mapping[str, object]] | None = None,
     effective_basis: str = "",
 ) -> list[dict[str, object]]:
-    """ONE retrieval + ONE LLM call for every field in `unit` -- schema v3.1's
-    "Retrieve-once, extract-many". Returns one output_contract record per
-    field, in unit order. Never raises (decision 10): a failed search or
-    client call degrades THIS unit's fields to well-formed null records and
-    never affects another unit."""
-    read = await read_unit(
+    """ONE retrieval for every field in `unit` -- schema v3.1's
+    "Retrieve-once, extract-many" -- and as many calls as `read_unit` makes.
+    Returns one output_contract record per field, in unit order. Never raises
+    (decision 10): a failed search or client call degrades THIS unit's fields
+    to well-formed null records and never affects another unit."""
+    by_spec: dict[int, dict[str, object]] = {}
+    async for read in read_unit(
         ctx=ctx, unit=unit, client=client, basis_artifact=basis_artifact,
         structure=structure, note_map=note_map, chunks=chunks,
         effective_basis=effective_basis,
-    )
-    return read.records
+    ):
+        by_spec.update((id(f), r) for f, r in zip(read.fields, read.records, strict=True))
+    return [by_spec[id(f)] for f in unit.fields]
 
 
 @dataclass(frozen=True)
-class _UnitRead:
-    """One unit's records plus what `extract_unit` hides: whether the model
-    was asked at all, and the error that stopped it (retrieval or the call)."""
+class UnitRead:
+    """The Fields of a unit that are settled, and their records: the answers
+    of one call, the Fields of a call that failed (`error`), or the ones no
+    round answered. `asked` False: nothing was found to read, so the model
+    was never called. `call_round` 1 is the first call, 2 a follow-up."""
 
+    fields: tuple[FieldSpec, ...]
     records: list[dict[str, object]]
     asked: bool
     error: str | None
+    call_round: int = 0
 
 
 async def read_unit(
@@ -365,7 +373,78 @@ async def read_unit(
     note_map: NoteMap | None,
     chunks: Sequence[Mapping[str, object]] | None,
     effective_basis: str,
-) -> _UnitRead:
+) -> AsyncIterator[UnitRead]:
+    """Read `unit`: retrieve its context once, then ask for its Fields in
+    calls no larger than the client's `CallLimits` allow, and again -- over
+    the same context -- for the Fields the replies left out (#184). Yields
+    after every call, each Field exactly once, so the caller can store what a
+    call paid for before the next one starts.
+
+    A follow-up round that answers nothing is the last one. The Fields of a
+    call that FAILED are not asked for again: the model-call policy has
+    already retried it."""
+    ranked, pool_error = await _unit_context(
+        ctx=ctx, unit=unit, basis_artifact=basis_artifact, note_map=note_map,
+        chunks=chunks, effective_basis=effective_basis,
+    )
+    if not ranked:
+        # Note-follow can still have found pages when search failed; only a
+        # unit left with NOTHING to read reports the retrieval error.
+        yield UnitRead(unit.fields, assemble_unit_results(unit, {}, ranked), asked=False,
+                       error=pool_error)
+        return
+
+    prompt_candidates = [
+        _render_table_candidate(c, structure=structure or {}) for c in ranked
+    ]
+    limits = call_limits_of(client)
+    pending: list[FieldSpec] = list(unit.fields)
+    call_round = 0
+    while pending and call_round <= limits.follow_up_rounds:
+        call_round += 1
+        left_out: list[FieldSpec] = []
+        answers = 0
+        for fields in split_fields(pending, limits.max_fields_per_call):
+            part = replace(unit, fields=fields)
+            raw, error = await _ask(ctx=ctx, unit=part, client=client,
+                                    candidates=prompt_candidates)
+            records = assemble_unit_results(part, raw, ranked)
+            if error is not None:
+                yield UnitRead(fields, records, asked=True, error=error, call_round=call_round)
+                continue
+            settled = [(f, r) for f, r in zip(fields, records, strict=True) if r["answered"]]
+            left_out += [f for f, r in zip(fields, records, strict=True) if not r["answered"]]
+            answers += len(settled)
+            log.info("extractor.call", doc_id=ctx.doc_id, unit=unit.unit_id,
+                     call_round=call_round, asked=len(fields), answered=len(settled))
+            # Even when it settles nothing: the caller commits the call's bill.
+            yield UnitRead(tuple(f for f, _ in settled), [r for _, r in settled],
+                           asked=True, error=None, call_round=call_round)
+        pending = left_out
+        if call_round > 1 and not answers:
+            break
+    if pending:
+        log.warning("extractor.unanswered", doc_id=ctx.doc_id, unit=unit.unit_id,
+                    call_rounds=call_round, fields=len(pending))
+        rest = replace(unit, fields=tuple(pending))
+        yield UnitRead(rest.fields, assemble_unit_results(rest, {}, ranked), asked=True,
+                       error=f"{NOT_ANSWERED} (asked {call_round} time(s))",
+                       call_round=call_round)
+
+
+NOT_ANSWERED = "the model returned no answer for this Field"
+
+
+async def _unit_context(
+    *,
+    ctx: ExtractContext,
+    unit: UnitSpec,
+    basis_artifact: Mapping[str, object] | None,
+    note_map: NoteMap | None,
+    chunks: Sequence[Mapping[str, object]] | None,
+    effective_basis: str,
+) -> tuple[list[Candidate], str | None]:
+    """What every call for `unit` reads: (candidates, why the search failed)."""
     top_k = unit_top_k(len(unit.fields))
     pool, pool_error = await _pool_checked(
         ctx=ctx, query=unit.retrieval_query, k=top_k * _POOL_OVERFETCH,
@@ -397,25 +476,23 @@ async def read_unit(
                 unit=unit.unit_id, pages=len(note_pages), injected=len(injected),
             )
             scoped = injected + list(scoped)
-    ranked = rerank_candidates(scoped, unit.locator_keywords, top_k=top_k)
-    if not ranked:
-        # Note-follow can still have found pages when search failed; only a
-        # unit left with NOTHING to read reports the retrieval error.
-        return _UnitRead(assemble_unit_results(unit, {}, ranked), asked=False,
-                         error=pool_error)
+    return rerank_candidates(scoped, unit.locator_keywords, top_k=top_k), pool_error
 
-    prompt_candidates = [
-        _render_table_candidate(c, structure=structure or {}) for c in ranked
-    ]
-    _code_system, user = build_unit_messages(unit, prompt_candidates)
+
+async def _ask(
+    *, ctx: ExtractContext, unit: UnitSpec, client: ExtractorClient,
+    candidates: Sequence[Candidate],
+) -> tuple[Mapping[str, object], str | None]:
+    """One call for every Field in `unit`, billed: (the reply, the error)."""
+    _code_system, user = build_unit_messages(unit, candidates)
     prompt, meta = pinned_call(ctx, EXTRACT_UNIT_PROMPT)
-    system = prompt.text
     raw: Mapping[str, object] = {}
     usage: LlmCallUsage | None = None
     failure: ModelCallFailed | None = None
     call_error: str | None = None
+    ctx.still_ours()
     try:  # never raise (decision 10)
-        result = client.extract(system=system, user=user, meta=meta)
+        result = await call_client(client, system=prompt.text, user=user, meta=meta)
         raw = result.data if isinstance(result.data, Mapping) else {}
         usage = result.usage
     except Exception as exc:  # noqa: BLE001 - decision 10
@@ -424,7 +501,7 @@ async def read_unit(
         log.warning("extractor.call_failed", doc_id=ctx.doc_id, unit=unit.unit_id,
                     error=repr(exc))
     await bill_call(ctx=ctx, meta=meta, usage=usage, failure=failure)
-    return _UnitRead(assemble_unit_results(unit, raw, ranked), asked=True, error=call_error)
+    return raw, call_error
 
 
 async def extract_field(
@@ -446,7 +523,7 @@ async def extract_field(
     usage: LlmCallUsage | None = None
     failure: ModelCallFailed | None = None
     try:  # never raise (decision 10)
-        result = client.extract(system=system, user=user, meta=meta)
+        result = await call_client(client, system=system, user=user, meta=meta)
         raw = result.data
         usage = result.usage
     except Exception as exc:  # noqa: BLE001 - decision 10

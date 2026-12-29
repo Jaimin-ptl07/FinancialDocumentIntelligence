@@ -7962,6 +7962,16 @@
             "title": "Is Draft",
             "type": "boolean"
           },
+          "max_model_calls": {
+            "description": "The most it can make: Fields a reply leaves out are asked for again.",
+            "title": "Max Model Calls",
+            "type": "integer"
+          },
+          "model_calls": {
+            "description": "Model calls the run makes when every reply is complete.",
+            "title": "Model Calls",
+            "type": "integer"
+          },
           "schema_id": {
             "title": "Schema Id",
             "type": "string"
@@ -7995,6 +8005,8 @@
           "version",
           "is_draft",
           "to_extract",
+          "model_calls",
+          "max_model_calls",
           "summary",
           "cells"
         ],

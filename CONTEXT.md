@@ -129,7 +129,7 @@ A role inside an Agent run -- Research, Verification (S7); Extraction, Analytics
 _Avoid_: "sub-agent", "worker" (a worker is a Celery process)
 
 **Verified**:
-A Claim whose checks passed: for a figure, every deterministic check against its Evidence, the Financial facts and the recomputed Metric; for a qualitative Claim, its Evidence exists and the verifier judged it supported. Only verified Claims reach an answer; the others are listed apart as not verified, with why.
+A Claim whose checks passed: for a figure, every deterministic check against its Evidence, the Financial facts and the recomputed Metric; for a qualitative Claim, its Evidence exists and the verifier judged it supported. Report text addressed to an AI supports no Claim, and a headline figure that contradicts the Financial fact is not verified. Only verified Claims reach an answer; the others are listed apart as not verified, with why.
 _Avoid_: "confirmed", "validated" (validation is the graph's reconciliation checks on a Report)
 
 **Approval**:

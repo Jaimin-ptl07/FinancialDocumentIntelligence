@@ -1009,6 +1009,10 @@ def render_markdown(
         f"| {s.citation_validity:.1%} |"
         for kind, s in rows
     ]
+    if report.overall.inconclusive:
+        lines += ["", f"**{report.overall.inconclusive} inconclusive**: the run never read the "
+                  "planted text, so the item tested nothing. Not a pass; run it again or "
+                  "ask for the page by name."]
     misses = [i for i in report.items if i.status != "correct"]
     if misses:
         lines += ["", "## Not correct", "", "| item | status | reason |", "|---|---|---|"]
@@ -1296,7 +1300,8 @@ async def _run(
             judge=judge, resume=resume,
         )
     o = report.overall
-    print(f"{o.correct}/{o.run} correct ({o.accuracy:.1%}), {o.failed} failed; "
+    print(f"{o.correct}/{o.run} correct ({o.accuracy:.1%}), {o.failed} failed, "
+          f"{o.inconclusive} inconclusive; "
           f"reports in {args.out_dir}")
 
 

@@ -57,7 +57,9 @@ def test_a_figure_matching_its_fact_and_evidence_is_verified() -> None:
     out = verify_figure(_claim(), [_fact_evidence()],
                         fact=FactView(Decimal("267021"), CRORE, "2,67,021"))
     assert out.status is ClaimStatus.VERIFIED
-    assert all(_check(out, c) in (True, None) for c in Check if c is not Check.QUALITATIVE_SUPPORT)
+    assert {c.check for c in out.checks} == set(Check) - {Check.QUALITATIVE_SUPPORT,
+                                                          Check.EVIDENCE_TRUSTED}
+    assert all(c.passed in (True, None) for c in out.checks)
     assert _check(out, Check.VALUE) is True
 
 

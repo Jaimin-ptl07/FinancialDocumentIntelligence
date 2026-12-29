@@ -3,9 +3,10 @@
 the pinned prompt/model of one `extract.field` call, and its billing in the usage
 ledger. Cut out of the extractor module; bodies verbatim."""
 
+import asyncio
 import contextlib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
@@ -63,6 +64,20 @@ class FakeExtractorClient:
         return ExtractResult(data=result)
 
 
+async def call_client(
+    client: ExtractorClient, *, system: str, user: str, meta: CallMeta
+) -> ExtractResult:
+    """`client.extract` in a thread. It is synchronous and can take minutes
+    (the policy's timeouts, retries and waits); on the event loop it would
+    stop the job's lease heartbeat, and a job whose lease goes stale is run a
+    second time -- and paid for again."""
+    return await asyncio.to_thread(client.extract, system=system, user=user, meta=meta)
+
+
+def _nothing() -> None:
+    return None
+
+
 @dataclass
 class ExtractContext:
     session: AsyncSession
@@ -89,6 +104,9 @@ class ExtractContext:
     pinned: "PinnedVersions | None" = None
     # Registry R4: prepended to the ledger source (`eval_` in an eval).
     usage_source_prefix: str = ""
+    # Called before every model call; raises `LeaseLost` once another worker
+    # has taken the job over, so this one stops paying.
+    still_ours: Callable[[], None] = _nothing
 
 
 def pinned_call(ctx: ExtractContext, code: Prompt) -> tuple[Prompt, CallMeta]:

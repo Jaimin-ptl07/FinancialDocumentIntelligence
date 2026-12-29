@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from fdi.modules.documents.models import Document
+from fdi.modules.extraction.domain.batches import CallLimits
 from fdi.modules.extraction.domain.extractor import FieldSpec
 from fdi.modules.extraction.models import FieldRead
 from fdi.modules.extraction.services.extractor.orchestrator import (
@@ -134,8 +135,84 @@ async def test_a_field_the_model_skips_is_failed_not_cached_as_absent(
 
     client = Skipping()
     await _extract(session_factory, store, fakes, report, [_spec("A"), _spec("B")], client)
+    assert client.calls == [["A", "B"], ["B"]], "asked once more, then given up"
     await _extract(session_factory, store, fakes, report, [_spec("A"), _spec("B")], client)
-    assert client.calls == [["A", "B"], ["B"]]
+    assert client.calls[2:] == [["B"], ["B"]], "the next run asks for it, and only it"
+
+
+async def _reads(session_factory, report: str, path: str) -> list[FieldRead]:
+    field_id = document_engine_field(_spec(path)).field_id
+    async with session_factory() as s:
+        return list((await s.execute(
+            select(FieldRead).where(FieldRead.doc_id == report, FieldRead.field_id == field_id)
+            .order_by(FieldRead.created_at)
+        )).scalars())
+
+
+async def test_a_follow_up_answers_what_the_first_reply_left_out(
+    session_factory, store, fakes, report
+) -> None:
+    """#184: the reply that stops early costs a second call, not a run."""
+    class StopsEarly(AnsweringClient):
+        def extract(self, *, system: str, user: str, meta=None):  # type: ignore[no-untyped-def]
+            result = super().extract(system=system, user=user, meta=meta)
+            keep = 1 if len(self.calls) == 1 else None
+            return type(result)(data=dict(list(result.data.items())[:keep]))
+
+    client = StopsEarly({"A": 1.0, "B": 2.0, "C": 3.0})
+    specs = [_spec("A"), _spec("B"), _spec("C")]
+    out = await _extract(session_factory, store, fakes, report, specs, client)
+    assert client.calls == [["A", "B", "C"], ["B", "C"]]
+    assert [f["value"] for f in out["fields"]] == [1.0, 2.0, 3.0]
+    assert all("call_round" not in f["source"] for f in out["fields"])
+    [read] = await _reads(session_factory, report, "B")
+    assert read.status == "extracted" and read.provenance["call_round"] == 2
+    await _extract(session_factory, store, fakes, report, specs, client)
+    assert len(client.calls) == 2, "an answer from a follow-up is cached like any other"
+
+
+async def test_splitting_a_group_differently_keeps_its_stored_reads(
+    session_factory, store, fakes, report
+) -> None:
+    specs = [_spec("A"), _spec("B"), _spec("C")]
+    whole = AnsweringClient()
+    await _extract(session_factory, store, fakes, report, specs, whole)
+    split = AnsweringClient()
+    split.call_limits = CallLimits(max_fields_per_call=1)  # type: ignore[attr-defined]
+    await _extract(session_factory, store, fakes, report, specs, split)
+    assert whole.calls == [["A", "B", "C"]] and split.calls == []
+    await _extract(session_factory, store, fakes, report, specs, split, force=True)
+    assert split.calls == [["A"], ["B"], ["C"]]
+
+
+async def test_a_forced_read_that_fails_does_not_hide_the_value_it_replaces(
+    session_factory, store, fakes, report
+) -> None:
+    """Seen on 2026-12-29: TCS standalone total income, 230974, was replaced
+    by a read the model left unanswered."""
+    good = AnsweringClient({"A": 230974.0})
+    await _extract(session_factory, store, fakes, report, [_spec("A")], good)
+    broken = AnsweringClient(fail=lambda paths: True)
+    out = await _extract(session_factory, store, fakes, report, [_spec("A")], broken,
+                         force=True)
+    assert out["fields"][0]["value"] is None, "this request says what this read found"
+    reads = await _reads(session_factory, report, "A")
+    assert [(r.status, r.superseded_at is None) for r in reads] == [
+        ("extracted", True), ("failed", False)]
+    again = await _extract(session_factory, store, fakes, report, [_spec("A")], broken)
+    assert again["fields"][0]["value"] == 230974.0
+    assert len(broken.calls) == 1, "the earlier value is still fresh"
+
+
+async def test_a_failed_reread_of_a_failed_read_takes_its_place(
+    session_factory, store, fakes, report
+) -> None:
+    broken = AnsweringClient(fail=lambda paths: True)
+    for _ in range(2):
+        await _extract(session_factory, store, fakes, report, [_spec("A")], broken)
+    reads = await _reads(session_factory, report, "A")
+    assert [(r.status, r.superseded_at is None) for r in reads] == [
+        ("failed", False), ("failed", True)]
 
 
 async def test_no_retrieval_is_a_failure_not_an_answer(session_factory, store, report) -> None:

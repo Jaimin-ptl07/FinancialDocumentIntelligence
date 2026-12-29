@@ -94,6 +94,7 @@ from fdi.modules.agents.domain.answer_policy import (
     unverified_figures,
 )
 from fdi.modules.agents.domain.claims import (
+    Check,
     Claim,
     ClaimKind,
     ClaimStatus,
@@ -199,6 +200,7 @@ from fdi.modules.research.supervisor.verification import (
     ask_citation,
     citations_for,
     evidence_views,
+    screen_qualitative,
     verify_figures,
 )
 from fdi.modules.research.tools.specialists import agent_registry
@@ -1035,11 +1037,18 @@ class SupervisorGraph:
                                          embedder=ctx.deps.embedder,
                                          vector_store=ctx.deps.vector_store)
             facts = FinancialFactService(session=s, store=ctx.deps.store)
-            checked = await verify_figures(retrieval, facts, pending)
+            names = {str(as_map(c).get("company_id")): str(as_map(c).get("name") or "")
+                     for c in as_list((state.get("scope") or {}).get("companies"))}
+            checked = await verify_figures(retrieval, facts, pending, names)
             qualitative = [c for c in checked if c.kind is ClaimKind.QUALITATIVE]
             views = await evidence_views(retrieval, sorted(
                 {i for c in qualitative for i in c.evidence_ids}))
+            # What code can decide is not put to the model (#182).
+            screened = {c.claim_id: c for c in await screen_qualitative(
+                facts, qualitative, views, names)}
             await s.rollback()
+        checked = [screened.get(c.claim_id, c) for c in checked]
+        qualitative = [c for c in screened.values() if c.status is ClaimStatus.PENDING]
         if not qualitative:
             return checked
         verdicts: dict[str, tuple[QualitativeVerdict, str]] = {}
@@ -1062,7 +1071,7 @@ class SupervisorGraph:
                         continue
         out: list[Claim] = []
         for c in checked:
-            if c.kind is ClaimKind.QUALITATIVE:
+            if c.kind is ClaimKind.QUALITATIVE and c.status is ClaimStatus.PENDING:
                 verdict, why = verdicts.get(c.claim_id, (None, ""))
                 cited = [views[i] for i in c.evidence_ids if i in views]
                 out.append(verify_qualitative(c, cited, verdict, why))
@@ -1113,13 +1122,15 @@ class SupervisorGraph:
         # (F-AN-4) -- and what FDI holds (#140): absence, never a value.
         gaps, missing, holdings = (await self._gaps(ctx, state) if not verified
                                    else ([], [], []))
+        # ... and when text addressed to an AI is why (#182), it says so.
+        set_aside = any(r.check is Check.EVIDENCE_TRUSTED for c in claims for r in c.checks)
         # The guardrail's verdict on the model's prose (O2): one
         # `answer.policy` span.
         with tracing.span("answer.policy") as policy_span:
             offending = 0
             if text is None:
                 policy_text = render_answer(verified, lead=lead, gaps=gaps, missing=missing,
-                                            holdings=holdings)
+                                            holdings=holdings, set_aside=set_aside)
                 replaced = False
                 if (gaps or missing or holdings) and unverified_figures(
                         policy_text, verified, allowed):

@@ -62,7 +62,7 @@ Celery. It is *document-shaped*: it knows nothing about the field schema.
 with a `job_id`; a Celery worker runs it and the result is read from
 `GET /jobs/{job_id}/result`). It is *schema-shaped*: it reads the
 field-extraction schema, groups fields into Retrieval Units, and runs one
-retrieval + one LLM call per unit. The `/api/v1/extractions` runs (stored
+retrieval per unit, and as few LLM calls as its size allows (§9.9). The `/api/v1/extractions` runs (stored
 Extraction schemas, ADR-0004/0023) call the same engine
 (`modules/extraction/services/extractor/orchestrator.py::extract_fields`).
 
@@ -814,11 +814,31 @@ This is the step that turns a location summary back into data:
 | Current tax  | 560.00   | (22.55)  |
 ```
 
-### 9.9 Per unit: one LLM call
+### 9.9 Per unit: as few LLM calls as its size allows
 
 `build_unit_messages(unit, prompt_candidates)` — **"retrieve once, extract
-many"**. One call covers every field in the unit; the response is a JSON object
-**keyed by `field_path`** (globally unique, unlike `field_name`).
+many"**. The response is a JSON object **keyed by `field_path`** (globally
+unique, unlike `field_name`).
+
+JSON mode does not guarantee that every requested key comes back, and on the
+194-field Profit and Loss unit most often did not
+([measurement](../groundtruth/extraction-20261229/README.md), #184). So
+([`domain/batches.py`](../../backend/src/fdi/modules/extraction/domain/batches.py)):
+
+* a call asks for at most `FDI_EXTRACTION_MAX_FIELDS_PER_CALL` fields (110: of
+  the standard groups only Profit and Loss is split, into 91 + 103), cut where
+  the fewest formulas are divided;
+* the fields the replies left out are asked for again, together, at most
+  `FDI_EXTRACTION_FOLLOW_UP_ROUNDS` times (2), stopping after a follow-up round
+  that answers nothing. A call that *failed* is not repeated: the model-call
+  policy already retried it;
+* every call gets the same context; retrieval is not repeated. The field list
+  is sent once per field asked, the context once per call;
+* each call is billed as its own ledger row, and its answers are committed
+  before the next call starts. A field no round answered is stored `failed`;
+* the call runs in a thread, so the job's lease heartbeat keeps running, and
+  no call starts once the lease is lost. `POST /extractions/plan` returns
+  `model_calls` and `max_model_calls`.
 
 The system prompt is the shared rule block, and every clause in it closes a
 measured miss:

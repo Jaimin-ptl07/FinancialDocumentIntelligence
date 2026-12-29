@@ -18,14 +18,16 @@ filings; see docs/superpowers/specs/2026-07-22-table-representation-
 design.md sec 6.2), reranks with an adaptive top_k (unit_top_k -- bigger
 units get a bigger pool so no field is starved), renders each ranked TABLE
 CARD's grid to markdown (TR-1 P3-wire's `_render_table_candidate` -- a
-section-chunk candidate is untouched), prompts the client ONCE with every
-field in the unit batched into a single call (schema v3.1's "Retrieve-once,
-extract-many"), and assembles one output_contract record per field.
+section-chunk candidate is untouched), prompts the client with the unit's
+fields batched into as few calls as `CallLimits` allow, then again for the ones
+a reply left out (schema v3.1's "Retrieve-once, extract-many"; #184), and
+assembles one output_contract record per field.
 extract_document groups fields into Retrieval Units (group_fields_by_unit)
-and runs one retrieval + one LLM call per unit, then restores the caller's
+and runs one retrieval per unit and its LLM calls, then restores the caller's
 field order -- NOT one call per field, the pre-batching behaviour.
 ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
-mirroring fdi.modules.agents.ports.AgentClient.complete exactly.
+mirroring fdi.modules.agents.ports.AgentClient.complete exactly; the engine
+calls it in a thread (`prompting.call_client`).
 AzureOpenAIExtractorClient (fdi.modules.extraction.infrastructure.azure_extractor, does
 I/O) structurally satisfies this protocol without importing it: the adapter never
 names the port. FakeExtractorClient lives here for tests: no live Azure OpenAI
@@ -54,7 +56,7 @@ resolving only doc_id would require.
 
 The module is a package, split along its sections with every body
 verbatim: `prompting` (the client seam, ExtractContext, the pinned call and its
-billing), `batching` (one Retrieval Unit's pool, filters, render and single call,
+billing), `batching` (one Retrieval Unit's pool, filters, render and calls,
 and the per-document artifacts it reads) and `orchestrator` (`extract_fields`,
 `extract_document`, and the `extract` / `factsheet` jobs). Nothing is
 re-exported here; import from the submodule that holds a name."""

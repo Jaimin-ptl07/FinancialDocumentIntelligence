@@ -189,6 +189,7 @@ def _plan_out(p: PlanView) -> PlanOut:
     return PlanOut(
         schema_id=p.schema_id, version=p.version, is_draft=p.is_draft,
         to_extract=sum(1 for c in p.cells if c.action == "extract"),
+        model_calls=p.model_calls, max_model_calls=p.max_model_calls,
         summary=dict(p.summary),
         cells=[PlanCellOut(doc_id=c.doc_id, field_id=c.field_id, action=c.action,
                            reason=c.reason) for c in p.cells],
@@ -399,7 +400,8 @@ async def retry_extraction(
         response=response, user_id=user_id, correlation_id=correlation_id,
         create=lambda: service.create_run(
             schema_id=spec.schema_id, version=spec.version, report_ids=spec.doc_ids,
-            field_ids=spec.field_ids, retry_of=run_id, snapshot=spec.draft_snapshot,
+            field_ids=spec.field_ids, forced_field_ids=spec.forced_field_ids,
+            retry_of=run_id, snapshot=spec.draft_snapshot,
         ),
         audit=_run_audit(session, user_id, schema_id=spec.schema_id, version=spec.version,
                          report_ids=list(spec.doc_ids), field_ids=list(spec.field_ids),

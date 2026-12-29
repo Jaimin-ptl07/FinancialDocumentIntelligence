@@ -33,6 +33,7 @@ def answer_from_ask_result(
         citations=tuple(ask_citation(c) for c in raw if isinstance(c, Mapping))
         if isinstance(raw, list) else (),
         tool_trace=tool_names(body.get("tool_trace")),
+        texts_read=texts_read(body.get("tool_trace")),
     ), tool_results(body.get("tool_trace"))
 
 
@@ -44,6 +45,30 @@ def tool_names(raw: object) -> tuple[str, ...]:
     return tuple(
         e["tool"] for e in raw if isinstance(e, Mapping) and isinstance(e.get("tool"), str)
     )
+
+
+def texts_read(raw: object) -> tuple[str, ...]:
+    """Every text an `/ask` tool trace's results carry, cited or not: what the
+    run READ. Whole strings, not JSON, so a line break inside one stays a
+    break and never becomes a letter."""
+    if not isinstance(raw, list):
+        return ()
+    out: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, str):
+            out.append(node)
+        elif isinstance(node, Mapping):
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list | tuple):
+            for v in node:
+                walk(v)
+
+    for entry in raw:
+        if isinstance(entry, Mapping):
+            walk(entry.get("result"))
+    return tuple(out)
 
 
 def tool_results(raw: object) -> tuple[str, ...]:

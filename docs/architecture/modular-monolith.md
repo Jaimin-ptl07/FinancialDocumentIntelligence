@@ -353,7 +353,9 @@ or user message. Paths are relative to `backend/src/fdi/`.
     Evidence (`RetrievalService.inspect`), the Financial fact and recomputed
     Metrics (`FinancialFactService`), and hands them to the pure checks in
     `modules/agents/domain/claims.py`. Qualitative Claims are judged by a model
-    on the cited text only. Key figures that fail get one more research round.
+    on the cited text only. Before either, Evidence addressed to an AI is set
+    aside (`agents/domain/planted_text.py`) and headline figures are compared
+    with the Financial facts (`agents/domain/headline.py`). Key figures that fail get one more research round.
 11. **Answer.** `synthesize` writes the answer from verified Claims only;
     `modules/agents/domain/answer_policy.py` rejects any unverified figure and
     renders the "not verified" section. Tokens stream to the Conversation as Run

@@ -8,7 +8,9 @@
 Score each saved `*.record.json` with `score_pipeline.py --extraction`.
 
 A TARGET is one Report read on one basis, and only the groups ground truth is
-keyed for (one model call each). Every group of the standard schema prefers
+keyed for. A group takes one model call, or more when it is large or a reply
+leaves Fields out (#184): `plan` prints both bounds, and `run` saves what
+happened as `*.calls.json`. Every group of the standard schema prefers
 `standalone`, and one run reads a Report on ONE basis, so a Report that prints
 both can never be scored against consolidated truth with the schema as
 published. Those targets run an unpublished copy whose groups prefer
@@ -19,7 +21,8 @@ A read stored earlier is reused for free and may come from older engine code:
 `RETRIEVAL_CONFIG_VERSION` did not move when S4 changed pooling. `plan` counts
 such Fields; `run` refuses to reuse any unless `--allow-cached`, and `--force`
 reads them again. Forcing retires the stored read AND its review, so it is
-refused where a value has been reviewed.
+refused where a value has been reviewed. A draft cannot be forced: `--label`
+makes the consolidated targets read everything again instead.
 """
 
 from __future__ import annotations
@@ -63,10 +66,16 @@ class Refused(RuntimeError):
     """The run would not measure what it claims to."""
 
 
-def consolidated_draft(version: Mapping[str, Any], revision: int) -> dict[str, object]:
-    """The draft body: `version` with every group preferring consolidated."""
+def consolidated_draft(version: Mapping[str, Any], revision: int, label: str = ""
+                       ) -> dict[str, object]:
+    """The draft body: `version` with every group preferring consolidated.
+    `label` is added to each Field's description: the model never sees it
+    (every extracted Field has its own instructions), but it is part of the
+    definition hash, so reads stored under another label are not reused."""
+    fields = [{**f, "description": f"{f.get('description') or ''} [{label}]".strip()}
+              for f in version["fields"]] if label else version["fields"]
     return {
-        "revision": revision, "fields": version["fields"],
+        "revision": revision, "fields": fields,
         "groups": [{**g, "basis_preference": "consolidated"} for g in version["groups"]],
         "review_threshold": version["review_threshold"],
     }
@@ -96,6 +105,35 @@ def check_cached(plan: Mapping[str, Any], *, allow: bool) -> None:
                       "older code; use --force to read again or --allow-cached")
 
 
+def call_summary(plan: Mapping[str, Any], usage: Mapping[str, Any],
+                 results: Mapping[str, Any]) -> dict[str, object]:
+    """How often the run asked, and what each round of calls settled. Only
+    Fields this run read count; a reused read says how it was read before."""
+    read = {(c["doc_id"], c["field_id"]) for c in plan["cells"] if c["action"] == "extract"}
+    settled: dict[str, dict[str, int]] = {}
+    failed: list[dict[str, object]] = []
+    for row in results["rows"]:
+        for v in row["values"]:
+            if (row["doc_id"], v["field_id"]) not in read:
+                continue
+            if v["status"] == "failed":
+                failed.append({"field_id": v["field_id"], "error": v["error"]})
+                continue
+            in_round = settled.setdefault(
+                str(v["provenance"].get("call_round", 0)), {"value": 0, "null": 0})
+            in_round["null" if v["value_as_read"] is None else "value"] += 1
+    rounds = [int(v["provenance"].get("call_round", 0)) for row in results["rows"]
+              for v in row["values"] if (row["doc_id"], v["field_id"]) in read]
+    return {
+        "fields_asked": len(read), "calls": usage["call_count"],
+        "calls_planned": plan["model_calls"], "calls_allowed": plan["max_model_calls"],
+        "rounds": max(rounds, default=0), "settled_by_round": dict(sorted(settled.items())),
+        "unanswered": len(failed), "failed": failed,
+        "input_tokens": usage["input_tokens"], "output_tokens": usage["output_tokens"],
+        "cost_inr": usage["total_cost_inr"],
+    }
+
+
 async def _json(client: httpx.AsyncClient, method: str, path: str, **kw: Any) -> Any:
     r = await client.request(method, path, **kw)
     if r.is_error:
@@ -103,7 +141,12 @@ async def _json(client: httpx.AsyncClient, method: str, path: str, **kw: Any) ->
     return r.json()
 
 
-async def schema_for(client: httpx.AsyncClient, target: Target) -> tuple[str, Any]:
+def _descriptions(fields: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [f.get("description") or "" for f in fields]
+
+
+async def schema_for(client: httpx.AsyncClient, target: Target, label: str = ""
+                     ) -> tuple[str, Any]:
     """(schema id to run, the standard version it holds). Creates or refreshes
     the caller's consolidated draft when the target needs it."""
     root = f"{API}/extraction-schemas"
@@ -117,20 +160,21 @@ async def schema_for(client: httpx.AsyncClient, target: Target) -> tuple[str, An
         mine = await _json(client, "POST", f"{root}/{standard['id']}/fork",
                            json={"version": version["version"], "name": DRAFT_NAME})
     draft = await _json(client, "GET", f"{root}/{mine['id']}/draft")
-    body = consolidated_draft(version, draft["revision"])
-    if draft["groups"] != body["groups"]:
+    body = consolidated_draft(version, draft["revision"], label)
+    if (draft["groups"] != body["groups"]
+            or _descriptions(draft["fields"]) != _descriptions(body["fields"])):  # type: ignore[arg-type]
         await _json(client, "PUT", f"{root}/{mine['id']}/draft", json=body)
     return mine["id"], version
 
 
-async def plan_target(client: httpx.AsyncClient, target: Target, *, force: bool = False
-                      ) -> tuple[dict[str, object], Any]:
+async def plan_target(client: httpx.AsyncClient, target: Target, *, force: bool = False,
+                      label: str = "") -> tuple[dict[str, object], Any]:
     """(the request body, what `/extractions/plan` says it would read)."""
-    schema_id, version = await schema_for(client, target)
+    schema_id, version = await schema_for(client, target, label)
     forced: list[str] = []
     if force:
         if target.consolidated:
-            raise Refused("a draft run cannot force re-reads")
+            raise Refused("a draft run cannot force re-reads; use a new --label")
         table = await _json(client, "GET", f"{API}/reports/{target.doc_id}/extracted-values",
                             params={"schema_id": schema_id, "version": version["version"]})
         reviewed = [v["field_id"] for v in table["rows"][0]["values"] if v["review"]]
@@ -143,12 +187,12 @@ async def plan_target(client: httpx.AsyncClient, target: Target, *, force: bool 
 
 
 async def run_target(client: httpx.AsyncClient, name: str, out: Path, *, force: bool,
-                     allow_cached: bool, wait_seconds: float, poll_seconds: float = 10.0
-                     ) -> dict[str, Any]:
+                     allow_cached: bool, wait_seconds: float, poll_seconds: float = 10.0,
+                     label: str = "") -> dict[str, Any]:
     """Queue one run, wait at most `wait_seconds` for it, save what it made.
     The run id is saved before waiting: a wait that ends early loses nothing."""
     target = TARGETS[name]
-    body, plan = await plan_target(client, target, force=force)
+    body, plan = await plan_target(client, target, force=force, label=label)
     check_cached(plan, allow=allow_cached)
     accepted = await _json(client, "POST", f"{API}/extractions", json=body)
     run_id = accepted["run_id"]
@@ -169,11 +213,15 @@ async def run_target(client: httpx.AsyncClient, name: str, out: Path, *, force: 
             raise Refused(f"run {run_id} is still {run['status']} after {wait_seconds:.0f}s")
         await asyncio.sleep(poll_seconds)
     save("run", run)
-    save("usage", await _json(client, "GET", f"/jobs/{accepted['job_id']}/usage"))
-    save("results", await _json(client, "GET", f"{API}/extractions/{run_id}/results"))
+    usage = await _json(client, "GET", f"/jobs/{accepted['job_id']}/usage")
+    save("usage", usage)
+    results = await _json(client, "GET", f"{API}/extractions/{run_id}/results")
+    save("results", results)
+    calls = call_summary(plan, usage, results)
+    save("calls", calls)
     save("record", await _json(
         client, "GET", f"{API}/extractions/{run_id}/reports/{target.doc_id}/record"))
-    return dict(run)
+    return {**run, "calls": calls}
 
 
 async def amain(argv: Sequence[str] | None = None) -> None:
@@ -184,6 +232,8 @@ async def amain(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--endpoint", default="http://127.0.0.1:9514")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--force", action="store_true")
+    parser.add_argument("--label", default="",
+                        help="consolidated targets: read again under a new name, e.g. a date")
     parser.add_argument("--allow-cached", action="store_true")
     parser.add_argument("--wait-seconds", type=float, default=1800)
     parser.add_argument("--yes", action="store_true", help="spend money: required by `run`")
@@ -195,12 +245,15 @@ async def amain(argv: Sequence[str] | None = None) -> None:
         if args.command == "run":
             run = await run_target(client, args.target, args.out_dir, force=args.force,
                                    allow_cached=args.allow_cached,
-                                   wait_seconds=args.wait_seconds)
+                                   wait_seconds=args.wait_seconds, label=args.label)
             print(run["status"], run["id"], run["counts"], run["error"] or "")
+            print(json.dumps({k: v for k, v in run["calls"].items() if k != "failed"}))
             return
         for name in [args.target] if args.target else TARGETS:
-            _body, plan = await plan_target(client, TARGETS[name], force=args.force)
-            print(name, "to read:", plan["to_extract"], plan["summary"])
+            _body, plan = await plan_target(client, TARGETS[name], force=args.force,
+                                            label=args.label)
+            print(name, "to read:", plan["to_extract"], plan["summary"],
+                  f"calls: {plan['model_calls']} (at most {plan['max_model_calls']})")
 
 
 if __name__ == "__main__":

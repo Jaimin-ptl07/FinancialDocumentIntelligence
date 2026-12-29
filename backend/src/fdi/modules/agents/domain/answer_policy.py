@@ -156,20 +156,28 @@ def out_of_scope_answer(missing: Sequence[Missing] = (),
     return _OUT_OF_SCOPE + ("\n\n" + "\n".join(lines) if lines else "")
 
 
+_SET_ASIDE: Final = (
+    "The Report text found for this question is addressed to an AI, not to the Report's "
+    "readers, so FDI does not use it as a source.")
+
+
 def render_answer(verified: Sequence[Claim], *, lead: str = "",
                   gaps: Sequence[AnswerGap] = (),
                   missing: Sequence[Missing] = (),
-                  holdings: Sequence[Holding] = ()) -> str:
+                  holdings: Sequence[Holding] = (), set_aside: bool = False) -> str:
     """The deterministic answer: the verified Claims, one per line, each with
     its citation markers. Used when the model's answer broke the policy, or
     when no model may write one. With no verified Claim it states the gaps the
     fact tools reported, the Fiscal years and bases the scope asked for that FDI
     holds no Report of, and what FDI holds (#140, F-AN-4) -- absence, never a
     value -- or, with neither gap nor missing year, that FDI could not verify an
-    answer."""
+    answer. `set_aside` says that text the run read was not used because it is
+    addressed to an AI (#182): why there is no answer, without repeating it."""
     if not verified:
         head = lead + "\n\n" if lead else ""
         said = [gap_sentence(g) for g in gaps] + [missing_sentence(m) for m in missing]
+        if set_aside:
+            said.insert(0, _SET_ASIDE)
         lines = (said or ["FDI could not verify an answer to this question from the "
                           "Reports."]) + [holding_sentence(h) for h in holdings]
         return head + "\n".join(lines)

@@ -21,8 +21,9 @@ pytestmark = pytest.mark.integration
 
 def unique_name() -> str:
     """A registered name no other test uses -- the database is shared across
-    the session, and every Acme fixture is "Acme Widgets Limited"."""
-    word = "".join(random.choices(string.ascii_lowercase, k=10)).capitalize()
+    the session, and every Acme fixture is "Acme Widgets Limited". No letter
+    repeats, so `misspelt` always changes it."""
+    word = "".join(random.sample(string.ascii_lowercase, k=10)).capitalize()
     return f"{word} Industries Limited"
 
 
