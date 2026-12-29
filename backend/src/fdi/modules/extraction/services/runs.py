@@ -105,6 +105,7 @@ from fdi.modules.extraction.services.views import (
     to_engine_fields,
     value_view,
     with_derived,
+    with_tax_check,
 )
 
 if TYPE_CHECKING:
@@ -527,7 +528,7 @@ class ExtractionService:
         self, doc_id: str, fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
     ) -> ReportRow:
         doc = await DocumentRepository(self._s).get(doc_id)
-        full = with_derived(fields, values)
+        full = with_derived(fields, with_tax_check(fields, values))
         return ReportRow(
             doc_id=doc_id, doc_key=doc.doc_key if doc else None,
             fiscal_year=doc.fiscal_year if doc else None,

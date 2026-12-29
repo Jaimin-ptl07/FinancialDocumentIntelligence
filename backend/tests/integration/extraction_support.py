@@ -35,7 +35,8 @@ CHAIN = ("ocr", "normalize", "ast", "semantic", "structure", "graph", "provenanc
 
 class AnsweringClient:
     """Answers every field_path in a batched prompt: `values[path]` when
-    given, else 1.0. `fail(paths)` -> True makes that call raise (a model
+    given, else 1.0, quoting that value unless `snippets[path]` says otherwise.
+    `fail(paths)` -> True makes that call raise (a model
     outage). `calls` records the Field paths each call asked for."""
 
     model_id = "fake-answering"
@@ -46,8 +47,10 @@ class AnsweringClient:
         *,
         fail: Callable[[list[str]], bool] | None = None,
         confidence: float = 0.9,
+        snippets: Mapping[str, str] | None = None,
     ) -> None:
         self.values = dict(values or {})
+        self.snippets = dict(snippets or {})
         self.fail = fail
         self.confidence = confidence
         self.calls: list[list[str]] = []
@@ -62,8 +65,8 @@ class AnsweringClient:
         if self.fail is not None and self.fail(paths):
             raise RuntimeError("model unavailable")
         return ExtractResult(data={
-            p: {"value": self.values.get(p, 1.0), "confidence": self.confidence,
-                "source": {"page": 1, "snippet": "Total revenue 1,000",
+            p: {"value": (value := self.values.get(p, 1.0)), "confidence": self.confidence,
+                "source": {"page": 1, "snippet": self.snippets.get(p, f"Total revenue {value}"),
                            "evidence_ids": []}}
             for p in paths
         })
