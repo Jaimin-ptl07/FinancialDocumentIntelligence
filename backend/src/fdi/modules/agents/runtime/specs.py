@@ -21,7 +21,7 @@ from fdi.modules.agents.ports import AgentClient
 from fdi.modules.extraction import ExtractorClient
 from fdi.modules.llmops import LlmRegistry, PinnedVersions
 from fdi.modules.llmops.domain.run_quality import Score
-from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
+from fdi.modules.retrieval import EmbeddingClient, VectorStore
 from fdi.shared.llm.call import Prompt
 
 if TYPE_CHECKING:
@@ -129,8 +129,6 @@ class RuntimeDeps:
     prompts: Sequence[Prompt]
     embedder: EmbeddingClient | None = None
     vector_store: VectorStore | None = None
-    graph_store: GraphStore | None = None
-    entity_threshold: float = 0.85
     lease_seconds: int = 120
     graphs: Mapping[str, GraphSpec] = field(default_factory=dict)
     # S8: the Extraction agent runs S3's engine in the run itself.

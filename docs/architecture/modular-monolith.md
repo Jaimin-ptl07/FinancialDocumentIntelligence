@@ -379,8 +379,9 @@ or user message. Paths are relative to `backend/src/fdi/`.
     (`api/routers/job_results.py`), which re-validates the job's body with
     `modules/agents/schemas.py`.
 
-The `ask` graph (`modules/research/graphs.py::AskGraph`, S6's single-agent tool loop
-over `modules/agents/tools/retrieval.py`) and the `research_report` graph
+The legacy `ask` graph (`modules/research/graphs.py::AskGraph`, S6's single-agent tool
+loop over `modules/agents/tools/retrieval.py`, whose one tool is `search` since #64;
+nothing submits to it now) and the `research_report` graph
 (`modules/research/services/reports.py`) run on the same runtime and take the same
 path from step 5.
 

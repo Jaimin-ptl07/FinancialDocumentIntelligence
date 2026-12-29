@@ -28,7 +28,8 @@
 >   `e2e`, `azure`, `milvus` and `bge`.
 > - **`POST /ask` is now a queued job that runs the supervisor graph** (S7,
 >   ADR-0011/0012): it answers 202 with a `job_id`, and only verified Claims
->   reach the answer. The RT-8 single-agent loop survives as the `ask` graph.
+>   reach the answer. The RT-8 single-agent loop survives as the `ask` graph, with
+>   `search` as its only tool: the other six were retired in #64 (their routes stay).
 >   Two items listed under "Explicitly deferred" below have since shipped:
 >   streaming (SSE run events) and multi-turn memory (Conversations,
 >   `/api/v1/conversations`). Cross-encoder re-ranking has not.

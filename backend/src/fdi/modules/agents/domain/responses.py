@@ -99,7 +99,11 @@ def extract_citations(
 ) -> list[dict[str, object]]:
     """Reshape one registered tool's raw result into the common Citation
     shape. A result carrying "error" (execute_tool's structured-failure
-    shape) always extracts to [] -- a failed call cites nothing."""
+    shape) always extracts to [] -- a failed call cites nothing.
+
+    `document_structure` to `compare_concept_across_versions` are retired
+    tools (#64) no agent can call: their branches read what is already
+    stored, old runs' tool results and the committed S1 baseline answers."""
     if isinstance(result, Mapping) and "error" in result:
         return []
     if not isinstance(result, Mapping):

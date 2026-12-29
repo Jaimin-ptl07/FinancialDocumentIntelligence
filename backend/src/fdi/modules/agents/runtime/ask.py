@@ -25,7 +25,7 @@ from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.tools.retrieval import TOOL_SCHEMAS, AgentContext, execute_tool
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
-from fdi.modules.retrieval import EmbeddingClient, GraphStore, VectorStore
+from fdi.modules.retrieval import EmbeddingClient, VectorStore
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 
 log = structlog.get_logger(__name__)
@@ -134,11 +134,7 @@ class AskJobServices(Protocol):
     @property
     def vector_store(self) -> VectorStore | None: ...
     @property
-    def graph_store(self) -> GraphStore | None: ...
-    @property
     def agent_client(self) -> AgentClient | None: ...
-    @property
-    def entity_threshold(self) -> float: ...
 
 
 async def _ask(params: dict[str, object], services: AskJobServices, ref: JobRef) -> object:
@@ -148,8 +144,7 @@ async def _ask(params: dict[str, object], services: AskJobServices, ref: JobRef)
     async with services.session_factory() as s:
         ctx = AgentContext(
             session=s, store=services.store, embedder=services.embedder,
-            vector_store=services.vector_store, graph_store=services.graph_store,
-            default_entity_threshold=services.entity_threshold,
+            vector_store=services.vector_store,
             correlation_id=ref.correlation_id, api_job_id=ref.job_id,
         )
         result = await answer_question(

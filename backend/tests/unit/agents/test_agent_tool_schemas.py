@@ -1,9 +1,50 @@
-def test_tool_schemas_has_seven_entries_all_dispatched() -> None:
+import pytest
+
+# Issue #64: `/ask`'s pre-S7 tools whose needs the supervisor's tools cover.
+RETIRED_TOOLS = (
+    "document_structure", "get_tables", "concept_lookup", "resolve_entities",
+    "entity_timeline", "compare_concept_across_versions",
+)
+
+
+def test_search_is_the_only_tool_the_legacy_ask_loop_offers() -> None:
+    from fdi.modules.agents.runtime.toolbox import retrieval_toolbox
     from fdi.modules.agents.tools.retrieval import _DISPATCH, TOOL_SCHEMAS
 
-    assert len(TOOL_SCHEMAS) == 7
-    names = {s["function"]["name"] for s in TOOL_SCHEMAS}
-    assert names == set(_DISPATCH.keys())
+    names = [s["function"]["name"] for s in TOOL_SCHEMAS]
+    assert names == ["search"]
+    assert set(_DISPATCH) == {"search"}
+    assert retrieval_toolbox().schemas == TOOL_SCHEMAS
+
+
+@pytest.mark.parametrize("name", RETIRED_TOOLS)
+async def test_a_retired_tool_is_an_unknown_tool_not_a_crash(name: str) -> None:
+    """A run queued before the retirement may still name one."""
+    from fdi.modules.agents.runtime.toolbox import retrieval_toolbox
+    from fdi.modules.agents.tools.retrieval import AgentContext, execute_tool, validated_arguments
+
+    ctx = AgentContext(session=None, store=None, embedder=None, vector_store=None)
+    assert await execute_tool(name, {"doc_id": "d1"}, ctx=ctx) == {
+        "error": f"unknown tool {name!r}"}
+    assert validated_arguments(name, {"doc_id": "d1"}) is None
+    assert retrieval_toolbox().get(name) is None
+
+
+def test_the_live_agents_offer_the_replacements_and_no_retired_tool() -> None:
+    """`/ask`, Conversations and Research sessions run the supervisor, whose
+    tools are views over retrieve/inspect, the facts and Company resolution."""
+    from fdi.modules.research.tools.specialists import agent_registry
+
+    names = set(agent_registry().tools)
+    assert names.isdisjoint(RETIRED_TOOLS)
+    assert {
+        "resolve_company",                 # resolve_entities, entity_timeline
+        "search_document_sections", "get_document_page",  # document_structure
+        "search_financial_tables", "get_table_details",   # get_tables
+        "find_concepts", "get_financial_fact",            # concept_lookup
+        "compare_concept_across_reports",  # compare_concept_across_versions
+        "inspect_evidence",
+    } <= names
 
 
 def test_every_schema_required_is_subset_of_properties() -> None:

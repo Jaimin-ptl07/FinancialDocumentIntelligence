@@ -37,11 +37,9 @@ if TYPE_CHECKING:
     # Views research's /api/v1/reports serves (R11.3).
     from fdi.modules.companies.schemas import ChangeListOut, ReportListOut, ReportOut
 
-    # Services: corpus-level entity resolution, the process's erase-hook registry
-    # (filled by the composition root), the company registry, and resolving
-    # Reports in their own transactions (the worker after the issuer stage; the
-    # backfill CLI).
-    from fdi.modules.companies.services.crossdoc import resolve_entities
+    # Services: the process's erase-hook registry (filled by the composition root),
+    # the company registry, and resolving Reports in their own transactions (the
+    # worker after the issuer stage; the backfill CLI).
     from fdi.modules.companies.services.filings import ERASE_HOOKS
     from fdi.modules.companies.services.registry import CompanyCurationError, CompanyRegistry
     from fdi.modules.companies.services.resolution import resolve_and_commit
@@ -60,7 +58,6 @@ _EXPORTS: dict[str, str] = {
     "ChangeListOut": "fdi.modules.companies.schemas",
     "ReportListOut": "fdi.modules.companies.schemas",
     "ReportOut": "fdi.modules.companies.schemas",
-    "resolve_entities": "fdi.modules.companies.services.crossdoc",
     "ERASE_HOOKS": "fdi.modules.companies.services.filings",
     "CompanyCurationError": "fdi.modules.companies.services.registry",
     "CompanyRegistry": "fdi.modules.companies.services.registry",
@@ -103,7 +100,6 @@ __all__ = [
     "CompanyCurationError",
     "CompanyRegistry",
     "resolve_and_commit",
-    "resolve_entities",
     # stages
     "ISSUER_STAGE",
 ]

@@ -1,6 +1,6 @@
 """The agent graphs the runtime can run (S6). One today: `ask`.
 
-`ask` is `/ask`'s seven-tool loop (fdi.modules.agents.runtime.ask.answer_question) re-hosted
+`ask` is `/ask`'s pre-S7 tool loop (fdi.modules.agents.runtime.ask.answer_question) re-hosted
 as a single agent on the runtime, so that `/ask` proves the runtime on a real
 workload before the specialists land (S7/S8). It must answer exactly as the
 loop did -- the same system prompt, the same tool schemas in the same order,

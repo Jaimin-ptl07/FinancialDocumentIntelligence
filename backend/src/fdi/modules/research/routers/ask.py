@@ -23,12 +23,10 @@ router = APIRouter()
 
 
 # --------------------------------------------------------------------------
-# RT-8: POST /ask -- the retrieval agent. Plans over TOOL_SCHEMAS (every
-# RT-2..RT-7/SP-16 tool registered via fdi.modules.agents.tools.retrieval), executes
-# against the SAME injected services /retrieve, /graph/*, /entities/* use,
-# and returns a cited answer. 503s ONLY when agent_client is unconfigured --
-# an unconfigured embedder/vector_store/graph_store degrades tool-by-tool
-# (design spec decision 10), not at the route.
+# POST /ask (RT-8, S7): the supervisor plans, researches with the registered
+# specialist tools (fdi.modules.research.tools.specialists) and returns a cited
+# answer. 503s ONLY when agent_client is unconfigured -- an unconfigured
+# embedder/vector_store degrades tool-by-tool, not at the route.
 # --------------------------------------------------------------------------
 
 

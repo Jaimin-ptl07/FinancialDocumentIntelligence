@@ -273,10 +273,8 @@ def job_services(session_factory, store, **overrides):
         "store": store,
         "embedder": None,
         "vector_store": None,
-        "graph_store": None,
         "agent_client": None,
         "extractor_client": None,
-        "entity_threshold": 0.85,
         "extraction_schema_path": "",
         "candidates": CANDIDATES,
     }

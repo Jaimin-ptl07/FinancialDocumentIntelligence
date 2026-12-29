@@ -34,12 +34,8 @@ if TYPE_CHECKING:
     from fdi.modules.retrieval.ports.vector import VectorStore, VectorStoreUnreachable
 
     # Services: the Retrieval service, its request and inspected Evidence, the pre-S4
-    # search surface, chunk reads, the RT-5..RT-7 lookups, and the Report-erase hook
-    # the composition root registers (R3.4).
-    from fdi.modules.retrieval.services.entities import (
-        compare_concept_across_versions,
-        entity_timeline,
-    )
+    # search surface, chunk reads, and the Report-erase hook the composition root
+    # registers (R3.4).
     from fdi.modules.retrieval.services.erase import register_erase_hooks
     from fdi.modules.retrieval.services.evidence import (
         NOTE_REFERENCE_KINDS,
@@ -49,10 +45,8 @@ if TYPE_CHECKING:
         Scope,
         StructuralTarget,
     )
-    from fdi.modules.retrieval.services.graphquery import document_structure
     from fdi.modules.retrieval.services.legacy import RetrievalUnavailable, legacy_search
     from fdi.modules.retrieval.services.search import read_chunks
-    from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
     from fdi.modules.retrieval.services.unified import RetrievalService
 
 _EXPORTS: dict[str, str] = {
@@ -62,8 +56,6 @@ _EXPORTS: dict[str, str] = {
     "GraphStore": "fdi.modules.retrieval.ports.graph",
     "VectorStore": "fdi.modules.retrieval.ports.vector",
     "VectorStoreUnreachable": "fdi.modules.retrieval.ports.vector",
-    "compare_concept_across_versions": "fdi.modules.retrieval.services.entities",
-    "entity_timeline": "fdi.modules.retrieval.services.entities",
     "register_erase_hooks": "fdi.modules.retrieval.services.erase",
     "InspectedEvidence": "fdi.modules.retrieval.services.evidence",
     "NOTE_REFERENCE_KINDS": "fdi.modules.retrieval.services.evidence",
@@ -71,12 +63,9 @@ _EXPORTS: dict[str, str] = {
     "RetrievalRequest": "fdi.modules.retrieval.services.evidence",
     "Scope": "fdi.modules.retrieval.services.evidence",
     "StructuralTarget": "fdi.modules.retrieval.services.evidence",
-    "document_structure": "fdi.modules.retrieval.services.graphquery",
     "RetrievalUnavailable": "fdi.modules.retrieval.services.legacy",
     "legacy_search": "fdi.modules.retrieval.services.legacy",
     "read_chunks": "fdi.modules.retrieval.services.search",
-    "concept_lookup": "fdi.modules.retrieval.services.tables",
-    "get_tables": "fdi.modules.retrieval.services.tables",
     "RetrievalService": "fdi.modules.retrieval.services.unified",
 }
 
@@ -113,11 +102,6 @@ __all__ = [
     "RetrievalUnavailable",
     "Scope",
     "StructuralTarget",
-    "compare_concept_across_versions",
-    "concept_lookup",
-    "document_structure",
-    "entity_timeline",
-    "get_tables",
     "legacy_search",
     "read_chunks",
     "register_erase_hooks",
