@@ -108,6 +108,7 @@ class GapReason(StrEnum):
     NO_REPORT = "no_report"            # no Report of the Company covers the year
     NOT_PROCESSED = "not_processed"    # a Report covers it, its facts are not projected yet
     MISSED = "missed"                  # FDI asked and got no answer: our defect
+    NOT_REPORTED = "not_reported"      # the Report's own total adds up without it
     NOT_FOUND = "not_found"            # FDI found no line for it; may be undisclosed
 
 
@@ -452,13 +453,15 @@ def concepts_from_schema(schema: Mapping[str, object]) -> dict[str, Concept]:
 
 
 def gap_reason(
-    *, report_exists: bool, processed: bool, missed: bool
+    *, report_exists: bool, processed: bool, missed: bool, not_reported: bool = False,
 ) -> GapReason:
     """Why a requested fact is absent, from what is known about its Report."""
     if not report_exists:
         return GapReason.NO_REPORT
     if not processed:
         return GapReason.NOT_PROCESSED
+    if not_reported:
+        return GapReason.NOT_REPORTED
     if missed:
         return GapReason.MISSED
     return GapReason.NOT_FOUND

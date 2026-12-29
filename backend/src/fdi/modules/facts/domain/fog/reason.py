@@ -9,7 +9,7 @@ Pure (`domain` law): no I/O, deterministic, total.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from fdi.modules.facts.domain.confidence import calibrate
@@ -19,6 +19,7 @@ from fdi.modules.facts.domain.fog.compose import (
     Composed,
     certify,
     compose,
+    proven_absent,
     read_formulas,
     reconcile,
     summarise,
@@ -294,6 +295,34 @@ def _nested_facts(
     return out
 
 
+# The FOG statement that prints a taxonomy statement's concepts.
+_FACE_OF = {"assets": "balance_sheet", "liabilities": "balance_sheet",
+            "equity": "balance_sheet"}
+# `fog_mapping`'s reasons for a row nobody answered about (`_resolve_unit`).
+_UNANSWERED = frozenset({"no_client", "model_call_failed"})
+
+
+def _never_answered(
+    region: Mapping[str, object], mapped: Mapping[str, object],
+    statements: Sequence[Mapping[str, object]],
+) -> set[str]:
+    """The concepts that were not properly looked for: those of a statement
+    the graph did not find, and all of them when a row was left unread (it may
+    be any of them)."""
+    faces_raw, unmapped = region.get("statements"), mapped.get("unmapped")
+    faces = {str(s.get("statement")) for s in faces_raw if isinstance(s, Mapping)
+             } if isinstance(faces_raw, list) else set()
+    unread = any(isinstance(u, Mapping) and u.get("reason") in _UNANSWERED
+                 for u in unmapped) if isinstance(unmapped, list) else False
+    out: set[str] = set()
+    for st in statements:
+        name, rows = str(st.get("statement") or ""), st.get("rows")
+        if name and isinstance(rows, list) and (
+                unread or _FACE_OF.get(name, name) not in faces):
+            out |= {str(r["tag"]) for r in rows if isinstance(r, Mapping) and r.get("tag")}
+    return out
+
+
 def reason(
     fog: Mapping[str, object],
     mapping: Mapping[str, object],
@@ -331,7 +360,9 @@ def reason(
     statements: list[dict[str, object]] = (
         rows_from_schema(schema) if isinstance(schema, Mapping) else []
     )
-    coverage_body = coverage_report(statements, merged)
+    not_reported = proven_absent(facts, formulas, composed)
+    unanswered = _never_answered(_region(fog, basis), _region(mapping, basis), statements)
+    coverage_body = coverage_report(statements, merged, unanswered - set(not_reported))
 
     # `summary` grades each REPORTED total against its own formula -- a
     # separate question from the rule-based `checks` above. `certify` lets a
@@ -351,6 +382,10 @@ def reason(
         "composed": composed_body,
         "checks": checks,
         "coverage": coverage_body,
+        # concept -> the total that ties without it (#67). Every other missing
+        # concept is only "not found": MEASURED, the search still misses lines
+        # the Report prints, so not finding one never proves non-disclosure.
+        "not_reported": not_reported,
         "confidence": confidence_body,
         "summary": summarise(composed_checks),
     }

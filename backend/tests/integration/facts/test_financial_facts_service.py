@@ -148,14 +148,18 @@ async def test_the_fy2024_25_report_and_the_next_reports_comparative_are_reconci
 async def test_gaps_say_why_a_fact_is_absent(session_factory, store, acme: Seeded) -> None:
     async with session_factory() as s:
         result = await _service(s, store).facts(
-            company_id=acme.company_id, concepts=["PBTR", "TOTCAR", "EOI"],
-            fiscal_years=["FY2025-26", "FY2022-23", "FY2030-31"], basis="consolidated")
+            company_id=acme.company_id, concepts=["PBTR", "TOTCAR", "EOI", "TAXEXP"],
+            fiscal_years=["FY2025-26", "FY2024-25", "FY2022-23", "FY2030-31"], basis="consolidated")
     gaps = {(g.concept, g.fiscal_year): g.reason for g in result.gaps}
     assert gaps[("PBTR", "FY2025-26")] is GapReason.MISSED            # asked, unanswered
     assert gaps[("PBTR", "FY2022-23")] is GapReason.NOT_PROCESSED     # filed, not processed
     assert gaps[("TOTCAR", "FY2030-31")] is GapReason.NO_REPORT
     assert gaps[("TOTCAR", "FY2022-23")] is GapReason.NOT_PROCESSED
-    eoi = next(f for f in result.facts if f.concept == "EOI")
+    # Its own Report's total ties without it (#67) ...
+    assert gaps[("TAXEXP", "FY2025-26")] is GapReason.NOT_REPORTED
+    # ... which says nothing of the year before, only that Report's comparative.
+    assert gaps[("TAXEXP", "FY2024-25")] is GapReason.NOT_FOUND
+    eoi = next(f for f in result.facts if f.concept == "EOI" and f.fiscal_year == "FY2025-26")
     assert eoi.status is FactStatus.NOT_REPORTED and eoi.value is None  # printed "-"
     assert eoi.selected.printed == "-"
 

@@ -105,7 +105,7 @@ REASONING = {"bases": {"consolidated": {
          "passed": False, "tags": ["RFOGRS"], "expected": "x", "actual": 1.0},
     ],
     "confidence": {"RFOGRS": {"band": "high"}},
-    "coverage": {"not_answered": ["PATR"]},
+    "coverage": {"not_answered": ["PATR"]}, "not_reported": {"MATCR": "TAX"},
 }}}
 P_AND_L = PeriodKind.DURATION
 CONCEPTS = {t: Concept(t, t.title(), "Profit and Loss", P_AND_L) for t in (
@@ -218,6 +218,7 @@ def test_lines_mapped_to_no_concept_are_counted_not_stored() -> None:
     diag = result.diagnostics["consolidated"]
     assert diag["unknown_concept"] == 1  # type: ignore[index]
     assert diag["not_answered"] == ["PATR"]  # type: ignore[index]
+    assert diag["not_reported"] == ["MATCR"]  # type: ignore[index]
 
 
 def test_printed_text_that_does_not_match_the_graph_is_never_used() -> None:

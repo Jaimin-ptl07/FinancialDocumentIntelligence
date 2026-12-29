@@ -113,7 +113,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # v5 and fog_objects v7 bodies change; `build_note_index` is untouched, so
     # note_index's digest moved and its version did not.
     "fog_objects": (7, "cabf981bdcb3e6af"),
-    "fog_reason": (4, "b44b6b4a96bfbdec"),  # S4: fact_claims added; reason() body unchanged
+    "fog_reason": (5, "40a3cbb4aa230ee2"),  # v5: not_reported, not_answered filled (#67)
     "note_index": (3, "fcdaf1fe3166a730"),
     "statement_index": (5, "884c02b9277497e4"),
 }

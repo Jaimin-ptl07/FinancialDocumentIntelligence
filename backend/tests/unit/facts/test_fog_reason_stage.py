@@ -35,7 +35,7 @@ def test_the_body_carries_doc_id_and_schema_version():
     assert body["doc_id"] == "doc-1"
     # v2 added `contested` (arbitration winners/losers); v4 wires validation,
     # calibrated confidence and a real coverage report into `reason()`.
-    assert body["schema_version"] == 4
+    assert body["schema_version"] == 5
 
 
 def test_every_basis_present_in_the_fog_is_reasoned_over():
@@ -66,7 +66,7 @@ def test_the_stage_declares_both_artifacts_it_reads():
 
     stage = REGISTRY.get("fog_reason")
     assert set(stage.deps) == {"fog_mapping", "fog_objects"}
-    assert stage.version == 4
+    assert stage.version == 5
 
 
 def test_the_dag_orders_fog_reason_last():

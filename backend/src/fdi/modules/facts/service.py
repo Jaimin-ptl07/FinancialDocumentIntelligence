@@ -501,13 +501,18 @@ class FinancialFactService:
             covering = [d for d in docs if d.fiscal_year in {fy, next_fiscal_year(fy)}]
             processed = [p for d in covering if (p := projections.get(d.id)) is not None
                          and p.status == "projected"]
-            missed = any(
-                concept in cast(Mapping[str, list[str]], (p.diagnostics or {}).get(basis) or {})
-                .get("not_answered", [])
-                for p in processed
-            )
+            own = {d.id for d in covering if d.fiscal_year == fy}
+
+            def listed(p: FinancialProjection, key: str, concept: str = concept) -> bool:
+                diagnostics = (p.diagnostics or {}).get(basis) or {}
+                return concept in cast(Mapping[str, list[str]], diagnostics).get(key, [])
+
             out.append(Gap(concept, fy, basis, gap_reason(
-                report_exists=bool(covering), processed=bool(processed), missed=missed)))
+                report_exists=bool(covering), processed=bool(processed),
+                missed=any(listed(p, "not_answered") for p in processed),
+                # Proven on the year's own column, so only by its own Report.
+                not_reported=any(listed(p, "not_reported") for p in processed
+                                 if p.doc_id in own))))
         return out
 
     async def observation_for_evidence(
