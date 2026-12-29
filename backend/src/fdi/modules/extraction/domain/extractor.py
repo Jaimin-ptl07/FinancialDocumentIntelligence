@@ -194,14 +194,6 @@ def unit_needs_tables(unit: UnitSpec) -> bool:
     return any(f.data_type in _TABLE_NEEDING_DATA_TYPES for f in unit.fields)
 
 
-def _module_matches(module: Mapping[str, object], selector: str) -> bool:
-    """v3.1 modules carry `key` (stable id, e.g. "module_3_balance_sheet")
-    and `name` (human label, e.g. "Balance Sheet") -- and no `folder`, which
-    v2.0's selector also accepted. Either one matches, exactly: `key` is what
-    a stored UI selection should send, `name` is what a person types."""
-    return module.get("key") == selector or module.get("name") == selector
-
-
 def _str_tuple(value: object) -> tuple[str, ...]:
     """`value` filtered to non-empty `str`s, or `()` for anything else."""
     if not isinstance(value, list):
@@ -304,12 +296,11 @@ def _field_spec_from(
     )
 
 
-def parse_field_specs(schema: Mapping[str, object], module: str | None = None) -> list[FieldSpec]:
+def parse_field_specs(schema: Mapping[str, object]) -> list[FieldSpec]:
     """Flatten schema["modules"][*]["retrieval_units"][*]["fields"] into
     FieldSpecs (v3.1 nesting; v2.0's flat modules[*]["fields"] is gone, and
     so are its rag_extractable/source_type filters -- see the module
-    docstring). `module`, if given, keeps only the module whose "key" or
-    "name" equals it (exact match). Malformed module/unit/field entries are
+    docstring). Malformed module/unit/field entries are
     skipped, never raise; a malformed/missing "modules", "retrieval_units",
     or "fields" list contributes nothing."""
     modules_raw = schema.get("modules")
@@ -318,8 +309,6 @@ def parse_field_specs(schema: Mapping[str, object], module: str | None = None) -
     specs: list[FieldSpec] = []
     for m in modules:
         if not isinstance(m, Mapping):
-            continue
-        if module is not None and not _module_matches(m, module):
             continue
         module_id_raw = m.get("id")
         module_id = module_id_raw if isinstance(module_id_raw, int) else -1
@@ -651,11 +640,8 @@ def build_extraction_record(
 ) -> dict[str, object]:
     """The PERSISTED shape of a document's field extraction. Pure.
 
-    Distinct from what `extract_document` hands the HTTP route: that is a
-    response body, scoped to one request and thrown away after it. This is the
-    durable record, so it carries the two identifiers the response can afford
-    to omit (`doc_key`/`version` -- the route already knows them, a reader of
-    the stored artifact does not) plus `non_null_count`, which is the one
+    It carries the two identifiers a reader of the record cannot know
+    (`doc_key`/`version`) plus `non_null_count`, which is the one
     aggregate every consumer recomputes by hand.
 
     `results` is stored verbatim: each entry is already an output_contract

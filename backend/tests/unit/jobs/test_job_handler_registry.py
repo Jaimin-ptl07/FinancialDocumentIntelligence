@@ -5,6 +5,9 @@ The runner (`fdi.modules.jobs.service.execute_job`) looks a job's kind up in a
 `register_job_handlers(registry)`, and the worker's composition root calls
 them all at boot."""
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
 import pytest
 
 from fdi.modules.jobs import JobHandlerRegistry
@@ -43,6 +46,62 @@ def test_boot_registers_all_current_kinds() -> None:
                 "llm_eval"}
     assert set(JOB_HANDLERS.kinds()) == expected
     assert set(JOB_KINDS) == expected
+
+
+@pytest.mark.parametrize("kind", ["extract", "factsheet"])
+async def test_a_job_of_a_retired_kind_ends_failed_and_does_not_raise(kind, monkeypatch) -> None:
+    """#62: one still queued at the deploy, or redelivered after it, ends
+    `failed` with a readable error; `execute_job` returns, so the message is
+    acknowledged and nothing retries. It touches none of the job's services."""
+    import fdi.workers.composition  # noqa: F401 -- boot: registers every kind
+    from fdi.modules.jobs import execute_job, service
+
+    outcome: list[tuple[str, object]] = []
+
+    class _Jobs:
+        def __init__(self, _s: object) -> None: ...
+
+        async def get(self, _id: str) -> object:
+            return SimpleNamespace(status="running", kind=kind, params={"doc_key": "acme"},
+                                   correlation_id="c")
+
+        async def mark_failed(self, _id: str, error: str) -> None:
+            outcome.append(("failed", error))
+
+        async def mark_succeeded(self, _id: str, result: object) -> None:
+            outcome.append(("succeeded", result))
+
+    class _Leases:
+        def __init__(self, _s: object) -> None: ...
+
+        async def claim(self, *_a: object, **_kw: object) -> bool:
+            return True
+
+    @asynccontextmanager
+    async def session():  # type: ignore[no-untyped-def]
+        async def nothing() -> None: ...
+        yield SimpleNamespace(commit=nothing, rollback=nothing)
+
+    monkeypatch.setattr(service, "JobRepository", _Jobs)
+    monkeypatch.setattr(service, "JobLeaseRepository", _Leases)
+    await execute_job("j", SimpleNamespace(session_factory=session, lease_seconds=120))
+    [(status, error)] = outcome
+    assert status == "failed"
+    assert "retired" in str(error) and "/api/v1/extractions" in str(error)
+
+
+def test_nothing_submits_a_retired_kind() -> None:
+    """The kinds stay in the vocabulary for old rows only: no `kind=` in the
+    code names one."""
+    import re
+    from pathlib import Path
+
+    import fdi
+
+    root = Path(str(fdi.__file__)).parent
+    submits = re.compile(r"""kind=["'](extract|factsheet)["']""")
+    assert [p.name for p in root.rglob("*.py")
+            if submits.search(p.read_text(encoding="utf-8"))] == []
 
 
 def test_jobs_imports_no_kind_module() -> None:

@@ -26,8 +26,8 @@ pytestmark = pytest.mark.integration
 async def make_client(
     postgres_url, minio_endpoint, amqp_url, redis_url, monkeypatch,
     _alembic_applied, invitee):
-    # `_alembic_applied` is this suite's migration gate; /extract/document
-    # touches the document table, so the schema must exist.
+    # `_alembic_applied` is this suite's migration gate: logging in reads the
+    # user table, so the schema must exist.
     @asynccontextmanager
     async def _make(**overrides: str):
         env = {
@@ -143,22 +143,3 @@ async def test_post_schema_validate_reports_without_writing(make_client) -> None
     assert bad.json()["valid"] is False
     assert bad.json()["field_count"] == 0
     assert after["source"] == "seed"
-
-
-async def test_extract_document_reads_the_stored_schema(make_client) -> None:
-    """The whole point of making the schema writable: an edit takes effect on
-    the next extraction with no redeploy. Proven by shrinking the schema to
-    one module and checking /extract/document 404s on an unknown doc_key
-    AFTER the schema resolves -- i.e. the stored copy was the one loaded."""
-    async with make_client() as client:
-        current = (await client.get("/schema")).json()
-        doc = current["schema_document"]
-        doc["modules"] = doc["modules"][:1]
-        put = await client.put(
-            "/schema", json={"base_version": current["version"], "schema_document": doc}
-        )
-        assert put.status_code == 200
-        assert put.json()["field_count"] < current["field_count"]
-
-        r = await client.post("/extract/document", json={"doc_key": "no-such-key"})
-    assert r.status_code in (404, 503)

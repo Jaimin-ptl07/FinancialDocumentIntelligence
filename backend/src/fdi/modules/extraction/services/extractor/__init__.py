@@ -22,7 +22,7 @@ section-chunk candidate is untouched), prompts the client with the unit's
 fields batched into as few calls as `CallLimits` allow, then again for the ones
 a reply left out (schema v3.1's "Retrieve-once, extract-many"; #184), and
 assembles one output_contract record per field.
-extract_document groups fields into Retrieval Units (group_fields_by_unit)
+extract_fields groups fields into Retrieval Units (group_fields_by_unit)
 and runs one retrieval per unit and its LLM calls, then restores the caller's
 field order -- NOT one call per field, the pre-batching behaviour.
 ExtractorClient.extract(*, system, user, meta) -> Mapping is SYNCHRONOUS,
@@ -42,12 +42,11 @@ unit's fields to well-formed null records, never the whole document's batch
 -- extract_field does the same at field granularity for its own callers.
 The basis/render helpers below are pure guarded-total functions (never
 raise on any input shape), matching the pure `domain` posture even though
-they live in this service module (they read the two artifacts extract_document
+they live in this service module (they read the two artifacts extract_fields
 already fetched, not fresh I/O of their own).
 
 ExtractContext carries doc_id AND doc_key AND version (resolved ONCE by the
-caller -- the /extract/document route, which already looks the document up
-by doc_key to 404 on an unknown one) rather than just doc_id. hybrid_search's
+caller) rather than just doc_id. hybrid_search's
 `filters` are doc_key/version-keyed, not doc_id-keyed; carrying all three on
 the context lets extract_field scope hybrid_search to THIS document/version
 directly, with no per-field `DocumentRepository.get` lookup inside the loop
@@ -57,6 +56,6 @@ resolving only doc_id would require.
 The module is a package, split along its sections with every body
 verbatim: `prompting` (the client seam, ExtractContext, the pinned call and its
 billing), `batching` (one Retrieval Unit's pool, filters, render and calls,
-and the per-document artifacts it reads) and `orchestrator` (`extract_fields`,
-`extract_document`, and the `extract` / `factsheet` jobs). Nothing is
+and the per-document artifacts it reads) and `orchestrator` (`extract_fields`).
+Nothing is
 re-exported here; import from the submodule that holds a name."""

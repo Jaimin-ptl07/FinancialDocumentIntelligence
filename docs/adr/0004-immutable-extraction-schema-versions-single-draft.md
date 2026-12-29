@@ -32,5 +32,5 @@ A version per Field edit would make an Invitee's ten-minute editing session prod
 ## Consequences
 
 - `extraction_schema`, `extraction_schema_version`, `extraction_field`, `extraction_schema_draft`, `field_read`, `value_review`, `extraction_run`, `extraction_run_report` and `extraction_run_item` replace the one-JSON-object-per-Report extraction cache in object storage (migration 0019, additive).
-- `POST /extract/document` keeps its response shape and keeps reading the configured schema document. It is served by the same per-Field cache: adding one Field to that schema extracts only that Field. It still writes its MinIO extraction record for existing readers (`score_pipeline.py`, the factsheet), but it no longer reads that record as a cache.
+- `POST /extract/document` keeps its response shape and keeps reading the configured schema document. It is served by the same per-Field cache: adding one Field to that schema extracts only that Field. It still writes its MinIO extraction record for existing readers (`score_pipeline.py`, the factsheet), but it no longer reads that record as a cache. *(#62, 2026-12-29: the route and the factsheet are retired; see ADR-0022.)*
 - Concurrent runs that read the same Field for the same Report converge on one read (a unique index on the live key). The worst case is paying for a duplicate call, never storing two live values.

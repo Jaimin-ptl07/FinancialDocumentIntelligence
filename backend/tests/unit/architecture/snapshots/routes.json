@@ -471,30 +471,6 @@
   ],
   [
     [
-      "POST"
-    ],
-    "/extract/document",
-    "extract_document_route",
-    "extract_document_route_extract_document_post",
-    "JobAccepted",
-    [
-      "require_access_token"
-    ]
-  ],
-  [
-    [
-      "POST"
-    ],
-    "/factsheet/document",
-    "factsheet_document_route",
-    "factsheet_document_route_factsheet_document_post",
-    "JobAccepted",
-    [
-      "require_access_token"
-    ]
-  ],
-  [
-    [
       "GET"
     ],
     "/schema",

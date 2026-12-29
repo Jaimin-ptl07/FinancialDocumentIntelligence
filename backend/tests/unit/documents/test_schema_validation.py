@@ -1,8 +1,7 @@
 """Pure validation of a v3.1 field-extraction schema document.
 
 The gate on PUT /schema: a UI that saves a structurally broken schema would
-turn POST /extract/document into a silent no-op (exactly the regression this
-program's Task 1 exists to fix), so the write must be refused, loudly, with
+leave whatever reads it a silent no-op, so the write must be refused, loudly, with
 a JSON path per problem.
 """
 

@@ -275,7 +275,6 @@ def job_services(session_factory, store, **overrides):
         "vector_store": None,
         "agent_client": None,
         "extractor_client": None,
-        "extraction_schema_path": "",
         "candidates": CANDIDATES,
     }
     fields.update(overrides)

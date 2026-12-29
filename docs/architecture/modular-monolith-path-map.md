@@ -140,17 +140,17 @@ from the spec's map, with its reason).
 | `fdi.core.notes` | `fdi.modules.facts.domain.fog.notes` | `src/fdi/core/notes.py` |
 | `fdi.core.note_plan` | `fdi.modules.facts.domain.fog.note_plan` | `src/fdi/core/note_plan.py` |
 | `fdi.core.statements` | `fdi.modules.facts.domain.fog.statements` | `src/fdi/core/statements.py` |
-| `fdi.core.formula` | `fdi.modules.facts.domain.fog.formula` | `src/fdi/core/formula.py` |
+| `fdi.core.formula` | `fdi.modules.facts.domain.fog.formula` (deleted in #62) | `src/fdi/core/formula.py` |
 | `fdi.core.compose` | `fdi.modules.facts.domain.fog.compose` | `src/fdi/core/compose.py` |
 | `fdi.core.financial_facts` | `fdi.modules.facts.domain.financial_facts` | `src/fdi/core/financial_facts.py` |
 | `fdi.core.fact_projection` | `fdi.modules.facts.domain.projection` | `src/fdi/core/fact_projection.py` |
-| `fdi.core.derivation` | `fdi.modules.facts.domain.derivation` | `src/fdi/core/derivation.py` |
+| `fdi.core.derivation` | `fdi.modules.facts.domain.derivation` (deleted in #62) | `src/fdi/core/derivation.py` |
 | `fdi.core.validation` | `fdi.modules.facts.domain.validation` | `src/fdi/core/validation.py` |
 | `fdi.core.confidence` | `fdi.modules.facts.domain.confidence` | `src/fdi/core/confidence.py` |
 | `fdi.core.coverage` | `fdi.modules.facts.domain.coverage` | `src/fdi/core/coverage.py` |
 | `fdi.core.factsheet` | `fdi.modules.facts.domain.factsheet` | `src/fdi/core/factsheet.py` |
-| `fdi.core.xbrl` | `fdi.modules.facts.domain.xbrl` | `src/fdi/core/xbrl.py` |
-| `fdi.core.ratios` | `fdi.modules.facts.domain.ratios` | `src/fdi/core/ratios.py` |
+| `fdi.core.xbrl` | `fdi.modules.facts.domain.xbrl` (deleted in #62) | `src/fdi/core/xbrl.py` |
+| `fdi.core.ratios` | `fdi.modules.facts.domain.ratios` (deleted in #62) | `src/fdi/core/ratios.py` |
 | `fdi.core.taxonomy` | `fdi.modules.facts.domain.taxonomy` | `src/fdi/core/taxonomy.py` |
 | `fdi.core.calculation` | `fdi.modules.facts.domain.calculation` | `src/fdi/core/calculation.py` |
 | `fdi.core.comparison` | `fdi.modules.facts.domain.comparison` | `src/fdi/core/comparison.py` |

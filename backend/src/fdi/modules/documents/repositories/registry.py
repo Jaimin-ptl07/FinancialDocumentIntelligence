@@ -764,7 +764,7 @@ class RegistryRepository:
     async def stage_cost_totals(self, *, prices: UsagePrices) -> dict[str, CorpusCostTotals]:
         """{stage_name: totals} for every stage that cost anything: "ocr"
         (page charges) plus each stage whose LLM calls carry a stage_run_id.
-        /ask and extract_document run outside run_stage, so they have no
+        /ask and field extraction run outside run_stage, so they have no
         stage_run_id and no stage entry here -- they only ever appear in
         corpus_cost_totals. A stage with zero billable events is simply
         absent from the returned dict.

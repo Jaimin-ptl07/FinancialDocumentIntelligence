@@ -1,7 +1,7 @@
 """Admitting, persisting and publishing an API job (T5, T7, S6).
 
 Shared by every route that queues expensive work -- the unversioned routes
-(`/ask`, `/extract/document`, `/eval`, ...) and the `/api/v1/` resources
+(`/ask`, `/eval`) and the `/api/v1/` resources
 (Extraction runs) -- so there is exactly one admission path: one rate limit,
 one refund rule, one place the job row becomes visible before its message is
 published.
@@ -30,7 +30,7 @@ log = structlog.get_logger(__name__)
 # Job kinds whose model spend counts against the Invitee's daily cap and that
 # are not Agent runs (an Agent run is admitted by AgentRunService.submit,
 # which also turns what is left of the cap into the run's allowance).
-SPEND_CAPPED_JOBS = frozenset({"extraction", "extract"})
+SPEND_CAPPED_JOBS = frozenset({"extraction"})
 
 
 async def submit_job(

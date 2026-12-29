@@ -210,6 +210,83 @@ async def test_jobs_are_invisible_to_other_invitees(
 
 
 # --------------------------------------------------------------------------
+# Retired kinds (#62): POST /extract/document and POST /factsheet/document
+# --------------------------------------------------------------------------
+
+
+async def _old_job(session_factory, email: str, kind: str, *, params: dict | None = None,
+                   result: object = None) -> str:
+    """An `api_job` row the retired route left behind: succeeded when it has a
+    `result`, else still queued."""
+    from fdi.modules.identity.repository import UserRepository
+    from fdi.modules.jobs import JobRepository
+
+    job_id = str(uuid.uuid4())
+    async with session_factory() as s:
+        user = await UserRepository(s).get_by_email(email)
+        jobs = JobRepository(s)
+        await jobs.create(job_id=job_id, user_id=user.id, kind=kind,
+                          params={"doc_key": "acme", "module": None, "force": False,
+                                  **(params or {})},
+                          correlation_id="c-old")
+        if result is not None:
+            await jobs.mark_succeeded(job_id, result)
+        await s.commit()
+    return job_id
+
+
+async def test_old_results_of_retired_kinds_still_list_and_open(
+    make_client, session_factory, _alembic_applied
+) -> None:
+    creds = await _new_invitee(session_factory)
+    record = {"field_name": "Revenue", "tag": "REV", "origin": "extracted", "value": 10.0,
+              "source": {"page": 1, "snippet": "Revenue 10", "evidence_ids": ["d:t0"],
+                         "bounding_regions": {"current": [], "prior": []}},
+              "confidence": 0.9, "answered": True}
+    extract = await _old_job(session_factory, creds[0], "extract", result={
+        "doc_key": "acme", "module": None, "schema_version": 1, "doc_id": "d",
+        "field_count": 1, "fields": [record], "extraction_key": "extractions/d/v2/h.json"})
+    bundle = await _old_job(session_factory, creds[0], "factsheet", params={"format": "json"},
+                            result={"doc_key": "acme", "facts": {}})
+    xbrl = await _old_job(session_factory, creds[0], "factsheet", params={"format": "xbrl"},
+                          result="<xbrl/>")
+
+    async with make_client(creds=creds) as client:
+        listed = {j["job_id"] for j in (await client.get("/jobs")).json()["jobs"]}
+        extracts = (await client.get("/jobs?kind=extract")).json()["jobs"]
+        status = (await client.get(f"/jobs/{extract}")).json()
+        opened = {j: await client.get(f"/jobs/{j}/result") for j in (extract, bundle, xbrl)}
+    assert {extract, bundle, xbrl} <= listed
+    assert [j["job_id"] for j in extracts] == [extract]
+    assert (status["status"], status["kind"]) == ("succeeded", "extract")
+    assert all(r.status_code == 200 for r in opened.values())
+    assert opened[extract].json()["fields"][0]["value"] == 10.0
+    assert opened[bundle].json() == {"doc_key": "acme", "facts": {}}
+    assert opened[xbrl].headers["content-type"].startswith("application/xml")
+    assert opened[xbrl].text == "<xbrl/>"
+
+
+@pytest.mark.parametrize("kind", ["extract", "factsheet"])
+async def test_a_queued_job_of_a_retired_kind_ends_failed(
+    kind, make_client, session_factory, store, _alembic_applied
+) -> None:
+    from fdi.modules.jobs import execute_job
+
+    creds = await _new_invitee(session_factory)
+    job_id = await _old_job(session_factory, creds[0], kind)
+    services = job_services(session_factory, store)
+    await execute_job(job_id, services)
+    await execute_job(job_id, services)  # redelivered: already terminal
+    async with make_client(creds=creds) as client:
+        polled = (await client.get(f"/jobs/{job_id}")).json()
+        assert (await client.get(f"/jobs/{job_id}/result")).status_code == 409
+        for path in ("/extract/document", "/factsheet/document"):
+            assert (await client.post(path, json={"doc_key": "acme"})).status_code == 404
+    assert polled["status"] == "failed"
+    assert "/api/v1/extractions" in polled["error"]
+
+
+# --------------------------------------------------------------------------
 # /eval
 # --------------------------------------------------------------------------
 

@@ -4382,35 +4382,6 @@
         "title": "ExportOut",
         "type": "object"
       },
-      "ExtractRequest": {
-        "properties": {
-          "doc_key": {
-            "title": "Doc Key",
-            "type": "string"
-          },
-          "force": {
-            "default": false,
-            "title": "Force",
-            "type": "boolean"
-          },
-          "module": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Module"
-          }
-        },
-        "required": [
-          "doc_key"
-        ],
-        "title": "ExtractRequest",
-        "type": "object"
-      },
       "ExtractionIn": {
         "properties": {
           "field_ids": {
@@ -19107,96 +19078,6 @@
         "summary": "Run Eval Endpoint"
       }
     },
-    "/extract/document": {
-      "post": {
-        "description": "Queue schema-driven extraction (T5). 503/404/409 are still answered\nsynchronously -- unconfigured client, unknown doc_key, pipeline not yet\nindexed -- so only work that can succeed becomes a job.",
-        "operationId": "extract_document_route_extract_document_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExtractRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobAccepted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Extract Document Route"
-      }
-    },
-    "/factsheet/document": {
-      "post": {
-        "description": "Queue a factsheet (T5). `format` is fixed at submit: the result is the\nJSON bundle, or -- for \"xbrl\" -- the instance document as application/xml.",
-        "operationId": "factsheet_document_route_factsheet_document_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "format",
-            "required": false,
-            "schema": {
-              "default": "json",
-              "title": "Format",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ExtractRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "202": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobAccepted"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Factsheet Document Route"
-      }
-    },
     "/graph/neighbors": {
       "post": {
         "operationId": "graph_neighbors_graph_neighbors_post",
@@ -19615,7 +19496,7 @@
         "summary": "Get Schema"
       },
       "put": {
-        "description": "Replace the schema. Validated, version-stamped, and concurrency-checked.\n\n`base_version` must equal the CURRENT document's version or the write is\nrefused 409 with both versions named -- two people editing the same\nschema in two browser tabs must not silently clobber each other, and the\nloser needs to know what it should have been based on.\n\nThe new version is stamped SERVER-side by bumping the patch component\n(3.1.0 -> 3.1.1); any `version` inside the submitted document is\noverwritten. A client-chosen version is a second thing to validate and to\ndisagree about, and a monotonic patch bump is exactly what an edit-in-a-UI\nproduces.\n\nA document that fails structural validation is refused 422 with one\nJSON-path-prefixed error per problem, and NOTHING is written: a saved\nschema that parses to zero fields would turn POST /extract/document into\na silent no-op with a 200 response, which is the precise failure this\nendpoint's own program exists to have fixed once already.",
+        "description": "Replace the schema. Validated, version-stamped, and concurrency-checked.\n\n`base_version` must equal the CURRENT document's version or the write is\nrefused 409 with both versions named -- two people editing the same\nschema in two browser tabs must not silently clobber each other, and the\nloser needs to know what it should have been based on.\n\nThe new version is stamped SERVER-side by bumping the patch component\n(3.1.0 -> 3.1.1); any `version` inside the submitted document is\noverwritten. A client-chosen version is a second thing to validate and to\ndisagree about, and a monotonic patch bump is exactly what an edit-in-a-UI\nproduces.\n\nA document that fails structural validation is refused 422 with one\nJSON-path-prefixed error per problem, and NOTHING is written: a saved\nschema that parses to zero fields would leave the FOG stages nothing to\nmap to, silently.",
         "operationId": "put_schema_schema_put",
         "requestBody": {
           "content": {

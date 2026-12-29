@@ -2,7 +2,9 @@
 
 **Written:** 2026-08-03 (branch `fix/document-level-basis-scoping`) · **Updated:** 2026-12-12
 (file paths, stage list, services, layering and run commands brought up to date
-with `main` after the modular-monolith restructure, ADR-0027)
+with `main` after the modular-monolith restructure, ADR-0027) · 2026-12-29:
+`POST /extract/document` and `POST /factsheet/document` retired (#62); §9 now
+describes the engine as `/api/v1/extractions` runs it
 **Scope:** what actually *runs* today, step by step, from a PDF upload to a
 field-extraction record. Everything below was read out of the code, not the
 specs; where a spec describes something not yet wired, it is called out in
@@ -17,9 +19,9 @@ specs; where a spec describes something not yet wired, it is called out in
 > home; [modular-monolith.md](modular-monolith.md) is the guide to the layout.
 >
 > **What this document does not cover.** It follows a PDF through ingestion and
-> the schema-document extraction engine. The Financial Object Graph and the
-> Financial facts projection (§7.6 lists their stages), the `/api/v1` Extraction
-> runs (which call the same engine, §9), hybrid retrieval as the research agent
+> the extraction engine. The Financial Object Graph and the
+> Financial facts projection (§7.6 lists their stages), Extraction schemas and
+> review around the engine, hybrid retrieval as the research agent
 > uses it, and the agents themselves are described in
 > [modular-monolith.md](modular-monolith.md) §6 (the agentic research trace) and
 > in the ADRs.
@@ -50,21 +52,21 @@ registry:
                                                │ chunks in Milvus
                                                ▼
                           ┌─────────────────────────────────────────────┐
-   job ◀─POST /extract/document─┤ EXTRACTION JOB (Celery, kind `extract`) │
-   (GET /jobs/{id}/result)      │ schema → units → retrieval → LLM → records │
+   run ◀─POST /api/v1/extractions─┤ EXTRACTION RUN (Celery, kind `extraction`) │
+   (GET /api/v1/extractions/{id})  │ schema → units → retrieval → LLM → reads   │
                           └─────────────────────────────────────────────┘
 ```
 
 **Half 1 (ingestion)** is a content-addressed, cached, fan-out DAG driven by
 Celery. It is *document-shaped*: it knows nothing about the field schema.
 
-**Half 2 (extraction)** is a queued job (`POST /extract/document` answers 202
-with a `job_id`; a Celery worker runs it and the result is read from
-`GET /jobs/{job_id}/result`). It is *schema-shaped*: it reads the
-field-extraction schema, groups fields into Retrieval Units, and runs one
-retrieval per unit, and as few LLM calls as its size allows (§9.9). The `/api/v1/extractions` runs (stored
-Extraction schemas, ADR-0004/0023) call the same engine
-(`modules/extraction/services/extractor/orchestrator.py::extract_fields`).
+**Half 2 (extraction)** is a queued Extraction run (`POST /api/v1/extractions`
+answers 202 with a `run_id`; a Celery worker runs it and the values are read from
+`GET /api/v1/extractions/{run_id}/results`). It is *schema-shaped*: it reads a
+version of a stored Extraction schema (ADR-0004/0023), groups its Fields into
+Retrieval Units, and runs one retrieval per unit, and as few LLM calls as its size
+allows (§9.9). The engine is
+`modules/extraction/services/extractor/orchestrator.py::extract_fields`.
 
 The seam between them is deliberate. Ingestion is expensive and cached
 forever; extraction is cheap to re-run against a new schema.
@@ -497,7 +499,7 @@ not configured"}` rather than raising — **an unconfigured optional backend is 
 reportable outcome, not a KeyError.**
 
 `index` reaching `done` is the definition of "this document is ready", and
-`POST /extract/document` returns **409** until it does.
+`POST /api/v1/extractions` refuses the Report (**422**) until it does.
 
 ### 7.5 Side branches (not read by the extraction engine)
 
@@ -554,7 +556,8 @@ MinIO   documents/{checksum}.pdf
         …one per stage…
         artifacts/{doc_id}/index/v4/{hash}.json
         schema/field-extraction-schema.json          (only if PUT /schema was used)
-        extractions/{doc_id}/v2/{schema_hash}.json   (written by extraction)
+        extractions/{doc_id}/v2/{schema_hash}.json   (old: written only by the
+                                                      routes retired in #62)
 
 Postgres  document row (id, checksum, doc_key, version, filename, byte_size)
           stage_run rows (stage, version, input_hash, output_hash,
@@ -564,6 +567,7 @@ Postgres  document row (id, checksum, doc_key, version, filename, byte_size)
             (ON DELETE CASCADE from document, ADR-0026)
           the Report's Company link (from `issuer`) and, once `fog_reason`
             and `issuer` are done, its Observations and Financial facts
+          field_read rows, once an Extraction run has read it
 
 Milvus    fdi_chunks_v3 (FDI_MILVUS_COLLECTION): one row per chunk,
           dense + BM25 sparse + basis/kind scalars
@@ -574,31 +578,41 @@ Inspect any of it: `GET /documents/{doc_id}/stages`,
 
 ---
 
-## 9. Extraction — `POST /extract/document`
+## 9. Extraction — `POST /api/v1/extractions`
 
-**Route:** [`modules/extraction/routers/schema_document.py`](../../backend/src/fdi/modules/extraction/routers/schema_document.py)
+**Route:** [`modules/extraction/routers/extractions.py`](../../backend/src/fdi/modules/extraction/routers/extractions.py)
+**Run:** [`modules/extraction/services/runs.py`](../../backend/src/fdi/modules/extraction/services/runs.py),
+[`execution.py`](../../backend/src/fdi/modules/extraction/services/execution.py)
 **Engine:** [`modules/extraction/services/extractor/`](../../backend/src/fdi/modules/extraction/services/extractor/)
 (`orchestrator.py`, `batching.py`, `prompting.py`)
 + [`modules/extraction/domain/extractor.py`](../../backend/src/fdi/modules/extraction/domain/extractor.py)
 
-Request: `{doc_key, module?, force?}`. The route checks the preconditions below
-synchronously (503/404/409), then queues a **job** of kind `extract` and answers
-**202** `{job_id, correlation_id, status}`. A Celery worker (`fdi.run_job`, queue
-`celery`) runs the extraction — it is not a stage, has no `stage_run` row, and
-can take minutes. Poll `GET /jobs/{job_id}`; the records are at
-`GET /jobs/{job_id}/result`.
+Request: `{schema_id, version?, report_ids, field_ids?, force_field_ids?, use_draft?}`.
+The route checks the preconditions below synchronously, then queues a **job** of
+kind `extraction` and answers **202** `{run_id, job_id, correlation_id, status}`. A
+Celery worker (`fdi.run_job`, queue `celery`) runs it — it is not a stage, has no
+`stage_run` row, and can take minutes. Poll `GET /api/v1/extractions/{run_id}`; the
+values are at `.../results`, one Report's record at `.../reports/{doc_id}/record`.
+
+> **Retired (#62, 2026-12-29):** `POST /extract/document` and
+> `POST /factsheet/document` ran this engine over the configured schema *document*
+> (§9.2). Both now answer 404. Their old jobs still list and open; one still queued
+> ends `failed` with a message naming this route.
 
 ### 9.1 Preconditions
 
-1. `doc_key` → all versions → take the **latest**. 404 if none.
-2. `latest_run(doc.id, "index").status == "done"`, else **409**. Without this
-   check every unit's search legitimately returns nothing and extraction would
-   succeed with a well-formed null for every field — indistinguishable from
-   "this company reports nothing".
+1. Every `report_ids` entry exists, else 404.
+2. Its `index` stage is `done`, else **422**. Without this check every unit's
+   search legitimately returns nothing and extraction would succeed with a
+   well-formed null for every field — indistinguishable from "this company
+   reports nothing".
 3. `extractor_client` configured (`FDI_GPT_ENDPOINT`/`FDI_GPT_KEY`), else 503.
 
-### 9.2 Load the schema
+### 9.2 The configured schema document (not what a run reads)
 
+A run reads a stored schema version from Postgres. The older schema **document**
+is still loaded by the FOG stages (`fog_mapping`, `fog_reason`), the Financial
+facts projection, `fdi-facts` and the registry's FOG eval.
 `load_schema(store, seed_path)` is **read-through**:
 
 * if `schema/field-extraction-schema.json` exists in MinIO → use it (source
@@ -608,22 +622,22 @@ can take minutes. Poll `GET /jobs/{job_id}`; the records are at
 
 The on-disk file is an **immutable seed**: the Dockerfile COPYs it into the
 image, so an in-container write vanishes on the next `up` or leaves each replica
-with a private schema. `PUT /schema` writes the bucket copy and takes effect on
-the very next extraction, no redeploy.
+with a private schema. `PUT /schema` writes the bucket copy; its content is part
+of those stages' cache keys, so their next run uses the new document, no redeploy.
 
-**Currently live:** the seed, **v3.2.0 — 15 modules, 17 Retrieval Units,
-190 extractable fields.**
-(The taxonomy-derived **v4.2.0** — 4 modules, 4 units, 402 fields, 368 with
-`note_aliases` — is what the recent measurement runs used; it is loaded by
-`PUT /schema`, not by default. See §12.)
+The seed is **v3.2.0 — 15 modules, 17 Retrieval Units, 190 extractable fields**,
+none of them tagged; the FOG maps concepts only from a tagged (v4.x) document
+saved with `PUT /schema` or set as the seed.
 
 ### 9.3 Schema → `FieldSpec`s
 
-`parse_field_specs(schema, module?)` flattens
-`modules → retrieval_units → fields` (recursing into v4's **nested** group
-nodes) into a flat `list[FieldSpec]`.
+A run turns each Field of its schema version into a `FieldSpec`
+(`modules/extraction/services/views.py::to_engine_fields`). `parse_field_specs(schema)`
+does the same for a schema document and now serves only `/schema`'s field counts:
+it flattens `modules → retrieval_units → fields` (recursing into v4's **nested**
+group nodes) into a flat `list[FieldSpec]`.
 
-Rules applied while flattening:
+Rules applied while flattening a document:
 
 * a node with a non-empty `fields` list is a **group** → recurse, emit nothing;
 * `origin == "derived"` → skipped (it is computed, not extracted);
@@ -640,15 +654,15 @@ Rules applied while flattening:
 
 ### 9.4 Cache
 
-`extractions/{doc_id}/v2/{sha256(field_paths)}.json`. Unless `force: true`, a
-hit is returned verbatim with **zero retrieval and zero LLM calls**. Keyed on
-the field schema, so re-extracting under a revised schema writes a *new* object
-instead of overwriting — comparing the two is the point.
+Every answer is an immutable `field_read` row, keyed per Field (ADR-0004): Report
+version × Field × definition hash × retrieval version × prompt version × model. A
+fresh read is reused with **zero retrieval and zero LLM calls**; only missing,
+stale, previously failed or forced Fields are read.
 
 ### 9.5 Read three artifacts ONCE, and resolve basis for the whole document
 
 `provenance` (geometry), `structure` (geometry + table rendering), `basis`
-(scoping) are read once per request — with 190–402 fields, a per-field read
+(scoping) are read once per Report — with 190–402 fields, a per-field read
 would be hundreds of MinIO round trips.
 
 Then `group_fields_by_unit(fields)` → `UnitSpec`s (order-preserving; a blank
@@ -887,10 +901,10 @@ simply had nothing to disclose. Coverage can now separate **absent** from
 * `_attach_regions` adds `source.bounding_regions = {current: [...], prior: [...]}`
   — cell-precise when the field's keywords match a table row, else the
   whole-table/whole-section fallback.
-* `build_extraction_record` → `extractions/{doc_id}/v2/{schema_hash}.json`.
-  A failed write is logged and the result is still returned: losing the durable
-  copy is a degradation, not a reason to discard 200 fields already paid for.
-* `await ctx.session.commit()` in the job (`orchestrator.py`) — `record_llm_usage` only flushes.
+* Each call's answers are stored as `field_read` rows and committed before the next
+  call starts (`orchestrator.py`), so a crashed run keeps what it paid for.
+* `build_extraction_record` builds the scoring record served by
+  `GET /api/v1/extractions/{run_id}/reports/{doc_id}/record`.
 
 ### 9.12 The one non-obvious failure mode, recorded in the code
 
@@ -902,34 +916,24 @@ and the rest empty. Costing is bookkeeping; it must never take extraction down.
 
 ---
 
-## 10. The audit layer — `POST /factsheet/document`
+## 10. The audit layer (retired)
 
-Queued like `/extract/document` (job kind `factsheet`; 202 with a `job_id`,
-result at `GET /jobs/{job_id}/result`). The job runs the same extraction over
-the **whole** schema, then layers pure engines
-(`modules/facts/domain/factsheet.py::document_factsheet`):
+`POST /factsheet/document` ran the whole schema document through the engine and
+layered derivation, ratios, validation, calibration, coverage and an XBRL export on
+top. It was retired in #62 (2026-12-29) with the code only it used
+(`derivation.py`, `ratios.py`, `xbrl.py`, `fog/formula.py`, the factsheet bundle).
+What still runs, inside `fog_reason` and the Financial fact service (§7.6):
 
-1. **Derivation** — compute `do not tag` subtotals from extracted values via each
-   subtotal's own formula, resolved to sibling tags by `sr_no`, run to a
-   **fixpoint** so a subtotal built on other subtotals resolves once its inputs
-   do. Confidence propagates as the MIN of inputs. A subtotal with unresolved or
-   missing operands is emitted with `status: "unresolved"|"missing_inputs"` and
-   **no value** — a bank product must never publish a guessed number.
-2. **Ratios** — computed from the merged fact map.
-3. **Validation** — three families, each fully traceable (rule, tags, expected vs
+1. **Composition** — totals from the schema's declared formulas (`fog/compose.py`);
+   Metrics from the Calculation engine (`calculation.py`, ADR-0007).
+2. **Validation** — three families, each fully traceable (rule, tags, expected vs
    actual, delta, tolerance, severity): *reconciliation* (reported total vs
    sum-of-parts), *identity* (Assets = Liabilities + Equity, seeded as `warn`),
    *domain* (a negative reported total wants a human).
-4. **Confidence calibration** — `triangulate()` corroborates a tag read from both
-   the face and its note (agreement boosts, disagreement lowers and flags —
-   never silently picks a side); `calibrate()` folds validation outcomes into
+3. **Confidence calibration** — `calibrate()` folds validation outcomes into
    bands: high / needs_review / low / failed.
-5. **Coverage** — against the fixed taxonomy tag list: found / derived /
-   genuinely absent. The completeness assertion an auditor tests, inverted into
-   something machine-checkable.
-6. **`?format=xbrl`** (fixed at submit) → the job result is an XBRL instance
-   document (`application/xml`); otherwise the JSON bundle plus
-   `calculation_arcs`.
+4. **Coverage** — against the schema's tag list: found / derived / genuinely
+   absent, over the rows `factsheet.py::rows_from_schema` reads.
 
 ---
 
@@ -966,18 +970,13 @@ curl -s -X POST localhost:8000/documents/<doc_id>/ocr -H "$AUTH"
 curl -s localhost:8000/documents/<doc_id>/stages -H "$AUTH"
 #    wait for  index: done
 
-# 5. extract (queued: 202 with a job_id)
-curl -s -X POST localhost:8000/extract/document -H "$AUTH" \
+# 5. extract (queued: 202 with a run_id)
+curl -s localhost:8000/api/v1/extraction-schemas -H "$AUTH"    # pick a schema id
+curl -s -X POST localhost:8000/api/v1/extractions -H "$AUTH" \
      -H 'content-type: application/json' \
-     -d '{"doc_key":"TCS-FY2025-26"}'
-curl -s localhost:8000/jobs/<job_id> -H "$AUTH"          # until "succeeded"
-curl -s localhost:8000/jobs/<job_id>/result -H "$AUTH"   # the records
-
-# optional: audit bundle / XBRL (also jobs; read the result the same way)
-curl -s -X POST 'localhost:8000/factsheet/document' -H "$AUTH" \
-     -H 'content-type: application/json' -d '{"doc_key":"TCS-FY2025-26"}'
-curl -s -X POST 'localhost:8000/factsheet/document?format=xbrl' -H "$AUTH" \
-     -H 'content-type: application/json' -d '{"doc_key":"..."}'
+     -d '{"schema_id":"<schema_id>","report_ids":["<doc_id>"]}'
+curl -s localhost:8000/api/v1/extractions/<run_id> -H "$AUTH"          # until "succeeded"
+curl -s localhost:8000/api/v1/extractions/<run_id>/results -H "$AUTH"  # the values
 
 # cost
 curl -s localhost:8000/documents/<doc_id>/cost -H "$AUTH"
@@ -986,16 +985,16 @@ curl -s localhost:8000/documents/<doc_id>/cost -H "$AUTH"
 If you keep a local `docker/compose.override.yml` that remaps host ports, add
 it as an extra `-f` and use the remapped API port instead of 8000.
 
-Swap the schema without a redeploy: `PUT /schema` (validated by
+Swap the FOG's schema document without a redeploy: `PUT /schema` (validated by
 `validate_extraction_schema` — the gate exists to reject a schema that parses to
-**zero** fields, which would turn extraction into a silent no-op),
-then `POST /extract/document` with `force: true`.
+**zero** fields, which would leave its readers a silent no-op), then re-dispatch
+`fog_mapping`, which can make paid model calls.
 
 **Rough cost/time for one ~300-page report:** OCR is one Azure DI call billed per
 page; `semantic` is one LLM call per AST section (the dominant LLM cost, cached
 forever); `fog_mapping` calls Azure OpenAI only for lines that mapping memory
-and lexical matching cannot map; embedding ~210 s on CPU; extraction is one LLM
-call per Retrieval Unit (17 units on v3.2, 4 on v4.2).
+and lexical matching cannot map; embedding ~210 s on CPU; extraction is one or
+more LLM calls per Retrieval Unit (§9.9).
 
 ---
 
@@ -1009,7 +1008,7 @@ markdown rendering · note-map construction and note-follow injection ·
 content-anchored face-page detection
 (`modules/facts/domain/fog/statements.py` via `_face_pages`) · unit-batched
 extraction as a queued job · geometry attachment · extraction caching ·
-costing · the factsheet/XBRL layer · the cached note and statement indexes
+costing · the cached note and statement indexes
 (`note_index`, `statement_index`, §7.6) · the FOG stages and the Financial
 facts projection (§7.6), which use the push-model mapper, mapping memory and
 bounded candidate sets (`modules/facts/domain/fog/mapping.py`, `memory.py`,
@@ -1020,7 +1019,7 @@ bounded candidate sets (`modules/facts/domain/fog/mapping.py`, `memory.py`,
 | Module | What it does | Status |
 |---|---|---|
 | `fog/note_plan.py` | `plan_from_face` → `build_note_prompt` → `read_note_reply`: decide which notes to open (by reference, or by title when the face cites none) and what to ask each | imported only by tests |
-| `shared/numbers.py` | Deterministic `parse_amount` (the comma-bug fix) | used by the FOG, the facts projection and answer scoring; the `/extract/document` prompt still asks the model for numbers (with the Indian digit-grouping rule, §9.9) |
+| `shared/numbers.py` | Deterministic `parse_amount` (the comma-bug fix) | used by the FOG, the facts projection and answer scoring; the extraction prompt still asks the model for numbers (with the Indian digit-grouping rule, §9.9) |
 
 The extraction engine still rebuilds its note map and face pages in memory per
 request (§9.6); it does not read the `note_index`/`statement_index` artifacts.
@@ -1028,8 +1027,7 @@ request (§9.6); it does not read the `note_index`/`statement_index` artifacts.
 **Schema state.** The v4.3 per-statement files
 (`field-extraction-schema.v4_3-{pl,assets,liabilities,equity,cashflow}.json`)
 are the note-driven design's target shape. They carry no `extraction_prompt` and
-no unit `retrieval_query`, so **`parse_field_specs` cannot consume them** — they
-are not runnable through today's `/extract/document`.
+no unit `retrieval_query`, so **`parse_field_specs` cannot consume them**.
 `modules/documents/domain/schema.py::validate_composition` is the
 machine-checked gate on them (`derivation.inputs == child concept tags`, one
 formula per concept, no duplicate tags). The merged
@@ -1094,7 +1092,7 @@ Extraction runs, and the source of the 578 Concepts of the facts layer.
 | Prompts, rerank, assemble | [`modules/extraction/domain/extractor.py`](../../backend/src/fdi/modules/extraction/domain/extractor.py) |
 | Extraction orchestration | [`modules/extraction/services/extractor/`](../../backend/src/fdi/modules/extraction/services/extractor/) (`orchestrator.py`, `batching.py`, `prompting.py`) |
 | Schema validation | [`modules/documents/domain/schema.py`](../../backend/src/fdi/modules/documents/domain/schema.py) |
-| Audit layer (factsheet) | [`modules/facts/domain/factsheet.py`](../../backend/src/fdi/modules/facts/domain/factsheet.py) |
+| Validation, calibration, coverage | [`modules/facts/domain/`](../../backend/src/fdi/modules/facts/domain/) (`validation.py`, `confidence.py`, `coverage.py`) |
 | FOG build / mapping / reasoning | [`modules/facts/domain/fog/`](../../backend/src/fdi/modules/facts/domain/fog/) |
 | HTTP surface (route order) | [`api/router.py`](../../backend/src/fdi/api/router.py); each module's `router.py` or `routers/` |
 | Layering rules | [`backend/.importlinter`](../../backend/.importlinter), [modular-monolith.md](modular-monolith.md) |

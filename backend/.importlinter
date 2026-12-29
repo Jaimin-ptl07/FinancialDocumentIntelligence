@@ -408,11 +408,6 @@ allowed_importers =
     fdi.modules.retrieval.services.graphquery
 # row-type use (R11.1): Document; no queries
     fdi.modules.retrieval.services.unified
-# Row-type use (R11.1): the extract/factsheet jobs' submit-time check
-# (`indexed_document`) returns the latest Document row DocumentRepository.list_by_doc_key
-# gave it, annotated as such; it never queries, constructs or mutates one.
-# row-type use (R11.1): Document; no queries
-    fdi.modules.extraction.services.extractor.orchestrator
 
 [importlinter:contract:fdi-public-api-companies]
 name = companies is reached only through its __init__ and domain

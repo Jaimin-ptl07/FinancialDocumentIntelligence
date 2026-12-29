@@ -20,8 +20,8 @@ root (`fdi.api.router.include_routers`) includes at their original positions:
 `search_router` (`/search`, `/retrieve/vector`) right after documents' `router`,
 then companies' `POST /entities/resolve`, then `rt_router`
 (`/entities/{doc_key}/timeline` .. `/documents/{doc_id}/graph/reading-order`),
-then research's `/ask` and extraction's `/extract/document` ..
-`/schema/validate`. The route table keeps its order."""
+then research's `/ask` and extraction's `/schema` and `/schema/validate`.
+The route table keeps its order."""
 
 import asyncio
 from collections.abc import Mapping

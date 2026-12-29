@@ -1,4 +1,4 @@
-"""extract_document end-to-end against real Postgres/MinIO with FakeOcr +
+"""The engine (`extract_fields`) end-to-end against real Postgres/MinIO with FakeOcr +
 FakeSemantic + FakeExtractorClient -- NO embedder/vector_store configured
 (hybrid_search degrades to keyword-only, RT-4) and NO Azure OpenAI call
 anywhere in this file. Proves: a text field's pool comes from
@@ -13,7 +13,7 @@ unmatchable, non-numeric field's pool is empty and still yields a
 well-formed {value: None, confidence: 0.0} record (decision 10).
 
 ExtractContext carries doc_id AND doc_key AND version (resolved once by the
-caller -- here, the test itself; in production, the route) so extract_field
+caller -- here, the test itself; in production, the Extraction run) so extract_field
 can scope hybrid_search by {doc_key, version} directly, without an O(fields)
 per-field DocumentRepository.get lookup inside the loop."""
 
@@ -44,7 +44,6 @@ from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
 from fdi.modules.extraction.domain.extractor import ExtractResult, FieldSpec, parse_field_specs
 from fdi.modules.extraction.services.extractor.batching import extract_unit
-from fdi.modules.extraction.services.extractor.orchestrator import extract_document
 from fdi.modules.extraction.services.extractor.prompting import ExtractContext, FakeExtractorClient
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
@@ -53,6 +52,7 @@ from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.modules.usage import UsagePrices
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.integration.extraction_support import read_fields
 
 pytestmark = pytest.mark.integration
 
@@ -219,7 +219,7 @@ async def processed_doc(session_factory, store):
     return doc, marker, embedder, vector_store
 
 
-async def test_extract_document_pools_keyword_candidates_only(
+async def test_extract_fields_pools_keyword_candidates_only(
     session_factory, store, processed_doc
 ) -> None:
     doc, marker, embedder, vector_store = processed_doc
@@ -255,28 +255,24 @@ async def test_extract_document_pools_keyword_candidates_only(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        result = await extract_document(ctx=ctx, fields=fields, client=fake)
+        result = await read_fields(ctx, fields, fake)
 
-    assert result["doc_id"] == doc.id
-    assert result["field_count"] == 3
-    f0, f1, f2 = result["fields"]
+    f0, f1, f2 = result
+    assert {r.doc_id for r in result} == {doc.id}
 
-    assert f0["field_name"] == "Company overview text"
-    assert f0["value"] == "ACME is a manufacturer."
-    assert f0["confidence"] == 0.9
+    assert f0.value == "ACME is a manufacturer."
+    assert f0.confidence == 0.9
 
-    assert f1["field_name"] == "Total assets"
-    assert f1["value"] == 12345.0
-    assert f1["source"]["evidence_ids"] == [f"{doc.id}:t0"]
+    assert f1.value == 12345.0
+    assert f1.provenance["evidence_ids"] == [f"{doc.id}:t0"]
 
-    assert f2["field_name"] == "Unmatchable field"
-    assert f2["value"] is None
-    assert f2["confidence"] == 0.0
+    assert f2.value is None
+    assert f2.confidence == 0.0
     # The model cited nothing (evidence_ids stays the [] it returned), so
     # there is nothing to highlight. page/snippet are NOT asserted None:
     # with a non-empty pool, assemble_result's decision-8 fallback fills
     # them from the top candidate.
-    assert f2["source"]["evidence_ids"] == []
+    assert f2.provenance["evidence_ids"] == []
 
     # B4: geometry rides along on `source`, joined from the provenance
     # (s{i} -> graph node -> OCR paragraph) and structure (t{i} -> the
@@ -286,14 +282,14 @@ async def test_extract_document_pools_keyword_candidates_only(
     # (processed_doc's fake OCR cells carry none), so `current` falls back to
     # resolve_evidence_regions's whole-table/whole-section box exactly as
     # before, just wrapped in the new shape.
-    assert isinstance(f0["source"]["bounding_regions"]["current"], list)
-    assert f0["source"]["bounding_regions"]["prior"] == []
-    assert f1["source"]["bounding_regions"] == {
+    assert isinstance(f0.provenance["bounding_regions"]["current"], list)
+    assert f0.provenance["bounding_regions"]["prior"] == []
+    assert f1.provenance["bounding_regions"] == {
         "current": [{"page_number": 1, "polygon": []}], "prior": [],
     }
     # The unmatchable field cited nothing, so there is nothing to highlight --
     # [] rather than null, and never an exception (decision 10).
-    assert f2["source"]["bounding_regions"] == {"current": [], "prior": []}
+    assert f2.provenance["bounding_regions"] == {"current": [], "prior": []}
 
     # One LLM call per Retrieval Unit -- THREE, because the vector channel
     # gives even RU_NOWHERE a pool. The numeric unit's prompt carries the
@@ -339,7 +335,7 @@ async def test_extract_field_blank_query_pool_is_empty_and_well_formed(
         )
         out = await extract_field(ctx=ctx, field=blank, client=FakeExtractorClient([]))
     # extract_field is the pre-enrichment half: bounding_regions is attached
-    # by extract_document, which is what reads the two artifacts.
+    # by extract_fields, which is what reads the two artifacts.
     # `tag`/`origin` ride on every record since the Fact model (M1): a fact says
     # where it came from even when it came from nowhere.
     assert out == {
@@ -349,7 +345,7 @@ async def test_extract_field_blank_query_pool_is_empty_and_well_formed(
     }
 
 
-async def test_extract_document_makes_one_llm_call_per_unit(
+async def test_extract_fields_makes_one_llm_call_per_unit(
     session_factory, store, processed_doc
 ) -> None:
     """THE batching regression: 5 fields across 2 units must produce 2
@@ -382,20 +378,18 @@ async def test_extract_document_makes_one_llm_call_per_unit(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        result = await extract_document(ctx=ctx, fields=fields, client=fake)
+        result = await read_fields(ctx, fields, fake)
 
     assert len(fake.calls) == 2, f"expected 2 unit calls, got {len(fake.calls)}"
-    assert result["field_count"] == 5
     # input order preserved, NOT unit order
-    assert [r["field_name"] for r in result["fields"]] == ["a", "b", "c", "d", "e"]
-    assert [r["value"] for r in result["fields"]] == ["A", "B", "C", "D", "E"]
+    assert [r.value for r in result] == ["A", "B", "C", "D", "E"]
 
 
-async def test_extract_document_second_call_is_a_cache_hit(
+async def test_extract_fields_second_call_is_a_cache_hit(
     session_factory, store, processed_doc
 ) -> None:
-    """A second call for the same (doc_id, schema) must NOT call the LLM
-    again -- it serves the record the first call already persisted. FakeExtractorClient
+    """A second call for the same Report and Field must NOT call the LLM
+    again -- it serves the read the first call already stored. FakeExtractorClient
     raises AssertionError on an over-call, so this only passes if the cache
     check short-circuits before any retrieval/LLM work."""
     doc, marker, embedder, vector_store = processed_doc
@@ -416,17 +410,17 @@ async def test_extract_document_second_call_is_a_cache_hit(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        first = await extract_document(ctx=ctx, fields=[field], client=fake)
-        second = await extract_document(ctx=ctx, fields=[field], client=fake)
+        first = await read_fields(ctx, [field], fake)
+        second = await read_fields(ctx, [field], fake)
 
     assert len(fake.calls) == 1, "second call must be a cache hit, not a re-extraction"
-    assert second["fields"] == first["fields"]
+    assert [r.id for r in second] == [r.id for r in first]
 
 
-async def test_extract_document_force_bypasses_cache(
+async def test_extract_fields_force_bypasses_cache(
     session_factory, store, processed_doc
 ) -> None:
-    """`force=True` re-runs extraction even when a cached record exists."""
+    """`force=True` re-runs extraction even when a fresh read exists."""
     doc, marker, embedder, vector_store = processed_doc
 
     field = FieldSpec(
@@ -446,14 +440,14 @@ async def test_extract_document_force_bypasses_cache(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        await extract_document(ctx=ctx, fields=[field], client=fake)
-        second = await extract_document(ctx=ctx, fields=[field], client=fake, force=True)
+        await read_fields(ctx, [field], fake)
+        second = await read_fields(ctx, [field], fake, force=True)
 
     assert len(fake.calls) == 2
-    assert second["fields"][0]["value"] == "A2"
+    assert second[0].value == "A2"
 
 
-async def test_extract_document_basis_filter_drops_consolidated_table_for_standalone_unit(
+async def test_extract_fields_basis_filter_drops_consolidated_table_for_standalone_unit(
     session_factory, store,
 ) -> None:
     """TR-1 P4b: a unit's DEFAULT `basis_preference` ("standalone") drops
@@ -596,16 +590,16 @@ async def test_extract_document_basis_filter_drops_consolidated_table_for_standa
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        result = await extract_document(ctx=ctx, fields=[field], client=fake)
+        result = await read_fields(ctx, [field], fake)
 
-    assert result["field_count"] == 1
+    assert [r.value for r in result] == [12345.0]
     assert len(fake.calls) == 1
     _system, user = fake.calls[0]
     assert "12,345" in user
     assert "99,999" not in user
 
 
-async def test_extract_document_gives_table_field_a_cell_precise_box(
+async def test_extract_fields_gives_table_field_a_cell_precise_box(
     session_factory, store,
 ) -> None:
     """A numeric field whose keywords match a table row must get a
@@ -715,9 +709,9 @@ async def test_extract_document_gives_table_field_a_cell_precise_box(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        result = await extract_document(ctx=ctx, fields=[field], client=fake)
+        result = await read_fields(ctx, [field], fake)
 
-    bounding_regions = result["fields"][0]["source"]["bounding_regions"]
+    bounding_regions = result[0].provenance["bounding_regions"]
     assert set(bounding_regions.keys()) == {"current", "prior"}
     assert bounding_regions["current"], "expected cell-precise current-period geometry"
     assert bounding_regions["prior"], "expected cell-precise prior-period geometry"
@@ -789,7 +783,7 @@ async def test_extract_unit_records_usage_when_client_returns_it(
     assert row["output_tokens"] == 15
 
 
-async def test_extract_document_records_no_usage_for_plain_fake_client(
+async def test_extract_fields_records_no_usage_for_plain_fake_client(
     session_factory, store, processed_doc
 ) -> None:
     """FakeExtractorClient's default `usage=None` (used everywhere else in
@@ -811,7 +805,7 @@ async def test_extract_document_records_no_usage_for_plain_fake_client(
             session=s, store=store, embedder=embedder, vector_store=vector_store,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
         )
-        await extract_document(ctx=ctx, fields=fields, client=fake)
+        await read_fields(ctx, fields, fake)
         await s.commit()
 
     async with session_factory() as s:

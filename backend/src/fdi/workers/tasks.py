@@ -264,7 +264,6 @@ async def _run_job_async(job_id: str, *, db_url: str | None = None) -> None:
             vector_store=c.vector_store,
             agent_client=c.agent,
             extractor_client=c.extractor,
-            extraction_schema_path=rt.settings.extraction_schema_path,
             candidates=CANDIDATES,
             lease_seconds=rt.settings.agent_lease_seconds,
             # Registry R2: an Extraction run pins its versions at start.

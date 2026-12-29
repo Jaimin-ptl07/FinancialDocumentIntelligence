@@ -71,7 +71,6 @@ from fdi.modules.evaluation.services.llm_eval import job as llm_eval
 from fdi.modules.extraction.domain import extractor as core_extractor
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.services import execution as extraction_runs
-from fdi.modules.extraction.services.extractor import orchestrator as extractor
 from fdi.modules.extraction.services.extractor.prompting import ExtractorClient
 from fdi.modules.facts import register_erase_hooks as register_facts_erase_hooks
 from fdi.modules.facts import (
@@ -207,7 +206,6 @@ class JobServices:
     vector_store: VectorStore | None
     agent_client: AgentClient | None
     extractor_client: ExtractorClient | None
-    extraction_schema_path: str
     candidates: CandidateRegistry
     # The job lease (see fdi.modules.jobs.service): renewed every quarter of it.
     lease_seconds: int = 120
@@ -223,17 +221,15 @@ def _job_services_serve_every_handler(services: JobServices) -> tuple[object, ..
     each registered handler reads."""
     runtime: JobRuntime = services
     asking: ask.AskJobServices = services
-    extracting: extractor.ExtractJobServices = services
     running: extraction_runs.ExtractionJobServices = services
     evaluating: eval_service.EvalJobServices = services
     llm_evaluating: llm_eval.LlmEvalJobServices = services
-    return runtime, asking, extracting, running, evaluating, llm_evaluating
+    return runtime, asking, running, evaluating, llm_evaluating
 
 
 def _register_job_handlers() -> None:
     """Every job kind, registered by the module that owns it."""
     ask.register_job_handlers(JOB_HANDLERS)
-    extractor.register_job_handlers(JOB_HANDLERS)
     eval_service.register_job_handlers(JOB_HANDLERS)
     extraction_runs.register_job_handlers(JOB_HANDLERS)
     research_reports.register_job_handlers(JOB_HANDLERS)

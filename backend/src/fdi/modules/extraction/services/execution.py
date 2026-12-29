@@ -2,7 +2,8 @@
 Report to a terminal status under the at-least-once contract in
 `fdi.modules.extraction.services.runs`' docstring, and the `extraction` API job
 that calls it. Cut out of `fdi.modules.extraction.services.runs`;
-bodies verbatim."""
+bodies verbatim. Also what is left of the retired `extract` and `factsheet`
+jobs: a refusal (`_retired`)."""
 
 from __future__ import annotations
 
@@ -283,5 +284,21 @@ async def _extraction(params: dict[str, object], services: ExtractionJobServices
         raise
 
 
+RETIRED_JOBS = {"extract": "POST /extract/document", "factsheet": "POST /factsheet/document"}
+"""Job kinds whose route was retired (#62), and that route. Nothing submits one
+any more, but the kinds stay in the vocabulary: old jobs still list and open."""
+
+
+async def _retired(params: dict[str, object], services: object, ref: JobRef) -> object:
+    """A job queued before its route was retired, or redelivered after: refused,
+    so it ends `failed` with a readable error instead of running or retrying."""
+    raise JobRejected(
+        "this kind of job was retired with its route "
+        f"({' and '.join(RETIRED_JOBS.values())}); use POST /api/v1/extractions instead"
+    )
+
+
 def register_job_handlers(registry: JobHandlerRegistry) -> None:
     registry.register("extraction", _extraction)
+    for kind in RETIRED_JOBS:
+        registry.register(kind, _retired)

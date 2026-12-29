@@ -331,8 +331,8 @@ class ExtractionRunItem(Base):
 
 def authoritative_read() -> ColumnElement[bool]:
     """A `field_read` FDI may stand behind (ADR-0023): one not made by a
-    draft run (a published run's, `POST /extract/document`'s, or a run's
-    since gone), or one a run of a PUBLISHED version has used since. A
+    draft run (a published run's, the retired `POST /extract/document`'s,
+    or a run's since gone), or one a run of a PUBLISHED version has used since. A
     draft run's read becomes authoritative only when a published run adopts
     it (reuses it for free), never by being read. Every place a read feeds
     a Report view, a Financial fact or an agent tool filters on this.
