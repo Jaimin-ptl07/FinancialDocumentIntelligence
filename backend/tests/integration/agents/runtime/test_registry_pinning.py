@@ -8,14 +8,16 @@ honoured only for `llm_eval` jobs.
 The registry tables are shared with other modules (the seed tests wipe
 them), so each test seeds what it needs itself."""
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 
 import pytest
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from pydantic import BaseModel
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import get_settings
@@ -32,7 +34,11 @@ from fdi.modules.extraction.services.schemas import SchemaService
 from fdi.modules.jobs import JobRepository
 from fdi.modules.llmops.models import ModelConfigRow, PromptVersionRow
 from fdi.modules.llmops.repository import LlmRegistryRepository
-from fdi.modules.llmops.services.resolver import LlmRegistry, fallback_versions
+from fdi.modules.llmops.services.resolver import (
+    LlmRegistry,
+    PinnedVersions,
+    fallback_versions,
+)
 from fdi.modules.llmops.services.seed import seed_registry
 from fdi.modules.research.graphs import AskGraph
 from fdi.modules.research.supervisor.graph import SupervisorGraph
@@ -43,7 +49,13 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.observability import tracing
 from fdi.shared.llm.call import Operation
 from fdi.workers.composition import ALL_PROMPTS
-from tests.integration.agents.runtime.conftest import BIG_BUDGET, RecordingAgent, run_row
+from tests.integration.agents.runtime.conftest import (
+    BIG_BUDGET,
+    RecordingAgent,
+    event_types,
+    make_stale,
+    run_row,
+)
 from tests.integration.agents.runtime.supervisor_support import (
     Acme,
     RoleAgent,
@@ -353,3 +365,201 @@ async def test_extraction_in_a_run_uses_the_runs_pinned_extract_model(
         (NEW_DEPLOYMENT, model_version)}
     run = await run_row(session_factory, run_id)
     assert run.versions["models"][Operation.EXTRACT_FIELD.value] == model_version
+
+
+# --------------------------------------------------------------------------
+# A registry that stalls (#174): the pin is read BEFORE the run is claimed, so
+# nothing is locked while it is read, and the read is bounded.
+# --------------------------------------------------------------------------
+
+READ_TIMEOUT = 1.0
+
+
+@pytest.fixture
+def bounded_registry(session_factory, seeded) -> LlmRegistry:  # type: ignore[no-untyped-def]
+    return LlmRegistry(session_factory, refresh_seconds=0.0, read_timeout=READ_TIMEOUT,
+                       fallback=fallback_versions(get_settings(), ALL_PROMPTS))
+
+
+@asynccontextmanager
+async def _registry_locked(session_factory) -> AsyncIterator[None]:  # type: ignore[no-untyped-def]
+    """Every registry read waits in Postgres, as behind a migration's lock."""
+    async with session_factory() as s:
+        await s.execute(text("LOCK TABLE llm_prompt_version IN ACCESS EXCLUSIVE MODE"))
+        yield
+        await s.rollback()
+
+
+async def _registry_read_waiting(session_factory) -> None:  # type: ignore[no-untyped-def]
+    async with asyncio.timeout(20):
+        while True:
+            async with session_factory() as s:
+                if await s.scalar(text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+                        "AND datname = current_database() "
+                        "AND query LIKE '%FROM llm_prompt_version%'")):
+                    return
+            await asyncio.sleep(0.02)
+
+
+async def _touch_run(session_factory, run_id: str) -> None:  # type: ignore[no-untyped-def]
+    """Another session updates the run row; raises if somebody holds it."""
+    async with session_factory() as s:
+        await s.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        await s.execute(text("UPDATE agent_run SET request = request WHERE id = :id"),
+                        {"id": run_id})
+        await s.commit()
+
+
+async def _eval_child(session_factory, user_id: str) -> str:  # type: ignore[no-untyped-def]
+    """A run of an `llm_eval` job whose overrides name a real draft."""
+    async with session_factory() as s:
+        draft = await LlmRegistryRepository(s).create_prompt_draft(
+            "ask", "A DRAFT ask prompt.", origin="screen", user_id=None, note=None)
+        job = await JobRepository(s).create(job_id=str(uuid.uuid4()), user_id=user_id,
+                                            kind="llm_eval", params={"child": True},
+                                            correlation_id=str(uuid.uuid4()))
+        await s.commit()
+    return await _submit(
+        session_factory, user_id, "What was revenue?", spec=AskGraph(), api_job_id=job.id,
+        params={"llm_overrides": {"prompt_ids": {"ask": draft.id}, "model_ids": {}}})
+
+
+async def test_a_blocked_registry_holds_no_lock_on_the_run_and_the_run_still_ends(
+    session_factory, make_runtime, user_id, bounded_registry
+) -> None:
+    agent = RecordingAgent([AgentResponse(content="No answer in the filings.")])
+    runtime = make_runtime(agent, registry=bounded_registry)
+    run_id = await _submit(session_factory, user_id, "What was revenue?", spec=AskGraph())
+    async with _registry_locked(session_factory):
+        delivery = asyncio.create_task(runtime.execute(run_id, 1))
+        await _registry_read_waiting(session_factory)
+        await _touch_run(session_factory, run_id)
+        # Still locked: the outage fallback answers, within the bound.
+        assert await asyncio.wait_for(delivery, 20) == "completed"
+    run = await run_row(session_factory, run_id)
+    assert run.versions["source"] == "code_fallback"
+    assert agent.seen[0][0]["content"] == ASK_PROMPT.text
+    assert (await event_types(session_factory, run_id))[:4] == [
+        "run.queued", "run.started", "task.started", "agent.started"]
+
+
+async def test_a_blocked_registry_rejects_a_run_with_overrides(
+    session_factory, make_runtime, user_id, bounded_registry
+) -> None:
+    agent = RecordingAgent([AgentResponse(content="never asked")])
+    runtime = make_runtime(agent, registry=bounded_registry)
+    run_id = await _eval_child(session_factory, user_id)
+    async with _registry_locked(session_factory):
+        delivery = asyncio.create_task(runtime.execute(run_id, 1))
+        await _registry_read_waiting(session_factory)
+        await _touch_run(session_factory, run_id)
+        assert await asyncio.wait_for(delivery, 20) == "failed"
+    assert agent.seen == []  # never run on live
+    run = await run_row(session_factory, run_id)
+    assert run.status == "failed" and run.versions is None
+    assert "registry could not be read for llm_overrides" in run.error
+    assert "TimeoutError" in run.error
+
+
+class _GatedRegistry(LlmRegistry):
+    """Reads what is live, then holds the answer until released."""
+
+    def __init__(self, session_factory) -> None:  # type: ignore[no-untyped-def]
+        super().__init__(session_factory, refresh_seconds=0.0,
+                         fallback=fallback_versions(get_settings(), ALL_PROMPTS))
+        self.pinned, self.release = asyncio.Event(), asyncio.Event()
+
+    async def pin(self) -> PinnedVersions:
+        pinned = await super().pin()
+        self.pinned.set()
+        await self.release.wait()
+        return pinned
+
+
+class _WorkerLost(BaseException):
+    """The worker process dying (see test_durability): nothing handles it."""
+
+
+class _DyingAgent(RecordingAgent):
+    def complete(self, messages, tools, *, meta=None, require_tool=False):  # type: ignore[no-untyped-def]
+        raise _WorkerLost
+
+
+async def test_a_cancel_while_pinning_is_honoured(
+    session_factory, make_runtime, user_id, seeded
+) -> None:
+    registry = _GatedRegistry(session_factory)
+    agent = RecordingAgent([AgentResponse(content="never asked")])
+    runtime = make_runtime(agent, registry=registry)
+    run_id = await _submit(session_factory, user_id, "What was revenue?", spec=AskGraph())
+    delivery = asyncio.create_task(runtime.execute(run_id, 1))
+    await asyncio.wait_for(registry.pinned.wait(), 20)
+    async with session_factory() as s:
+        await s.execute(text("SET LOCAL lock_timeout = '500ms'"))
+        cancelled = await AgentRunService.cancel(s, run_id, user_id)
+        await s.commit()
+    assert cancelled.status == "cancelled"  # no worker holds it yet: at once
+    registry.release.set()
+    assert await asyncio.wait_for(delivery, 20) == "finished"
+    assert agent.seen == []
+    run = await run_row(session_factory, run_id)
+    assert run.status == "cancelled" and run.versions is None
+    assert await event_types(session_factory, run_id) == ["run.queued", "run.cancelled"]
+
+
+async def test_a_worker_lost_while_pinning_leaves_a_run_the_redelivery_executes(
+    session_factory, make_runtime, user_id, registry
+) -> None:
+    gated = _GatedRegistry(session_factory)
+    run_id = await _submit(session_factory, user_id, "What was revenue?", spec=AskGraph())
+    delivery = asyncio.create_task(make_runtime(None, registry=gated).execute(run_id, 1))
+    await asyncio.wait_for(gated.pinned.wait(), 20)
+    delivery.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivery
+    run = await run_row(session_factory, run_id)
+    assert (run.status, run.lease_token, run.versions) == ("queued", None, None)
+
+    agent = RecordingAgent([AgentResponse(content="No answer in the filings.")])
+    assert await make_runtime(agent, registry=registry).execute(run_id, 1) == "completed"
+    assert (await event_types(session_factory, run_id)).count("run.started") == 1
+
+
+@pytest.mark.parametrize("lost", [False, True])
+async def test_versions_another_worker_stored_while_we_pinned_are_kept(
+    session_factory, make_runtime, user_id, registry, lost
+) -> None:
+    """This delivery reads live, slowly. Meanwhile another one claims the run
+    and stores its pin. While that worker lives, this delivery writes nothing;
+    once its lease is stale, this one takes the run over on the STORED
+    versions, not on those it read."""
+    old = await _live_version(session_factory, "ask")
+    run_id = await _submit(session_factory, user_id, "What was revenue?", spec=AskGraph())
+    new = await _new_live_prompt(session_factory, "ask", "A newer ask prompt.")
+    gated = _GatedRegistry(session_factory)
+    agent = RecordingAgent([AgentResponse(content="No answer in the filings.")])
+    delivery = asyncio.create_task(make_runtime(agent, registry=gated).execute(run_id, 1))
+    await asyncio.wait_for(gated.pinned.wait(), 20)
+
+    async with session_factory() as s:  # the other worker pins the older version
+        repo = LlmRegistryRepository(s)
+        await repo.rollback("prompt", (await repo.prompt_version("ask", old)).id, user_id=None)
+        await s.commit()
+    with pytest.raises(_WorkerLost):
+        await asyncio.wait_for(
+            make_runtime(_DyingAgent([]), registry=registry).execute(run_id, 1), 20)
+    before = await run_row(session_factory, run_id)
+    assert before.versions["prompts"]["ask"] == old != new
+    if lost:
+        await make_stale(session_factory, run_id)
+    gated.release.set()
+
+    assert await asyncio.wait_for(delivery, 20) == ("completed" if lost else "held")
+    after = await run_row(session_factory, run_id)
+    assert after.versions["prompts"]["ask"] == old
+    if lost:
+        assert agent.seen[0][0]["content"] == ASK_PROMPT.text
+    else:
+        assert agent.seen == []
+        assert (after.lease_token, after.versions) == (before.lease_token, before.versions)

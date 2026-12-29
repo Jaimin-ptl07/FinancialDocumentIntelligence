@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Coroutine, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -38,6 +38,10 @@ STALE_CACHE_FACTOR = 10  # a failed refresh may serve a cache up to 10x refresh_
 # stale-cache limit when refreshes fail. The spend cap keeps pricing a config
 # retired this recently (`fdi.modules.usage.service.admit_spend`).
 RETIRED_PRICE_WINDOW_SECONDS: Final = STALE_CACHE_FACTOR * DEFAULT_REFRESH_SECONDS
+# The longest one registry read may take, its waits on Postgres included. The
+# engine sets no statement timeout, so without it a read behind a table lock or
+# a dead connection never returns (#174).
+READ_TIMEOUT: Final = 10.0
 LISTEN_CONNECT_TIMEOUT = 5.0
 LISTEN_CLOSE_TIMEOUT = 2.0
 
@@ -202,7 +206,8 @@ class LlmRegistry:
 
     The LISTEN connection starts in the background (at most one start at a
     time, a retry at most once per refresh window) so `pin()` never waits on
-    it; a failed registry read is remembered for one refresh window.
+    it; a failed registry read is remembered for one refresh window. No read
+    takes longer than `read_timeout`: one that does has failed.
 
     One running event loop at a time per instance; not thread-safe. Worker
     processes that run `asyncio.run` per task should pass `listen_dsn=None`
@@ -217,10 +222,12 @@ class LlmRegistry:
         refresh_seconds: float = DEFAULT_REFRESH_SECONDS,
         fallback: PinnedVersions,
         listen_dsn: str | None = None,
+        read_timeout: float = READ_TIMEOUT,
         source_factory: SourceFactory = LlmRegistryRepository,
     ) -> None:
         self._sessions = session_factory
         self._refresh = refresh_seconds
+        self._read_timeout = read_timeout
         self._fallback = fallback  # per-name fill-ins where the registry has no row
         self._degraded_fallback = degraded_versions(fallback)  # an outage's answer
         self._listen_dsn = listen_dsn
@@ -230,6 +237,7 @@ class LlmRegistry:
         self._valid = False
         self._generation = 0
         self._lock = asyncio.Lock()
+        self._abandoned: set[asyncio.Future[Any]] = set()  # reads given up on
         self._loop: asyncio.AbstractEventLoop | None = None
         self._listener: PgListener | None = None  # made on the loop it runs on
         self._closed = False
@@ -259,7 +267,7 @@ class LlmRegistry:
                 return self._degraded()
             generation = self._generation
             try:
-                pinned = await self._load_live(first_pin_checks=True)
+                pinned = await self._bounded(self._load_live(first_pin_checks=True))
             except Exception as exc:  # noqa: BLE001 - any registry failure falls back
                 self._retry_after = time.monotonic() + self._refresh
                 result = self._degraded()
@@ -278,7 +286,13 @@ class LlmRegistry:
             return pinned
 
     async def pin_with_overrides(self, overrides: Overrides) -> PinnedVersions:
+        """The live versions with the named drafts in place. Raises when a
+        draft is not one, or the registry cannot be read (`TimeoutError` when
+        it does not answer in time): never a fallback."""
         self._bind_loop()
+        return await self._bounded(self._load_overrides(overrides))
+
+    async def _load_overrides(self, overrides: Overrides) -> PinnedVersions:
         live = await self._load_live(first_pin_checks=False)
         prompts = dict(live.prompts)
         models = dict(live.models)
@@ -321,7 +335,8 @@ class LlmRegistry:
         raw_hashes = record.get("hashes")
         hashes = ({str(k): v for k, v in raw_hashes.items() if isinstance(v, str)}
                   if isinstance(raw_hashes, Mapping) else {})
-        try:
+
+        async def read() -> None:
             async with self._sessions() as session:
                 source = self._source_factory(session)
                 for name, version in _versions(record.get("prompts")).items():
@@ -349,6 +364,9 @@ class LlmRegistry:
                         continue
                     models[op] = self._choice(mrow)
                     _mark(off_models, op, mrow)
+
+        try:
+            await self._bounded(read())
         except Exception as exc:  # noqa: BLE001 - an unreadable registry falls back
             log.warning("llm_registry.repin_unreadable_using_code_fallback", error=repr(exc))
             return self._degraded_fallback
@@ -411,6 +429,28 @@ class LlmRegistry:
                 row.output_usd_per_mtok, base.output_usd_per_mtok if base else None, "output",
                 row.operation),
         )
+
+    async def _bounded[T](self, read: Coroutine[Any, Any, T]) -> T:
+        """`read`'s answer, or `TimeoutError` after `read_timeout`. A read
+        given up on is cancelled but not waited for (`asyncio.timeout` would
+        wait): on a dead connection the driver's clean-up hangs as the read
+        did. Its task ends with its clean-up, or with the loop."""
+        task = asyncio.ensure_future(read)
+        try:
+            await asyncio.wait({task}, timeout=self._read_timeout)
+            if task.done():
+                return task.result()
+            raise TimeoutError(f"no answer from the registry in {self._read_timeout:g}s")
+        finally:
+            if not task.done():
+                self._abandoned.add(task)  # the loop holds tasks only weakly
+                task.add_done_callback(self._forget)
+                task.cancel()
+
+    def _forget(self, task: asyncio.Future[Any]) -> None:
+        self._abandoned.discard(task)
+        if not task.cancelled():
+            task.exception()  # retrieved: never "exception was never retrieved"
 
     async def _load_live(self, *, first_pin_checks: bool) -> PinnedVersions:
         async with self._sessions() as session:

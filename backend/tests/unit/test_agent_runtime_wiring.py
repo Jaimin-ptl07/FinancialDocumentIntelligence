@@ -107,5 +107,5 @@ async def test_invalid_llm_overrides_reject_an_eval_run() -> None:
     run = SimpleNamespace(id="r1", versions=None, api_job_id="j1", graph="ask", params={
         "llm_overrides": {"prompt_ids": {"ask": "p1"}, "model_ids": {}}})
     with pytest.raises(RunRejected, match="invalid llm_overrides"):
-        # The claim looked the run's job up: its kind is `llm_eval`.
-        await service._pin(object(), run, LLM_EVAL_JOB)  # type: ignore[arg-type]
+        # The run's job was looked up: its kind is `llm_eval`.
+        await service._pin(run, LLM_EVAL_JOB)  # type: ignore[arg-type]
