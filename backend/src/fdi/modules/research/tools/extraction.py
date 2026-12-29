@@ -36,6 +36,7 @@ from fdi.modules.extraction import (
     VersionView,
     execute_run,
 )
+from fdi.modules.extraction.domain.value_checks import MODEL_VALUE
 from fdi.modules.research.repository import ResearchRepository
 from fdi.shared.llm.usage import EVAL_SOURCE_PREFIX
 
@@ -89,6 +90,9 @@ def _values(table: ResultTable, field_ids: Sequence[str] | None) -> list[dict[st
                 "page": v.provenance.get("page") if isinstance(v.provenance, Mapping) else None,
                 "evidence_ids": [str(i) for i in ids] if isinstance(ids, list) else [],
                 "stale": v.stale,
+                # FDI replaced the model's cut-off number with the printed one
+                **({MODEL_VALUE: v.provenance[MODEL_VALUE]}
+                   if MODEL_VALUE in v.provenance else {}),
             })
         rows.append({"doc_id": r.doc_id, "doc_key": r.doc_key, "fiscal_year": r.fiscal_year,
                      "values": values})

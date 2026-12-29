@@ -64,6 +64,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from fdi.modules.extraction.domain.value_checks import MODEL_VALUE, whole_value
 from fdi.shared.llm.call import Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
 
@@ -120,6 +121,7 @@ class FieldSpec:
     # split into calls (`fdi.modules.extraction.domain.batches`), Fields of
     # one formula stay together. Not part of the definition hash.
     formula_path: tuple[str, ...] = ()
+    unit: str | None = None  # what the value is measured in, e.g. "INR crore"
 
 
 @dataclass(frozen=True)
@@ -591,6 +593,23 @@ def assemble_result(
     }
 
 
+def _with_whole_figures(
+    field: FieldSpec, raw: Mapping[str, object], record: dict[str, object]
+) -> dict[str, object]:
+    """`record` with a figure the model cut off at a separator put back, and the
+    model's own number kept in its source (ADR-0030). Only the model's own
+    quotation counts: `assemble_result` fills a missing one from the context."""
+    source, quoted = record["source"], raw.get("source")
+    if not is_numeric(field.data_type) or not isinstance(source, dict) or not (
+            isinstance(quoted, Mapping) and isinstance(quoted.get("snippet"), str)):
+        return record
+    whole = whole_value(record["value"], quoted["snippet"], data_type=field.data_type,
+                        label=f"{field.field_name} {field.unit or ''}")
+    if whole is None:
+        return record
+    return {**record, "value": whole, "source": {**source, MODEL_VALUE: record["value"]}}
+
+
 def assemble_unit_results(
     unit: UnitSpec, raw: Mapping[str, object], ranked: Sequence[Candidate]
 ) -> list[dict[str, object]]:
@@ -622,7 +641,7 @@ def assemble_unit_results(
                 entry = raw.get(field.field_name)
             answered = field.field_path in raw or field.field_name in raw
         field_raw = entry if isinstance(entry, Mapping) else {}
-        record = assemble_result(field, field_raw, ranked)
+        record = _with_whole_figures(field, field_raw, assemble_result(field, field_raw, ranked))
         record["answered"] = answered
         out.append(record)
     return out

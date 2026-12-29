@@ -59,7 +59,7 @@ One request to read a set of Fields from a set of Reports with one Extraction sc
 _Avoid_: "job" (a job is how any long request is queued, not what it does), "test run" for a draft run
 
 **Extracted value**:
-What an Extraction run read for one Field in one Report, with its source location. An Invitee may accept, correct or reject it; the value as read is kept beside the review. It needs review when its confidence is low, it breaks one of the Field's rules, or its own quoted text or the Report's other tax lines contradict it.
+What an Extraction run read for one Field in one Report, with its source location. An Invitee may accept, correct or reject it; the value as read is kept beside the review. Where the model returned only the beginning of the one printed figure that fits (99 for `99,883`), the value as read is the whole figure, and the model's number is kept with it. It needs review when its confidence is low, it breaks one of the Field's rules, or its own quoted text or the Report's other tax lines contradict it.
 _Avoid_: "fact" (a financial fact is the canonical, cross-Report observation — S5)
 
 ## Financial knowledge

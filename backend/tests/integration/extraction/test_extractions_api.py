@@ -367,6 +367,41 @@ async def test_a_value_its_quoted_text_contradicts_needs_review(
     assert (corrected["status"], corrected["value"]) == ("corrected", 84207)
 
 
+async def test_a_cut_off_figure_is_stored_whole_beside_the_model_s_number(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    # ADR-0030: put back on every read made (a first one and a forced one),
+    # and never by reading again: the second run reuses the stored reads.
+    snippets = {"REV": "| Revenue | 99,883 | 88,777 |", "OI": "| Other income | 1,238 | 1,015 |"}
+    model = AnsweringClient({"REV": 99, "OI": 1}, snippets=snippets)
+    async with api(invitee, model) as client:
+        version = await _publish(client, "Cut off", TOTALS, GROUPS)
+        by_tag = {f["tag"]: f["field_id"] for f in version["fields"]}
+        body = {"schema_id": version["schema_id"], "report_ids": reports[:1]}
+
+        async def read(**extra: object) -> dict[str, dict[str, object]]:
+            run = await _run(client, {**body, **extra})
+            await _work(session_factory, store, fakes, run, model)
+            results = (await client.get(f"{RUNS}/{run['run_id']}/results")).json()
+            return {v["field_id"]: v for v in results["rows"][0]["values"]}
+
+        first = await read()
+        calls = len(model.calls)
+        again = await read()
+        assert len(model.calls) == calls
+        forced = await read(force_field_ids=[by_tag["REV"]])
+    rev, oi = first[by_tag["REV"]], first[by_tag["OI"]]
+    assert (rev["status"], rev["value"], rev["value_as_read"]) == ("extracted", 99883, 99883)
+    assert rev["provenance"]["model_value"] == 99
+    # two printed figures could be meant: left as read, and flagged
+    assert (oi["status"], oi["value"]) == ("needs_review", 1)
+    assert "model_value" not in oi["provenance"]
+    assert again[by_tag["REV"]]["read_id"] == rev["read_id"]
+    reread = forced[by_tag["REV"]]
+    assert reread["read_id"] != rev["read_id"]
+    assert (reread["value"], reread["provenance"]["model_value"]) == (99883, 99)
+
+
 async def test_a_failed_forced_read_keeps_the_value_and_its_retry_forces_again(
     api, invitee, reports, session_factory, store, fakes
 ) -> None:

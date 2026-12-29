@@ -155,7 +155,7 @@ quotation (`(870)`, `220`) does not add up to; the statement gives -1,031.
 
 - **Scores are unchanged**: 52 of 59 correct, 2 wrong, 5 missing. Both wrong
   values, and no correct one, now need review.
-- **Nothing is repaired.** Taking the first figure of the quotation would fix
+- **These checks repair nothing.** Taking the first figure of the quotation would fix
   `PBMI` and the cut-off values, but give `TOTCIR` a wrong figure that then
   looks confirmed.
 - **Not caught**: a wrong figure that its quotation does print (another line,
@@ -163,6 +163,36 @@ quotation (`(870)`, `220`) does not add up to; the statement gives -1,031.
   than current tax. Comparing with the Financial facts does not help there: 41
   of the 124 values that have a fact differ from it in size, and only 8 of
   those 41 are among the wrong values found here.
+
+## Putting cut-off figures back (ADR-0030)
+
+New reads put a cut-off figure back when exactly one printed figure fits.
+Replayed over the saved results, without a model call:
+
+| #184 runs, value flagged | Stored | Put back | By hand |
+|---|---:|---:|---|
+| TCS consolidated `FCTR` | 6 | 6,312 | right, also in the first run |
+| TCS consolidated `PNLB` | 49 | 49,210 | right, also in the first run |
+| TCS consolidated `APPDIV` | 39 | 39,437 | right, also in the first run |
+| TCS consolidated `TOTREREP` | 99 | 99,883 | right, also in the first run |
+| TCS consolidated `OCI` | 2 | 2,711 | right for the quoted line: 51,921 less 49,210 |
+| TCS consolidated `OPBAL` | 94 | 94,394 | right for the quoted line, which prints it three times |
+| TCS consolidated `MINT` | 1 | - | left flagged: `1,238` and `1,015` both fit |
+| TCS standalone `DEP` | 4 | - | left flagged: `4,288` and `4,220` both fit |
+| RIL `PBMI`, `TOTCIR` | 84707, 69338 | - | left flagged: not cut off |
+
+- **6 of 8 cut-off values are put back.** The other 163 values of these runs and
+  all 80 of the first runs stay as they are.
+- **The rule on cuts it was not built from.** Each correct figure of both sets
+  was cut at each of its separators and given to the rule: of 143 cuts, 103
+  came back right, 40 were left alone and none came back wrong. The two sets
+  read the same Reports, so many lines are in both. Most of the 40 have a prior
+  year that starts with the same digits.
+- **Scores would not change**: no cut-off value is keyed. Totals built on the
+  six may change.
+- **"First run" agrees** means the first runs of the day read the same figure
+  whole. For `OPBAL` and `OCI` they quoted another line, so which line the
+  Field means is not settled here.
 
 ## Limits
 

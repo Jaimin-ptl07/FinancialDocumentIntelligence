@@ -131,6 +131,19 @@ describe("ValueCell", () => {
     expect(screen.queryByRole("button", { name: /^(Accept|Correct|Reject) / })).toBeNull();
   });
 
+  it("says when FDI put a cut-off figure back, with the model's own number", () => {
+    cell({ ...doubtful, status: "extracted", confidence: 0.9, value: 99883, value_as_read: 99883,
+      provenance: { page: 84, snippet: "| Retained earnings | 99,883 | 88,777 |", model_value: 99 } });
+    expect(screen.getByText("99,883")).toBeInTheDocument();
+    expect(screen.getByText("The model returned 99, a cut-off figure. FDI took the whole one from the text it quoted.")).toBeVisible();
+    expect(screen.queryByText("Needs review")).toBeNull();
+  });
+
+  it("says nothing of it for any other value", () => {
+    cell(doubtful);
+    expect(screen.queryByText(/The model returned/)).toBeNull();
+  });
+
   it("opens where the value was read", async () => {
     const open = vi.fn();
     cell(doubtful, open);

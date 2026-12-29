@@ -106,5 +106,5 @@ def to_field_spec(f: FieldDefinition, group: GroupDefinition) -> FieldSpec:
         unit_title=group.title, statement_type=group.statement,
         field_path=f.tag or f.field_id, periods=f.periods,
         locator_keywords=group.locator_keywords, basis_preference=group.basis_preference,
-        tag=f.tag or "", origin=f.origin, note_aliases=f.note_aliases,
+        tag=f.tag or "", origin=f.origin, note_aliases=f.note_aliases, unit=f.unit,
     )

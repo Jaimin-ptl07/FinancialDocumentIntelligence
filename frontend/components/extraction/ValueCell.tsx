@@ -6,7 +6,8 @@
  *  and the value as read stays visible beside a correction, so the review is
  *  auditable at a glance. Review is optimistic: the grid shows the decision
  *  at once (in the query `cacheKey` names) and rolls back if the API
- *  refuses it. A correction may need an approver first (ADR-0029): until then
+ *  refuses it. A value FDI completed because the model cut it off says so
+ *  under it, with the model's own number (ADR-0030). A correction may need an approver first (ADR-0029): until then
  *  the value stays as it is, with the correction named under it.
  *  `reviewBlocked` turns review off -- a draft run's values are
  *  a dry run and are never reviewed (ADR-0023). */
@@ -17,7 +18,7 @@ import { useState } from "react";
 import type { ExtractedValue, ResultTable } from "@/lib/api/schema";
 import { reviewValue } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { formatValue, serverMessage, statusOf } from "@/lib/extraction";
+import { formatValue, serverMessage, statusOf, wholeFigureNote } from "@/lib/extraction";
 import { inkOpacity } from "@/lib/format";
 import { RefMark } from "@/components/data/RefMark";
 import { cn } from "@/components/ui/cn";
@@ -54,6 +55,7 @@ export function ValueCell({
   const corrected = value.status === "corrected";
   const reviewed = value.status === "accepted" || corrected || value.status === "rejected";
   const correction = value.correction ?? null;
+  const wholeFigure = wholeFigureNote(value);
   const canReview = Boolean(value.read_id) && !reviewBlocked && !reviewed && correction?.status !== "waiting"
     && (status.review || (reviewAll && value.status !== "derived"));
 
@@ -169,6 +171,7 @@ export function ValueCell({
           <button type="button" className={act} onClick={() => setEditing(false)}>Cancel</button>
         </form>
       ) : null}
+      {wholeFigure ? <span className="max-w-56 text-right text-xs text-fg-muted">{wholeFigure}</span> : null}
       {value.problems.length ? (
         <span className="max-w-56 text-right text-xs text-fg-muted">{value.problems.join("; ")}</span>
       ) : null}
