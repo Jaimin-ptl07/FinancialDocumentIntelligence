@@ -1,0 +1,815 @@
+{
+ "measured_on": "2026-12-29",
+ "deployed_commit": "eed5c27",
+ "model": "gpt-4.1-2025-04-14",
+ "calls": [
+  {
+   "target": "remc",
+   "run_id": "fecce951-a855-49fa-a130-26796229e873",
+   "draft_fork": false,
+   "group": "PL",
+   "asked": 194,
+   "answered_value": 6,
+   "answered_null": 30,
+   "unanswered": 158,
+   "answered_positions": [
+    1,
+    36
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 35412,
+   "output_tokens": 2172,
+   "duration_ms": 15465,
+   "cost_inr": 10.47
+  },
+  {
+   "target": "tcs-standalone",
+   "run_id": "d1eb8b3d-d248-4576-aa08-ae8e92d813eb",
+   "draft_fork": false,
+   "group": "PL",
+   "asked": 194,
+   "answered_value": 0,
+   "answered_null": 10,
+   "unanswered": 184,
+   "answered_positions": [
+    1,
+    10
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 32133,
+   "output_tokens": 1801,
+   "duration_ms": 10790,
+   "cost_inr": 9.34
+  },
+  {
+   "target": "ril-consolidated",
+   "run_id": "980cc509-b935-40cf-a256-a5c970203073",
+   "draft_fork": true,
+   "group": "PL",
+   "asked": 194,
+   "answered_value": 2,
+   "answered_null": 3,
+   "unanswered": 189,
+   "answered_positions": [
+    174,
+    178
+   ],
+   "prefix": false,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 38685,
+   "output_tokens": 381,
+   "duration_ms": 5989,
+   "cost_inr": 9.55
+  },
+  {
+   "target": "tcs-consolidated",
+   "run_id": "f708a6c3-dbc7-4ac8-91ed-f000f90a7f07",
+   "draft_fork": true,
+   "group": "PL",
+   "asked": 194,
+   "answered_value": 26,
+   "answered_null": 168,
+   "unanswered": 0,
+   "answered_positions": [
+    1,
+    194
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 31267,
+   "output_tokens": 10354,
+   "duration_ms": 40660,
+   "cost_inr": 17.26
+  },
+  {
+   "target": "tcs-consolidated",
+   "run_id": "f708a6c3-dbc7-4ac8-91ed-f000f90a7f07",
+   "draft_fork": true,
+   "group": "AS",
+   "asked": 108,
+   "answered_value": 18,
+   "answered_null": 90,
+   "unanswered": 0,
+   "answered_positions": [
+    1,
+    108
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 20186,
+   "output_tokens": 10535,
+   "duration_ms": 37054,
+   "cost_inr": 14.8
+  },
+  {
+   "target": "tcs-consolidated",
+   "run_id": "f708a6c3-dbc7-4ac8-91ed-f000f90a7f07",
+   "draft_fork": true,
+   "group": "LI",
+   "asked": 77,
+   "answered_value": 11,
+   "answered_null": 66,
+   "unanswered": 0,
+   "answered_positions": [
+    1,
+    77
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 18603,
+   "output_tokens": 5539,
+   "duration_ms": 20433,
+   "cost_inr": 9.68
+  },
+  {
+   "target": "tcs-consolidated",
+   "run_id": "f708a6c3-dbc7-4ac8-91ed-f000f90a7f07",
+   "draft_fork": true,
+   "group": "EQ",
+   "asked": 43,
+   "answered_value": 17,
+   "answered_null": 26,
+   "unanswered": 0,
+   "answered_positions": [
+    1,
+    43
+   ],
+   "prefix": true,
+   "finish_reason": "stop",
+   "attempts": 1,
+   "input_tokens": 16714,
+   "output_tokens": 3144,
+   "duration_ms": 13188,
+   "cost_inr": 6.96
+  }
+ ],
+ "scores": [
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "source": "extraction",
+   "keyed": 9,
+   "correct": 1,
+   "wrong": 0,
+   "missed": 8
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "source": "fact_store",
+   "keyed": 9,
+   "correct": 8,
+   "wrong": 1,
+   "missed": 0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "source": "extraction",
+   "keyed": 11,
+   "correct": 0,
+   "wrong": 0,
+   "missed": 11
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "source": "fact_store",
+   "keyed": 11,
+   "correct": 11,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "source": "extraction",
+   "keyed": 12,
+   "correct": 2,
+   "wrong": 0,
+   "missed": 10
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "source": "fact_store",
+   "keyed": 12,
+   "correct": 11,
+   "wrong": 1,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "source": "extraction",
+   "keyed": 7,
+   "correct": 7,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "source": "fact_store",
+   "keyed": 7,
+   "correct": 7,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "equity",
+   "source": "extraction",
+   "keyed": 3,
+   "correct": 0,
+   "wrong": 0,
+   "missed": 3
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "equity",
+   "source": "fact_store",
+   "keyed": 3,
+   "correct": 3,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "source": "extraction",
+   "keyed": 6,
+   "correct": 6,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "source": "fact_store",
+   "keyed": 6,
+   "correct": 6,
+   "wrong": 0,
+   "missed": 0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "source": "extraction",
+   "keyed": 11,
+   "correct": 10,
+   "wrong": 0,
+   "missed": 1
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "source": "fact_store",
+   "keyed": 11,
+   "correct": 11,
+   "wrong": 0,
+   "missed": 0
+  }
+ ],
+ "tags": [
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "TOTRNOTINR",
+   "expected": 14046.91,
+   "extraction": 14046.91,
+   "extraction_status": "extracted",
+   "fact_store": 14046.91
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "TOTEXPR",
+   "expected": 3884.41,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 3884.41
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "PBTR",
+   "expected": 10162.5,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 10162.5
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "CT",
+   "expected": -2681.75,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -2681.75
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "DT",
+   "expected": 450.34,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -450.34
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "PATR",
+   "expected": 7931.09,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 7931.09
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "PBMI",
+   "expected": 7931.09,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 7931.09
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "EPSB",
+   "expected": 7.55,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 7.55
+  },
+  {
+   "target": "remc",
+   "statement": "profit_and_loss",
+   "tag": "EPSD",
+   "expected": 7.55,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 7.55
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "TOTRNOTINR",
+   "expected": 230974.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 230974.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "TOTEXPR",
+   "expected": 164101.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 164101.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "PB3NTAX",
+   "expected": 66873.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 66873.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "PBTR",
+   "expected": 62806.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 62806.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "CT",
+   "expected": 14178.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 14178.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "DT",
+   "expected": -468.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -468.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "PATR",
+   "expected": 49096.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 49096.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "OTCI",
+   "expected": -600.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -600.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "PBMI",
+   "expected": 48496.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 48496.0
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "EPSB",
+   "expected": 135.7,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 135.7
+  },
+  {
+   "target": "tcs-standalone",
+   "statement": "profit_and_loss",
+   "tag": "EPSD",
+   "expected": 135.7,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 135.7
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "RFSP",
+   "expected": 1043589.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 1043589.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "RFSS",
+   "expected": 132330.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 132330.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "GST",
+   "expected": 100244.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 100244.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "TOTRNOTINR",
+   "expected": 1104637.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 1104637.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "TOTEXPR",
+   "expected": 981475.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 981475.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "CT",
+   "expected": 9736.0,
+   "extraction": 9736,
+   "extraction_status": "extracted",
+   "fact_store": 9736.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "DT",
+   "expected": 17816.0,
+   "extraction": 17816,
+   "extraction_status": "extracted",
+   "fact_store": 17816.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "SOP",
+   "expected": 144.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -14979.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "OTCI",
+   "expected": -11547.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": -11547.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "PBMI",
+   "expected": 84207.0,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 84207.0
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "EPSB",
+   "expected": 59.69,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 59.69
+  },
+  {
+   "target": "ril-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "EPSD",
+   "expected": 59.69,
+   "extraction": null,
+   "extraction_status": "unanswered",
+   "fact_store": 59.69
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "NETGW",
+   "expected": 9108.0,
+   "extraction": 9108,
+   "extraction_status": "extracted",
+   "fact_store": 9108.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "NETOTIA",
+   "expected": 176.0,
+   "extraction": 176,
+   "extraction_status": "extracted",
+   "fact_store": 176.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "RGHTUA",
+   "expected": 11027.0,
+   "extraction": 11027,
+   "extraction_status": "extracted",
+   "fact_store": 11027.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "NETDTA",
+   "expected": 4465.0,
+   "extraction": 4465,
+   "extraction_status": "extracted",
+   "fact_store": 4465.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "INVT",
+   "expected": 29.0,
+   "extraction": 29,
+   "extraction_status": "extracted",
+   "fact_store": 29.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "TOTNCR",
+   "expected": 46667.0,
+   "extraction": 46667,
+   "extraction_status": "extracted",
+   "fact_store": 46667.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "assets",
+   "tag": "TOTCAR",
+   "expected": 135705.0,
+   "extraction": 135705,
+   "extraction_status": "extracted",
+   "fact_store": 135705.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "equity",
+   "tag": "TOTEQ",
+   "expected": 362.0,
+   "extraction": null,
+   "extraction_status": "not_found",
+   "fact_store": 362.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "equity",
+   "tag": "TOTOTEQ",
+   "expected": 106878.0,
+   "extraction": null,
+   "extraction_status": "not_found",
+   "fact_store": 106878.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "equity",
+   "tag": "TOTEQNR",
+   "expected": 108478.0,
+   "extraction": null,
+   "extraction_status": "not_found",
+   "fact_store": 108478.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "NETDTL",
+   "expected": 1205.0,
+   "extraction": 1205,
+   "extraction_status": "extracted",
+   "fact_store": 1205.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "LTOLR",
+   "expected": 9453.0,
+   "extraction": 9453,
+   "extraction_status": "extracted",
+   "fact_store": 9453.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "STLL",
+   "expected": 1830.0,
+   "extraction": 1830,
+   "extraction_status": "extracted",
+   "fact_store": 1830.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "STTRP",
+   "expected": 14808.0,
+   "extraction": 14808,
+   "extraction_status": "extracted",
+   "fact_store": 14808.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "TOTNCLR",
+   "expected": 12980.0,
+   "extraction": 12980,
+   "extraction_status": "extracted",
+   "fact_store": 12980.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "liabilities",
+   "tag": "TOTCLR",
+   "expected": 60914.0,
+   "extraction": 60914,
+   "extraction_status": "extracted",
+   "fact_store": 60914.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "TOTRNOTINR",
+   "expected": 271423.0,
+   "extraction": 271423,
+   "extraction_status": "extracted",
+   "fact_store": 271423.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "TOTEXPR",
+   "expected": 201410.0,
+   "extraction": 201410,
+   "extraction_status": "extracted",
+   "fact_store": 201410.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "PB3NTAX",
+   "expected": 70013.0,
+   "extraction": null,
+   "extraction_status": "not_found",
+   "fact_store": 70013.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "PBTR",
+   "expected": 65487.0,
+   "extraction": 65487,
+   "extraction_status": "extracted",
+   "fact_store": 65487.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "CT",
+   "expected": 16388.0,
+   "extraction": 16388,
+   "extraction_status": "extracted",
+   "fact_store": 16388.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "DT",
+   "expected": -355.0,
+   "extraction": -355,
+   "extraction_status": "extracted",
+   "fact_store": -355.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "PATR",
+   "expected": 49454.0,
+   "extraction": 49454,
+   "extraction_status": "extracted",
+   "fact_store": 49454.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "OTCI",
+   "expected": 2750.0,
+   "extraction": 2750,
+   "extraction_status": "extracted",
+   "fact_store": 2750.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "PBMI",
+   "expected": 52204.0,
+   "extraction": 52204,
+   "extraction_status": "extracted",
+   "fact_store": 52204.0
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "EPSB",
+   "expected": 136.01,
+   "extraction": 136.01,
+   "extraction_status": "extracted",
+   "fact_store": 136.01
+  },
+  {
+   "target": "tcs-consolidated",
+   "statement": "profit_and_loss",
+   "tag": "EPSD",
+   "expected": 136.01,
+   "extraction": 136.01,
+   "extraction_status": "extracted",
+   "fact_store": 136.01
+  }
+ ]
+}

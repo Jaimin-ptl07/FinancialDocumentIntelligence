@@ -1,0 +1,107 @@
+# The extraction engine on the ground-truth Reports (#61)
+
+First live measurement of the schema-driven extraction engine (S3) with the
+FDI standard schema v4.3, scored against the same 59 hand-keyed values as the
+Financial fact store. `measurement.json` holds every call, score and keyed
+value behind the tables below.
+
+**Result: 26 of 59 keyed values correct (44.1% recall), none wrong (100%
+precision). The fact store has 57 of 59 correct.** Of the 33 misses, 29 are
+Fields the model was asked for and left out of its reply. In three of the four
+Profit and Loss calls the model ended its reply after 5 to 36 of 194 Fields.
+
+## Conditions
+
+- **Date and code**: 2026-12-29, images built from `eed5c27`, database at
+  migration 0040. One call per group, no re-runs.
+- **Model**: `gpt-4.1-2025-04-14`, priced at USD 2.5 / 10 per million tokens
+  and INR 95 per USD.
+- **Not the deployed settings**: the worker ran with a **600 s model timeout,
+  2 attempts and a 3600 s job lease** (defaults: 60 s, 4, 120 s). No call was
+  retried or took longer than 60 s, so none needed them.
+- **Fresh reads**: no stored read was reused. Each job ran once.
+- **Consolidated results come from a draft.** Every group of the standard
+  schema prefers `standalone`, and a run reads a Report on one basis. The two
+  consolidated targets therefore ran an unpublished fork that differs only in
+  `basis_preference`. The published schema cannot produce those figures for a
+  Report that prints both bases.
+- **Groups**: only those with ground truth. Cash Flow was not run.
+
+## Scores
+
+Correct / keyed. "Wrong" is zero for the engine throughout.
+
+| Target | Schema | Statement | Engine | Fact store |
+|---|---|---|---:|---:|
+| REMC (`rites-2024-25`) | standard v1 | Profit and Loss | 1 / 9 | 8 / 9, 1 wrong |
+| TCS standalone | standard v1 | Profit and Loss | 0 / 11 | 11 / 11 |
+| RIL consolidated | draft fork | Profit and Loss | 2 / 12 | 11 / 12, 1 wrong |
+| TCS consolidated | draft fork | Profit and Loss | 10 / 11 | 11 / 11 |
+| TCS consolidated | draft fork | Assets | 7 / 7 | 7 / 7 |
+| TCS consolidated | draft fork | Liabilities | 6 / 6 | 6 / 6 |
+| TCS consolidated | draft fork | Equity | 0 / 3 | 3 / 3 |
+| **Total** | | | **26 / 59** | **57 / 59** |
+
+The fact store is the export of the same day, scored by the same script. REMC
+prints no basis (its truth is keyed `unknown`); both sides are scored on what
+FDI stores for it, `standalone`.
+
+**Wrong values.** Engine: none. Fact store: RIL `SOP` -14979 (printed 144) and
+REMC `DT` -450.34 (printed 450.34).
+
+**Why the engine missed 33:**
+
+- **29 unanswered**: 8 REMC, 11 TCS standalone, 10 RIL.
+- **1 answered null**: `PB3NTAX`, TCS consolidated (printed 70,013).
+- **3 never computed**: `TOTEQ`, `TOTOTEQ` and `TOTEQNR` are derived. The
+  first two need every one of their inputs and most were null; the last has no
+  usable formula. The model was never asked for these totals.
+
+## Calls
+
+| Target | Group | Asked | With a value | Null | Unanswered | Answered positions | Prefix? | Finish | Tokens in / out | Seconds | INR |
+|---|---|---:|---:|---:|---:|---|---|---|---:|---:|---:|
+| REMC | P&L | 194 | 6 | 30 | **158** | 1-36 | yes | `stop` | 35,412 / 2,172 | 15.5 | 10.47 |
+| TCS standalone | P&L | 194 | 0 | 10 | **184** | 1-10 | yes | `stop` | 32,133 / 1,801 | 10.8 | 9.34 |
+| RIL consolidated | P&L | 194 | 2 | 3 | **189** | 174-178 | **no** | `stop` | 38,685 / 381 | 6.0 | 9.55 |
+| TCS consolidated | P&L | 194 | 26 | 168 | 0 | 1-194 | complete | `stop` | 31,267 / 10,354 | 40.7 | 17.26 |
+| TCS consolidated | Assets | 108 | 18 | 90 | 0 | 1-108 | complete | `stop` | 20,186 / 10,535 | 37.1 | 14.80 |
+| TCS consolidated | Liabilities | 77 | 11 | 66 | 0 | 1-77 | complete | `stop` | 18,603 / 5,539 | 20.4 | 9.68 |
+| TCS consolidated | Equity | 43 | 17 | 26 | 0 | 1-43 | complete | `stop` | 16,714 / 3,144 | 13.2 | 6.96 |
+
+Total INR 78.06 from the usage ledger. Positions are in schema order.
+
+- **The model ends the reply itself.** Every call finished with `stop`: no
+  token limit, timeout or invalid JSON was involved.
+- **It is not simply "the end gets cut off".** RIL's reply held only the five
+  tax Fields near the end of the list.
+- **It is not deterministic in group size.** The same 194-Field group was
+  answered in full once.
+- **What was answered was right.** All 26 keyed values that came back match.
+
+## Recommendation on splitting groups
+
+1. **Split Profit and Loss.** It holds 194 Fields, not the roughly 100 the
+   issue assumed, and it lost most of its Fields in three calls out of four.
+2. **Do not split the others on this evidence.** Assets (108), Liabilities
+   (77) and Equity (43) were complete, but each only once and all on the
+   Report whose P&L was complete too. Group size and Report cannot be told
+   apart here, so 108 is not shown to be a safe size.
+3. **Ask again for unanswered Fields, whatever the size.** The engine already
+   records them as `failed`; only a manual retry reads them again.
+4. **Measure the split before adopting a size.** Each extra call re-sends the
+   retrieved context, so more calls cost more input tokens.
+
+## Limits
+
+- Four targets on three Reports, one call each: no estimate of variance.
+- No ground-truth file lists known-absent tags, so an invented value for an
+  absent line would not show. Precision covers the keyed tags only.
+- Most Fields are not keyed. The values returned for them were not checked.
+
+## Reproduce
+
+`scripts/measure_extraction.py plan`, then `run TARGET --yes --out-dir DIR`
+(billed). Score each record with `scripts/score_pipeline.py --extraction
+DIR/TARGET.record.json --issuer ISSUER --detail`, adding `--unlabelled-as
+standalone` for REMC.
