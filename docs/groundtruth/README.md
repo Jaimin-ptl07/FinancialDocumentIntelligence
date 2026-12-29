@@ -159,6 +159,11 @@ as printed: anything beyond float noise is a real disagreement, not rounding.
 uv run --directory backend pytest tests/unit/test_groundtruth_files.py -q
 ```
 
+## Measurements
+
+- `extraction-20261229/` — the extraction engine with the standard schema
+  against these files, compared with the fact store (#61).
+
 ## The answer-quality benchmark (`benchmark/`)
 
 `benchmark/v0/fact_lookup.json` holds one question per `values` tag above,

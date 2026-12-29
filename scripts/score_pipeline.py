@@ -23,6 +23,10 @@ would be credited against the standalone ground truth too. `--fog` needs no
 flag: the FOG is keyed by basis and the region is selected per ground-truth
 file.
 
+`--unlabelled-as BASIS` scores ground truth keyed `unknown` (REMC: its one
+statement set names no basis) against what the pipeline stored under BASIS.
+`--detail` also lists every wrong and missed tag with both numbers.
+
 Exit code is always 0: this is a measurement tool, not a gate. The number it
 prints is the gate.
 """
@@ -138,6 +142,23 @@ def extraction_basis(record: Mapping[str, object], override: str | None) -> str 
     return declared if isinstance(declared, str) and declared else None
 
 
+def details(gt: GroundTruth, produced: Mapping[str, object], *, tolerance: float = 0.01
+            ) -> list[str]:
+    """One line per ground-truth tag the table counts as wrong or missed. A
+    value that is there but is not a number (a string) scores as missed; it is
+    printed as it was read, so it is not mistaken for silence."""
+    lines: list[str] = []
+    for tag, expected in gt.values.items():
+        raw = produced.get(tag)
+        current = raw.get("current") if isinstance(raw, Mapping) else raw
+        number = isinstance(current, int | float) and not isinstance(current, bool)
+        if number and abs(float(current) - expected) <= tolerance:  # type: ignore[arg-type]
+            continue
+        lines.append(f"{'WRONG ' if number else 'MISSED'} {gt.issuer} {gt.basis} "
+                     f"{gt.statement} {tag}: expected {expected}, got {current!r}")
+    return lines
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gt-dir", required=True, type=Path)
@@ -154,6 +175,12 @@ def main() -> None:
              "record carries a `basis` key. --fog needs no flag: facts_from_fog "
              "selects the region per ground-truth file.",
     )
+    parser.add_argument(
+        "--unlabelled-as", metavar="BASIS",
+        help="score ground truth keyed `unknown` against this basis",
+    )
+    parser.add_argument("--detail", action="store_true",
+                        help="list every wrong and missed tag")
     args = parser.parse_args()
 
     # Read and parse ONCE, outside the loop: the previous version re-read and
@@ -183,6 +210,7 @@ def main() -> None:
         service = json.loads(args.facts.read_text(encoding="utf-8"))
 
     rows: list[tuple[GroundTruth, Score]] = []
+    notes: list[str] = []
     for path in sorted(args.gt_dir.glob("*.json")):
         gt = parse_groundtruth(json.loads(path.read_text(encoding="utf-8")))
         if gt is None:
@@ -190,21 +218,25 @@ def main() -> None:
             continue
         if args.issuer and gt.issuer != args.issuer:
             continue
+        basis = args.unlabelled_as if gt.basis == "unknown" and args.unlabelled_as else gt.basis
         if record_basis is not None:
-            if gt.basis != record_basis:
+            if basis != record_basis:
                 continue
             produced: Mapping[str, object] = produced_facts
         elif fog is not None:
-            produced = facts_from_fog(fog, basis=gt.basis)
+            produced = facts_from_fog(fog, basis=basis)
         elif reasoning is not None:
-            produced = facts_from_reasoning(reasoning, basis=gt.basis)
+            produced = facts_from_reasoning(reasoning, basis=basis)
         elif service is not None:
-            produced = facts_from_service(service, basis=gt.basis)
+            produced = facts_from_service(service, basis=basis)
         else:
             produced = {}
         rows.append((gt, score_document(gt, produced)))
+        notes.extend(details(gt, produced))
 
     print(report(rows))
+    if args.detail and notes:
+        print("\n".join(notes))
 
 
 if __name__ == "__main__":
