@@ -92,9 +92,32 @@ Total INR 78.06 from the usage ledger. Positions are in schema order.
 4. **Measure the split before adopting a size.** Each extra call re-sends the
    retrieved context, so more calls cost more input tokens.
 
-**Since then (#184, not yet measured).** A call asks for at most 110 Fields,
-so Profit and Loss takes two, and Fields a reply leaves out are asked for
-again in the same run, at most twice.
+## After splitting and asking again (#184)
+
+Measured the same day on the same four targets, every value read again.
+`measurement-184.json` holds the calls, scores and errors.
+
+**No Field was left unanswered. 52 of 59 keyed values are correct (was 26),
+2 are wrong (was 0) and 5 are missing.** Total INR 139.9 (was 78.06).
+
+A call asks for at most 110 Fields, so Profit and Loss takes two (91 + 103),
+and Fields a reply leaves out are asked for again, at most twice.
+
+| Target | Calls | Rounds | Unanswered before / after | Correct before / after | INR before / after |
+|---|---:|---:|---:|---:|---:|
+| REMC | 2 | 1 | 158 / 0 | 1 / 7 of 9 | 10.47 / 24.21 |
+| TCS standalone | 3 | 2 | 184 / 0 | 0 / 11 of 11 | 9.34 / 34.68 |
+| RIL consolidated | 2 | 1 | 189 / 0 | 2 / 11 of 12 | 9.55 / 26.07 |
+| TCS consolidated, 4 groups | 5 | 1 | 0 / 0 | 23 / 23 of 27 | 48.70 / 54.93 |
+
+- **Splitting alone is not enough.** TCS standalone still left out 32 Fields
+  in its first round; the follow-up answered all of them.
+- **Two wrong values**, both read by the model, not caused by the split. RIL
+  `PBMI` was stored as 84707 while its own snippet quotes 84,207. REMC `CT`
+  came from the tax note on page 82 (2231.41), not the statement (2681.75).
+- **The 5 missing** were answered null (REMC `PBMI`, TCS consolidated
+  `PB3NTAX`) or are the three derived equity totals described above.
+- One run per target: no estimate of variance.
 
 ## Limits
 
