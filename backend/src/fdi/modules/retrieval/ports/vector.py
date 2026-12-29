@@ -13,6 +13,10 @@ from collections.abc import Mapping
 from typing import Protocol, cast, runtime_checkable
 
 
+class VectorStoreUnreachable(ConnectionError):
+    """The configured vector store does not answer; a later call may succeed."""
+
+
 @runtime_checkable
 class VectorStore(Protocol):
     def upsert(self, items: list[Mapping[str, object]]) -> dict[str, object]: ...

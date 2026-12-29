@@ -27,7 +27,7 @@ from fdi.modules.retrieval.services.unified import RetrievalService
 
 class RetrievalUnavailable(RuntimeError):
     """A pre-S4 search surface asked for the hybrid path and it degraded.
-    Those surfaces always raised on a store failure (their routes answer 500,
+    Those surfaces always raised on a store failure (their routes answer 503,
     the `/ask` tool reports an error); they keep doing so rather than
     returning a confident empty list."""
 

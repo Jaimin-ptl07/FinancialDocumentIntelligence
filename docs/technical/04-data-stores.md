@@ -269,8 +269,11 @@ defined in
 Milvus cannot add fields or the BM25 function to a live collection, so a schema change
 means a new collection name plus `fdi-retrieval reindex`. The store refuses to use an
 older collection that lacks `basis`/`kind` and names the fix in the error. If
-`FDI_MILVUS_URI` is unset or Milvus is unreachable, the store is `None`: the API still
-starts, `index` records a skip, and retrieval paths that need vectors degrade.
+`FDI_MILVUS_URI` is unset, the store is `None`: the API still starts, `index` records a
+skip, and retrieval paths that need vectors degrade. If it is set but Milvus is down, the
+API also starts and those paths degrade (search routes answer 503); the store connects on
+its first use, so they recover without a restart, also after a crash mid-life. The `index` stage and a Report delete
+fail while Milvus is down and can be retried.
 `fdi-mirror replay` rebuilds Milvus from stored artifacts (needed once with the laptop
 compose file, see [07-setup-and-operations](07-setup-and-operations.md)).
 

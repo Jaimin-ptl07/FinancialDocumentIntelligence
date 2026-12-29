@@ -353,8 +353,11 @@ Python scripts run through the backend environment, e.g.
   assumes no published ports; the dev and laptop compose files publish 9000/9001, so never
   run them on a reachable host.
 - **MinIO image is private** on GHCR: a fresh host or CI job needs registry access.
-- **`FDI_MILVUS_URI` unset or Milvus down** ⇒ the `index` stage records a skip and
-  vector retrieval degrades; the API still starts. An old collection without the v3
+- **`FDI_MILVUS_URI` unset** ⇒ the `index` stage records a skip and vector retrieval
+  degrades; the API still starts. Leave it unset when Milvus is not deployed.
+- **Milvus down** ⇒ the API still starts, search routes answer 503 and recover by
+  themselves, and the `index` stage and Report deletes fail until it is back: reprocess
+  from `index`, or delete again. An old collection without the v3
   `basis`/`kind` fields is refused; use a new `FDI_MILVUS_COLLECTION` and
   `fdi-retrieval reindex`.
 - **Laptop overlay starts with an empty Milvus**; run `fdi-mirror replay` once.

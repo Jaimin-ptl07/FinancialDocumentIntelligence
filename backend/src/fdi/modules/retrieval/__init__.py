@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     # Ports: the seams the stages, the services and the agent tools are typed with.
     from fdi.modules.retrieval.ports.embeddings import EmbeddingClient
     from fdi.modules.retrieval.ports.graph import GraphStore
-    from fdi.modules.retrieval.ports.vector import VectorStore
+    from fdi.modules.retrieval.ports.vector import VectorStore, VectorStoreUnreachable
 
     # Services: the Retrieval service, its request and inspected Evidence, the pre-S4
     # search surface, chunk reads, the RT-5..RT-7 lookups, and the Report-erase hook
@@ -50,7 +50,7 @@ if TYPE_CHECKING:
         StructuralTarget,
     )
     from fdi.modules.retrieval.services.graphquery import document_structure
-    from fdi.modules.retrieval.services.legacy import legacy_search
+    from fdi.modules.retrieval.services.legacy import RetrievalUnavailable, legacy_search
     from fdi.modules.retrieval.services.search import read_chunks
     from fdi.modules.retrieval.services.tables import concept_lookup, get_tables
     from fdi.modules.retrieval.services.unified import RetrievalService
@@ -61,6 +61,7 @@ _EXPORTS: dict[str, str] = {
     "EmbeddingClient": "fdi.modules.retrieval.ports.embeddings",
     "GraphStore": "fdi.modules.retrieval.ports.graph",
     "VectorStore": "fdi.modules.retrieval.ports.vector",
+    "VectorStoreUnreachable": "fdi.modules.retrieval.ports.vector",
     "compare_concept_across_versions": "fdi.modules.retrieval.services.entities",
     "entity_timeline": "fdi.modules.retrieval.services.entities",
     "register_erase_hooks": "fdi.modules.retrieval.services.erase",
@@ -71,6 +72,7 @@ _EXPORTS: dict[str, str] = {
     "Scope": "fdi.modules.retrieval.services.evidence",
     "StructuralTarget": "fdi.modules.retrieval.services.evidence",
     "document_structure": "fdi.modules.retrieval.services.graphquery",
+    "RetrievalUnavailable": "fdi.modules.retrieval.services.legacy",
     "legacy_search": "fdi.modules.retrieval.services.legacy",
     "read_chunks": "fdi.modules.retrieval.services.search",
     "concept_lookup": "fdi.modules.retrieval.services.tables",
@@ -101,12 +103,14 @@ __all__ = [
     "EmbeddingClient",
     "GraphStore",
     "VectorStore",
+    "VectorStoreUnreachable",
     # services
     "NOTE_REFERENCE_KINDS",
     "InspectedEvidence",
     "EvidencePackage",
     "RetrievalRequest",
     "RetrievalService",
+    "RetrievalUnavailable",
     "Scope",
     "StructuralTarget",
     "compare_concept_across_versions",

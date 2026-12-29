@@ -1003,6 +1003,46 @@ async def test_retrieve_keyword_503s_when_vector_store_unconfigured(make_client)
     assert r.status_code == 503
 
 
+@pytest.mark.harness
+async def test_search_recovers_after_an_api_boot_with_milvus_down(
+    make_client, scenario, monkeypatch
+) -> None:
+    """#173: the store was built once, at boot; down then meant 503 until the
+    API restarted."""
+    from pymilvus import MilvusException
+
+    from fdi.modules.retrieval.infrastructure import milvus
+
+    scenario.row("milvus_down_at_boot", fault="Milvus is unreachable when the API starts",
+                 expected="the API starts; search answers 503 and analytics a zero chunk "
+                          "count; once Milvus is back, search works without an API restart")
+    up = False
+
+    class Client:
+        def __init__(self, uri: str, **kw: object) -> None:
+            if not up:
+                raise MilvusException(message="Fail connecting to server")
+
+        def has_collection(self, name: str, **kw: object) -> bool:
+            return False
+
+    monkeypatch.setattr(milvus, "MilvusClient", Client)
+    monkeypatch.setattr(milvus, "RECONNECT_SECONDS", 0.0)
+    async with make_client(FDI_MILVUS_URI="http://milvus.test:19530") as client:
+        body = {"query": "revenue", "k": 5}
+        down = await client.post("/retrieve/keyword", json=body)
+        assert down.status_code == 503
+        assert down.headers["content-type"] == "application/problem+json"
+        assert "temporarily unavailable" in down.json()["detail"]
+        assert "retry-after" in down.headers
+        analytics = await client.get("/analytics")
+        assert (analytics.status_code, analytics.json()["chunk_count"]) == (200, 0)
+        up = True
+        with scenario.recovering():
+            back = await client.post("/retrieve/keyword", json=body)
+        assert (back.status_code, back.json()) == (200, {"results": []})
+
+
 async def test_index_fts_route_is_gone(make_client) -> None:
     async with make_client() as client:
         r = await client.post("/documents/whatever/index_fts")

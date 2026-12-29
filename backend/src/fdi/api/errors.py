@@ -30,6 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
 from fdi.core.logging import get_correlation_id
+from fdi.modules.retrieval import RetrievalUnavailable, VectorStoreUnreachable
 from fdi.modules.usage import DailySpendExceeded
 
 log = structlog.get_logger(__name__)
@@ -181,6 +182,14 @@ async def _daily_spend(_: Request, exc: Exception) -> Response:
     )
 
 
+async def _search_unavailable(_: Request, exc: Exception) -> Response:
+    """#173: the vector store failed, most often because Milvus is down. Logged
+    as an error, because a lasting fault (an outdated collection) lands here too."""
+    log.error("api.search_unavailable", error=repr(exc))
+    return problem(503, "Search is temporarily unavailable. Try again shortly.",
+                   headers={"Retry-After": "15"})
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Route every error class this app can emit through problem+json.
 
@@ -191,4 +200,6 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exc)
     app.add_exception_handler(RequestValidationError, _validation_exc)
     app.add_exception_handler(DailySpendExceeded, _daily_spend)
+    app.add_exception_handler(RetrievalUnavailable, _search_unavailable)
+    app.add_exception_handler(VectorStoreUnreachable, _search_unavailable)
     app.add_exception_handler(Exception, _unhandled)

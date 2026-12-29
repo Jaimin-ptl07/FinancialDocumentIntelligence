@@ -12,13 +12,14 @@ keeps its order.
 import asyncio
 from datetime import datetime
 
+import structlog
 from fastapi import APIRouter
 from pydantic import BaseModel
 
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.documents import DocumentRepository, RegistryRepository
-from fdi.modules.retrieval import VectorStoreDep
+from fdi.modules.retrieval import VectorStore, VectorStoreDep
 from fdi.modules.usage import UsagePrices
 from fdi.shared.llm.pricing import ocr_cost_inr
 
@@ -65,7 +66,19 @@ class AnalyticsView(BaseModel):
     total_cost_inr: float
 
 
+log = structlog.get_logger(__name__)
+
 router = APIRouter()
+
+
+async def _chunk_count(vector_store: VectorStore | None) -> int:
+    if vector_store is None:
+        return 0
+    try:
+        return await asyncio.to_thread(vector_store.count)
+    except Exception as exc:  # noqa: BLE001 - this screen outlives a Milvus outage
+        log.warning("analytics.chunk_count_unavailable", error=repr(exc))
+        return 0
 
 
 @router.get("/analytics", response_model=AnalyticsView)
@@ -93,8 +106,7 @@ async def analytics(session: SessionDep, vector_store: VectorStoreDep) -> Analyt
     registry = RegistryRepository(session)
     stages = await registry.stage_throughput()
     outcomes = await registry.document_outcome_counts()
-    chunk_count = (await asyncio.to_thread(vector_store.count)
-                   if vector_store is not None else 0)
+    chunk_count = await _chunk_count(vector_store)
 
     settings = get_settings()
     prices = UsagePrices.from_settings(settings)
