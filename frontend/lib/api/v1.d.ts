@@ -780,15 +780,17 @@ export interface paths {
          *
          *     It wraps the same intake as `POST /documents` (dedup by checksum, next
          *     version of a key) and files the Report under this Company as the
-         *     Invitee's assertion. Uploading for the same Fiscal year and report type
-         *     -- or naming the Report it `replaces` -- adds the next version of that
-         *     Report (S2.6). Once read, a Report printing another Company's CIN awaits
-         *     confirmation here rather than being re-filed.
+         *     Invitee's assertion. Naming the Report it `replaces` adds the next version
+         *     of that Report (S2.6). Stating a Fiscal year that already has a Report,
+         *     without naming it, is refused with that Report in `existing_report`: ask,
+         *     then send it again with `replaces`. Once read, a Report printing another
+         *     Company's CIN, or a Fiscal year another Report holds, awaits confirmation
+         *     here rather than being re-filed or replacing it.
          *
          *     201 with the new Report; 200 when the same bytes were already this
          *     Company's Report; 404 no such Company; 409 the bytes are a Report filed
-         *     elsewhere; 413 too large; 415 not a PDF; 422 a malformed Fiscal year,
-         *     report type or `replaces`.
+         *     elsewhere, or the Fiscal year already has a Report; 413 too large; 415 not
+         *     a PDF; 422 a malformed Fiscal year, report type or `replaces`.
          */
         post: operations["upload_report_api_v1_companies__company_id__reports_post"];
         delete?: never;
@@ -1528,8 +1530,10 @@ export interface paths {
         get?: never;
         /**
          * Link Report
-         * @description Confirm the Report's Company, or correct it to another. 422 when the
-         *     Company does not exist.
+         * @description Confirm the Report's Company, or correct it to another. 409 when that
+         *     Company already has a Report for its Fiscal year and `replaces` does not
+         *     name it (the problem's `existing_report` says which); 422 when the Company
+         *     does not exist.
          */
         put: operations["link_report_api_v1_reports__doc_id__company_put"];
         post?: never;
@@ -1572,7 +1576,8 @@ export interface paths {
         /**
          * Correct Fiscal Year
          * @description Correct the Report's Fiscal year; its period and its place in its
-         *     Company's history follow. 422 for a label that is not one Fiscal year.
+         *     Company's history follow. 409 when another Report holds that year and
+         *     `replaces` does not name it; 422 for a label that is not one Fiscal year.
          */
         put: operations["correct_fiscal_year_api_v1_reports__doc_id__fiscal_year_put"];
         post?: never;
@@ -2400,6 +2405,8 @@ export interface components {
         CompanyLinkIn: {
             /** Company Id */
             company_id: string;
+            /** Replaces */
+            replaces?: string | null;
         };
         /** CompanyListOut */
         CompanyListOut: {
@@ -3001,6 +3008,24 @@ export interface components {
             /** Reports */
             reports: components["schemas"]["ReportOutcomeOut"][];
         };
+        /**
+         * ExistingReportOut
+         * @description The Report already filed for a Company, Fiscal year and type, which
+         *     another one replaces only when the request names it (`replaces`). Also the
+         *     `existing_report` member of the 409 that refuses one that does not.
+         */
+        ExistingReportOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Filename */
+            filename: string | null;
+            /** Fiscal Year */
+            fiscal_year: string;
+            /** Uploaded At */
+            uploaded_at: string | null;
+            /** Version */
+            version: number | null;
+        };
         /** ExportOut */
         ExportOut: {
             /** Expires In */
@@ -3298,6 +3323,8 @@ export interface components {
         FiscalYearIn: {
             /** Fiscal Year */
             fiscal_year: string;
+            /** Replaces */
+            replaces?: string | null;
         };
         /** ForkIn */
         ForkIn: {
@@ -4921,6 +4948,7 @@ export interface components {
             doc_id: string;
             /** Doc Key */
             doc_key: string | null;
+            existing_report?: components["schemas"]["ExistingReportOut"] | null;
             /** Failed Stage */
             failed_stage?: string | null;
             /** Filename */

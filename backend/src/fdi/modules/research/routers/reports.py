@@ -71,12 +71,14 @@ async def link_report(
     doc_id: str, body: CompanyLinkIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
 ) -> ReportOut:
-    """Confirm the Report's Company, or correct it to another. 422 when the
-    Company does not exist."""
+    """Confirm the Report's Company, or correct it to another. 409 when that
+    Company already has a Report for its Fiscal year and `replaces` does not
+    name it (the problem's `existing_report` says which); 422 when the Company
+    does not exist."""
     previous = await company_of_report(session, doc_id)
     try:
         report = await CompanyRegistry(session, store).link_report(
-            doc_id, company_id=body.company_id, invitee_id=invitee_id
+            doc_id, company_id=body.company_id, invitee_id=invitee_id, replaces=body.replaces
         )
     except CompanyCurationError as exc:
         raise refused(exc) from exc
@@ -89,7 +91,8 @@ async def link_report(
         company_id=body.company_id, user_id=invitee_id, actor_kind=ActorKind.USER,
         summary=(f"{'corrected' if corrected else 'confirmed'} the Company of Report "
                  f"{report.filename or doc_id}"),
-        details={"company_id": [previous, body.company_id] if corrected else body.company_id},
+        details={"company_id": [previous, body.company_id] if corrected else body.company_id}
+        | ({"replaces": body.replaces} if body.replaces else {}),
     )
     await session.commit()
     _reproject(facts, doc_id)
@@ -103,11 +106,12 @@ async def correct_fiscal_year(
     invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
 ) -> ReportOut:
     """Correct the Report's Fiscal year; its period and its place in its
-    Company's history follow. 422 for a label that is not one Fiscal year."""
+    Company's history follow. 409 when another Report holds that year and
+    `replaces` does not name it; 422 for a label that is not one Fiscal year."""
     before = await fiscal_year_of_report(session, doc_id)
     try:
         report = await CompanyRegistry(session, store).correct_fiscal_year(
-            doc_id, fiscal_year=body.fiscal_year, invitee_id=invitee_id
+            doc_id, fiscal_year=body.fiscal_year, invitee_id=invitee_id, replaces=body.replaces
         )
     except CompanyCurationError as exc:
         raise refused(exc) from exc
@@ -119,7 +123,8 @@ async def correct_fiscal_year(
         user_id=invitee_id, actor_kind=ActorKind.USER,
         summary=(f"set the Fiscal year of Report {report.filename or doc_id} to "
                  f"{report.fiscal_year}"),
-        details={"fiscal_year": [before, report.fiscal_year]},
+        details={"fiscal_year": [before, report.fiscal_year]}
+        | ({"replaces": body.replaces} if body.replaces else {}),
     )
     await session.commit()
     _reproject(facts, doc_id)

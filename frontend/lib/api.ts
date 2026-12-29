@@ -5,7 +5,7 @@ import type {
 } from "./types";
 
 import { API_BASE } from "./apiBase";
-import { ApiError, authorizedFetch, detailOf } from "./auth";
+import { ApiError, authorizedFetch, problemOf } from "./auth";
 
 export { API_BASE, ApiError };
 
@@ -20,10 +20,8 @@ export async function request<T>(
   const method = init?.method ?? "GET";
   const response = await authorizedFetch(path, init);
   if (!response.ok) {
-    throw new ApiError(
-      `${method} ${path} failed (${response.status}): ${await detailOf(response)}`,
-      response.status,
-    );
+    const { detail, body } = await problemOf(response);
+    throw new ApiError(`${method} ${path} failed (${response.status}): ${detail}`, response.status, body);
   }
   // An XBRL factsheet's job result is application/xml, not JSON.
   const type = response.headers.get("content-type") ?? "";

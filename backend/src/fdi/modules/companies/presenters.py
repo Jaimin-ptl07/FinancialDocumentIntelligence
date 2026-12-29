@@ -10,13 +10,33 @@ from fdi.modules.companies.schemas import (
     ChangeOut,
     CinCandidateOut,
     CompanyOut,
+    ExistingReportOut,
     ReportOut,
 )
-from fdi.modules.companies.services.registry import CompanyConflict, CompanyCurationError
-from fdi.modules.companies.services.reports import ChangeView, CompanyView, ReportView
+from fdi.modules.companies.services.registry import (
+    CompanyConflict,
+    CompanyCurationError,
+    ReportExists,
+)
+from fdi.modules.companies.services.reports import (
+    ChangeView,
+    CompanyView,
+    ExistingReport,
+    ReportView,
+)
+
+
+def _existing_out(r: ExistingReport) -> ExistingReportOut:
+    return ExistingReportOut(doc_id=r.doc_id, filename=r.filename, fiscal_year=r.fiscal_year,
+                             version=r.version, uploaded_at=r.uploaded_at)
 
 
 def refused(exc: CompanyCurationError) -> HTTPException:
+    if isinstance(exc, ReportExists):
+        # The caller asks its Invitee and repeats the request naming this
+        # Report in `replaces`: so the problem body carries which one it is.
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
+            "message": str(exc), "existing_report": _existing_out(exc.existing)})
     if isinstance(exc, CompanyConflict):
         return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc))
@@ -52,6 +72,9 @@ def report_out(r: ReportView) -> ReportOut:
                 companies=[company_out(c) for c in candidates.companies],
             )
             if candidates is not None else None
+        ),
+        existing_report=(
+            _existing_out(r.existing_report) if r.existing_report is not None else None
         ),
         last_change=change_out(r.last_change) if r.last_change is not None else None,
         bases_present=list(r.bases_present), processing_status=r.processing_status,

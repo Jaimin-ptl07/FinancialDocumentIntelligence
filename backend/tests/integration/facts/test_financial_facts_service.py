@@ -7,6 +7,7 @@ superseded by v2), FY2024-25 -- restated in FY2025-26's comparative column --
 and FY2022-23 filed but never processed."""
 
 import asyncio
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -16,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.companies import CompanyRepository
+from fdi.modules.companies import CompanyRegistry, CompanyRepository
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.documents.models import Document
 from fdi.modules.extraction.models import (
@@ -37,6 +38,7 @@ from fdi.modules.facts.models import (
 )
 from fdi.modules.identity.models import AppUser
 from fdi.modules.retrieval import RetrievalRequest, RetrievalService, Scope
+from tests.integration.companies.test_report_link import new_invitee
 from tests.integration.financial_fixtures import (
     SCHEMA,
     ReportSpec,
@@ -227,6 +229,51 @@ async def test_a_report_filed_under_another_company_moves_its_facts(
                                      fiscal_years=["FY2024-25"], basis="consolidated")
     assert moved.facts[0].selected.doc_id == acme.docs["2025"]
     assert {o.doc_id for o in stayed.facts[0].observations} == {acme.docs["2026"]}
+
+
+async def test_a_second_report_for_a_year_gives_no_figure_until_confirmed_to_replace_it(
+    session_factory, store,
+) -> None:
+    """#183: held back, it is not projected; confirmed, its figures are the
+    facts whichever of the two has the higher version."""
+    end = date(2026, 3, 31)
+    async with session_factory() as s:
+        await _service(s, store).seed_concepts(SCHEMA)
+        seeded = await seed_company(s, store, {
+            "first": ReportSpec("first", "FY2025-26", end, version=3, rows=[
+                Row("Revenue from operations", "RFOGRS", "100")]),
+            "second": ReportSpec("second", "FY2025-26", end, rows=[
+                Row("Revenue from operations", "RFOGRS", "999")]),
+        })
+        await s.execute(sa.update(Document).where(Document.id.in_(seeded.docs.values()))
+                        .values(report_type="annual_report"))
+        await s.execute(sa.update(Document).where(Document.id == seeded.docs["second"])
+                        .values(link_status="awaiting_confirmation", link_method="cin"))
+        await s.commit()
+
+    async def revenue() -> tuple[Decimal | None, int]:
+        async with session_factory() as s:
+            fact, _, _ = await _service(s, store).fact(
+                company_id=seeded.company_id, concept="RFOGRS", fiscal_year="FY2025-26",
+                basis="consolidated")
+        assert fact is not None
+        return fact.value, len(fact.observations)
+
+    out = await _project_all(session_factory, store, seeded)
+    assert (out["second"].status, out["second"].reason) == ("skipped", "awaiting confirmation")
+    assert await revenue() == (Decimal("100"), 1)
+
+    invitee = await new_invitee(session_factory)
+    async with session_factory() as s:
+        await CompanyRegistry(s, store).link_report(
+            seeded.docs["second"], company_id=seeded.company_id, invitee_id=invitee,
+            replaces=seeded.docs["first"])
+        await s.commit()
+    # Until the replacement is projected, the year keeps the figure it has.
+    assert await revenue() == (Decimal("100"), 1)
+    async with session_factory() as s:
+        await _service(s, store).project(seeded.docs["second"])
+    assert await revenue() == (Decimal("999"), 1)
 
 
 async def test_deleting_a_report_falls_back_to_the_next_reports_figure(

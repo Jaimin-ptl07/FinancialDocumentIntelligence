@@ -234,12 +234,12 @@ Listed in registration order within each group (the order FastAPI matches in).
 | GET | `/api/v1/companies/{company_id}/changes` | 200 | `companies/routers/companies` |  |
 | GET | `/api/v1/companies/{company_id}` | 200 | `companies/routers/companies` |  |
 | GET | `/api/v1/companies/{company_id}/reports` | 200 | `companies/routers/companies` |  |
-| POST | `/api/v1/companies/{company_id}/reports` | 201 | `companies/routers/companies` | upload into a Company (upload quota); auto-dispatches `ocr` |
+| POST | `/api/v1/companies/{company_id}/reports` | 201 | `companies/routers/companies` | upload into a Company (upload quota); auto-dispatches `ocr`; 409 with `existing_report` when the stated Fiscal year already has a Report and `replaces` does not name it (#183) |
 | DELETE | `/api/v1/companies/{company_id}/reports/{doc_id}` | 204 | `companies/routers/companies` |  |
-| GET | `/api/v1/reports/awaiting-confirmation` | 200 | `research/routers/reports` | Reports the issuer stage could not file |
+| GET | `/api/v1/reports/awaiting-confirmation` | 200 | `research/routers/reports` | Reports the issuer stage could not file, or whose Fiscal year another Report holds |
 | GET | `/api/v1/reports/{doc_id}` | 200 | `research/routers/reports` |  |
-| PUT | `/api/v1/reports/{doc_id}/company` | 200 | `research/routers/reports` | file / re-file a Report; re-projects its facts |
-| PUT | `/api/v1/reports/{doc_id}/fiscal-year` | 200 | `research/routers/reports` | correct the Fiscal year; re-projects its facts |
+| PUT | `/api/v1/reports/{doc_id}/company` | 200 | `research/routers/reports` | file / re-file a Report; re-projects its facts; 409 with `existing_report` as for an upload |
+| PUT | `/api/v1/reports/{doc_id}/fiscal-year` | 200 | `research/routers/reports` | correct the Fiscal year; re-projects its facts; 409 with `existing_report` as for an upload |
 | GET | `/api/v1/reports/{doc_id}/changes` | 200 | `research/routers/reports` |  |
 | POST | `/api/v1/workspaces` | 201 | `companies/routers/workspaces` |  |
 | GET | `/api/v1/workspaces` | 200 | `companies/routers/workspaces` |  |

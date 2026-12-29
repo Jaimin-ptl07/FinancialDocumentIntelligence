@@ -97,6 +97,79 @@ describe("CompanyFilings (the Reports tab)", () => {
     await waitFor(() => expect(puts).toEqual([{ company_id: "c2" }]));
   });
 
+  const existing = {
+    doc_id: "d1", filename: "first.pdf", fiscal_year: "FY2025-26", version: 1, uploaded_at: "2026-11-01T10:00:00Z",
+  };
+  const clashing = companyReport({
+    link_status: "awaiting_confirmation",
+    link_reason: "Acme already has a Report for FY2025-26: first.pdf. It stays in use until you confirm",
+    existing_report: existing,
+  });
+
+  it("replaces the Report that already covers the year only by a button that says so (#183)", async () => {
+    const puts: unknown[] = [];
+    server.use(
+      reports([clashing, companyReport({ doc_id: "d1", filename: "first.pdf" })]),
+      http.put(`${V1}/reports/d26/company`, async ({ request }) => {
+        puts.push(await request.json());
+        return HttpResponse.json(companyReport({}));
+      }),
+      http.put(`${V1}/reports/d26/fiscal-year`, () => HttpResponse.json(companyReport({}))),
+    );
+    mount();
+    const banner = await screen.findByRole("region", { name: "Awaiting confirmation" });
+    expect(banner).toHaveTextContent("already has a Report for FY2025-26: first.pdf");
+    await userEvent.click(within(banner).getByRole("button", { name: "Review" }));
+
+    const form = await screen.findByRole("form", { name: "Confirm acme-2026.pdf" });
+    expect(within(form).getByRole("status")).toHaveTextContent("FY2025-26 already has a report there: first.pdf");
+    expect(within(form).queryByRole("button", { name: "Confirm" })).toBeNull();
+    await userEvent.click(within(form).getByRole("button", { name: "Replace the existing report" }));
+    await waitFor(() => expect(puts).toEqual([{ company_id: "c1", replaces: "d1" }]));
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Confirm acme-2026.pdf" })).toBeNull());
+  });
+
+  it("corrects the year of a Report whose year was taken, and asks again if the new one is too (#183)", async () => {
+    const calls: unknown[] = [];
+    server.use(
+      reports([clashing]),
+      http.put(`${V1}/reports/d26/fiscal-year`, async ({ request }) => {
+        const body = (await request.json()) as { fiscal_year: string };
+        calls.push(body);
+        return HttpResponse.json(
+          companyReport({
+            fiscal_year: body.fiscal_year, fiscal_year_method: "confirmed_by_invitee",
+            link_status: body.fiscal_year === "FY2024-25" ? "awaiting_confirmation" : "linked",
+          }),
+        );
+      }),
+      http.put(`${V1}/reports/d26/company`, async ({ request }) => {
+        calls.push(await request.json());
+        return HttpResponse.json(
+          { detail: "taken", existing_report: { ...existing, doc_id: "d9", filename: "other.pdf", fiscal_year: "FY2024-25" } },
+          { status: 409 },
+        );
+      }),
+    );
+    mount();
+    await userEvent.click(await screen.findByRole("button", { name: "Review", expanded: false }));
+    const form = await screen.findByRole("form", { name: "Confirm acme-2026.pdf" });
+    const year = within(form).getByLabelText("Fiscal year");
+    await userEvent.clear(year);
+    await userEvent.type(year, "FY2024-25");
+    await userEvent.click(within(form).getByRole("button", { name: "Confirm" }));
+    expect(await within(form).findByText("other.pdf")).toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Replace the existing report" })).toBeInTheDocument();
+    expect(calls).toEqual([{ fiscal_year: "FY2024-25" }, { company_id: "c1" }]);
+
+    await userEvent.clear(year);
+    await userEvent.type(year, "FY2023-24");
+    await userEvent.click(within(form).getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(calls).toHaveLength(3));
+    expect(calls.at(-1)).toEqual({ fiscal_year: "FY2023-24" });
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Confirm acme-2026.pdf" })).toBeNull());
+  });
+
   it("opens the confirmation a link points at, and drops the request from the address once it closes", async () => {
     server.use(reports([companyReport({ link_status: "awaiting_confirmation" })]));
     setPathname("/companies/c1/reports");

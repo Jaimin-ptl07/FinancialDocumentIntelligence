@@ -64,6 +64,7 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
         "link_status": "linked",
         "link_method": "cin",
         "candidates": None,
+        "existing_report": None,
         "last_change": None,
         "bases_present": [],
         "processing_status": "processing",

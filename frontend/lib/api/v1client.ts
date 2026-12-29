@@ -102,10 +102,12 @@ export const listAwaitingConfirmation = () =>
   request<{ reports: S.CompanyReport[] }>(`${V1}/reports/awaiting-confirmation`);
 
 /** Confirm (same id) or correct (another id) a Report's Company. */
-export const setReportCompany = (docId: string, companyId: string) =>
+/** `replaces` names the Report already filed for that Company and Fiscal
+ *  year; without it the change is refused when there is one (#183). */
+export const setReportCompany = (docId: string, companyId: string, replaces?: string) =>
   request<S.CompanyReport>(
     `${V1}/reports/${enc(docId)}/company`,
-    json("PUT", { company_id: companyId } satisfies In["CompanyLinkIn"]),
+    json("PUT", { company_id: companyId, replaces } satisfies In["CompanyLinkIn"]),
   );
 
 export const setReportFiscalYear = (docId: string, fiscalYear: string) =>

@@ -20,10 +20,16 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { StatusPill } from "@/components/ui/StatusPill";
 import { getStages } from "@/lib/api";
-import type { CompanyReport } from "@/lib/api/schema";
+import type { CompanyReport, ExistingReport } from "@/lib/api/schema";
 import { uploadCompanyReport } from "@/lib/api/v1client";
-import { REPORT_TYPES, fiscalYearLabel, guessFiscalYear } from "@/lib/filings";
-import { formatBytes } from "@/lib/format";
+import {
+  REPORT_TYPES,
+  existingReportName,
+  existingReportOf,
+  fiscalYearLabel,
+  guessFiscalYear,
+} from "@/lib/filings";
+import { formatBytes, formatDateTime } from "@/lib/format";
 import { STAGES, TERMINAL_STAGE } from "@/lib/stages";
 
 export interface UploadItem {
@@ -35,6 +41,9 @@ export interface UploadItem {
   docId?: string;
   /** False: the same bytes were already this Company's Report. */
   created?: boolean;
+  /** Refused because its Fiscal year already has this Report: nothing is
+   *  replaced until the Invitee says so (#183). `pending` is what to send again. */
+  existing?: { report: ExistingReport; pending: PendingFile };
 }
 
 export interface PendingFile {
@@ -68,7 +77,8 @@ export function useFilingUploads(companyId: string) {
           fiscalYear: fiscalYearLabel(f.fiscalYear),
           status: "uploading" as const,
         })),
-        ...all,
+        // A file sent again takes the place of its refused attempt.
+        ...all.filter((i) => !files.some((f) => f.key === i.key)),
       ]);
       return Promise.all(
         files.map(async (f) => {
@@ -80,7 +90,12 @@ export function useFilingUploads(companyId: string) {
             });
             patch(f.key, { status: "uploaded", docId: done.report.doc_id, created: done.created });
           } catch (error) {
-            patch(f.key, { status: "failed", error: (error as Error).message });
+            const report = existingReportOf(error);
+            patch(f.key, {
+              status: "failed",
+              error: (error as Error).message,
+              existing: report ? { report, pending: f } : undefined,
+            });
           } finally {
             void queryClient.invalidateQueries({ queryKey: ["company-reports", companyId] });
             void queryClient.invalidateQueries({ queryKey: ["companies"] });
@@ -258,7 +273,27 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
             </div>
             <div className="mt-2">
               {item.status === "uploading" ? <StatusPill tone="running">Uploading</StatusPill> : null}
-              {item.status === "failed" ? (
+              {item.status === "failed" && item.existing ? (
+                <div role="alert" className="flex flex-col items-start gap-2 text-xs text-fg">
+                  <StatusPill tone="warning">Not uploaded yet</StatusPill>
+                  <p>
+                    {item.existing.report.fiscal_year} already has a report here:{" "}
+                    <span className="font-medium">{existingReportName(item.existing.report)}</span>
+                    {item.existing.report.uploaded_at
+                      ? `, uploaded ${formatDateTime(item.existing.report.uploaded_at)}`
+                      : ""}
+                    . If you replace it, this file becomes its new version and its figures are used from then on.
+                    Otherwise leave it, or upload this file under another fiscal year.
+                  </p>
+                  <Button
+                    size="sm"
+                    aria-label={`Replace ${existingReportName(item.existing.report)} with ${item.filename}`}
+                    onClick={() => void uploads.start([item.existing!.pending], item.existing!.report.doc_id)}
+                  >
+                    Replace the existing report
+                  </Button>
+                </div>
+              ) : item.status === "failed" ? (
                 <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-fg">
                   <StatusPill tone="negative">Not uploaded</StatusPill> {item.error}
                 </p>

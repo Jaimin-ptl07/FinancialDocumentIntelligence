@@ -5,9 +5,9 @@ An upload wraps the one intake path, files the Report under the Company as
 the uploading Invitee's assertion and queues its reading. Once the issuer
 stage has read it, the CIN it prints either confirms the Company, says
 nothing (the Invitee's word stands), or contradicts it -- then the Report
-awaits confirmation under that Company, never silently re-filed. The same
-Company, Fiscal year and type uploaded again is the next version of that
-Report (S2.6)."""
+awaits confirmation under that Company, never silently re-filed. An upload
+naming the Report it `replaces` is its next version (S2.6); one stating a
+Fiscal year that already has a Report, without naming it, is refused (#183)."""
 
 import uuid
 
@@ -218,18 +218,28 @@ async def test_a_report_printing_no_cin_stays_where_the_invitee_uploaded_it(
     assert (report["fiscal_year"], report["fiscal_year_method"]) == ("FY2024-25", None)
 
 
-async def test_the_same_company_year_and_type_again_is_the_next_version_of_that_report(
+async def test_a_year_already_filed_is_refused_until_the_upload_names_what_it_replaces(
     make_client, invitee, session_factory, store, dispatched
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
         first = (await upload(client, company["id"], fiscal_year="FY2024-25")).json()["report"]
-        second = await upload(client, company["id"], filename="corrected.pdf",
-                              fiscal_year="FY2024-25")
+        body = pdf()
+        asked = await upload(client, company["id"], body, filename="corrected.pdf",
+                             fiscal_year="2024-25")
+        unchanged = (await client.get(f"/api/v1/companies/{company['id']}/reports")).json()
+        second = await upload(client, company["id"], body, filename="corrected.pdf",
+                              fiscal_year="FY2024-25", replaces=first["doc_id"])
         third = await upload(client, company["id"], filename="again.pdf",
                              replaces=second.json()["report"]["doc_id"])
         history = (await client.get(f"/api/v1/companies/{company['id']}/reports")).json()
 
+    assert asked.status_code == 409
+    assert asked.headers["content-type"] == "application/problem+json"
+    assert asked.json()["existing_report"]["doc_id"] == first["doc_id"]
+    assert "already has a Report for FY2024-25: annual-report.pdf" in asked.json()["detail"]
+    assert [r["doc_id"] for r in unchanged["reports"]] == [first["doc_id"]]
+    assert len(dispatched) == 3
     assert second.status_code == 201, second.text
     assert third.status_code == 201, third.text
     v2, v3 = second.json()["report"], third.json()["report"]
@@ -237,6 +247,44 @@ async def test_the_same_company_year_and_type_again_is_the_next_version_of_that_
     assert (v3["doc_key"], v3["version"]) == (first["doc_key"], 3)
     # The history shows that year once: its newest version.
     assert [(r["doc_id"], r["version"]) for r in history["reports"]] == [(v3["doc_id"], 3)]
+
+
+async def test_a_report_read_onto_a_year_already_filed_waits_and_is_confirmed(
+    make_client, invitee, session_factory, store, dispatched
+) -> None:
+    async with make_client(invitee) as client:
+        company = await create_company(client)
+        first = (await upload(client, company["id"], fiscal_year="FY2024-25")).json()["report"]
+        # No year stated, so the clash shows only once the Report is read.
+        second = (await upload(client, company["id"])).json()["report"]
+    await read_through(session_factory, store, second["doc_id"], lines=[
+        *acme_report(company["cin"]), "for the year ended 31st March 2025"])
+    await resolve(session_factory, store, second["doc_id"])
+
+    url = f"/api/v1/reports/{second['doc_id']}/company"
+    async with make_client(invitee) as client:
+        waiting = (await client.get(f"/api/v1/reports/{second['doc_id']}")).json()
+        listed = [c for c in (await client.get("/api/v1/companies")).json()["companies"]
+                  if c["id"] == company["id"]]
+        refused = await client.put(url, json={"company_id": company["id"]})
+        confirmed = await client.put(
+            url, json={"company_id": company["id"], "replaces": first["doc_id"]})
+        reports = (await client.get(f"/api/v1/companies/{company['id']}/reports")).json()
+
+    assert (waiting["link_status"], waiting["company_id"]) == (
+        "awaiting_confirmation", company["id"])
+    assert waiting["existing_report"]["doc_id"] == first["doc_id"]
+    assert listed[0]["report_count"] == 1
+    assert refused.status_code == 409
+    assert refused.json()["existing_report"]["doc_id"] == first["doc_id"]
+    assert confirmed.status_code == 200, confirmed.text
+    assert (confirmed.json()["link_status"], confirmed.json()["existing_report"]) == (
+        "linked", None)
+    assert [r["doc_id"] for r in reports["reports"]] == [second["doc_id"]]
+    assert await changes(session_factory, second["doc_id"]) == [
+        "assert_company", "replace_report", "confirm"]
+    assert [a for a, _, _ in await audit_actions(session_factory, second["doc_id"])] == [
+        "report.uploaded", "report.link_disputed", "report.link_confirmed"]
 
 
 async def test_the_same_bytes_again_is_the_same_report_and_starts_nothing(
@@ -336,9 +384,11 @@ async def test_the_company_list_counts_each_fiscal_year_once_without_a_query_per
         a = await create_company(client)
         b = await create_company(client, name="Beta Limited")
         await upload(client, a["id"], fiscal_year="FY2023-24")
-        await upload(client, a["id"], fiscal_year="FY2024-25")
+        first = (await upload(client, a["id"], fiscal_year="FY2024-25")).json()["report"]
         # A corrected copy of FY2024-25: still one Report for that year.
-        await upload(client, a["id"], filename="fixed.pdf", fiscal_year="FY2024-25")
+        fixed = await upload(client, a["id"], filename="fixed.pdf", fiscal_year="FY2024-25",
+                             replaces=first["doc_id"])
+        assert fixed.status_code == 201, fixed.text
 
         statements: list[str] = []
 

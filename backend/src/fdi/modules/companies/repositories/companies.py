@@ -6,8 +6,9 @@ go through documents' public repository (R10.1); the Report reads here are
 Option-1 read joins on documents' models."""
 
 import uuid
+from collections.abc import Collection
 from datetime import date, datetime
-from typing import TypedDict
+from typing import Final, TypedDict
 
 import sqlalchemy
 from sqlalchemy import func, select
@@ -20,6 +21,12 @@ from fdi.modules.companies.models import Company, CompanyChange, CompanyIdentifi
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.documents.models import Document
 from fdi.modules.identity.models import AppUser
+
+# `document.link_status` of a Report an Invitee has still to settle, and the
+# `report_link_change` action that says one Report took another's place
+# (ADR-0020). `services.reports` re-exports both: it sits above this file.
+AWAITING_CONFIRMATION: Final = "awaiting_confirmation"
+CHANGE_REPLACE: Final = "replace_report"
 
 
 class CompanySummaryRow(TypedDict):
@@ -185,6 +192,11 @@ class CompanyRepository:
         ).all()
         return [(change, email) for change, email in rows]
 
+    async def lock_report(self, doc_id: str) -> None:
+        """Row-lock one Report (documents' own method, R10.1) -- before its
+        Company, always."""
+        await DocumentRepository(self._s).lock_for_update(doc_id)
+
     async def report(self, doc_id: str) -> Document | None:
         """The Report's current row -- re-read, never a stale identity-map
         copy, since its link may just have been rewritten."""
@@ -261,39 +273,72 @@ class CompanyRepository:
         return list(rows)
 
     @staticmethod
-    def _history(company_id: str | None) -> sqlalchemy.Subquery:
+    def _history(
+        company_id: str | None, *, without: str | None = None,
+        among: Collection[str] | None = None,
+    ) -> sqlalchemy.Subquery:
         """The ids (and Company) of the Reports a Company's history shows --
         of one Company, or of every Company at once when `company_id` is
-        None. The rule is `latest_documents`'; this is its only statement."""
+        None. The rule is `latest_documents`'; this is its only statement.
+        `without` leaves one Report out (what would stand if it were not
+        there); `among` considers only those Reports."""
         group = func.coalesce(Document.doc_key, Document.id)
+        awaiting = func.coalesce(Document.link_status, "") == AWAITING_CONFIRMATION
+        # A Report an Invitee confirmed as the replacement counts from then,
+        # not from its upload: it may be the older of the two files.
+        replaced_at = (
+            select(ReportLinkChange.doc_id, func.max(ReportLinkChange.at).label("at"))
+            .where(ReportLinkChange.action == CHANGE_REPLACE)
+            .group_by(ReportLinkChange.doc_id)
+            .subquery()
+        )
+        newest = (
+            Document.version.desc().nullslast(), Document.created_at.desc(), Document.id,
+        )
         per_doc_key = (
             select(
                 Document.id.label("id"),
                 Document.company_id.label("company_id"),
                 Document.fiscal_year.label("fiscal_year"),
                 Document.report_type.label("report_type"),
-                Document.created_at.label("created_at"),
+                sqlalchemy.case(
+                    (replaced_at.c.at > Document.created_at, replaced_at.c.at),
+                    else_=Document.created_at,
+                ).label("since"),
+                awaiting.label("awaiting"),
                 func.row_number()
-                .over(
-                    partition_by=(Document.company_id, group),
-                    order_by=(
-                        Document.version.desc().nullslast(),
-                        Document.created_at.desc(),
-                        Document.id,
-                    ),
-                )
+                .over(partition_by=(Document.company_id, group), order_by=newest)
                 .label("rn"),
+                func.row_number()
+                .over(partition_by=(Document.company_id, group, awaiting), order_by=newest)
+                .label("rn_of_status"),
             )
+            .outerjoin(replaced_at, replaced_at.c.doc_id == Document.id)
             .where(
                 Document.company_id == company_id
                 if company_id is not None else Document.company_id.is_not(None)
             )
+        )
+        if without is not None:
+            per_doc_key = per_doc_key.where(Document.id != without)
+        if among is not None:
+            per_doc_key = per_doc_key.where(Document.id.in_(list(among)))
+        ranked = per_doc_key.subquery()
+        # The newest filed version of each `doc_key`, and beside it a newer
+        # one still awaiting confirmation: that one supersedes nothing yet.
+        latest = (
+            select(ranked)
+            .where(sqlalchemy.or_(
+                sqlalchemy.and_(ranked.c.rn_of_status == 1, ~ranked.c.awaiting),
+                sqlalchemy.and_(ranked.c.rn == 1, ranked.c.awaiting),
+            ))
             .subquery()
         )
-        latest = select(per_doc_key).where(per_doc_key.c.rn == 1).subquery()
-        # An undated Report partitions on its own id, so it is never merged.
-        undated_own_key = sqlalchemy.case(
-            (latest.c.fiscal_year.is_(None), latest.c.id), else_=None
+        # An undated or awaiting Report partitions on its own id, so it is
+        # never merged with another.
+        own_key = sqlalchemy.case(
+            (sqlalchemy.or_(latest.c.fiscal_year.is_(None), latest.c.awaiting), latest.c.id),
+            else_=None,
         )
         per_year = (
             select(
@@ -303,9 +348,9 @@ class CompanyRepository:
                 .over(
                     partition_by=(
                         latest.c.company_id, latest.c.fiscal_year, latest.c.report_type,
-                        undated_own_key,
+                        own_key,
                     ),
-                    order_by=(latest.c.created_at.desc(), latest.c.id),
+                    order_by=(latest.c.since.desc(), latest.c.id),
                 )
                 .label("rn"),
             )
@@ -323,12 +368,16 @@ class CompanyRepository:
            version of the same Report, not a second Report. Ranked as
            `list_latest_per_doc_key`.
         2. Then one row per (Fiscal year, report type): when the same issuer's
-           Report for the same year was uploaded under another `doc_key`, the
-           newest upload stands for that year and the older one drops out of
-           the history. Nothing is re-keyed: every `doc_key` keeps its rows
+           Report for the same year was filed under another `doc_key`, the
+           newest stands for that year -- by upload, or by when an Invitee
+           confirmed that it replaces the other -- and the older one drops out
+           of the history. Nothing is re-keyed: every `doc_key` keeps its rows
            and versions and still scopes retrieval exactly as before. A
            Report with no Fiscal year is never merged with anything -- it is
            its own entry.
+
+        A Report awaiting confirmation is listed beside the one it may
+        replace and takes no part in either step (ADR-0020).
 
         THE one ordering of a Company's Reports: newest Fiscal year first (by
         period end), a Report with no Fiscal year yet after every dated one,
@@ -354,9 +403,17 @@ class CompanyRepository:
         last activity, the latest of its creation, a Report uploaded under it
         and an Audit event naming it."""
         history = self._history(None)
+        # A Report awaiting confirmation shares its year with the one filed
+        # there: the year still counts once.
+        place = sqlalchemy.case(
+            (Document.fiscal_year.is_(None), Document.id),
+            else_=Document.fiscal_year + "/" + func.coalesce(Document.report_type, ""),
+        )
         counts = (
-            select(history.c.company_id.label("company_id"), func.count().label("n"))
-            .group_by(history.c.company_id)
+            select(Document.company_id.label("company_id"),
+                   func.count(sqlalchemy.distinct(place)).label("n"))
+            .where(Document.id.in_(select(history.c.id)))
+            .group_by(Document.company_id)
             .subquery()
         )
         newest = (
@@ -405,24 +462,52 @@ class CompanyRepository:
         }
 
     async def current_report(
-        self, company_id: str, *, fiscal_year: str, report_type: str
+        self, company_id: str, *, fiscal_year: str, report_type: str,
+        without: str | None = None,
     ) -> Document | None:
         """The Report that stands for this Fiscal year and type in the
-        Company's history -- what an upload for the same year and type
-        becomes the next version of (S2.6). None while the year is open."""
-        history = self._history(company_id)
+        Company's history -- the one another Report for them would replace
+        (ADR-0020). None while the year is open: a Report still awaiting
+        confirmation does not hold it. `without`: as if that Report were not
+        there."""
+        history = self._history(company_id, without=without)
         stmt = (
             select(Document)
             .where(
                 Document.id.in_(select(history.c.id)),
                 Document.fiscal_year == fiscal_year,
                 Document.report_type == report_type,
+                Document.link_status.is_distinct_from(AWAITING_CONFIRMATION),
             )
-            .order_by(Document.created_at.desc(), Document.id)
             .limit(1)
+            .execution_options(populate_existing=True)
         )
         found: Document | None = (await self._s.execute(stmt)).scalars().first()
         return found
+
+    async def replaced_documents(self, company_id: str, *, among: Collection[str]) -> set[str]:
+        """Which of `among` an Invitee's confirmation replaced: their Fiscal
+        year and type is held by a Report (or a later version of one)
+        confirmed as a replacement. Reports that share a year with no such
+        confirmation -- filed before #183 -- are never named, so nothing
+        changes under them. Judged among `among` only: a replacement still
+        being read does not empty the year it will take."""
+        if len(among) < 2:
+            return set()
+        history = self._history(company_id, among=among)
+        group = func.coalesce(Document.doc_key, Document.id)
+        rows = (await self._s.execute(
+            select(Document.id, group, Document.fiscal_year, Document.report_type,
+                   Document.id.in_(select(history.c.id)),
+                   Document.id.in_(select(ReportLinkChange.doc_id).where(
+                       ReportLinkChange.action == CHANGE_REPLACE)))
+            .where(Document.id.in_(list(among)), Document.company_id == company_id)
+        )).all()
+        confirmed = {key for _, key, _, _, _, replaces in rows if replaces}
+        held = {(fy, kind) for _, key, fy, kind, stands, _ in rows
+                if stands and fy is not None and key in confirmed}
+        return {doc_id for doc_id, _, fy, kind, stands, _ in rows
+                if not stands and (fy, kind) in held}
 
     async def asserted_by(self, doc_id: str) -> str | None:
         """The Invitee who uploaded the Report into a Company (its latest

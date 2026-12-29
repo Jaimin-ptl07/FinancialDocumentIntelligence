@@ -450,7 +450,9 @@ class SupervisorGraph:
                 return {"company_id": company_id, "name": name, "reports": [
                     {"doc_id": r.doc_id, "fiscal_year": r.fiscal_year,
                      "bases": list(r.bases_present), "company_id": company_id}
-                    for r in await registry.company_reports(company_id)]}
+                    for r in await registry.company_reports(company_id)
+                    # Shown in its Company, not researched (ADR-0020).
+                    if r.link_status != "awaiting_confirmation"]}
 
             pinned_views = [v for v in [await registry.get_company(c) for c in pinned]
                             if v is not None]
@@ -583,7 +585,8 @@ class SupervisorGraph:
                     companies.append({"company_id": found.id, "name": found.name})
                     reports += [{"fiscal_year": r.fiscal_year, "bases": list(r.bases_present),
                                  "company_id": found.id}
-                                for r in await registry.company_reports(found.id)]
+                                for r in await registry.company_reports(found.id)
+                                if r.link_status != "awaiting_confirmation"]
                 await s.rollback()
         asked = fiscal_years(as_list(u.get("fiscal_years")))
         if not states_period(state["question"]):

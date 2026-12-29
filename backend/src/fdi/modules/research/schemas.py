@@ -277,8 +277,13 @@ class ConversationEventPageOut(BaseModel):
 
 class CompanyLinkIn(BaseModel):
     company_id: str
+    # The Report already filed for that Company and Fiscal year, which this
+    # one replaces: required when there is one (409 `existing_report`).
+    replaces: str | None = None
 
 
 class FiscalYearIn(BaseModel):
     # "FY2024-25" (also "2024-25", "FY2024-2025").
     fiscal_year: str
+    # As `CompanyLinkIn.replaces`.
+    replaces: str | None = None

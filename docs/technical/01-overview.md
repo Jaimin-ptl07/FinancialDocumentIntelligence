@@ -223,7 +223,8 @@ and `POST /factsheet/document` (audit bundle, `?format=xbrl`) still exist.
 6. **Basis and issuer** — `basis` finds Standalone vs Consolidated page regions (Indian
    filers print two near-duplicate statement sets); `issuer` reads the CIN. The worker
    files the Report under its Company. If the CIN contradicts the Company it was uploaded
-   into, or cannot be read, the Report is *Awaiting confirmation* until an Invitee
+   into, or cannot be read, or the Company already has another Report for that Fiscal
+   year (#183), the Report is *Awaiting confirmation* until an Invitee
    confirms (ADR-0020).
 7. **Retrieval substrate** — `chunks` (section chunks + table cards), `embedding`
    (BGE-small, 384-dim), `index` (Milvus collection `fdi_chunks_v3` by default, dense +

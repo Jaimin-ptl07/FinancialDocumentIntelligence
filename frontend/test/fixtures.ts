@@ -20,6 +20,7 @@ export const companyReport = (over: Partial<CompanyReport> = {}): CompanyReport 
   link_method: "cin",
   link_reason: null,
   candidates: null,
+  existing_report: null,
   last_change: null,
   bases_present: ["consolidated", "standalone"],
   processing_status: "ready",

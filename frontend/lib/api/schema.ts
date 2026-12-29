@@ -16,6 +16,8 @@ export type Company = Schemas["CompanyOut"];
 export type CompanySummary = Schemas["CompanySummaryOut"];
 export type CompanyUpload = Schemas["CompanyUploadOut"];
 export type CompanyReport = Schemas["fdi__api__v1__companies__ReportOut"];
+/** The Report already filed for a Company and Fiscal year (#183). */
+export type ExistingReport = Schemas["ExistingReportOut"];
 export type Identifier = Schemas["IdentifierOut"];
 export type WorkspaceSummary = Schemas["WorkspaceSummaryOut"];
 export type Workspace = Schemas["WorkspaceOut"];

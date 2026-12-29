@@ -85,7 +85,7 @@ Modules are listed low to high, matching the import-linter layering.
 | `company` | `cin` (unique), `name`, `sector`. |
 | `company_identifier` | NSE symbol / BSE code / ISIN / alias: `kind`, `value`, normalised `key` (unique per kind). Cascades with the Company. |
 | `company_change` | Append-only history of manual Company edits (`action`, `detail` JSONB). `RESTRICT` FK, so a Company with history cannot be deleted. |
-| `report_link_change` | Append-only history of confirming or correcting a Report's Company or Fiscal year. |
+| `report_link_change` | Append-only history of confirming or correcting a Report's Company or Fiscal year, and of confirming that it replaces another Report (`replace_report`). |
 | `workspace`, `workspace_company` | A user's working set of Companies. A focus list only, never an access boundary. |
 
 **facts** — Financial facts projection (ADR-0006: rebuildable from artifacts)

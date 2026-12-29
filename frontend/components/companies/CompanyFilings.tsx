@@ -4,8 +4,9 @@
  *  by Fiscal year, newest first, each with its type, statement bases, status,
  *  how far its processing has got, its page count, and its actions -- open
  *  it in the viewer, upload a new version, delete it. A Report that prints
- *  another Company's CIN raises the awaiting-confirmation notice; it is never
- *  re-filed on its own. `?confirm=<doc>` opens that Report's confirmation. */
+ *  another Company's CIN, or a Fiscal year that already has a Report (#183),
+ *  raises the awaiting-confirmation notice; it is never re-filed, and never
+ *  replaces the other, on its own. `?confirm=<doc>` opens that Report's confirmation. */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal, TriangleAlert, Upload } from "lucide-react";
@@ -81,8 +82,8 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
               {awaiting.length === 1 ? "One report is" : `${awaiting.length} reports are`} awaiting your confirmation
             </p>
             <p className="mt-0.5 text-fg-muted">
-              These could not be filed here with certainty. Nothing is moved until you confirm or correct each
-              one&apos;s company.
+              These could not be filed here with certainty, or another report already covers their fiscal year.
+              Nothing is moved until you confirm or correct each one, and no report is replaced.
             </p>
             <ul className="mt-3 flex flex-col gap-2">
               {awaiting.map((r) => (
