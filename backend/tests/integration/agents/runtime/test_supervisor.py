@@ -5,8 +5,10 @@ scripted model. Never node order."""
 
 import json
 import uuid
+from collections.abc import Iterator
 
 import pytest
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from sqlalchemy import text as sa_text
 
 from fdi.modules.agents import prompts as prompts
@@ -17,6 +19,7 @@ from fdi.modules.agents.repositories.runs import AgentRunRepository
 from fdi.modules.companies.models import Company
 from fdi.modules.research.supervisor.graph import SupervisorGraph
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
+from fdi.observability import tracing
 from fdi.shared.llm.call import Operation
 from tests.integration.agents.runtime.conftest import BIG_BUDGET, event_types, run_row
 from tests.integration.agents.runtime.supervisor_support import (
@@ -554,3 +557,139 @@ async def test_a_clarification_with_no_company_and_no_context_is_still_asked(
     assert result["kind"] == "clarification"
     assert result["answer"] == "Which company do you mean?"
     assert agent.roles() == ["understand"]
+
+
+# --------------------------------------------------------------------------
+# #139: a turn that answers or corrects is researched as one merged question
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def spans() -> Iterator[InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+    tracing.reset_tracing()
+    tracing.configure_tracing(service="test", sample_ratio=1.0, exporter=exporter)
+    yield exporter
+    tracing.reset_tracing()
+
+
+async def _converse(session_factory, make_runtime, user_id, conversation_id: str | None,
+                    question: str, agent: RoleAgent) -> tuple[str, str]:
+    """One more turn of an unpinned Conversation, posted and run as the API
+    does: (conversation id, run id)."""
+    from fdi.modules.agents.repositories.conversations import ConversationRepository
+    from fdi.modules.agents.runtime.runs import AgentRunService
+
+    async with session_factory() as s:
+        repo = ConversationRepository(s)
+        if conversation_id is None:
+            conversation_id = (await repo.create(user_id=user_id, title="chat")).id
+        submitted = await AgentRunService.submit(
+            s, SupervisorGraph(), user_id=user_id, request=question, params={},
+            base_budget=BIG_BUDGET, correlation_id=str(uuid.uuid4()),
+            conversation_id=conversation_id)
+        await repo.add_message(conversation_id, role="user", kind="question", text=question,
+                               run_id=submitted.run_id)
+        await s.commit()
+    assert await _runtime(make_runtime, agent).execute(submitted.run_id, 1) == "completed"
+    return conversation_id, submitted.run_id
+
+
+def _sent(agent: RoleAgent, role: str) -> dict[str, object]:
+    """The JSON the model was sent the first time `role` was called."""
+    return dict(json.loads(str(next(m for r, m, _ in agent.calls if r == role)[1]["content"])))
+
+
+async def test_the_issues_conversation_is_researched_as_one_question_about_both_companies(
+    session_factory, make_runtime, user_id, store, spans
+) -> None:
+    """#139 (run 96a7533f): four turns to ask one question. The last was
+    researched as "sorry its reliance industries.", TCS dropped, FY2023-24
+    invented (#137)."""
+    letters = uuid.uuid4().hex[:6].translate(str.maketrans("0123456789", "ghijklmnop"))
+    tata = await seed_acme(session_factory, store, name=f"Tata{letters}")
+    ril = await seed_acme(session_factory, store, name=f"Reliance{letters} Industries")
+    async with session_factory() as s:
+        # Names as people write them: the fixture's carry a code.
+        for company_id, name in ((tata.company_id, f"Tata{letters} Limited"),
+                                 (ril.company_id, f"Reliance{letters} Industries Limited")):
+            await s.execute(sa_text("UPDATE company SET name = :n WHERE id = :id"),
+                            {"n": name, "id": company_id})
+        s.add(Company(id=str(uuid.uuid4()), cin=f"U{uuid.uuid4().hex[:20].upper()}",
+                      name=f"Reliance{letters} Power Limited"))
+        await s.commit()
+    first = "Compare two companies' revenue from operations in their latest Fiscal year"
+    typo = f"reliane{letters} industries"
+    turns: list[tuple[str, dict[str, object]]] = [
+        (first, {"intent": "needs_clarification",
+                 "clarification": "Which two companies, consolidated or standalone?"}),
+        (f"Tata{letters} and Reliance{letters}", {
+            "intent": "lookup", "company_names": [f"Tata{letters}", f"Reliance{letters}"]}),
+        (f"standalone revenue figures {typo}", {
+            "intent": "lookup", "company_names": [typo], "basis": "standalone"}),
+    ]
+    conversation: str | None = None
+    for question, understood in turns:
+        agent = RoleAgent({"understand": [reply(understood)]})
+        conversation, run_id = await _converse(session_factory, make_runtime, user_id,
+                                               conversation, question, agent)
+        assert (await run_row(session_factory, run_id)).result["kind"] == "clarification"
+    last = f"sorry its reliance{letters} industries."
+    # The live run's reading: only this turn's Company, a year nobody stated.
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "fiscal_years": ["FY2023-24"],
+                              "company_names": [f"reliance{letters} industries"]})],
+        "research": _nothing_found(),
+    })
+    _, run_id = await _converse(session_factory, make_runtime, user_id, conversation, last,
+                                agent)
+
+    merged = (f"{first} (Tata{letters} and Reliance{letters}; "
+              f"standalone revenue figures reliance{letters} industries)")
+    row = await run_row(session_factory, run_id)
+    scope = row.result["scope"]
+    assert set(scope["company_ids"]) == {tata.company_id, ril.company_id}
+    assert scope["fiscal_years"] == ["FY2025-26"]  # "latest", from the first turn (#137)
+    assert scope["basis"] == "standalone"
+    async with session_factory() as s:
+        repo = AgentRunRepository(s)
+        (planned,) = [e for e in await repo.events(run_id) if e.type == "plan.created"]
+        descriptions = [t.description for t in await repo.tasks(run_id)]
+        said = (await s.execute(sa_text(
+            "SELECT text FROM conversation_message WHERE run_id = :r AND role = 'user'"),
+            {"r": run_id})).scalar_one()
+    (title,) = planned.payload["task_titles"]
+    assert title.rstrip("….") and merged.startswith(title.rstrip("….")) and len(title) > len(last)
+    assert merged in descriptions
+    assert _sent(agent, "understand")["question"] == merged
+    assert _sent(agent, "understand")["latest_message"] == last
+    assert _sent(agent, "research")["question"] == merged
+    # What the Invitee typed is stored, and shown, as typed.
+    assert said == last and row.request == last
+    # Traced: an attribute off the allow-list fails the run once tracing is on.
+    merges = [sp.attributes["fdi.question.merged"] for sp in spans.get_finished_spans()
+              if sp.attributes and "fdi.question.merged" in sp.attributes]
+    assert merges == [False, True, True, True]
+
+
+async def test_a_new_topic_after_a_clarification_is_not_merged(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    conversation, _ = await _converse(
+        session_factory, make_runtime, user_id, None,
+        "Compare two companies' revenue from operations in their latest Fiscal year",
+        RoleAgent({"understand": [reply({"intent": "needs_clarification",
+                                         "clarification": "Which two companies?"})]}))
+    question = f"What was {acme.name}'s net profit in FY2024-25?"
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2024-25"]})],
+        "research": _nothing_found(),
+    })
+    _, run_id = await _converse(session_factory, make_runtime, user_id, conversation, question,
+                                agent)
+    scope = (await run_row(session_factory, run_id)).result["scope"]
+    assert scope["company_ids"] == [acme.company_id]
+    assert scope["fiscal_years"] == ["FY2024-25"]
+    assert _sent(agent, "understand")["question"] == question
+    assert _sent(agent, "research")["task"] == question

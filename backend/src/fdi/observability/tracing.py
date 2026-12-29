@@ -103,6 +103,7 @@ SPAN_KEYS: Final = frozenset({
     "fdi.retrieval.path", "fdi.top_pages",
     "fdi.context.rounds", "fdi.context.chars", "fdi.context.memory_claims",
     "fdi.memory.messages", "fdi.memory.claims", "fdi.memory.session_claims",
+    "fdi.question.merged",
     "fdi.scope.companies", "fdi.scope.reports", "fdi.scope.restricted",
     "fdi.claims.checked", "fdi.claims.verified", "fdi.claims.unsupported",
     "fdi.claims.contradicted", "fdi.claims.inconclusive", "fdi.claims.failed_checks",

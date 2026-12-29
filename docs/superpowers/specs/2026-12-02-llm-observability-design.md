@@ -208,7 +208,7 @@ The `fdi.llm.json_ok` attribute is set on the *current* span right after parsing
 | `agent.tool` | `fdi.evidence_ids` (the first 50, as a list of strings), `fdi.doc_ids` (distinct), `fdi.result_chars` (size of the copy the model saw), `fdi.result_truncated` (bool), `fdi.outside_scope` (bool), `fdi.approval` (`none`/`pending`/`approved`/`rejected`) |
 | `service.retrieval` | `fdi.retrieval.path` (`hybrid`/`vector`/`bm25`/`structural`), `fdi.k`, `fdi.hits`, `fdi.top_pages` (`doc_key:page` × 10), `fdi.degraded` |
 | `agent.specialist` (think) | `fdi.context.rounds` (tool rounds replayed), `fdi.context.chars` (assembled prompt size), `fdi.context.memory_claims` (number of `already_verified` claims) |
-| `agent.node: context` | `fdi.memory.messages`, `fdi.memory.claims`, `fdi.memory.session_claims` |
+| `agent.node: context` | `fdi.memory.messages`, `fdi.memory.claims`, `fdi.memory.session_claims`, `fdi.question.merged` (this turn was merged with earlier ones, #139) |
 | `agent.node: scope` | `fdi.scope.companies`, `fdi.scope.reports`, `fdi.scope.restricted` |
 | `verify.figures` (NEW) | `fdi.claims.checked`, `fdi.claims.verified`, per-status counts, and `fdi.claims.failed_checks` (check names, e.g. `["value","basis"]`) |
 | `answer.policy` (NEW) | `fdi.policy.replaced` (bool), `fdi.policy.offending` (count), `fdi.answer.kind` |

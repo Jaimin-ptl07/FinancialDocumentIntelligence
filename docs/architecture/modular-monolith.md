@@ -307,6 +307,10 @@ or user message. Paths are relative to `backend/src/fdi/`.
    `context → understand → scope → plan → research* → verify → synthesize → record [→ report]`.
    - `context` reads the Conversation's recent messages and verified Claims
      (and a Research session's Findings).
+     A turn that answers a clarification or corrects the turn before is merged
+     with the question it belongs to (`modules/research/supervisor/question.py`):
+     that standalone question drives everything below; the message is stored as
+     typed.
    - `understand` makes one model call that classifies the request and names
      Company, Fiscal years and basis (prompts: `modules/agents/prompts.py`,
      output models: `modules/research/supervisor/output.py`).

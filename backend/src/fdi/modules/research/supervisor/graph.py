@@ -8,8 +8,9 @@ design §4.1 / §3.2, ADR-0011 / ADR-0012 / ADR-0013).
                                                                did not verify
 
 * `context` reads what the run starts from: the Conversation's recent messages
-  and verified Claims, and -- in a Research session -- the session's verified
-  Findings (design §5.4).
+  and verified Claims -- a turn that answers or corrects them is merged into one
+  standalone question (#139, `supervisor.question`) -- and, in a Research
+  session, the session's verified Findings (design §5.4).
 * `understand` (one model call) classifies the request -- lookup,
   investigation, out of scope, needs clarification -- and names the Company,
   Fiscal years and basis it is about.
@@ -146,6 +147,13 @@ from fdi.modules.research.supervisor.periods import (
     current_fiscal_year,
     latest_years,
     resolve_fiscal_years,
+    states_period,
+)
+from fdi.modules.research.supervisor.question import (
+    Turn,
+    asked_about,
+    companies_named,
+    read_turn,
 )
 from fdi.modules.research.supervisor.scope import (
     clarification_settled,
@@ -160,6 +168,8 @@ from fdi.modules.research.supervisor.state import (
     EXTRA_RESEARCH_ROUNDS,
     FINISH_ITERATIONS,
     HARD_STOPS,
+    MAX_MERGED_NAMES,
+    MAX_NAMES,
     MAX_PLANNED_TASKS,
     REPORT_STEP,
     RESEARCH_AGENT,
@@ -236,7 +246,7 @@ class SupervisorGraph:
     def initial_state(self, run: AgentRunRow) -> dict[str, object]:
         params = dict(run.params)
         return {
-            "question": run.request, "memory": {}, "intent": "", "understanding": {},
+            "question": run.request, "turn": {}, "memory": {}, "intent": "", "understanding": {},
             "scope": {}, "tasks": [], "claims": [], "research_rounds": 0, "outcome": {},
             "stop_reason": None, "report": {}, "recorded": {}, "report_written": {},
             "research_session_id": run.research_session_id,
@@ -294,7 +304,10 @@ class SupervisorGraph:
                 return {"stop_reason": stop.value}
             today = self._today()
             carried = as_map((state.get("memory") or {}).get("scope"))
+            turn = state.get("turn") or {}
             user = json.dumps({"question": state["question"],
+                               # #139: this turn as typed, when merged.
+                               **({"latest_message": turn["message"]} if turn else {}),
                                "today": today.isoformat(),
                                "current_fiscal_year": current_fiscal_year(today),
                                "conversation": state.get("memory", {}).get("messages", []),
@@ -314,7 +327,8 @@ class SupervisorGraph:
             except ValidationError:
                 u = Understanding()
             return {"intent": u.intent.value, "understanding": {
-                "company_names": [n for n in u.company_names if isinstance(n, str)][:3],
+                "company_names": [n for n in u.company_names if isinstance(n, str)][
+                    :MAX_MERGED_NAMES if turn else MAX_NAMES],
                 "fiscal_years": fiscal_years(u.fiscal_years), "basis": u.basis,
                 "clarification": u.clarification, "reason": u.reason}}
 
@@ -368,6 +382,7 @@ class SupervisorGraph:
         conversation_id = hint.get("conversation_id")
         session_id = state.get("research_session_id")
         memory: dict[str, object] = {"messages": [], "verified_claims": []}
+        turn = Turn(state["question"], state["question"])
         session_claims = 0
         async with ctx.session() as s:
             if isinstance(conversation_id, str):
@@ -376,6 +391,8 @@ class SupervisorGraph:
                 memory = assemble_memory([(m.role, m.text, m.claims or []) for m in rows]).body()
                 # F-AN-8: the previous answer's scope, a follow-up's default.
                 memory["scope"] = carried_scope([(m.role, m.scope) for m in rows])
+                turn = read_turn([(m.role, m.kind, m.text, m.scope) for m in rows],
+                                 state["question"])
             if isinstance(session_id, str):
                 found = await ResearchService(s).memory(session_id)
                 known = {(c.get("text"), c.get("value"), c.get("fiscal_year"))
@@ -387,8 +404,11 @@ class SupervisorGraph:
             await s.rollback()
         tracing.set_current({"fdi.memory.messages": len(as_list(memory.get("messages"))),
                              "fdi.memory.claims": len(as_list(memory.get("verified_claims"))),
-                             "fdi.memory.session_claims": session_claims})
-        return {"memory": memory}
+                             "fdi.memory.session_claims": session_claims,
+                             "fdi.question.merged": turn.merged})
+        if not turn.merged:
+            return {"memory": memory}
+        return {"memory": memory, "question": turn.question, "turn": turn.body()}
 
     # ------------------------------------------------------------ scope
 
@@ -405,6 +425,18 @@ class SupervisorGraph:
         carried = as_map((state.get("memory") or {}).get("scope"))
         carried_ids = [c for c in as_list(carried.get("company_ids")) if isinstance(c, str)]
         from_carried = False
+        turn = Turn(**state["turn"]) if state.get("turn") else Turn(
+            state["question"], state["question"])
+        names = companies_named(
+            [n for n in as_list(u.get("company_names")) if isinstance(n, str)], turn,
+            carried=len(carried_ids))
+        asked_basis = u.get("basis") or turn.asked.get("asked_basis")
+
+        def asked(unresolved: str | None = None,
+                  suggested: Sequence[str] = ()) -> dict[str, object]:
+            # What the turn answering this clarification is merged with (#139).
+            return asked_about(names, turn, unresolved=unresolved, suggested=suggested,
+                               basis=asked_basis)
 
         pinned = [c for c in as_list(hint.get("company_ids")) if isinstance(c, str)]
         companies: list[dict[str, object]] = []
@@ -421,8 +453,7 @@ class SupervisorGraph:
                             if v is not None]
             in_scope = {v.id for v in pinned_views}
             scope_names = ", ".join(v.name for v in pinned_views)
-            names = [n for n in as_list(u.get("company_names")) if isinstance(n, str)]
-            for name in names[:3]:
+            for name in names[:MAX_MERGED_NAMES if turn.merged else MAX_NAMES]:
                 res = await registry.resolve_company(name)
                 options = ([(res.company.id, res.company.name)] if res.company is not None
                            else [(c.id, c.name) for c in res.candidates])
@@ -432,7 +463,8 @@ class SupervisorGraph:
                     if options and not inside:
                         return {"outcome": {"kind": "clarification", "text": (
                             f"\"{name}\" is outside this conversation's scope "
-                            f"({scope_names}). Add it to the scope to ask about it.")}}
+                            f"({scope_names}). Add it to the scope to ask about it.")},
+                            "scope": asked(name)}
                     options = inside
                 if len(options) > 1 and len(
                         known := [o for o in options if o[0] in carried_ids]) == 1:
@@ -441,16 +473,20 @@ class SupervisorGraph:
                 if len(options) > 1:
                     listed = ", ".join(o[1] for o in options[:5])
                     return {"outcome": {"kind": "clarification", "text": (
-                        f"Which company do you mean by \"{name}\": {listed}?")}}
+                        f"Which company do you mean by \"{name}\": {listed}?")},
+                        "scope": asked(name)}
                 if not options:
                     near = [c.name for c in res.suggestions
                             if not pinned_views or c.id in in_scope]
                     if near:
                         return {"outcome": {"kind": "clarification",
-                                            "text": no_reports(name, near)}}
+                                            "text": no_reports(name, near)},
+                                "scope": asked(name, near)}
                     # Not out of scope: FDI holds nothing by that name (#136).
+                    record = asked(name)
+                    record["unknown_company"] = record.pop("unresolved_company")
                     return {"outcome": {"kind": "refusal", "text": no_reports(name, [])},
-                            "scope": {"unknown_company": name}}
+                            "scope": record}
                 company_id, company_name = options[0]
                 if all(x["company_id"] != company_id for x in companies):
                     companies.append(await entry(company_id, company_name))
@@ -472,13 +508,15 @@ class SupervisorGraph:
         if clarification is not None:
             if not clarification_settled(companies=len(companies), named=bool(names),
                                          carried=from_carried):
-                return {"outcome": {"kind": "clarification", "text": clarification}}
+                return {"outcome": {"kind": "clarification", "text": clarification},
+                        "scope": asked()}
             intent = Intent.LOOKUP.value
         held = {str(c["company_id"]): (str(c["name"]), [
             str(r["fiscal_year"]) for r in as_list(c["reports"])
             if isinstance(r, Mapping) and r.get("fiscal_year")]) for c in companies}
         years, period_note = resolve_fiscal_years(
-            state["question"],
+            # A period this turn states wins over the earlier turns' (#139).
+            turn.message if states_period(turn.message) else turn.question,
             understood=fiscal_years([*as_list(u.get("fiscal_years")),
                                      *as_list(hint.get("fiscal_years"))]),
             carried=fiscal_years(as_list(carried.get("fiscal_years"))),
@@ -486,7 +524,7 @@ class SupervisorGraph:
         if not years and clarification is not None:
             # The model asked for a year: read the latest Report, and say so.
             years, period_note = latest_years(held, self._today())
-        basis = u.get("basis") or hint.get("basis") or carried.get("basis")
+        basis = asked_basis or hint.get("basis") or carried.get("basis")
         first = companies[0] if companies else None
         resolved = {
             "company_id": first["company_id"] if first else None,
