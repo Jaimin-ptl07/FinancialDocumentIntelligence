@@ -1,7 +1,8 @@
 """The Fiscal years a turn asks about, read in code (F-AN-7, F-AN-8): relative
 periods ("last financial year", "latest", "the year before") resolved against
 today and the Fiscal years FDI holds for the Company -- never the model's own
-clock -- and the previous answer's scope a follow-up carries. Pure."""
+clock -- the years the Invitee stated, so one only the model gave is not
+researched (#137), and the previous answer's scope a follow-up carries. Pure."""
 
 import re
 from collections.abc import Mapping, Sequence
@@ -27,6 +28,23 @@ _LATEST: Final = re.compile(
     r"|\blast\s+fy\b|\b(?:this|current)\s+(?:financial\s+|fiscal\s+)?(?:year|fy)\b",
     re.IGNORECASE)
 
+# A question over several years, or one placed by another ("the year after"):
+# which years it means is the model's to read.
+_SPAN: Final = re.compile(
+    r"\byears\b|\byear[\s-]+(?:on|over)[\s-]+year\b|\b(?:yoy|cagr|trends?|trending|growth|grow"
+    r"|grew|grown|growing|chang(?:e|es|ed|ing)|increas(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)"
+    r"|declin(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|risen|rose|fell|fallen|histor(?:y|ical)"
+    r"|over\s+time|since)\b|\b(?:next|following)\s+(?:financial\s+|fiscal\s+)?year\b"
+    r"|\byear\s+(?:after|later|ago)\b", re.IGNORECASE)
+
+# "2024-25", "FY 2024-2025", "24-25": one Fiscal year.
+_TWO_YEARS: Final = re.compile(
+    r"(?<![\d.,-])(?:(?:19|20)(\d{2})|(\d{2}))\s*[-\u2013/]\s*(?:(?:19|20)(\d{2})|(\d{2}))"
+    r"(?![\d.,-]?\d)")
+# "FY25", "FY2025", "2025": the Fiscal year ending in it, or starting in it.
+_ONE_YEAR: Final = re.compile(
+    r"\bFY\s*'?(?:(?:19|20)(\d{2})|(\d{2}))(?!\d)|(?<!\d)((?:19|20)\d{2})(?!\d)", re.IGNORECASE)
+
 
 def current_fiscal_year(today: date) -> str:
     """The Indian Fiscal year (April-March) `today` falls in."""
@@ -47,24 +65,53 @@ def states_period(text: str) -> bool:
     return any(p.search(text) for p in (_EXPLICIT, _BEFORE, _LATEST))
 
 
+def _label(start: int) -> str:
+    return f"FY{start}-{(start + 1) % 100:02d}"
+
+
+def stated_years(texts: Sequence[str]) -> list[str]:
+    """Every Fiscal year the Invitee's own `texts` may mean, newest first.
+    Generous on purpose, since it only decides which of the model's years to
+    believe: a lone "2025" may be the year ending or starting in it, and
+    "FY2022-23 to FY2024-25" states the year between them too."""
+    starts: set[int] = set()
+    for text in texts:
+        here: set[int] = set()
+        rest = text
+        for m in _TWO_YEARS.finditer(text):
+            first, second = int(m[1] or m[2]), int(m[3] or m[4])
+            if (first + 1) % 100 == second:
+                here.add((1900 if m[0].startswith("19") and m[1] else 2000) + first)
+                rest = rest.replace(m[0], " ", 1)
+        for m in _ONE_YEAR.finditer(rest):
+            year = int(m[3]) if m[3] else 2000 + int(m[1] or m[2])
+            here |= {year - 1, year}
+        if here:
+            starts |= set(range(min(here), max(here) + 1))
+    return [_label(y) for y in sorted(starts, reverse=True)]
+
+
 def resolve_fiscal_years(
     question: str, *, understood: Sequence[str], carried: Sequence[str],
-    held: Mapping[str, tuple[str, Sequence[str]]], today: date,
+    held: Mapping[str, tuple[str, Sequence[str]]], today: date, stated: Sequence[str] = (),
 ) -> tuple[list[str], str | None]:
     """The Fiscal years a turn is about, and a note saying how a relative
     period was read (None when none was). `understood` is the model's reading,
     `carried` the previous answer's years, `held` company_id -> (name, the
-    Fiscal years FDI holds a Report of).
+    Fiscal years FDI holds a Report of), `stated` the years the Invitee gave
+    earlier in the conversation or picked with the question.
 
     A year the Invitee wrote is the model's to read. Otherwise "the year
     before" moves back from the carried year, and "latest" / "last financial
     year" / "this year" is each Company's latest Report up to the last
     completed Fiscal year (the running year's Report is not filed yet) --
     unless the model's years already hold those (a growth "over the previous
-    year" needs both). With no relative period, the model's years, else the
-    carried ones."""
+    year" needs both). With no relative period, the model's years the Invitee
+    stated (#137), else the carried ones, else the latest Report -- but a
+    question over several years ("the last three years", "growth") keeps the
+    model's reading, unless FDI holds none of those years."""
     years, note = _relative(question, understood=understood, carried=carried, held=held,
-                            today=today)
+                            today=today, stated=stated)
     if note is None or years == list(understood) or not set(years) <= set(understood):
         return years, note
     return list(understood), None
@@ -72,7 +119,7 @@ def resolve_fiscal_years(
 
 def _relative(
     question: str, *, understood: Sequence[str], carried: Sequence[str],
-    held: Mapping[str, tuple[str, Sequence[str]]], today: date,
+    held: Mapping[str, tuple[str, Sequence[str]]], today: date, stated: Sequence[str],
 ) -> tuple[list[str], str | None]:
     if _EXPLICIT.search(question):
         return list(understood), None
@@ -84,10 +131,26 @@ def _relative(
             return [shifted], f"\"{before.group(0)}\" read as {shifted}, the year before {anchor}"
     latest = before or _LATEST.search(question)
     if latest is None:
-        return list(understood or carried), None
+        return _unnamed(question, understood=understood, carried=carried, held=held,
+                        today=today, stated=stated)
     phrase = latest.group(0)
     back = 1 if re.search(r"before\s+last", phrase, re.IGNORECASE) else 0
     return latest_years(held, today, read=f"\"{phrase}\" read as", back=back)
+
+
+def _unnamed(
+    question: str, *, understood: Sequence[str], carried: Sequence[str],
+    held: Mapping[str, tuple[str, Sequence[str]]], today: date, stated: Sequence[str],
+) -> tuple[list[str], str | None]:
+    """The years of a question that names none."""
+    known = {*stated, *stated_years([question]), *carried}
+    kept = [y for y in understood if y in known]
+    filed = {y for _, years in held.values() for y in years}
+    if _SPAN.search(question):
+        return list(understood if kept or filed & set(understood) else carried), None
+    if kept or carried:
+        return kept or list(carried), None
+    return latest_years(held, today) if filed else ([], None)
 
 
 def latest_years(held: Mapping[str, tuple[str, Sequence[str]]], today: date, *,

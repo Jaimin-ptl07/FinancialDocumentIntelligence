@@ -451,6 +451,8 @@ context -> understand -> scope -> plan -> research* -> verify -> synthesize -> r
   scope, needs clarification) and names Company, Fiscal years and basis.
 - `scope` resolves Companies through `CompanyRegistry`. A misspelled name becomes a
   "Did you mean ...?" clarification; an unknown Company is refused as having no Reports.
+  A Fiscal year is used only if the Invitee stated or picked it, or the previous answer used
+  it; otherwise the scope reads the latest Report FDI holds and says so (`periods.py`).
 - `plan` makes one research task for a lookup, or validated Agent tasks for the
   specialists (`agents/domain/plan.py`).
 - `research` advances every running task one step per superstep (at most
