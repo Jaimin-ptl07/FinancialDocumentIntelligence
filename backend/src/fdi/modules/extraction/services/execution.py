@@ -25,7 +25,7 @@ from fdi.modules.extraction.services.views import (
     run_definition,
     to_engine_fields,
 )
-from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected
+from fdi.modules.jobs import JobHandlerRegistry, JobRef, JobRejected, LeaseLost
 from fdi.modules.retrieval import EmbeddingClient, VectorStore
 from fdi.observability import tracing
 
@@ -109,9 +109,12 @@ async def _execute_run(
                 fields=engine_fields, derived_ids=derived_ids, forced=forced,
                 api_job_id=api_job_id, correlation_id=correlation_id, user_id=run_user,
             )
+        except LeaseLost:
+            raise  # another worker runs this now: record nothing over it
         except Exception as exc:  # noqa: BLE001 - one Report must not sink the run
             log.exception("extraction_run.report_crashed", run_id=run_id, doc_id=doc_id)
             status, counts, error = "failed", {}, f"{type(exc).__name__}: {exc}"
+        deps.still_ours()
         async with session_factory() as s:
             await ExtractionRepository(s).set_report_status(
                 run_id, doc_id, status=status, counts=counts, error=error
@@ -121,6 +124,7 @@ async def _execute_run(
         for k, v in counts.items():
             totals[k] = totals.get(k, 0) + v
 
+    deps.still_ours()
     async with session_factory() as s:
         repo = ExtractionRepository(s)
         if not report_statuses or all(st == "failed" for st in report_statuses):
@@ -171,12 +175,13 @@ async def _execute_report(
             vector_store=deps.vector_store, doc_id=doc_id, doc_key=doc.doc_key,
             version=doc.version, correlation_id=correlation_id, api_job_id=api_job_id,
             user_id=user_id, pinned=deps.pinned,
-            usage_source_prefix=deps.usage_source_prefix,
+            usage_source_prefix=deps.usage_source_prefix, still_ours=deps.still_ours,
         )
         results = await extract_fields(
             ctx=ctx, fields=fields, client=deps.client, forced=forced - already,
             run_id=run_id,
         ) if fields else []
+        deps.still_ours()
         outcomes: dict[str, tuple[str, str | None]] = {}
         items: list[dict[str, object]] = []
         counts: dict[str, int] = {}
@@ -254,11 +259,14 @@ async def _extraction(params: dict[str, object], services: ExtractionJobServices
                 store=services.store, embedder=services.embedder,
                 vector_store=services.vector_store, client=services.extractor_client,
                 registry=services.llm_registry,
+                still_ours=ref.check_lease,
             ),
             api_job_id=ref.job_id, correlation_id=ref.correlation_id,
         )
     except RunNotFound as exc:
         raise JobRejected(str(exc)) from exc
+    except LeaseLost:
+        raise  # the worker that has the job now also ends its run
     except Exception as exc:
         # The job is about to be marked failed (terminal), so no redelivery
         # will ever finish this run: fail it too, so it can be retried.

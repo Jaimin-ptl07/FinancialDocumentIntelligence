@@ -58,6 +58,8 @@ x-backend-env: &backend-env
   FDI_STANDARD_SCHEMA_PATH: ${FDI_STANDARD_SCHEMA_PATH}
   FDI_BENCHMARK_DIR: ${FDI_BENCHMARK_DIR}
   FDI_EXTRACTION_RUN_MAX_REPORTS: ${FDI_EXTRACTION_RUN_MAX_REPORTS}
+  FDI_EXTRACTION_MAX_FIELDS_PER_CALL: ${FDI_EXTRACTION_MAX_FIELDS_PER_CALL:-110}
+  FDI_EXTRACTION_FOLLOW_UP_ROUNDS: ${FDI_EXTRACTION_FOLLOW_UP_ROUNDS:-2}
   # Authentication (ADR-0002, T3). REQUIRED -- no default exists in code on
   # purpose (a default would be a signing secret baked into the image), so an
   # operator's .env without it fails the stack at boot with a clear

@@ -92,6 +92,10 @@ Total INR 78.06 from the usage ledger. Positions are in schema order.
 4. **Measure the split before adopting a size.** Each extra call re-sends the
    retrieved context, so more calls cost more input tokens.
 
+**Since then (#184, not yet measured).** A call asks for at most 110 Fields,
+so Profit and Loss takes two, and Fields a reply leaves out are asked for
+again in the same run, at most twice.
+
 ## Limits
 
 - Four targets on three Reports, one call each: no estimate of variance.
@@ -104,4 +108,6 @@ Total INR 78.06 from the usage ledger. Positions are in schema order.
 `scripts/measure_extraction.py plan`, then `run TARGET --yes --out-dir DIR`
 (billed). Score each record with `scripts/score_pipeline.py --extraction
 DIR/TARGET.record.json --issuer ISSUER --detail`, adding `--unlabelled-as
-standalone` for REMC.
+standalone` for REMC. `run` also saves `TARGET.calls.json`: calls, rounds and
+what each round answered. To read again, use `--force` for the published
+targets and a new `--label` for the consolidated ones.

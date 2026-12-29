@@ -373,18 +373,51 @@ class ExtractionRepository:
         ).scalar_one_or_none()
         return found is not None
 
-    async def supersede(self, *, doc_id: str, field_id: str, cache_key: str) -> None:
-        """Retire the live read for this key (a forced or failed re-read is
-        about to take its place). The row is kept: history is never lost."""
+    async def supersede(self, *, doc_id: str, field_id: str, cache_key: str,
+                        only_failed: bool = False) -> None:
+        """Retire the live read for this key (its re-read is about to take
+        its place); with `only_failed`, only if it holds no answer. The row
+        is kept: history is never lost."""
+        stmt = update(FieldRead).where(
+            FieldRead.doc_id == doc_id, FieldRead.field_id == field_id,
+            FieldRead.cache_key == cache_key, FieldRead.superseded_at.is_(None),
+        )
+        if only_failed:
+            stmt = stmt.where(FieldRead.status == "failed")
         await self._s.execute(
-            update(FieldRead)
-            .where(
-                FieldRead.doc_id == doc_id, FieldRead.field_id == field_id,
-                FieldRead.cache_key == cache_key, FieldRead.superseded_at.is_(None),
-            )
-            .values(superseded_at=func.now())
+            stmt.values(superseded_at=func.now())
             .execution_options(synchronize_session=False)
         )
+
+    async def store_read(self, values: Mapping[str, object], *, reread: bool) -> str:
+        """Store one read and return the id the run should point at. A
+        `reread` takes the place of the live read for its key -- unless it
+        failed and the live one did not: a failure answers nothing, so it is
+        stored as already superseded history and the earlier read stays."""
+        if not reread:
+            return await self.insert_read(values)
+        failed = values["status"] == "failed"
+        doc_id, field_id, key = (str(values[k]) for k in ("doc_id", "field_id", "cache_key"))
+        await self.supersede(doc_id=doc_id, field_id=field_id, cache_key=key,
+                             only_failed=failed)
+        if failed and await self._live_read_id(values) is not None:
+            read_id = _new_id()
+            await self._s.execute(pg_insert(FieldRead).values(
+                **{"id": read_id, **values, "superseded_at": func.now()}))
+            return read_id
+        return await self.insert_read(values)
+
+    async def _live_read_id(self, values: Mapping[str, object]) -> str | None:
+        return (
+            await self._s.execute(
+                select(FieldRead.id).where(
+                    FieldRead.doc_id == values["doc_id"],
+                    FieldRead.field_id == values["field_id"],
+                    FieldRead.cache_key == values["cache_key"],
+                    FieldRead.superseded_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
 
     async def insert_read(self, values: Mapping[str, object]) -> str:
         """Insert one read; return the id of the LIVE read for its key --
@@ -402,17 +435,9 @@ class ExtractionRepository:
         inserted = (await self._s.execute(stmt)).scalar_one_or_none()
         if inserted is not None:
             return str(inserted)
-        existing = (
-            await self._s.execute(
-                select(FieldRead.id).where(
-                    FieldRead.doc_id == values["doc_id"],
-                    FieldRead.field_id == values["field_id"],
-                    FieldRead.cache_key == values["cache_key"],
-                    FieldRead.superseded_at.is_(None),
-                )
-            )
-        ).scalar_one()
-        return str(existing)
+        existing = await self._live_read_id(values)
+        assert existing is not None  # it is what the insert conflicted with
+        return existing
 
     async def get_read(self, read_id: str) -> FieldRead | None:
         return await self._s.get(FieldRead, read_id)

@@ -771,7 +771,8 @@ async def test_extract_unit_records_usage_when_client_returns_it(
         retrieval_query=f"manufacturing company {marker}",
         locator_keywords=("manufacturing",), fields=(field,),
     )
-    client = _UsageCarryingExtractorClient({"value": "100", "confidence": 0.9})
+    client = _UsageCarryingExtractorClient(
+        {"m.a": {"value": "100", "confidence": 0.9}})
 
     async with session_factory() as s:
         ctx = ExtractContext(

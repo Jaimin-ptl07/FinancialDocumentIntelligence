@@ -276,7 +276,7 @@ Listed in registration order within each group (the order FastAPI matches in).
 
 | Method | Path | Success | Owner | Notes |
 |---|---|---|---|---|
-| POST | `/api/v1/extractions/plan` | 200 | `extraction/routers/extractions` | which Field x Report pairs would be read or reused; reads nothing |
+| POST | `/api/v1/extractions/plan` | 200 | `extraction/routers/extractions` | which Field x Report pairs would be read or reused, and in how many model calls (`model_calls`, at most `max_model_calls`); reads nothing |
 | POST | `/api/v1/extractions` | 202 | `extraction/routers/extractions` | queues an `extraction` job (metered); a draft run is a dry run |
 | GET | `/api/v1/extractions` | 200 | `extraction/routers/extractions` |  |
 | GET | `/api/v1/extractions/compare` | 200 | `extraction/routers/extractions` |  |

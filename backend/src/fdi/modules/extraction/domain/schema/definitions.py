@@ -59,7 +59,8 @@ class Derivation:
 
 @dataclass(frozen=True)
 class GroupDefinition:
-    """One retrieval group: one retrieval and one model call per run."""
+    """One retrieval group: one retrieval per run, and one model call
+    or more (`fdi.modules.extraction.domain.batches`)."""
 
     key: str
     title: str

@@ -3811,6 +3811,16 @@ export interface components {
             cells: components["schemas"]["PlanCellOut"][];
             /** Is Draft */
             is_draft: boolean;
+            /**
+             * Max Model Calls
+             * @description The most it can make: Fields a reply leaves out are asked for again.
+             */
+            max_model_calls: number;
+            /**
+             * Model Calls
+             * @description Model calls the run makes when every reply is complete.
+             */
+            model_calls: number;
             /** Schema Id */
             schema_id: string;
             /** Summary */
