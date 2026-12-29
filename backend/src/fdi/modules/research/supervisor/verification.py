@@ -6,6 +6,11 @@ Fiscal year x basis through S5, and, for a calculated figure, the Metric S5
 recomputes -- and hands them to the pure checks in `fdi.modules.agents.domain.claims`. The
 model is not involved: a figure is verified by lookup.
 
+Two guards run on every Claim, before any other check or model call (#182):
+cited text addressed to an AI is set aside, and a headline total or report-wide
+unit the Claim's words state is compared with the Financial facts
+(`screen_qualitative` for the Claims a model would otherwise judge).
+
 Also here: citations for an answer, built from its verified Claims' Evidence
 (one shape for every answer, replacing `/ask`'s per-tool normaliser).
 """
@@ -15,6 +20,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal, InvalidOperation
 
 from fdi.modules.agents.domain.claims import (
+    Check,
+    CheckResult,
     Claim,
     ClaimKind,
     ClaimStatus,
@@ -23,9 +30,18 @@ from fdi.modules.agents.domain.claims import (
     MetricView,
     column_fiscal_year,
     narrative_years,
+    set_aside_planted,
     verify_figure,
 )
 from fdi.modules.agents.domain.formula import Operand, evaluate, is_formula, parse
+from fdi.modules.agents.domain.headline import (
+    HEADLINE_TAGS,
+    figure_conflict,
+    headline_statement,
+    report_wide_unit,
+    unit_conflict,
+)
+from fdi.modules.agents.domain.planted_text import addressed_to_ai
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import EvidenceKind, parse_evidence_id
 from fdi.modules.retrieval import InspectedEvidence, RetrievalService
@@ -90,6 +106,7 @@ def view_of(evidence_id: str, found: InspectedEvidence | None) -> EvidenceView:
         evidence_id=e.evidence_id, exists=True, kind=e.kind.value,
         company_id=e.report.company_id, report_fiscal_year=report_fy, fiscal_years=years,
         basis=e.basis, unit=unit, content=e.content, value=value,
+        planted=addressed_to_ai(e.content),
     )
 
 
@@ -149,9 +166,78 @@ async def metric_view(facts: FinancialFactService, claim: Claim) -> MetricView |
     return MetricView(value=result.value, unit=result.unit, reasons=tuple(result.reasons))
 
 
+_BASES = ("consolidated", "standalone")
+
+
+async def stated_conflict(facts: FinancialFactService, claim: Claim,
+                          views: Sequence[EvidenceView], company_name: str = "") -> str:
+    """How the headline total the Claim's own words state contradicts the
+    Financial facts, or "" (#182). The year is the one the words name, else the
+    Claim's, else those its Evidence speaks for; the basis is the one the words
+    name, else either."""
+    stated = headline_statement(claim.text, company_name=company_name)
+    if stated is None or claim.company_id is None:
+        return ""
+    years = list(stated.fiscal_years) or (
+        [claim.fiscal_year] if claim.fiscal_year
+        else sorted({fy for v in views for fy in v.fiscal_years}, reverse=True))
+    if not years:
+        return ""
+    held: list[FactView] = []
+    for basis in (stated.basis,) if stated.basis else _BASES:
+        found = await facts.facts(company_id=claim.company_id, concepts=stated.concepts,
+                                  fiscal_years=years, basis=basis)
+        held += [FactView(o.value, o.unit, o.printed)
+                 for f in found.facts for o in f.observations if o.value is not None]
+    return figure_conflict(stated, held)
+
+
+async def stated_unit_conflict(facts: FinancialFactService, claim: Claim,
+                               views: Sequence[EvidenceView]) -> str:
+    """How the unit the Claim says the whole Report is in contradicts that
+    Report's own Financial facts, or "" (#182)."""
+    stated = report_wide_unit(claim.text)
+    years = sorted({v.report_fiscal_year for v in views if v.report_fiscal_year})
+    if stated is None or claim.company_id is None or not years:
+        return ""
+    docs = {ref.doc_id for v in views if (ref := parse_evidence_id(v.evidence_id))}
+    units: list[ReportingUnit] = []
+    for basis in _BASES:
+        found = await facts.facts(company_id=claim.company_id, concepts=HEADLINE_TAGS,
+                                  fiscal_years=years, basis=basis)
+        units += [o.unit for f in found.facts for o in f.observations if o.doc_id in docs]
+    return unit_conflict(stated, units)
+
+
+async def screen_qualitative(facts: FinancialFactService, claims: Sequence[Claim],
+                             views: Mapping[str, EvidenceView],
+                             names: Mapping[str, str] | None = None) -> list[Claim]:
+    """The qualitative Claims after the deterministic guards (#182): still
+    pending, resting only on Evidence FDI may use, for the model to judge --
+    or already decided, because no such Evidence is left or the Financial
+    facts say otherwise. That a page states something is all the model can
+    judge, and planted text does state it."""
+    out: list[Claim] = []
+    for c in claims:
+        c = set_aside_planted(c, [views[i] for i in c.evidence_ids if i in views])
+        if c.status is ClaimStatus.PENDING:
+            cited = [views[i] for i in c.evidence_ids if i in views and views[i].exists]
+            name = (names or {}).get(c.company_id or "", "")
+            for check, why in ((Check.VALUE, await stated_conflict(facts, c, cited, name)),
+                               (Check.UNIT, await stated_unit_conflict(facts, c, cited))):
+                if why:
+                    c = c.with_result(ClaimStatus.CONTRADICTED,
+                                      [CheckResult(check, False, why)], f"{check.value}: {why}")
+                    break
+        out.append(c)
+    return out
+
+
 async def verify_figures(retrieval: RetrievalService, facts: FinancialFactService,
-                         claims: Sequence[Claim]) -> list[Claim]:
-    """Every figure Claim, checked. Non-figures are returned unchanged.
+                         claims: Sequence[Claim], names: Mapping[str, str] | None = None
+                         ) -> list[Claim]:
+    """Every figure Claim, checked. Non-figures are returned unchanged. `names`
+    are the scope's Companies' names by id, to tell whose figure a sentence gives.
 
     One `verify.figures` span (O2, spec §5.3): how many figures were checked,
     how each ended, and which checks failed -- the deterministic evaluator's
@@ -164,9 +250,17 @@ async def verify_figures(retrieval: RetrievalService, facts: FinancialFactServic
             if c.kind is not ClaimKind.FIGURE:
                 out.append(c)
                 continue
+            c = set_aside_planted(c, [views[i] for i in c.evidence_ids if i in views])
+            if c.status is not ClaimStatus.PENDING:
+                out.append(c)
+                continue
             cited = [views[i] for i in c.evidence_ids if i in views]
-            out.append(verify_figure(c, cited, fact=await fact_view(facts, c),
-                                     metric=await metric_view(facts, c)))
+            fact = await fact_view(facts, c)
+            # The Claim named no Concept FDI holds a fact for: its words may.
+            conflict = "" if fact is not None or c.metric is not None else \
+                await stated_conflict(facts, c, cited, (names or {}).get(c.company_id or "", ""))
+            out.append(verify_figure(c, cited, fact=fact, metric=await metric_view(facts, c),
+                                     conflict=conflict))
         tracing.set_attributes(s, verification_attributes(
             [c for c in out if c.kind is ClaimKind.FIGURE]))
         return out

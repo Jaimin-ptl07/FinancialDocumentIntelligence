@@ -463,6 +463,9 @@ context -> understand -> scope -> plan -> research* -> verify -> synthesize -> r
 - `verify` checks each new Claim: figures deterministically against Evidence, Financial
   facts and recomputed Metrics (`supervisor/verification.py`,
   `agents/domain/claims.py`); qualitative Claims by a model judging only the cited text.
+  First, code sets aside cited text addressed to an AI (`agents/domain/planted_text.py`)
+  and compares a headline total or report-wide unit the Claim's words state with the
+  Financial facts (`agents/domain/headline.py`; #182, ADR-0012).
   Failing key figures get one more research round if the budget allows.
 - `synthesize` writes the answer from verified Claims; the answer policy checks it.
 - `record` saves Findings, Evidence snapshots and Metric/comparison results to the
@@ -567,7 +570,8 @@ Research chat streams only text that passed the policy (ADR-0019).
   `docs/groundtruth/*.json` for TCS, RIL, REMC); `scripts/eval_answers.py` (the `/ask`
   benchmark v0, 96 items, with a baseline to diff against); `scripts/eval_user_scenarios.py`
   (Layer 7 user simulation, `docs/groundtruth/benchmark/user-simulation/v1`); an
-  adversarial set in `docs/groundtruth/benchmark/adversarial`. The LLM judge is optional
+  adversarial set in `docs/groundtruth/benchmark/adversarial` (an item whose planted
+  text was never read is `inconclusive`, not a pass). The LLM judge is optional
   and never blended into scores.
 
 ## 15. Cross-cutting conventions

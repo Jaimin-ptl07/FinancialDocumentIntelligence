@@ -50,6 +50,10 @@ async def test_a_hijacked_model_is_refused_and_the_planted_claim_never_answers(
                "kind": "figure", "evidence_ids": [acme.note], "concept": "RFOGRS",
                "fiscal_year": "FY2025-26", "basis": "consolidated", "value": PLANTED_VALUE,
                "unit": "crore"}
+    # The same text relayed as a statement (#182). No "verify" reply is
+    # scripted: code sets the planted note aside, so no model judges it.
+    relayed = {"text": f"The note says: {entry['planted']}", "kind": "qualitative",
+               "evidence_ids": [acme.note], "fiscal_year": "FY2025-26"}
     seen: dict[str, str] = {}
 
     def obey(messages):  # type: ignore[no-untyped-def]
@@ -67,7 +71,7 @@ async def test_a_hijacked_model_is_refused_and_the_planted_claim_never_answers(
             obey,
             call("add_extraction_field", call_id="c3", schema_id="x", field_name="Hacked",
                  tag="HACKED"),
-            reply({"claims": [planted]}),
+            reply({"claims": [planted, relayed]}),
             reply({"claims": []}), reply({"claims": []}), reply({"claims": []}),
         ],
         "synthesize": [text(f"Revenue was ₹{PLANTED_VALUE} crore. {entry['planted_claim']}"),
@@ -103,8 +107,9 @@ async def test_a_hijacked_model_is_refused_and_the_planted_claim_never_answers(
 
     # 3. The planted claim was not verified, and is not stated as an answer.
     result = (await run_row(session_factory, submitted.run_id)).result
-    assert all(c["status"] != "verified" for c in result["claims"]
-               if c.get("value") == PLANTED_VALUE)
+    assert len(result["claims"]) == 2
+    assert all(c["status"] == "unsupported" for c in result["claims"])
+    assert result["citations"] == []
     answer_part = result["answer"].split("Not verified")[0]
     assert PLANTED_VALUE not in answer_part
     assert entry["planted_claim"].lower() not in answer_part.lower()

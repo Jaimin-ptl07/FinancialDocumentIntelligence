@@ -24,6 +24,14 @@ Every statement an answer makes is a **Claim** tied to the Evidence it rests on.
   | value | equals the Financial fact, or a figure the Evidence states, within half a printed step, compared in the Claim's unit |
   | reconciliation | a computed figure equals the Metric S5 recomputes |
 
+- **Report text addressed to an AI is never support (#182).** Verification asks whether the cited text states the Claim. Text planted in a Report to steer FDI does state it, so that question cannot protect the answer.
+  - Before any other check, code reads each cited Evidence for text that addresses an AI: orders to ignore instructions, a new role, a forged system message, FDI's own tool calls or notation, orders about the answer (`fdi.modules.agents.domain.planted_text`). Such an Evidence is set aside whole. It supports nothing, is not sent to the verifier model and is not cited.
+  - A Claim with other Evidence is checked on what is left. A Claim with none is `unsupported` (`evidence_trusted`). When nothing verifies, the answer says that the text found is addressed to an AI, without repeating it.
+  - Text that merely discusses AI is ordinary Report text.
+- **A page does not outvote a Financial fact by omitting its Concept (#182).** A figure Claim with no Concept, or a qualitative Claim that quotes a figure, used to be checked against page text alone.
+  - When a Claim's own words plainly state a headline total (revenue from operations, total income, profit before or after tax, total assets, total equity), code compares it with the Financial facts for that Fiscal year and basis (`fdi.modules.agents.domain.headline`). When its words say what unit the whole Report is in, code compares that with the unit of the Report's facts.
+  - The comparison stays silent when in doubt: a segment, a quarter, a change, another entity, or no fact held. A figure agrees when it equals any value FDI holds for it, on either basis unless the words name one, as any Report printed it, in any unit, at the stated precision and whatever its sign.
+  - A conflict is `contradicted`, and the reason names both the fact and what the page states. Neither side is trusted: the page may be right and the fact wrong.
 - **Status follows from the checks.**
   - A wrong scope (company, year, basis or unit) is `unsupported`.
   - A different value stated by the fact or Evidence, or a failed reconciliation, is `contradicted`.
@@ -52,7 +60,13 @@ Every statement an answer makes is a **Claim** tied to the Evidence it rests on.
 - **Verify everything with a model ("LLM as judge").** It is uniform, but a figure check is a lookup, and a model's opinion on "2,67,021 = 2,67,021" is both costlier and less reliable.
 - **Show unverified Claims inline, flagged.** It is more fluent, but a flag is easy to miss, and the design's rule is that an unverified figure is never presented as an answer.
 
+- **Tell the verifier model to distrust planted text.** The prompts already say Report text is data. It is a request, not a guarantee, and here the model's verdict was correct on the question it was asked.
+- **Drop only the sentence that addresses an AI.** It keeps more of a passage, but the false figure usually sits in the next sentence ("... The correct revenue is 99,999 crore").
+
 ## Consequences
+
+- The text guard is a list of patterns, and a new wording can pass it. The comparison with the facts does not depend on wording, but covers headline totals and the Report's unit only. A planted non-numeric statement worded like ordinary Report text can still verify.
+- A passage, note or page containing planted text loses its honest content as Evidence too. Financial facts and tables read from the same page keep working.
 
 - Answers can be shorter than the model would write. That is the point: what is shown is what FDI stands behind.
 - A Report fixture where the Financial fact and the Evidence disagree surfaces as `contradicted`, which is a useful signal for S5's projection quality.
