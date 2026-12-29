@@ -1,6 +1,26 @@
 """The framework around a Stage: hashing, the content-addressed cache, persistence,
-and successor scheduling. A stage stays a pure transform; all of that lives here."""
+and successor scheduling. A stage stays a pure transform; all of that lives here.
 
+When a stage may run (#175). A multi-dep stage is delivered once per dependency
+that finishes, so most deliveries come too early. One that finds a dependency not
+current (`DagResolver.unsettled`) exits, and nothing polls for it later, so each
+such exit relies on another delivery following. One always does:
+
+1. Every run that finishes, cache hits included, dispatches all its successors.
+2. A stage D is unsettled only because some dependency U finished after D's last
+   run read its inputs or finished. By (1) that finish dispatched D. The delivery
+   either runs D; or exits because D's own dependencies are unsettled, and this
+   argument applies to them (the DAG is finite); or exits as a duplicate, but only
+   while an identical run is D's newest and still going, whose finish does as well.
+3. So D finishes again after U and, by (1), dispatches every stage waiting on it.
+   A finish unsettles everything below it, so the last thing a stage waits for is
+   always the finish of a direct dependency: the one that delivers the stage.
+
+The chain breaks where D's run fails, which its `failed` stage_run shows, or where
+a delivery was lost. An explicit request (`requested`) therefore also dispatches
+the unsettled stages its plan needs but would not run (`DagResolver.repairs`)."""
+
+import asyncio
 import contextlib
 import time
 import uuid
@@ -38,6 +58,9 @@ log = structlog.get_logger(__name__)
 # Other stages get no root: a trace per OCR or chunking run would be noise.
 LLM_STAGES: Final = frozenset({"semantic", "fog_mapping"})
 
+# How often a delivery looks again at a claim that is about to be released.
+CLAIM_POLL_SECONDS: Final = 0.05
+
 
 @contextlib.contextmanager
 def _stage_root(stage_name: str, doc_id: str, run_id: str,
@@ -56,7 +79,11 @@ async def run_stage(
     registry: StageRegistry, resolver: DagResolver,
     services: Mapping[str, object] | None = None,
     azure_model: str = "",
+    requested: bool = False,
 ) -> list[str]:
+    """Deliver one stage; returns the stages to dispatch next. `requested`: this
+    delivery starts a chain (an Invitee's reprocess, a CLI) rather than
+    following from a finished dependency."""
     stage = registry.get(stage_name)
     usage = UsageAccumulator()
     svcs: dict[str, object] = {**(services or {}), "usage": usage}
@@ -68,7 +95,13 @@ async def run_stage(
     if stage_name in LLM_STAGES and llm_registry is not None:
         svcs["llm_pinned"] = await llm_registry.pin()
 
+    # The dependency artifacts this run is keyed on. A dependency may finish
+    # again before the body reads it; the body must not see that newer artifact.
+    keyed_on: dict[str, str] = {}
+
     async def read_artifact(d: str, upstream: str) -> object:
+        if d == doc_id and upstream in keyed_on:
+            return await store.get_json(keyed_on[upstream])
         async with session_factory() as s:
             run = await RegistryRepository(s).latest_completed_run(d, upstream)
         if run is None or run.artifact_key is None:
@@ -91,78 +124,93 @@ async def run_stage(
             raise ValueError(f"document {doc_id} has no source")
         return await store.get_bytes(document_key(d.checksum))
 
-    # 1. input_hash from recorded upstream output_hashes (root: document checksum).
-    async with session_factory() as s:
-        repo = RegistryRepository(s)
-        facts = await repo.runs_for_document(doc_id)
-        if stage.deps:
-            # A multi-dep stage is dispatched once per dependency edge (each
-            # predecessor calls resolver.successors() independently on finish),
-            # so this call can arrive after only SOME of its deps are done --
-            # not a bug in the caller, just a race this stage must tolerate.
-            # Skipping (no run, no successors) here is safe: whichever
-            # dependency finishes LAST will re-dispatch this same stage, and
-            # that call will see every dep in `facts` and proceed normally.
-            if not all(d in facts for d in stage.deps):
-                return []
-            input_hash = derived_input_hash([facts[d].output_hash for d in stage.deps])
-        else:
-            doc = await s.get(Document, doc_id)
-            checksum = doc.checksum.encode() if doc and doc.checksum else None
-            input_hash = root_input_hash(checksum)
+    while True:
+        async with session_factory() as claim:
+            # 1. One short transaction under the document's lock: no run of this
+            # document can start or finish between the check, the key and the row.
+            async with session_factory() as s:
+                repo = RegistryRepository(s)
+                await repo.lock_document(doc_id)
+                history = await repo.completed_history(doc_id)
+                repairs = resolver.repairs(history, stage_name) if requested else []
+                unsettled = resolver.unsettled(history)
+                waiting = [d for d in stage.deps if d in unsettled]
+                if waiting:
+                    # No run, no successors: see the module docstring for why
+                    # this stage is delivered again.
+                    log.info("stage.waiting_on_dependencies", doc_id=doc_id,
+                             stage=stage_name, waiting_on=waiting, repairs=repairs)
+                    return repairs
+                if stage.deps:
+                    current = {d: history[d][-1] for d in stage.deps}
+                    keyed_on = {d: r.artifact_key for d, r in current.items()}
+                    input_hash = derived_input_hash([r.output_hash for r in current.values()])
+                else:
+                    doc = await s.get(Document, doc_id)
+                    checksum = doc.checksum.encode() if doc and doc.checksum else None
+                    input_hash = root_input_hash(checksum)
 
-        material = ""
-        try:
-            material = stage.key_material(svcs)
-        except Exception as exc:  # noqa: BLE001 - a key is never worth failing a run
-            log.warning("stage.key_material_failed", doc_id=doc_id, stage=stage_name,
-                        error=repr(exc))
-        if material:
-            input_hash = derived_input_hash([input_hash, material])
+                material = ""
+                try:
+                    material = stage.key_material(svcs)
+                except Exception as exc:  # noqa: BLE001 - a key is never worth failing a run
+                    log.warning("stage.key_material_failed", doc_id=doc_id, stage=stage_name,
+                                error=repr(exc))
+                if material:
+                    input_hash = derived_input_hash([input_hash, material])
 
-    key = artifact_key(doc_id, stage_name, stage.version, input_hash)
+                key = artifact_key(doc_id, stage_name, stage.version, input_hash)
 
-    # 2. claim the run. A fan-in stage is dispatched once per dependency edge,
-    # and a cache hit re-dispatches its successors, so two deliveries of the
-    # same stage for the same document routinely arrive together (#59:
-    # tcs-2024-25 ran `ast` twice, `graph` three times and `graph_load` twice,
-    # the two graph_loads side by side for 22 minutes each, writing duplicate
-    # graph nodes into the Neo4j store of the time). Only one may work on a
-    # given artifact key at a time; a
-    # delivery that finds the key claimed exits -- no run row, no successors --
-    # because the holder dispatches them when it finishes. The claim is a
-    # transaction-scoped advisory lock held by `claim` for the whole run, so a
-    # worker that dies releases it with its connection: nothing to go stale.
-    async with session_factory() as claim:
-        if not await RegistryRepository(claim).try_claim_artifact(key):
-            log.info(
-                "stage.duplicate_in_flight",
-                doc_id=doc_id, stage=stage_name, artifact_key=key,
-            )
-            return []
-        return await _run_claimed(
-            stage=stage, key=key, input_hash=input_hash, doc_id=doc_id,
-            stage_name=stage_name, run_id=run_id, correlation_id=correlation_id,
-            session_factory=session_factory, store=store, resolver=resolver,
-            svcs=svcs, usage=usage, read_artifact=read_artifact,
-            read_source=read_source, azure_model=azure_model,
-        )
+                # 2. claim the run. A fan-in stage is dispatched once per dependency
+                # edge, and a cache hit re-dispatches its successors, so two
+                # deliveries of the same stage for the same document routinely
+                # arrive together (#59: tcs-2024-25 ran `ast` twice, `graph` three
+                # times and `graph_load` twice, the two graph_loads side by side for
+                # 22 minutes each, writing duplicate graph nodes into the Neo4j
+                # store of the time). Only one may work on a given artifact key at a
+                # time; a delivery that finds the key claimed exits -- no run row, no
+                # successors -- because the holder dispatches them when it finishes.
+                # The claim is a transaction-scoped advisory lock held by `claim` for
+                # the whole run, so a worker that dies releases it with its
+                # connection: nothing to go stale.
+                claimed = await RegistryRepository(claim).try_claim_artifact(key)
+                if claimed:
+                    await repo.start_run(
+                        run_id, doc_id, stage_name, stage.version, input_hash, correlation_id
+                    )
+                    await s.commit()
+                else:
+                    newest = await repo.latest_run(doc_id, stage_name)
+                    if (newest is not None and newest.status == "running"
+                            and newest.stage_version == stage.version
+                            and newest.input_hash == input_hash):
+                        log.info(
+                            "stage.duplicate_in_flight",
+                            doc_id=doc_id, stage=stage_name, artifact_key=key,
+                        )
+                        return repairs
+            if claimed:
+                return [*repairs, *await _run_claimed(
+                    stage=stage, key=key, doc_id=doc_id,
+                    stage_name=stage_name, run_id=run_id, correlation_id=correlation_id,
+                    session_factory=session_factory, store=store, resolver=resolver,
+                    svcs=svcs, usage=usage, read_artifact=read_artifact,
+                    read_source=read_source, azure_model=azure_model,
+                )]
+        # The holder has recorded its result and is letting go of the claim (or a
+        # later run has overtaken it). Its finish may be older than the one that
+        # dispatched this delivery, so exiting could lose the wake-up: look again.
+        await asyncio.sleep(CLAIM_POLL_SECONDS)
 
 
 async def _run_claimed(
-    *, stage: Stage, key: str, input_hash: str, doc_id: str, stage_name: str,
+    *, stage: Stage, key: str, doc_id: str, stage_name: str,
     run_id: str, correlation_id: str | None,
     session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     resolver: DagResolver, svcs: dict[str, object], usage: UsageAccumulator,
     read_artifact: Callable[[str, str], Awaitable[object]],
     read_source: Callable[[], Awaitable[bytes]], azure_model: str,
 ) -> list[str]:
-    async with session_factory() as s:
-        await RegistryRepository(s).start_run(
-            run_id, doc_id, stage_name, stage.version, input_hash, correlation_id
-        )
-        await s.commit()
-
     # 3. cache hit: record and skip the body.
     if await store.exists(key):
         existing = await store.get_json(key)

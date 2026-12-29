@@ -63,7 +63,7 @@ from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
-from fdi.modules.documents import REGISTRY, DagResolver, run_stage
+from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository, run_stage
 from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FogReasonStage, project_document
@@ -92,6 +92,7 @@ async def _run_stage_async(
     db_url: str | None = None,
     client: Minio | None = None,
     store_bucket: str | None = None,
+    requested: bool = False,
 ) -> list[str]:
     """The task's I/O on one event loop. Keyword args let tests inject containers;
     production passes none and reads Settings."""
@@ -123,7 +124,7 @@ async def _run_stage_async(
             doc_id=doc_id, stage_name=stage_name, run_id=run_id,
             correlation_id=correlation_id, session_factory=session_factory,
             store=store, registry=REGISTRY, resolver=resolver, services=services,
-            azure_model=rt.settings.azure_di_model,
+            azure_model=rt.settings.azure_di_model, requested=requested,
         )
         if stage_name == ISSUER_STAGE:
             # Stages have no Postgres access, so filing the Report under its
@@ -146,7 +147,7 @@ async def _run_stage_async(
             # from two different stages in either order; whichever completes
             # second projects, the other records why it could not yet. Same
             # posture as filing: a failure never fails the stage.
-            await _project_facts(session_factory, store, doc_id, services)
+            await _project_facts(session_factory, store, doc_id, services, chain=resolver)
         return successors
 
 
@@ -161,9 +162,20 @@ async def _project_facts(
     services: Mapping[str, object],
     *,
     force: bool = False,
+    chain: DagResolver | None = None,
 ) -> None:
+    """`chain`: called from the stage DAG, where a reasoning artifact that is
+    being rebuilt is left alone (#175). The stored facts stand until its own
+    completion projects; reading now would mix old and new FOG artifacts."""
     schema = services.get("schema")
     try:
+        if chain is not None:
+            async with session_factory() as s:
+                history = await RegistryRepository(s).completed_history(doc_id)
+            reasoning = FogReasonStage.name
+            if history.get(reasoning) and reasoning in chain.unsettled(history):
+                log.info("facts.waiting_on_reasoning", doc_id=doc_id)
+                return
         outcome = await project_document(
             session_factory=session_factory, store=store, doc_id=doc_id,
             formulas_schema=schema if isinstance(schema, Mapping) else {},
@@ -187,6 +199,13 @@ async def _project_facts(
 # false` override would also wave through a genuinely untyped decorator added
 # later. `--strict` also implies `warn_unused_ignores`, so if `celery-types` is
 # ever added this comment fails the gate rather than rotting silently.
+# Marks a message published because a dependency finished. A header, not an
+# argument: a worker that does not know it ignores it, where an unknown keyword
+# would fail the task and lose the delivery. Without it (an API request, a CLI, a
+# message from an older worker) the delivery starts a chain (#175).
+CHAINED_HEADER = "fdi_chained"
+
+
 @app.task(name="fdi.run_stage", bind=False)  # type: ignore[untyped-decorator]
 def run_stage_task(doc_id: str, stage_name: str, correlation_id: str = "") -> None:
     """Sync wrapper. Binds correlation BEFORE asyncio.run, clears in finally
@@ -196,9 +215,12 @@ def run_stage_task(doc_id: str, stage_name: str, correlation_id: str = "") -> No
     bind_correlation_id(corr)
     try:
         run_id = str(uuid.uuid4())
-        successors = asyncio.run(_run_stage_async(doc_id, stage_name, run_id, corr))
+        headers = run_stage_task.request.headers or {}
+        successors = asyncio.run(_run_stage_async(
+            doc_id, stage_name, run_id, corr, requested=not headers.get(CHAINED_HEADER)))
         for nxt in successors:
-            run_stage_task.apply_async(args=[doc_id, nxt], kwargs={"correlation_id": corr})
+            run_stage_task.apply_async(args=[doc_id, nxt], kwargs={"correlation_id": corr},
+                                       headers={CHAINED_HEADER: True})
     finally:
         clear_correlation_id()
 

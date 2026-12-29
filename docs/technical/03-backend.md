@@ -202,8 +202,9 @@ owns everything else:
    its declared deps' recorded output hashes, in declared order, mixed with
    `key_material(services)` when non-empty (the taxonomy schema digest for
    `fog_mapping`/`fog_reason`, plus the pinned prompt/model once they differ from the
-   seed). A multi-dep stage dispatched before all deps are recorded returns `[]`; the
-   last dep to finish re-dispatches it.
+   seed). A stage dispatched before all deps are current (`DagResolver.unsettled`)
+   returns `[]`; the last dep to finish re-dispatches it (#175; the no-stall
+   argument is in `run.py`'s docstring).
 2. **Key** `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json`.
 3. **Claim.** A transaction-scoped Postgres advisory lock on the key; a second delivery
    that finds it held exits with no run row and no successors (#59).
@@ -217,8 +218,8 @@ owns everything else:
 
 Bumping a stage's `version` is the re-run mechanism: every document misses on the new
 key. Staleness (`DagResolver.stale`, `GET /docs/{id}/stale`) is computed from recorded
-run facts only. `POST /docs/{id}/reprocess?from=<stage>` dispatches one stage and its
-successors follow.
+run facts only. `POST /docs/{id}/reprocess?from=<stage>` dispatches one stage, plus
+any stage it needs whose own re-run failed or was lost, and the successors follow.
 
 Ingestion starts with `POST /api/v1/companies/{id}/reports` (which dispatches `ocr`) or
 the legacy `POST /documents` + `POST /documents/{id}/ocr`. Progress:

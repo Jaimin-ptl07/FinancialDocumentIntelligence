@@ -184,3 +184,63 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
         reports = await registry.company_reports(company.id)
     assert company.name == "Gamma Mills Limited"
     assert [r.doc_id for r in reports] == [doc_id]
+
+
+@pytest.mark.integration
+async def test_facts_are_not_projected_while_the_reasoning_is_being_rebuilt(
+    stub_fdi_env: None,
+    session_factory: async_sessionmaker[AsyncSession],
+    minio_client: Minio,
+    postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#175: with `fog_mapping` still to be rebuilt from a new `fog_objects`, a
+    delivery of `fog_reason` runs nothing, and must not publish facts from the
+    old mapping and the new objects either. The delivery that follows does."""
+    from types import SimpleNamespace
+
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
+    from fdi.workers import tasks
+
+    projected: list[str] = []
+
+    async def fake_project(*, doc_id: str, **_: object) -> object:
+        projected.append(doc_id)
+        return SimpleNamespace(status="projected", reason="", observations=0)
+
+    monkeypatch.setattr(tasks, "project_document", fake_project)
+    store = ArtifactStore(minio_client, bucket="test-artifacts")
+    await store.ensure_bucket()
+    doc_id = str(uuid.uuid4())
+
+    async def seed(stage: str) -> None:
+        run_id = str(uuid.uuid4())
+        key = f"test/{doc_id}/{stage}-{run_id}.json"
+        await store.put_json(key, {"doc_id": doc_id, "bases": {}})
+        async with session_factory() as s:
+            repo = RegistryRepository(s)
+            await repo.start_run(run_id, doc_id, stage, 1, run_id, "c1")
+            await repo.finish_run(run_id, run_id, key)
+            await s.commit()
+
+    async def deliver_reason() -> None:
+        await tasks._run_stage_async(
+            doc_id, "fog_reason", str(uuid.uuid4()), "c1",
+            db_url=postgres_url, client=minio_client, store_bucket="test-artifacts",
+        )
+
+    async with session_factory() as s:
+        await RegistryRepository(s).create_document(doc_id)
+        await s.commit()
+    await seed("fog_objects")
+    await seed("fog_mapping")
+    await deliver_reason()
+    assert projected == [doc_id]
+
+    await seed("fog_objects")  # rebuilt; fog_mapping's redelivery is still to come
+    await deliver_reason()
+    assert projected == [doc_id]
+
+    await seed("fog_mapping")
+    await deliver_reason()
+    assert projected == [doc_id, doc_id]

@@ -10,7 +10,7 @@ import sqlalchemy
 from sqlalchemy import Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.run_facts import RunFacts
+from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
 from fdi.modules.documents.models import Document, StageRun
 from fdi.modules.usage import (
     CALL_FAILED,
@@ -158,6 +158,21 @@ class RegistryRepository:
     async def get_document(self, doc_id: str) -> Document | None:
         return await self._s.get(Document, doc_id)
 
+    async def lock_document(self, doc_id: str) -> None:
+        """Order this transaction against every other start and finish of a
+        stage run of `doc_id` (#175), until it ends. Held only around short
+        bookkeeping, never while a stage works.
+
+        `DagResolver.unsettled` compares when runs began and finished. Under
+        this lock those times (`clock_timestamp()`, read while holding it) are
+        the order the transactions really happened in: a run that began after
+        another finished did see its output, and one that began before did not."""
+        await self._s.execute(
+            select(func.pg_advisory_xact_lock(
+                func.hashtextextended(f"stage_runs:{doc_id}", 0)
+            ))
+        )
+
     async def start_run(
         self,
         run_id: str,
@@ -167,6 +182,7 @@ class RegistryRepository:
         input_hash: str,
         correlation_id: str | None,
     ) -> None:
+        await self.lock_document(doc_id)
         self._s.add(
             StageRun(
                 id=run_id,
@@ -176,6 +192,7 @@ class RegistryRepository:
                 input_hash=input_hash,
                 status="running",
                 correlation_id=correlation_id,
+                created_at=func.clock_timestamp(),
             )
         )
         await self._s.flush()
@@ -200,7 +217,9 @@ class RegistryRepository:
     async def finish_run(self, run_id: str, output_hash: str, artifact_key: str) -> None:
         run = await self._s.get(StageRun, run_id)
         assert run is not None
+        await self.lock_document(run.doc_id)
         run.status, run.output_hash, run.artifact_key = "done", output_hash, artifact_key
+        run.updated_at = func.clock_timestamp()
         await self._s.flush()
 
     async def fail_run(self, run_id: str, error: str) -> None:
@@ -288,6 +307,21 @@ class RegistryRepository:
         for r in rows:  # later done-run for a stage overwrites the earlier
             facts[r.stage_name] = RunFacts(r.stage_version, r.input_hash, r.output_hash or "")
         return facts
+
+    async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
+        """Every completed run of every stage of `doc_id`, oldest first."""
+        rows = await self._s.execute(
+            select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
+                   StageRun.created_at, StageRun.updated_at)
+            .where(StageRun.doc_id == doc_id, StageRun.status == "done",
+                   StageRun.artifact_key.is_not(None))
+            .order_by(StageRun.created_at)
+        )
+        history: dict[str, list[CompletedRun]] = {}
+        for stage, output, key, began, finished in rows:
+            history.setdefault(stage, []).append(
+                CompletedRun(output or "", key, began, finished))
+        return history
 
     async def latest_run(self, doc_id: str, stage_name: str) -> StageRun | None:
         """The most recent run of `stage_name`, WHATEVER its status.

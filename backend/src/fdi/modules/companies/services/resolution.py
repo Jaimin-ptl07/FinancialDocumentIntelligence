@@ -34,7 +34,7 @@ async def backfill_companies(
     *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore
 ) -> list[ReportLink]:
     """File every already-ingested Report by the same path a new upload takes:
-    run the issuer stage (a cache hit when it already ran), then resolve the
+    run the issuer stage unless its output is current, then resolve the
     Report against the registry. A Report whose text stages have not
     completed is skipped -- it will be filed when its own chain reaches the
     issuer stage. Each Report runs and commits on its own: one that fails is
@@ -50,11 +50,19 @@ async def backfill_companies(
     links: list[ReportLink] = []
     for doc_id in ready:
         try:
-            await run_stage(
-                doc_id=doc_id, stage_name=ISSUER_STAGE, run_id=str(uuid.uuid4()),
-                correlation_id=None, session_factory=session_factory, store=store,
-                registry=REGISTRY, resolver=resolver,
-            )
+            async with session_factory() as s:
+                repo = RegistryRepository(s)
+                history = await repo.completed_history(doc_id)
+                facts = await repo.runs_for_document(doc_id)
+            # A run here dispatches no successors, and those would then wait for
+            # a redelivery (#175), so not even a cache hit is run needlessly.
+            if (ISSUER_STAGE in resolver.unsettled(history)
+                    or facts[ISSUER_STAGE].version != IssuerStage.version):
+                await run_stage(
+                    doc_id=doc_id, stage_name=ISSUER_STAGE, run_id=str(uuid.uuid4()),
+                    correlation_id=None, session_factory=session_factory, store=store,
+                    registry=REGISTRY, resolver=resolver,
+                )
             links.append(
                 await resolve_and_commit(
                     session_factory=session_factory, store=store, doc_id=doc_id

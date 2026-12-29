@@ -134,3 +134,24 @@ async def test_one_report_failing_does_not_stop_the_others(session_factory, stor
     assert links[healthy].cin == cin
     assert links[broken].company_id is None
     assert "failed" in links[broken].reason
+
+
+async def test_backfill_does_not_rerun_a_current_issuer_stage(session_factory, store) -> None:
+    """The backfill dispatches no successors, so a needless issuer run would
+    leave every stage below it waiting for a redelivery (#175)."""
+    import sqlalchemy
+
+    from fdi.modules.documents.models import StageRun
+
+    doc_id = await ingest(
+        session_factory, store, doc_key=f"current-{uuid.uuid4()}",
+        lines=acme_report(fresh_cin()), through="provenance",
+    )
+    for _ in range(2):
+        links = await backfill_companies(session_factory=session_factory, store=store)
+        assert next(link for link in links if link.doc_id == doc_id).company_id is not None
+
+    async with session_factory() as s:
+        runs = (await s.execute(sqlalchemy.select(StageRun.id).where(
+            StageRun.doc_id == doc_id, StageRun.stage_name == "issuer"))).scalars().all()
+    assert len(runs) == 1
