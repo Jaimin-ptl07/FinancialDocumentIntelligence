@@ -154,7 +154,8 @@ async def test_acceptance_adding_one_field_to_a_standard_copy_reads_only_it(
         results = (await client.get(f"{RUNS}/{second['run_id']}/results")).json()
 
     assert done["status"] == "succeeded"
-    assert standard_calls == 5 * 3, "one call per statement group per Report"
+    # Five statement groups; Profit and Loss is over the per-call limit, so two calls (#184).
+    assert standard_calls == 6 * 3, "one call per statement group per Report, two for P&L"
     assert plan["to_extract"] == 3
     assert {c["reason"] for c in plan["cells"] if c["action"] == "extract"} == {"missing"}
     assert model.calls == [["CAPEXP"]] * 3, "only the new Field reached the model"
