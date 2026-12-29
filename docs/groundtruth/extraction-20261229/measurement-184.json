@@ -1,0 +1,175 @@
+{
+ "measured_on": "2026-12-29",
+ "code": "d491a43 merged with e6a28c3 and 7c64c76 (local merge 03009c7)",
+ "model": "gpt-4.1-2025-04-14",
+ "limits": {
+  "max_fields_per_call": 110,
+  "follow_up_rounds": 2
+ },
+ "total_cost_inr": 139.9,
+ "calls": [
+  {
+   "target": "remc",
+   "run_id": "ca9ab395-f9e0-4526-b4d5-9329eabcbf16",
+   "fields_asked": 194,
+   "calls": 2,
+   "calls_planned": 2,
+   "calls_allowed": 6,
+   "rounds": 1,
+   "settled_by_round": {
+    "1": {
+     "value": 25,
+     "null": 169
+    }
+   },
+   "unanswered": 0,
+   "failed": [],
+   "input_tokens": 57790,
+   "output_tokens": 11034,
+   "cost_inr": 24.207425
+  },
+  {
+   "target": "tcs-standalone",
+   "run_id": "af528469-9c2d-4027-b248-1806b0e8f3f2",
+   "fields_asked": 194,
+   "calls": 3,
+   "calls_planned": 2,
+   "calls_allowed": 6,
+   "rounds": 2,
+   "settled_by_round": {
+    "1": {
+     "value": 31,
+     "null": 131
+    },
+    "2": {
+     "value": 5,
+     "null": 27
+    }
+   },
+   "unanswered": 0,
+   "failed": [],
+   "input_tokens": 72328,
+   "output_tokens": 18428,
+   "cost_inr": 34.6845
+  },
+  {
+   "target": "ril-consolidated",
+   "run_id": "d5401902-ea03-421f-83d2-be5c75a76420",
+   "fields_asked": 194,
+   "calls": 2,
+   "calls_planned": 2,
+   "calls_allowed": 6,
+   "rounds": 1,
+   "settled_by_round": {
+    "1": {
+     "value": 35,
+     "null": 159
+    }
+   },
+   "unanswered": 0,
+   "failed": [],
+   "input_tokens": 64336,
+   "output_tokens": 11363,
+   "cost_inr": 26.07465
+  },
+  {
+   "target": "tcs-consolidated",
+   "run_id": "f5003004-de53-4d07-b56d-f752d30372f3",
+   "fields_asked": 422,
+   "calls": 5,
+   "calls_planned": 5,
+   "calls_allowed": 15,
+   "rounds": 1,
+   "settled_by_round": {
+    "1": {
+     "value": 75,
+     "null": 347
+    }
+   },
+   "unanswered": 0,
+   "failed": [],
+   "input_tokens": 105003,
+   "output_tokens": 31571,
+   "cost_inr": 54.930662500000004
+  }
+ ],
+ "scores": {
+  "remc": {
+   "profit_and_loss": {
+    "keyed": 9,
+    "correct": 7,
+    "wrong": 1,
+    "missed": 1
+   }
+  },
+  "tcs-standalone": {
+   "profit_and_loss": {
+    "keyed": 11,
+    "correct": 11,
+    "wrong": 0,
+    "missed": 0
+   }
+  },
+  "ril-consolidated": {
+   "profit_and_loss": {
+    "keyed": 12,
+    "correct": 11,
+    "wrong": 1,
+    "missed": 0
+   }
+  },
+  "tcs-consolidated": {
+   "profit_and_loss": {
+    "keyed": 11,
+    "correct": 10,
+    "wrong": 0,
+    "missed": 1
+   },
+   "assets": {
+    "keyed": 7,
+    "correct": 7,
+    "wrong": 0,
+    "missed": 0
+   },
+   "liabilities": {
+    "keyed": 6,
+    "correct": 6,
+    "wrong": 0,
+    "missed": 0
+   },
+   "equity": {
+    "keyed": 3,
+    "correct": 0,
+    "wrong": 0,
+    "missed": 3
+   }
+  }
+ },
+ "wrong": [
+  {
+   "target": "remc",
+   "tag": "CT",
+   "expected": -2681.75,
+   "got": 2231.41,
+   "why": "read from the tax note on page 82, not the statement on page 61"
+  },
+  {
+   "target": "ril-consolidated",
+   "tag": "PBMI",
+   "expected": 84207,
+   "got": 84707,
+   "why": "its own quoted snippet prints 84,207"
+  }
+ ],
+ "missed": {
+  "remc": [
+   "PBMI"
+  ],
+  "tcs-consolidated": [
+   "PB3NTAX",
+   "TOTEQ",
+   "TOTOTEQ",
+   "TOTEQNR"
+  ]
+ }
+}

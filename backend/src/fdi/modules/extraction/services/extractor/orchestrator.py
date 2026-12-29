@@ -68,9 +68,10 @@ log = structlog.get_logger(__name__)
 #
 # `extract_fields` plans (fdi.modules.extraction.domain.plan -- the only place staleness
 # is decided), reuses every fresh read, reads ONLY the stale Fields (one
-# retrieval + one call per group, carrying just those Fields), and stores each
-# group's reads as soon as that group finishes -- so a crashed run keeps what
-# it paid for, and its redelivery reuses it instead of paying twice.
+# retrieval per group, and as few calls as `domain.batches` allows, carrying
+# just those Fields), and stores the answers of each call before the next one
+# starts -- so a crashed run keeps what it paid for, and its redelivery reuses
+# it instead of paying twice.
 # ---------------------------------------------------------------------------
 
 RETRIEVAL_CONFIG_VERSION = "1"
@@ -78,8 +79,6 @@ RETRIEVAL_CONFIG_VERSION = "1"
 changes what context a group's call receives: every read becomes stale
 (ADR-0004). Field-independent prompt wording is versioned automatically
 (`fdi.modules.extraction.domain.extractor.prompt_version`)."""
-
-_NOT_ANSWERED = "the model returned no answer for this Field"
 
 
 def engine_versions(client: ExtractorClient,
@@ -123,6 +122,11 @@ class FieldResult:
     reason: str
 
 
+CALL_ROUND = "call_round"
+"""In a read's provenance: which round of calls settled the Field (1 is the
+first call, 2 the first follow-up), so a run can say how often it asked."""
+
+
 def _read_status(record: Mapping[str, object], error: str | None) -> str:
     if error is not None:
         return "failed"
@@ -151,9 +155,11 @@ async def extract_fields(
     input order (a repeated Field id is answered once per occurrence).
 
     Fresh reads are reused at no cost. Stale ones are read now and stored as
-    immutable `field_read` rows (committed group by group); a failed read is
+    immutable `field_read` rows (committed call by call); a failed read is
     stored too, as `failed`, so the next run retries it. `forced` Field ids
-    are read again even when fresh; their previous read is kept, superseded.
+    are read again even when fresh; their previous read is kept, superseded
+    -- unless the new one failed: then the previous read stays live and the
+    failed one is only history. Raises `LeaseLost` when `ctx.still_ours` does.
     Never raises for a retrieval or model failure -- those become `failed`
     reads; database errors propagate (nothing could be stored anyway).
     Derived Fields are refused: they are computed when shown, never read."""
@@ -184,19 +190,21 @@ async def extract_fields(
     if stale:
         log.info("extractor.plan", doc_id=ctx.doc_id, reused=len(results),
                  extract=len(stale), reasons=dict(summarize(plan)))
-        await _read_stale(
+        new_ids = await _read_stale(
             ctx=ctx, repo=repo, fields=[unique[fid] for fid in stale], plan=stale,
-            client=client, engine=engine, run_id=run_id, out=results,
+            client=client, engine=engine, run_id=run_id,
         )
         # A rollback while reading (a failed search or usage insert) expires
         # every instance in the session, including the reused reads loaded
         # before the loop; touching them would lazy-load under asyncio. Load
-        # them again by id (ids come from the plan, never from those rows).
+        # every read by id, once, at the end (reused ids come from the plan,
+        # never from those rows).
         reused_ids = {i.field_id: str(i.read_id) for i in plan.reused()}
-        if reused_ids:
-            fresh = await repo.reads_by_ids(reused_ids.values())
-            for fid, rid in reused_ids.items():
-                results[fid] = FieldResult(fid, fresh[rid], "reuse", "fresh")
+        rows = await repo.reads_by_ids([*reused_ids.values(), *new_ids.values()])
+        for fid, rid in reused_ids.items():
+            results[fid] = FieldResult(fid, rows[rid], "reuse", "fresh")
+        for fid, rid in new_ids.items():
+            results[fid] = FieldResult(fid, rows[rid], "extract", stale[fid].reason)
     return [results[f.field_id] for f in fields]
 
 
@@ -217,8 +225,8 @@ async def _read_stale(
     client: ExtractorClient,
     engine: EngineVersions,
     run_id: str | None,
-    out: dict[str, FieldResult],
-) -> None:
+) -> dict[str, str]:
+    """Read `fields` and store every read; the read id per Field id."""
     provenance = await read_latest_artifact(ctx, "provenance")
     structure = await read_latest_artifact(ctx, "structure")
     basis_artifact = await basis_artifact_for(ctx)
@@ -228,49 +236,42 @@ async def _read_stale(
     chunks = list(await read_chunks_for(ctx))
     note_maps: dict[str, NoteMap | None] = {}
     by_spec = {id(f.spec): f for f in fields}
+    stored: dict[str, str] = {}
     for unit in units:
         preference = effective_basis or unit.basis_preference
         if preference not in note_maps:
             note_maps[preference] = await note_map_for(
                 ctx, basis_artifact=basis_artifact, preference=preference
             )
-        read = await read_unit(
+        async for read in read_unit(
             ctx=ctx, unit=unit, client=client, basis_artifact=basis_artifact,
             structure=structure, note_map=note_maps[preference], chunks=chunks,
             effective_basis=effective_basis,
-        )
-        stored: list[tuple[EngineField, str]] = []
-        for spec, record in zip(unit.fields, read.records, strict=True):
-            f = by_spec[id(spec)]
-            record = attach_regions(record, spec, doc_id=ctx.doc_id,
-                                    provenance=provenance, structure=structure)
-            error = read.error
-            if error is None and read.asked and not record.get("answered", True):
-                error = _NOT_ANSWERED
-            key = cache_key(f.field_id, f.definition_hash, engine)
-            if plan[f.field_id].reason in ("forced", "previously_failed"):
-                await repo.supersede(doc_id=ctx.doc_id, field_id=f.field_id, cache_key=key)
-            source = record.get("source")
-            read_id = await repo.insert_read({
-                "doc_id": ctx.doc_id, "field_id": f.field_id, "cache_key": key,
-                "definition_hash": f.definition_hash,
-                "prompt_version": engine.prompt_version,
-                "retrieval_version": engine.retrieval_version, "model": engine.model,
-                "status": _read_status(record, error),
-                "value": None if error is not None else record.get("value"),
-                "confidence": None if error is not None else _confidence(record),
-                "basis": effective_basis or unit.basis_preference,
-                "provenance": dict(source) if isinstance(source, Mapping) else {},
-                "answered": bool(record.get("answered", read.asked)),
-                "error": error, "run_id": run_id,
-            })
-            stored.append((f, read_id))
-        await ctx.session.commit()
-        rows = await repo.reads_by_ids(rid for _f, rid in stored)
-        for f, read_id in stored:
-            out[f.field_id] = FieldResult(
-                f.field_id, rows[read_id], "extract", plan[f.field_id].reason
-            )
+        ):
+            for spec, record in zip(read.fields, read.records, strict=True):
+                f = by_spec[id(spec)]
+                record = attach_regions(record, spec, doc_id=ctx.doc_id,
+                                        provenance=provenance, structure=structure)
+                source = record.get("source")
+                provenance_row = dict(source) if isinstance(source, Mapping) else {}
+                if read.call_round:
+                    provenance_row[CALL_ROUND] = read.call_round
+                stored[f.field_id] = await repo.store_read({
+                    "doc_id": ctx.doc_id, "field_id": f.field_id,
+                    "cache_key": cache_key(f.field_id, f.definition_hash, engine),
+                    "definition_hash": f.definition_hash,
+                    "prompt_version": engine.prompt_version,
+                    "retrieval_version": engine.retrieval_version, "model": engine.model,
+                    "status": _read_status(record, read.error),
+                    "value": None if read.error is not None else record.get("value"),
+                    "confidence": None if read.error is not None else _confidence(record),
+                    "basis": preference,
+                    "provenance": provenance_row,
+                    "answered": bool(record.get("answered", read.asked)),
+                    "error": read.error, "run_id": run_id,
+                }, reread=plan[f.field_id].reason in ("forced", "previously_failed"))
+            await ctx.session.commit()
+    return stored
 
 
 # ---------------------------------------------------------------------------
@@ -309,6 +310,7 @@ def read_record(spec: FieldSpec, read: FieldRead) -> dict[str, object]:
     """A stored read in the output_contract record shape the extraction
     record and `/extract/document` have always carried."""
     source = dict(read.provenance) if isinstance(read.provenance, Mapping) else {}
+    source.pop(CALL_ROUND, None)
     source.setdefault("page", None)
     source.setdefault("snippet", None)
     source.setdefault("evidence_ids", [])
@@ -477,6 +479,7 @@ async def _extract_records(
             vector_store=services.vector_store, doc_id=doc.id, doc_key=doc_key,
             version=doc.version, correlation_id=ref.correlation_id, api_job_id=ref.job_id,
             pinned=pinned,
+            still_ours=ref.check_lease,
         )
         result = await extract_document(
             ctx=ctx, fields=fields, client=services.extractor_client,

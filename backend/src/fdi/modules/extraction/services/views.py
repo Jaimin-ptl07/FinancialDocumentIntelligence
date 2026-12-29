@@ -6,8 +6,8 @@ shown (`fdi.modules.extraction.domain.values`), never stored. Cut out of
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Final
 
@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
+from fdi.modules.extraction.domain.batches import formula_paths
 from fdi.modules.extraction.domain.compare import Change
 from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
 from fdi.modules.extraction.domain.schema.hashing import resolve_group, to_field_spec
@@ -240,6 +241,9 @@ class RetrySpec:
     doc_ids: list[str]
     field_ids: list[str]
     draft_snapshot: Mapping[str, object] | None = None
+    # Forced Fields whose re-read failed: their earlier value is still the
+    # live one, so a retry that did not force them would only show it again.
+    forced_field_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -257,6 +261,9 @@ class PlanView:
     cells: tuple[PlanCell, ...]
     summary: Mapping[str, int] = field(default_factory=dict)
     is_draft: bool = False
+    # Model calls: when every reply is complete, and the most follow-ups allow.
+    model_calls: int = 0
+    max_model_calls: int = 0
 
 
 @dataclass(frozen=True)
@@ -277,6 +284,9 @@ class EngineDeps:
     # Registry R4: prepended to every ledger source the run bills under
     # (`eval_` for an `llm_eval` job's work); "" bills as product spend.
     usage_source_prefix: str = ""
+    # Raises `LeaseLost` once another worker has taken this work over: checked
+    # before every model call and before a status is written.
+    still_ours: Callable[[], None] = lambda: None
 
 
 # -- helpers ---------------------------------------------------------------
@@ -285,6 +295,7 @@ class EngineDeps:
 def to_engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[EngineField]:
     groups = {g.key: g for g in view.groups}
     by_id = {f.field_id: f for f in view.fields}
+    paths = formula_paths(view.fields)
     out: list[EngineField] = []
     for fid in field_ids:
         f = by_id[fid]
@@ -292,7 +303,8 @@ def to_engine_fields(view: VersionView, field_ids: Sequence[str]) -> list[Engine
             continue
         out.append(EngineField(
             field_id=f.field_id, definition_hash=view.definition_hashes[f.field_id],
-            spec=to_field_spec(f, resolve_group(f, groups)),
+            spec=replace(to_field_spec(f, resolve_group(f, groups)),
+                         formula_path=paths[fid]),
         ))
     return out
 

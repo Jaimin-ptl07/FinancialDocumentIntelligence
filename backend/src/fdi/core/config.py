@@ -245,9 +245,15 @@ class Settings(BaseSettings):
     # <version>` -> `<groundtruth>`), where the FOG-mapping eval reads the
     # hand-keyed statements. Optional: defaults to the shipped v0.
     benchmark_dir: str = str(_default_benchmark_dir())
-    # How many Reports one Extraction run may cover: each costs one model
-    # call per stale retrieval group, so this bounds a single request's spend.
+    # How many Reports one Extraction run may cover: each costs at least one
+    # model call per stale retrieval group, so this bounds a request's spend.
     extraction_run_max_reports: int = Field(default=10, ge=1, le=50)
+    # The most Fields one model call asks for, and how often the ones a reply
+    # leaves out are asked for again (#184,
+    # fdi.modules.extraction.domain.batches). A smaller call sends the same
+    # context more often, so it costs more input tokens.
+    extraction_max_fields_per_call: int = Field(default=110, ge=1)
+    extraction_follow_up_rounds: int = Field(default=2, ge=0, le=5)
 
     # Costing (docs/superpowers/specs/2026-07-28-costing-feature-design.md).
     # OCR is billed 1 INR/page flat. LLM is billed per Azure OpenAI's own

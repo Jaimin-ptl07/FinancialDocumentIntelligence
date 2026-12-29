@@ -24,6 +24,7 @@ from fdi.infrastructure.llm.model_policy import (
     chat_reply,
     effective_model,
 )
+from fdi.modules.extraction.domain.batches import DEFAULT_CALL_LIMITS, CallLimits
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.shared.llm.call import CallMeta
 
@@ -33,8 +34,11 @@ class AzureOpenAIExtractorClient:
 
     def __init__(
         self, *, endpoint: str, key: str, deployment: str, model: str, api_version: str,
-        policy: ModelCallPolicy | None = None,
+        policy: ModelCallPolicy | None = None, call_limits: CallLimits = DEFAULT_CALL_LIMITS,
     ) -> None:
+        # How the engine divides a group's Fields into calls (#184): carried
+        # here, like `model_id`, so planning and reading use the same limits.
+        self.call_limits = call_limits
         # S10: the SDK's own retries are off; the model-call policy retries
         # (fdi.infrastructure.llm.model_policy), with the policy's per-call timeout.
         self._policy = policy or ModelCallPolicy()
@@ -93,4 +97,7 @@ class AzureOpenAIExtractorClient:
             deployment=settings.gpt_deployment, model=settings.gpt_model,
             api_version=settings.gpt_api_version,
             policy=ModelCallPolicy.from_settings(settings),
+            call_limits=CallLimits(
+                max_fields_per_call=settings.extraction_max_fields_per_call,
+                follow_up_rounds=settings.extraction_follow_up_rounds),
         )

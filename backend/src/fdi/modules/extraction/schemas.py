@@ -457,6 +457,10 @@ class PlanOut(BaseModel):
     version: int | None = Field(description="None for a plan of the draft.")
     is_draft: bool
     to_extract: int
+    model_calls: int = Field(
+        description="Model calls the run makes when every reply is complete.")
+    max_model_calls: int = Field(
+        description="The most it can make: Fields a reply leaves out are asked for again.")
     summary: dict[str, int]
     cells: list[PlanCellOut]
 

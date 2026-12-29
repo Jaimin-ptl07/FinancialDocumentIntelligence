@@ -154,7 +154,8 @@ async def test_acceptance_adding_one_field_to_a_standard_copy_reads_only_it(
         results = (await client.get(f"{RUNS}/{second['run_id']}/results")).json()
 
     assert done["status"] == "succeeded"
-    assert standard_calls == 5 * 3, "one call per statement group per Report"
+    # Five statement groups; Profit and Loss is over the per-call limit, so two calls (#184).
+    assert standard_calls == 6 * 3, "one call per statement group per Report, two for P&L"
     assert plan["to_extract"] == 3
     assert {c["reason"] for c in plan["cells"] if c["action"] == "extract"} == {"missing"}
     assert model.calls == [["CAPEXP"]] * 3, "only the new Field reached the model"
@@ -286,6 +287,85 @@ async def test_a_redelivered_run_pays_nothing_twice(
     for report in run["reports"]:
         assert report["counts"].get("extracted") == 3, "still this run's own reads"
         assert "reused" not in report["counts"]
+
+
+async def test_a_worker_that_lost_its_lease_stops_and_the_next_one_pays_only_the_rest(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    """#184: more calls per job must not mean paying for them twice."""
+    from fdi.modules.extraction.domain.batches import CallLimits
+    from fdi.modules.extraction.services.execution import execute_run
+    from fdi.modules.extraction.services.views import EngineDeps
+    from fdi.modules.jobs import LeaseLost
+
+    model = AnsweringClient()
+    model.call_limits = CallLimits(max_fields_per_call=1)  # type: ignore[attr-defined]
+    embedder, vector_store = fakes
+
+    def still_ours() -> None:
+        if model.calls:
+            raise LeaseLost("taken over")
+
+    async with api(invitee, model) as client:
+        version = await _publish(client, "Lost lease", TOTALS, GROUPS)
+        accepted = await _run(client, {"schema_id": version["schema_id"],
+                                       "report_ids": reports[:1]})
+        deps = EngineDeps(store=store, embedder=embedder, vector_store=vector_store,
+                          client=model, still_ours=still_ours)
+        with pytest.raises(LeaseLost):
+            await execute_run(accepted["run_id"], session_factory=session_factory, deps=deps)
+        lost = (await client.get(f"{RUNS}/{accepted['run_id']}")).json()
+        await _work(session_factory, store, fakes, accepted, model)
+        done = (await client.get(f"{RUNS}/{accepted['run_id']}")).json()
+
+    assert lost["status"] == "running", "the lost worker records no outcome"
+    assert sorted(p for call in model.calls for p in call) == ["AUD", "OI", "REV"]
+    assert done["status"] == "succeeded" and done["counts"]["extracted"] == 3
+
+
+async def test_a_plan_counts_split_groups_and_possible_follow_ups(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    from fdi.modules.extraction.domain.batches import CallLimits
+
+    model = AnsweringClient()
+    async with api(invitee, model) as client:
+        version = await _publish(client, "Plan calls", TOTALS, GROUPS)
+        body = {"schema_id": version["schema_id"], "report_ids": reports[:2]}
+        whole = (await client.post(f"{RUNS}/plan", json=body)).json()
+        model.call_limits = CallLimits(1, 1)  # type: ignore[attr-defined]
+        split = (await client.post(f"{RUNS}/plan", json=body)).json()
+        await _work(session_factory, store, fakes, await _run(client, body), model)
+        after = (await client.post(f"{RUNS}/plan", json=body)).json()
+    assert (whole["model_calls"], whole["max_model_calls"]) == (4, 12)
+    assert (split["model_calls"], split["max_model_calls"]) == (6, 12)
+    assert len(model.calls) == split["model_calls"]
+    assert (after["model_calls"], after["max_model_calls"]) == (0, 0)
+
+
+async def test_a_failed_forced_read_keeps_the_value_and_its_retry_forces_again(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    good = AnsweringClient({"REV": 230974.0})
+    async with api(invitee, good) as client:
+        version = await _publish(client, "Forced failure", TOTALS, GROUPS)
+        rev = next(f["field_id"] for f in version["fields"] if f["tag"] == "REV")
+        body = {"schema_id": version["schema_id"], "report_ids": reports[:1]}
+        await _work(session_factory, store, fakes, await _run(client, body), good)
+        broken = AnsweringClient(fail=lambda paths: True)
+        forced = await _run(client, {**body, "force_field_ids": [rev]})
+        await _work(session_factory, store, fakes, forced, broken)
+        run = (await client.get(f"{RUNS}/{forced['run_id']}")).json()
+        shown = (await client.get(
+            f"/api/v1/reports/{reports[0]}/extracted-values",
+            params={"schema_id": version["schema_id"]})).json()
+        retry = await client.post(f"{RUNS}/{forced['run_id']}/retry")
+        healed = AnsweringClient({"REV": 5.0})
+        await _work(session_factory, store, fakes, retry.json(), healed)
+    assert run["status"] == "partial" and run["counts"]["failed"] == 1
+    value = next(v for v in shown["rows"][0]["values"] if v["field_id"] == rev)
+    assert value["value"] == 230974.0 and value["status"] == "extracted"
+    assert healed.calls == [["REV"]]
 
 
 async def test_forcing_a_field_rereads_it(

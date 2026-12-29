@@ -64,6 +64,7 @@ def _plan_body(plan: PlanView) -> dict[str, object]:
         "schema_id": plan.schema_id, "version": plan.version,
         "to_extract": len(extract), "to_reuse": sum(1 for c in plan.cells
                                                    if c.action == "reuse"),
+        "model_calls": plan.model_calls, "max_model_calls": plan.max_model_calls,
         "by_reason": dict(plan.summary),
         "cells": [{"doc_id": c.doc_id, "field_id": c.field_id, "action": c.action,
                    "reason": c.reason} for c in plan.cells[:MAX_PLAN_CELLS]],
@@ -283,7 +284,9 @@ async def _run_gate(args: BaseModel, env: ToolEnv) -> Gate | None:
                     reason=f"This extraction reads {_n(cells, 'value')}, more than the "
                            f"{env.extraction_approval_cells} FDI reads without asking.",
                     impact=f"{_n(cells, 'value')} to read from "
-                           f"{_n(len(a.report_ids), 'Report')}, about one model call each.")
+                           f"{_n(len(a.report_ids), 'Report')} in "
+                           f"{_n(plan.model_calls, 'model call')}, at most "
+                           f"{plan.max_model_calls} if replies leave values out.")
     return None
 
 

@@ -159,6 +159,7 @@ def test_the_extractor_bills_a_failed_call_as_a_failed_row(monkeypatch) -> None:
     class _Ctx:
         doc_id = "d1"
         pinned = None  # no registry: the in-code prompt, the client's model
+        still_ours = staticmethod(lambda: None)
 
     records = asyncio.run(ex.extract_unit(ctx=_Ctx(), unit=unit,  # type: ignore[arg-type]
                                           client=_Down()))
