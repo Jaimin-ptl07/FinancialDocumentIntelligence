@@ -376,6 +376,11 @@ Standalone and consolidated are separate facts by construction.
   API start if absent). User schemas are new or forked with lineage; published versions
   are immutable, each schema has at most one draft, and versions carry change notes
   (ADR-0004, ADR-0022).
+- **Review status** (`domain/values.py`, `domain/value_checks.py`). Computed when a value
+  is shown, never stored. `needs_review` means low confidence, a broken rule, a figure
+  the value's own quoted text does not print, or a current tax that is really the whole
+  tax charge; `problems` says which (ADR-0004). `POST /extract/document` and the
+  factsheet return values without a status, so they do not show it.
 - **Plan** (`domain/plan.py`). For every Field × Report pair: `extract`, `reuse` or
   `derive`, with a reason (`forced`, `missing`, `previously_failed`,
   `definition_changed`, `prompt_changed`, `retrieval_changed`, `model_changed`). A read's

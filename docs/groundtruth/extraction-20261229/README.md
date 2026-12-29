@@ -119,6 +119,51 @@ and Fields a reply leaves out are asked for again, at most twice.
   `PB3NTAX`) or are the three derived equity totals described above.
 - One run per target: no estimate of variance.
 
+## Checking a value against its own evidence (#190)
+
+The keyed scores understate the errors. Comparing all 171 stored values of the
+#184 runs with the text the model quoted for each found **10 misread values**;
+only one of them, RIL `PBMI`, is keyed.
+
+| Value against its quoted text | Values | Verdict |
+|---|---:|---|
+| Printed there (other digit grouping, or brackets for a minus) | 151 | supported |
+| Printed as nil (`-`, `NIL`), stored as 0 | 3 | correct |
+| The total of several quoted lines | 6 | correct |
+| Printed with a space inside the figure (`9 453`) | 1 | correct |
+| Cut off at the first separator (`4,288` stored as 4) | 8 | **misread** |
+| Wrong digit (RIL `PBMI`: `84,207` stored as 84707) | 1 | **misread** |
+| Another line quoted (RIL `TOTCIR` 69338, quoting net profit 80,775) | 1 | **misread** |
+
+No value differed by sign, unit or rounding, came from a truncated quotation or
+from the column of another year. The 8 cut-off values are TCS standalone `DEP`
+and TCS consolidated `FCTR`, `MINT`, `OPBAL`, `PNLB`, `OCI`, `APPDIV` and
+`TOTREREP`.
+
+Such a value is now kept as read and shown as **needs review**, with the figures
+its quotation prints. REMC `CT` is flagged by a second check: profit before tax
+less 2,231.41 is already the profit after tax, though the Report also has a
+deferred tax of 450.34, so 2,231.41 is the net of the two.
+
+| Saved runs, judged again (no model call) | Values | Flagged | Correct values flagged |
+|---|---:|---:|---:|
+| #184 runs | 171 | 11 | 0 |
+| First runs of the day, not used to design the checks | 80 | 1 | 0 |
+
+The one flag in the first runs is TCS consolidated `OCIURGI` -835, which its
+quotation (`(870)`, `220`) does not add up to; the statement gives -1,031.
+
+- **Scores are unchanged**: 52 of 59 correct, 2 wrong, 5 missing. Both wrong
+  values, and no correct one, now need review.
+- **Nothing is repaired.** Taking the first figure of the quotation would fix
+  `PBMI` and the cut-off values, but give `TOTCIR` a wrong figure that then
+  looks confirmed.
+- **Not caught**: a wrong figure that its quotation does print (another line,
+  year or basis), and a note preferred over the statement for any line other
+  than current tax. Comparing with the Financial facts does not help there: 41
+  of the 124 values that have a fact differ from it in size, and only 8 of
+  those 41 are among the wrong values found here.
+
 ## Limits
 
 - Four targets on three Reports, one call each: no estimate of variance.

@@ -17,8 +17,13 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.audit.domain.events import spreadsheet_safe
 from fdi.modules.extraction.domain.batches import formula_paths
 from fdi.modules.extraction.domain.compare import Change
-from fdi.modules.extraction.domain.schema.definitions import FieldDefinition
+from fdi.modules.extraction.domain.schema.definitions import NUMERIC_DATA_TYPES, FieldDefinition
 from fdi.modules.extraction.domain.schema.hashing import resolve_group, to_field_spec
+from fdi.modules.extraction.domain.value_checks import (
+    CURRENT_TAX,
+    current_tax_problem,
+    quotation_problems,
+)
 from fdi.modules.extraction.domain.values import compute_derived, validate_value, value_status
 from fdi.modules.extraction.models import ExtractionRun, FieldRead, ValueCorrection, ValueReview
 from fdi.modules.extraction.services.extractor.orchestrator import EngineField
@@ -346,7 +351,10 @@ def value_view(
         effective = review.value
     elif review is not None and review.action == "rejected":
         effective = None  # the read is wrong and nothing replaces it
+    provenance = dict(read.provenance or {})
     problems = tuple(validate_value(read.value, f))
+    if f.data_type in NUMERIC_DATA_TYPES:
+        problems += tuple(quotation_problems(read.value, provenance.get("snippet")))
     status = value_status(
         read_status=read.status, review_action=review.action if review else None,
         problems=problems, confidence=read.confidence, threshold=threshold,
@@ -355,17 +363,17 @@ def value_view(
     return ValueView(
         field_id=f.field_id, status=status, value=effective, value_as_read=read.value,
         confidence=read.confidence, basis=read.basis, read_id=read.id,
-        provenance=dict(read.provenance or {}), problems=problems,
+        provenance=provenance, problems=problems,
         review=review_view(review), error=read.error, read_at=read.created_at, stale=stale,
         correction=correction_view(correction, review),
     )
 
 
-def with_derived(
+def _effective_by_tag(
     fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
-) -> dict[str, ValueView]:
-    """`values` plus every derived Field, computed from the EFFECTIVE values
-    of its inputs (`failed`/`not_extracted` inputs count as absent)."""
+) -> dict[str, object]:
+    """The effective value per tag of the Fields that were read
+    (`failed`/`not_extracted`/`rejected` ones count as absent)."""
     by_tag: dict[str, object] = {}
     for f in fields:
         v = values.get(f.field_id)
@@ -373,6 +381,31 @@ def with_derived(
             "failed", NOT_EXTRACTED, "rejected",
         ):
             by_tag[f.tag] = v.value
+    return by_tag
+
+
+def with_tax_check(
+    fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
+) -> dict[str, ValueView]:
+    """`values` of one Report, its current tax in need of review when the
+    other tax lines contradict it. One an Invitee has reviewed is left alone."""
+    out = dict(values)
+    problem = current_tax_problem(_effective_by_tag(fields, values))
+    for f in fields:
+        v = values.get(f.field_id)
+        if problem and f.tag == CURRENT_TAX and v is not None and v.status in (
+            "extracted", "needs_review",
+        ):
+            out[f.field_id] = replace(v, status="needs_review", problems=(*v.problems, problem))
+    return out
+
+
+def with_derived(
+    fields: Sequence[FieldDefinition], values: Mapping[str, ValueView]
+) -> dict[str, ValueView]:
+    """`values` plus every derived Field, computed from the EFFECTIVE values
+    of its inputs."""
+    by_tag = _effective_by_tag(fields, values)
     out = dict(values)
     for fid, derived in compute_derived(fields, by_tag).items():
         out[fid] = ValueView(

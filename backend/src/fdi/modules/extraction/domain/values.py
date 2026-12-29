@@ -10,6 +10,8 @@ here, when the value is shown, and is never stored (ADR-0004):
 * `value_status` -- the status shown: a review (accepted / corrected) wins,
   otherwise failed / not_found, otherwise `needs_review` when the value has a
   problem or its confidence is below the schema's threshold, else `extracted`;
+  (whether a value agrees with its own quotation and with the Report's other
+  Fields is judged in `fdi.modules.extraction.domain.value_checks`);
 * `compute_derived` -- derived Fields, from the EFFECTIVE values of their
   inputs (a correction carries into every total built on it), computed only
   when every input is present.

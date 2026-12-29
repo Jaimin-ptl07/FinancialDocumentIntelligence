@@ -343,6 +343,30 @@ async def test_a_plan_counts_split_groups_and_possible_follow_ups(
     assert (after["model_calls"], after["max_model_calls"]) == (0, 0)
 
 
+async def test_a_value_its_quoted_text_contradicts_needs_review(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    # #190: the figure is kept as read, and correcting it settles it.
+    model = AnsweringClient(
+        {"REV": 84707, "OI": 5.0},
+        snippets={"REV": "Total Comprehensive Income for the Year | 84,207 | 78,873 |"})
+    async with api(invitee, model) as client:
+        version = await _publish(client, "Misread", TOTALS, GROUPS)
+        by_tag = {f["tag"]: f["field_id"] for f in version["fields"]}
+        run = await _run(client, {"schema_id": version["schema_id"],
+                                  "report_ids": reports[:1]})
+        await _work(session_factory, store, fakes, run, model)
+        results = (await client.get(f"{RUNS}/{run['run_id']}/results")).json()
+        cells = {v["field_id"]: v for v in results["rows"][0]["values"]}
+        rev = cells[by_tag["REV"]]
+        corrected = (await client.post(f"/api/v1/extracted-values/{rev['read_id']}/review",
+                                       json={"action": "corrected", "value": 84207})).json()
+    assert (rev["status"], rev["value"], rev["value_as_read"]) == ("needs_review", 84707, 84707)
+    assert "84,207" in rev["problems"][0]
+    assert cells[by_tag["OI"]]["status"] == "extracted"
+    assert (corrected["status"], corrected["value"]) == ("corrected", 84207)
+
+
 async def test_a_failed_forced_read_keeps_the_value_and_its_retry_forces_again(
     api, invitee, reports, session_factory, store, fakes
 ) -> None:
