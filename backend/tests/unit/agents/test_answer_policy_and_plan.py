@@ -141,7 +141,8 @@ def test_no_verified_claim_with_gaps_states_the_gaps_and_what_fdi_holds() -> Non
     ("no_report", "holds no Report"),
     ("not_processed", "not processed yet"),
     ("missed", "could not read"),
-    ("not_found", "no such line"),
+    ("not_found", "could not find"),
+    ("not_reported", "add up without it"),
 ])
 def test_each_gap_reason_is_said_plainly(reason: str, says: str) -> None:
     from fdi.modules.agents.domain.answer_policy import AnswerGap, render_answer

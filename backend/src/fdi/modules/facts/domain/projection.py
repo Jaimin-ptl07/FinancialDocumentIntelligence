@@ -67,7 +67,8 @@ from fdi.shared.reporting_unit import (
 # a stored projection made by an older version is re-made (`projection_key`).
 # 2: a note table with no unit line inherits its note's unit (#68), and every
 #    unit records where it was read (`ReportingUnit.source`).
-PROJECTION_VERSION: Final = 2
+# 3: the diagnostics name the Concepts proven not reported (#67).
+PROJECTION_VERSION: Final = 3
 _MAX_COMPOSE_PASSES: Final = 12
 
 
@@ -558,11 +559,14 @@ def project_report(
         validations.extend(_results(report.doc_id, basis, region.get("checks")))
         coverage = region.get("coverage")
         not_answered = coverage.get("not_answered") if isinstance(coverage, Mapping) else None
+        not_reported = region.get("not_reported")
         diagnostics[basis] = {
             **dict(sorted(st.counts.items())),
             "observations": len(st.out),
             "not_answered": sorted(t for t in not_answered if isinstance(t, str))
             if isinstance(not_answered, list) else [],
+            "not_reported": sorted(t for t in not_reported if isinstance(t, str))
+            if isinstance(not_reported, Mapping) else [],
         }
     skipped = [v.id for v in extracted if not v.basis]
     if skipped:

@@ -74,7 +74,8 @@ class PolicyOutcome:
 class AnswerGap:
     """A Financial fact a fact tool reported absent, named as the Invitee reads
     it: the Company's and Concept's names, the Fiscal year, the basis, and why
-    (a facts `GapReason` value: no_report, not_processed, missed, not_found)."""
+    (a facts `GapReason` value: no_report, not_processed, missed,
+    not_reported, not_found)."""
 
     company: str
     concept: str
@@ -96,7 +97,8 @@ _WHY: Final[Mapping[str, str]] = {
     "no_report": "FDI holds no Report for that year",
     "not_processed": "the Report for that year is not processed yet",
     "missed": "FDI could not read it from the Report",
-    "not_found": "the Report shows no such line; it may not be disclosed",
+    "not_reported": "the Report gives no amount for it; its reported totals add up without it",
+    "not_found": "FDI could not find it in the Report; it may not be disclosed",
 }
 
 

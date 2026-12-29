@@ -70,7 +70,7 @@ def test_a_basis_that_does_not_exist_yields_no_facts():
 def test_reason_returns_every_section():
     out = reason(_FOG, _MAPPING, _SCHEMA, basis="consolidated")
     assert set(out) == {"facts", "contested", "composed", "checks",
-                        "coverage", "confidence", "summary"}
+                        "coverage", "not_reported", "confidence", "summary"}
 
 
 def test_reason_carries_the_facts_through():
@@ -434,3 +434,70 @@ def test_an_unconfirmed_fuzzy_match_still_loses_to_the_model():
         ("li:model", "NETDTA", "llm", 0.0),
     ])
     assert facts_from_mapping(fog, mapping, basis="consolidated")["NETDTA"] == 4465.0
+
+
+# --------------------------------------------------------------------------
+# #67: a concept with no fact -- proven absent, never looked for, or neither
+# --------------------------------------------------------------------------
+
+_TAX_SCHEMA = {"modules": [{"module_id": "profit_and_loss", "statement": "profit_and_loss",
+                            "retrieval_units": [{"unit_id": "RU", "fields": [
+    {"field_name": n, "tag": t, "origin": "extracted", **extra} for n, t, extra in (
+        ("Tax expense", "TAX", {"formula": {"kind": "derivation", "inputs": [
+            {"tag": "CURTAX", "weight": 1}, {"tag": "DEFTAX", "weight": 1},
+            {"tag": "MATCR", "weight": 1}]}}),
+        ("Current tax", "CURTAX", {}), ("Deferred tax", "DEFTAX", {}),
+        ("MAT credit", "MATCR", {}), ("Goodwill", "GW", {}))]}]}]}
+
+
+def _reasoned(rows: dict[str, float], *, unmapped: list[dict[str, object]] | None = None,
+              statement: str = "profit_and_loss") -> dict[str, object]:
+    fog = {"bases": {"c": {
+        "statements": [{"id": "st", "statement": statement}], "notes": [], "edges": [],
+        "line_items": [{"id": f"li:{t}", "parent": "st", "origin": "face", "label": t,
+                        "current": v} for t, v in rows.items()]}}}
+    mapping = {"bases": {"c": {
+        "edges": [{"type": "MAPS_TO", "source": f"li:{t}", "target": t} for t in rows],
+        "proof": [], "unmapped": unmapped or []}}}
+    return reason(fog, mapping, _TAX_SCHEMA, basis="c")
+
+
+def _with_tax_formula(monkeypatch) -> None:
+    from fdi.modules.facts.domain.fog import reason as module
+    from fdi.modules.facts.domain.fog.compose import Formula
+
+    monkeypatch.setattr(module, "read_formulas", lambda _schema: {"TAX": Formula(
+        "TAX", "derivation", (("CURTAX", 1.0), ("DEFTAX", 1.0), ("MATCR", 1.0)))})
+
+
+def test_a_total_that_ties_without_a_line_proves_the_line_is_not_reported(monkeypatch):
+    _with_tax_formula(monkeypatch)
+    body = _reasoned({"TAX": 100.0, "CURTAX": 90.0, "DEFTAX": 10.0})
+    assert body["not_reported"] == {"MATCR": "TAX"}
+
+
+def test_a_line_the_search_merely_did_not_find_is_not_called_not_reported(monkeypatch):
+    """MEASURED on TCS, RIL and REMC: "searched and not found" would have
+    called 11 of 11 printed figures the graph missed undisclosed."""
+    _with_tax_formula(monkeypatch)
+    body = _reasoned({"TAX": 100.0, "CURTAX": 90.0, "DEFTAX": 7.0})  # 3 unexplained
+    assert body["not_reported"] == {}
+    assert body["coverage"]["not_answered"] == []
+
+
+def test_one_line_that_equals_its_total_proves_nothing(monkeypatch):
+    """It may be the total itself, mapped twice."""
+    _with_tax_formula(monkeypatch)
+    assert _reasoned({"TAX": 100.0, "CURTAX": 100.0})["not_reported"] == {}
+
+
+def test_concepts_of_a_statement_that_was_not_found_were_never_looked_for():
+    body = _reasoned({"TAX": 100.0}, statement="cash_flow")
+    assert set(body["coverage"]["not_answered"]) == {"CURTAX", "DEFTAX", "MATCR", "GW"}
+
+
+def test_a_failed_model_call_leaves_the_missing_concepts_unanswered():
+    failed = [{"label": "Other", "reason": "model_call_failed", "line_item": "li:x"}]
+    refused = [{"label": "Other", "reason": "model_said_unmapped", "line_item": "li:x"}]
+    assert "GW" in _reasoned({"TAX": 100.0}, unmapped=failed)["coverage"]["not_answered"]
+    assert _reasoned({"TAX": 100.0}, unmapped=refused)["coverage"]["not_answered"] == []

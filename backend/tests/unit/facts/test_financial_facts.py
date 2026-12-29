@@ -216,3 +216,6 @@ def test_gap_reasons() -> None:
         GapReason.NOT_PROCESSED)
     assert gap_reason(report_exists=True, processed=True, missed=True) is GapReason.MISSED
     assert gap_reason(report_exists=True, processed=True, missed=False) is GapReason.NOT_FOUND
+    # Proof from the Report's own totals outranks a read that failed.
+    assert gap_reason(report_exists=True, processed=True, missed=True,
+                      not_reported=True) is GapReason.NOT_REPORTED

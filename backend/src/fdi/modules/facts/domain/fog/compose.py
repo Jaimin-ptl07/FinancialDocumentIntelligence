@@ -291,6 +291,44 @@ def certify(
     return out, certified
 
 
+def proven_absent(
+    reported: Mapping[str, float],
+    formulas: Mapping[str, Formula],
+    composed: Mapping[str, Composed],
+    *,
+    rounding: float = 1.0,
+) -> dict[str, str]:
+    """concept -> the reported total that proves the Report states no amount
+    for it: the total already ties to its other inputs (#67).
+
+    Tighter than `certify`, whose 0.5% on total assets could hide a real line:
+    it must tie within `rounding`, on at least two inputs (a lone input equal
+    to its total may be that total mapped twice). MEASURED against the ground
+    truth of TCS, RIL and REMC: none of the lines it names is printed. Total."""
+    out: dict[str, str] = {}
+    for tag, formula in sorted(formulas.items()):
+        total = reported.get(tag)
+        if total is None:
+            continue
+        got = {name: _value(name, reported, composed) for name, _ in formula.inputs}
+        found = [v * weight for name, weight in formula.inputs
+                 if (v := got[name]) is not None]
+        if len(found) < 2 or abs(total - sum(found)) > rounding:
+            continue
+        # What a missing input is itself made of is missing with it.
+        absent = [name for name, value in got.items() if value is None]
+        seen: set[str] = set()
+        while absent:
+            name = absent.pop()
+            if name in seen or _value(name, reported, composed) is not None:
+                continue
+            seen.add(name)
+            out.setdefault(name, tag)
+            if name in formulas:
+                absent.extend(child for child, _ in formulas[name].inputs)
+    return dict(sorted(out.items()))
+
+
 def reconcile(
     reported: Mapping[str, float],
     formulas: Mapping[str, Formula],

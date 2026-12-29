@@ -151,7 +151,7 @@ The `supervisor` graph (`modules/research/supervisor/graph.py`) runs
 - `synthesize` writes the answer from verified Claims only; the answer policy
   (`modules/agents/domain/answer_policy.py`, ADR-0012) rejects any unverified figure.
   When nothing verifies, the answer states the gaps the fact tools reported
-  (`no_report`, `not_processed`, `missed`, `not_found`) and which fiscal years and bases
+  (`no_report`, `not_processed`, `missed`, `not_reported`, `not_found`) and which fiscal years and bases
   FDI holds.
 
 Run events are `agent_event` rows written with a Postgres `NOTIFY`; the API streams them

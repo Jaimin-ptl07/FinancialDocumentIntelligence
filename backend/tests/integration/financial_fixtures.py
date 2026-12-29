@@ -63,6 +63,7 @@ class ReportSpec:
     version: int = 1
     balance_sheet: Sequence[Row] = ()
     not_answered: Sequence[str] = ()
+    not_reported: Sequence[str] = ()
     processed: bool = True
     failed_checks: Sequence[str] = ()
 
@@ -127,6 +128,7 @@ def _artifacts(doc_id: str, spec: ReportSpec) -> dict[str, Mapping[str, object]]
         "fog_reason": {"schema_version": 4, "doc_id": doc_id, "bases": {"consolidated": {
             "facts": {t: v for t, v in facts.items() if v is not None}, "checks": checks,
             "confidence": {}, "coverage": {"not_answered": list(spec.not_answered)},
+            "not_reported": dict.fromkeys(spec.not_reported, "TOTAL"),
         }}},
     }
 
@@ -178,7 +180,7 @@ def acme_specs() -> dict[str, ReportSpec]:
         "2026v1": ReportSpec("acme-2026", "FY2025-26", date(2026, 3, 31), version=1, rows=[
             Row("Revenue from operations", "RFOGRS", "2,60,000", "2,55,324")]),
         "2026": ReportSpec("acme-2026", "FY2025-26", date(2026, 3, 31), version=2,
-                           rows=v2_rows, not_answered=["PBTR"],
+                           rows=v2_rows, not_answered=["PBTR"], not_reported=["TAXEXP"],
                            balance_sheet=[Row("Total current assets", "TOTCAR", "1,35,705",
                                               "1,23,011"),
                                           Row("Total current liabilities", "TOTCLR",

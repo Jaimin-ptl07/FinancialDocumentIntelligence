@@ -59,5 +59,8 @@ Those tables are a deterministic projection of the artifacts plus Invitee-review
   - `no_report`: no Report covers the year.
   - `not_processed`: a Report covers it, but isn't projected.
   - `missed`: FDI asked and got no answer, which is our defect.
-  - `not_found`: FDI found no line. The graph cannot yet prove non-disclosure; see the follow-up ticket.
+    That includes every Concept of a statement the graph did not find, and every missing Concept when a mapping call failed.
+  - `not_reported` (#67): the Report's own total ties, within rounding, to at least two other inputs, so it states no amount for this one.
+  - `not_found`: FDI found no line. This is not proof of non-disclosure.
+    - **Measured on TCS, RIL and REMC (August runs):** "searched and not found means not disclosed" would have been wrong for all 11 ground-truth figures the graph had missed, goodwill and profit before tax among them. The total-based rule named 1 to 9 Concepts per basis, none of them in the ground truth.
 - A note table with no unit line keeps `unknown` units unless its note declared one and it prints no currency or other quantity of its own (#68). Foreign-currency tables are never given INR.

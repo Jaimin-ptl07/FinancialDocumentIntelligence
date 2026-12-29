@@ -496,7 +496,7 @@ write pauses the run for an Approval) and the specialists allowed to call it.
 | `save_research_report` | reporting | controlled write; refused if a figure is not a cited verified Claim |
 
 When a fact tool finds nothing it reports why (`no_report`, `not_processed`, `missed`,
-`not_found`); these gaps feed the answer (`research/supervisor/gaps.py`).
+`not_reported`, `not_found`); these gaps feed the answer (`research/supervisor/gaps.py`).
 
 ## 11. Answer policy
 
