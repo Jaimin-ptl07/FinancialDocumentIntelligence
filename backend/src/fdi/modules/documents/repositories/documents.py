@@ -199,6 +199,14 @@ class DocumentRepository:
         await self._s.execute(sqlalchemy.delete(Document).where(Document.id == doc_id))
         await self._s.flush()
 
+    async def lock_for_update(self, doc_id: str) -> None:
+        """Row-lock one Report until the caller's transaction ends. Whoever
+        files a Report locks it first and then its Company, always in that
+        order, so two of them never deadlock. NO KEY UPDATE: a row that only
+        references the Report (a stage run, an Observation) is not held up."""
+        await self._s.execute(
+            select(Document.id).where(Document.id == doc_id).with_for_update(key_share=True))
+
     async def set_report_link(
         self,
         doc_id: str,
@@ -263,16 +271,25 @@ class DocumentRepository:
         doc_keys and/or to Reports whose LATEST version is filed under one of
         the given Fiscal years. Both None -> every Report's latest version.
 
+        A version held under a Company awaiting confirmation (ADR-0020) does
+        not take the place of an earlier version that is filed.
+
         The Retrieval service's default scope (S4): a superseded upload never
         doubles up with its replacement. Ordered newest Fiscal year first,
         then newest upload, so callers inherit one stable order."""
         group = func.coalesce(Document.doc_key, Document.id)
+        held = sqlalchemy.case(
+            (sqlalchemy.and_(Document.link_status == "awaiting_confirmation",
+                             Document.company_id.is_not(None)), 1),
+            else_=0,
+        )
         ranked_q = select(
             Document.id.label("id"),
             func.row_number()
             .over(
                 partition_by=group,
                 order_by=(
+                    held,
                     Document.version.desc().nullslast(),
                     Document.created_at.desc(),
                     Document.id,

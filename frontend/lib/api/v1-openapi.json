@@ -1550,6 +1550,17 @@
           "company_id": {
             "title": "Company Id",
             "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
           }
         },
         "required": [
@@ -3391,6 +3402,62 @@
         "title": "EvidencePackageOut",
         "type": "object"
       },
+      "ExistingReportOut": {
+        "description": "The Report already filed for a Company, Fiscal year and type, which\nanother one replaces only when the request names it (`replaces`). Also the\n`existing_report` member of the 409 that refuses one that does not.",
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "fiscal_year": {
+            "title": "Fiscal Year",
+            "type": "string"
+          },
+          "uploaded_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded At"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "doc_id",
+          "filename",
+          "fiscal_year",
+          "version",
+          "uploaded_at"
+        ],
+        "title": "ExistingReportOut",
+        "type": "object"
+      },
       "ExportOut": {
         "properties": {
           "expires_in": {
@@ -4489,6 +4556,17 @@
           "fiscal_year": {
             "title": "Fiscal Year",
             "type": "string"
+          },
+          "replaces": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaces"
           }
         },
         "required": [
@@ -9322,6 +9400,16 @@
             ],
             "title": "Doc Key"
           },
+          "existing_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingReportOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "failed_stage": {
             "anyOf": [
               {
@@ -12137,7 +12225,7 @@
         ]
       },
       "post": {
-        "description": "Upload an annual report PDF into this Company and start reading it.\n\nIt wraps the same intake as `POST /documents` (dedup by checksum, next\nversion of a key) and files the Report under this Company as the\nInvitee's assertion. Uploading for the same Fiscal year and report type\n-- or naming the Report it `replaces` -- adds the next version of that\nReport (S2.6). Once read, a Report printing another Company's CIN awaits\nconfirmation here rather than being re-filed.\n\n201 with the new Report; 200 when the same bytes were already this\nCompany's Report; 404 no such Company; 409 the bytes are a Report filed\nelsewhere; 413 too large; 415 not a PDF; 422 a malformed Fiscal year,\nreport type or `replaces`.",
+        "description": "Upload an annual report PDF into this Company and start reading it.\n\nIt wraps the same intake as `POST /documents` (dedup by checksum, next\nversion of a key) and files the Report under this Company as the\nInvitee's assertion. Naming the Report it `replaces` adds the next version\nof that Report (S2.6). Stating a Fiscal year that already has a Report,\nwithout naming it, is refused with that Report in `existing_report`: ask,\nthen send it again with `replaces`. Once read, a Report printing another\nCompany's CIN, or a Fiscal year another Report holds, awaits confirmation\nhere rather than being re-filed or replacing it.\n\n201 with the new Report; 200 when the same bytes were already this\nCompany's Report; 404 no such Company; 409 the bytes are a Report filed\nelsewhere, or the Fiscal year already has a Report; 413 too large; 415 not\na PDF; 422 a malformed Fiscal year, report type or `replaces`.",
         "operationId": "upload_report_api_v1_companies__company_id__reports_post",
         "parameters": [
           {
@@ -14451,7 +14539,7 @@
     },
     "/api/v1/reports/{doc_id}/company": {
       "put": {
-        "description": "Confirm the Report's Company, or correct it to another. 422 when the\nCompany does not exist.",
+        "description": "Confirm the Report's Company, or correct it to another. 409 when that\nCompany already has a Report for its Fiscal year and `replaces` does not\nname it (the problem's `existing_report` says which); 422 when the Company\ndoes not exist.",
         "operationId": "link_report_api_v1_reports__doc_id__company_put",
         "parameters": [
           {
@@ -14573,7 +14661,7 @@
     },
     "/api/v1/reports/{doc_id}/fiscal-year": {
       "put": {
-        "description": "Correct the Report's Fiscal year; its period and its place in its\nCompany's history follow. 422 for a label that is not one Fiscal year.",
+        "description": "Correct the Report's Fiscal year; its period and its place in its\nCompany's history follow. 409 when another Report holds that year and\n`replaces` does not name it; 422 for a label that is not one Fiscal year.",
         "operationId": "correct_fiscal_year_api_v1_reports__doc_id__fiscal_year_put",
         "parameters": [
           {

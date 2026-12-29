@@ -26,6 +26,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The problem+json body, for a caller that reads its extension members. */
+    readonly problem?: unknown,
   ) {
     super(message);
     this.name = "ApiError";
@@ -34,14 +36,17 @@ export class ApiError extends Error {
 
 /** The backend's own `detail` string, or the status text when the body is
  *  not the problem+json shape. */
-export async function detailOf(response: Response): Promise<string> {
+export const detailOf = async (response: Response): Promise<string> => (await problemOf(response)).detail;
+
+/** `detailOf`, with the whole body beside it. */
+export async function problemOf(response: Response): Promise<{ detail: string; body?: unknown }> {
   try {
     const body = (await response.json()) as { detail?: unknown };
-    if (typeof body.detail === "string") return body.detail;
+    return { detail: typeof body.detail === "string" ? body.detail : response.statusText, body };
   } catch {
     /* body was not JSON; the status text stands */
+    return { detail: response.statusText };
   }
-  return response.statusText;
 }
 
 type TokenView = { access_token: string; expires_in: number };

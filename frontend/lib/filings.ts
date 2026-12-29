@@ -3,7 +3,8 @@
  *  asking the backend (which checks them again). Pure, so they are tested
  *  without a page. */
 
-import type { CompanyReport } from "./api/schema";
+import type { CompanyReport, ExistingReport } from "./api/schema";
+import { ApiError } from "./auth";
 
 /** The report types an Invitee may upload as. Mirrors the backend's
  *  `fdi.modules.companies.services.reports.REPORT_TYPES`; the backend refuses anything else. */
@@ -80,3 +81,13 @@ export const isReading = (r: Pick<CompanyReport, "processing_status">) => r.proc
 /** A Report an Invitee must look at: its Company or Fiscal year is not
  *  settled. */
 export const needsConfirmation = (r: CompanyReport) => r.link_status === "awaiting_confirmation";
+
+/** The Report a refused upload or correction would have replaced (#183): the
+ *  backend asks for it to be named before it does. Null for any other error. */
+export function existingReportOf(error: unknown): ExistingReport | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const problem = error.problem as { existing_report?: ExistingReport } | undefined;
+  return problem?.existing_report?.doc_id ? problem.existing_report : null;
+}
+
+export const existingReportName = (r: ExistingReport) => r.filename ?? r.doc_id;

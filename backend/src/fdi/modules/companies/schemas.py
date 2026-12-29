@@ -31,6 +31,18 @@ class CinCandidateOut(BaseModel):
     page: int | None
 
 
+class ExistingReportOut(BaseModel):
+    """The Report already filed for a Company, Fiscal year and type, which
+    another one replaces only when the request names it (`replaces`). Also the
+    `existing_report` member of the 409 that refuses one that does not."""
+
+    doc_id: str
+    filename: str | None
+    fiscal_year: str
+    version: int | None
+    uploaded_at: datetime | None
+
+
 class CandidatesOut(BaseModel):
     """What an Invitee chooses between for a Report awaiting confirmation."""
 
@@ -65,6 +77,9 @@ class ReportOut(BaseModel):
     # has); `candidates` only while awaiting confirmation.
     link_reason: str | None
     candidates: CandidatesOut | None
+    # While awaiting confirmation: the Report it would replace, if its Company
+    # already has one for its Fiscal year (ADR-0020).
+    existing_report: ExistingReportOut | None = None
     # The latest manual change to its Company or Fiscal year: who and when.
     last_change: ChangeOut | None
     bases_present: list[str]

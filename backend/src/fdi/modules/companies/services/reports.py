@@ -8,6 +8,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
+from fdi.modules.companies.repositories.companies import (
+    AWAITING_CONFIRMATION as AWAITING_CONFIRMATION,
+)
+from fdi.modules.companies.repositories.companies import CHANGE_REPLACE as CHANGE_REPLACE
 from fdi.modules.documents import StageStatus
 
 REPORT_TYPE_ANNUAL = "annual_report"
@@ -16,7 +20,6 @@ REPORT_TYPE_ANNUAL = "annual_report"
 REPORT_TYPES: tuple[str, ...] = (REPORT_TYPE_ANNUAL,)
 
 LINKED = "linked"
-AWAITING_CONFIRMATION = "awaiting_confirmation"
 UNIDENTIFIED = "unidentified"
 LINK_METHOD_CIN = "cin"
 # An Invitee confirmed or corrected it (S2.3). Used for both the Company link
@@ -32,6 +35,18 @@ CHANGE_CIN_MISMATCH = "cin_mismatch"
 
 # The stage whose completion makes a Report searchable by /ask.
 _RESEARCH_READY_STAGE = "index"
+
+
+@dataclass(frozen=True)
+class ExistingReport:
+    """The Report already filed for a Company, Fiscal year and type: what
+    another one for them would replace, once an Invitee says so (ADR-0020)."""
+
+    doc_id: str
+    filename: str | None
+    fiscal_year: str
+    version: int | None
+    uploaded_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -158,6 +173,9 @@ class ReportView:
     company_id: str | None = None
     link_reason: str | None = None
     candidates: LinkCandidates | None = None
+    # While awaiting confirmation: the Report already filed for its Company
+    # and Fiscal year, which confirming this one replaces (ADR-0020).
+    existing_report: ExistingReport | None = None
     # How the Fiscal year was set: None (the issuer stage) or
     # "confirmed_by_invitee"; and the latest manual change, who and when.
     fiscal_year_method: str | None = None

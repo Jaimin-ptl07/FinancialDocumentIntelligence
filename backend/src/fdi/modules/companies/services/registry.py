@@ -31,6 +31,14 @@ awaiting confirmation under the Company it was uploaded to -- never silently
 re-filed -- with a `cin_mismatch` change and a `report.link_disputed` Audit
 event.
 
+One Report stands for a Company, Fiscal year and type, and another never
+takes its place unasked (#183, ADR-0020). A Report that resolves onto a year
+another one already holds awaits confirmation under that Company: shown, not
+used. Filing it there anyway -- `link_report`, `correct_fiscal_year`, or an
+upload that states the year -- raises `ReportExists` unless the call names the
+Report it `replaces`. A new version of the same Report (same `doc_key`) asks
+nothing, and Reports already filed are never re-judged.
+
 An Invitee confirms or corrects a Report's Company (`link_report`) and
 Fiscal year (`correct_fiscal_year`) here too (S2.3). Either is marked
 `confirmed_by_invitee` and logged with who and when (append-only), and
@@ -40,6 +48,7 @@ An application service over companies' repositories and pure domain, like
 `fdi.modules.companies.services.crossdoc`.
 """
 
+import uuid
 from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,6 +73,7 @@ from fdi.modules.companies.services.reports import (
     AWAITING_CONFIRMATION,
     CHANGE_ASSERT,
     CHANGE_CIN_MISMATCH,
+    CHANGE_REPLACE,
     LINK_METHOD_ASSERTED,
     LINK_METHOD_CIN,
     LINK_METHOD_INVITEE,
@@ -75,6 +85,7 @@ from fdi.modules.companies.services.reports import (
     CompanyResolution,
     CompanySummary,
     CompanyView,
+    ExistingReport,
     IdentifierView,
     LinkCandidates,
     ReportLink,
@@ -112,8 +123,37 @@ class CompanyConflict(CompanyCurationError):
     """The CIN or (type, value) identifier already belongs to a Company."""
 
 
+class ReportExists(CompanyConflict):
+    """The Company already has a Report for this Fiscal year and type, and the
+    caller did not say that the new one replaces it (ADR-0020)."""
+
+    def __init__(self, company_name: str, existing: ExistingReport) -> None:
+        self.existing = existing
+        super().__init__(
+            f"{_already_filed(company_name, existing)}. Confirm that this one replaces it, "
+            "or give this one another Company or Fiscal year"
+        )
+
+
 class UnknownCompany(CompanyCurationError):
     """A Report cannot be filed under a Company that does not exist."""
+
+
+def _existing(doc: Document) -> ExistingReport:
+    return ExistingReport(doc_id=doc.id, filename=doc.filename,
+                          fiscal_year=doc.fiscal_year or "", version=doc.version,
+                          uploaded_at=doc.created_at)
+
+
+def _already_filed(company_name: str, existing: ExistingReport) -> str:
+    return (f"{company_name} already has a Report for {existing.fiscal_year}: "
+            f"{existing.filename or existing.doc_id}")
+
+
+def _waits_behind(company_name: str, existing: ExistingReport) -> str:
+    """Why a Report whose place is taken awaits confirmation."""
+    return (f"{_already_filed(company_name, existing)}. It stays in use until you confirm "
+            "that this one replaces it, or correct this one's Company or Fiscal year.")
 
 
 def _identifier_view(row: CompanyIdentifier) -> IdentifierView:
@@ -184,12 +224,17 @@ class CompanyRegistry:
                 reason="the issuer stage has not run",
             )
         link_status = link_status_for(issuer)
+        await self._companies.lock_report(doc_id)
         before = await self._companies.report(doc_id)
         if before is None:
             return ReportLink(
                 doc_id=doc_id, company_id=None, cin=None, created_company=False,
                 reason="there is no such Report",
             )
+        # Where it is filed already. Read now: `before` is the live row, which
+        # the coverage below rewrites.
+        place = (before.company_id, before.fiscal_year)
+        settled = place if before.link_status != AWAITING_CONFIRMATION else None
         # What an Invitee set is theirs: the writes below skip a Fiscal year
         # or a link made `confirmed_by_invitee`, in the UPDATE itself, so a
         # resolution racing an Invitee's confirm cannot undo it either.
@@ -210,9 +255,9 @@ class CompanyRegistry:
             )
         fiscal_year = doc.fiscal_year
         if doc.link_method == LINK_METHOD_INVITEE:
-            return self._kept(doc)
+            return await self._keep_filed(doc, settled)
         if doc.link_method == LINK_METHOD_ASSERTED and doc.company_id is not None:
-            return await self._check_assertion(doc, issuer)
+            return await self._check_assertion(doc, issuer, settled)
         reason = str(issuer.get("reason", ""))
         cin = issuer.get("cin")
         name = issuer.get("issuer_name")
@@ -233,18 +278,111 @@ class CompanyRegistry:
                 ),
             )
         company, created = await self._companies.get_or_create_by_cin(cin=cin, name=name)
+        waits = await self._waits(doc, company, settled)
+        link_status = LINKED if waits is None else AWAITING_CONFIRMATION
         if not await self._companies.set_report_link(
-            doc_id, company_id=company.id, link_status=LINKED, link_method=LINK_METHOD_CIN,
-            keep_method=LINK_METHOD_INVITEE,
+            doc_id, company_id=company.id, link_status=link_status,
+            link_method=LINK_METHOD_CIN, keep_method=LINK_METHOD_INVITEE,
         ):
             return await self._kept_now(doc_id)
         return ReportLink(
             doc_id=doc_id, company_id=company.id, cin=cin, created_company=created,
-            reason=reason, link_status=link_status, fiscal_year=fiscal_year,
+            reason=waits or reason, link_status=link_status, fiscal_year=fiscal_year,
+            candidates=(await self._candidates(issuer, asserted=company)
+                        if waits is not None else None),
+        )
+
+    # --- one Report per Company, Fiscal year and type (#183, ADR-0020) ------
+
+    async def _standing(
+        self, company_id: str, *, doc_id: str | None, doc_key: str | None,
+        fiscal_year: str | None, report_type: str | None,
+    ) -> Document | None:
+        """The OTHER Report that holds this place in the Company's history,
+        or None when it is free -- or held by a version of the same Report
+        (same `doc_key`), which a new version replaces unasked (S2.6)."""
+        if fiscal_year is None:
+            return None
+        current = await self._companies.current_report(
+            company_id, fiscal_year=fiscal_year,
+            report_type=report_type or REPORT_TYPE_ANNUAL, without=doc_id,
+        )
+        if current is None or (current.doc_key or current.id) == (doc_key or doc_id):
+            return None
+        return current
+
+    async def _standing_against(
+        self, doc: Document, company_id: str, fiscal_year: str | None
+    ) -> Document | None:
+        return await self._standing(
+            company_id, doc_id=doc.id, doc_key=doc.doc_key, fiscal_year=fiscal_year,
+            report_type=doc.report_type,
+        )
+
+    async def _waits(
+        self, doc: Document, company: Company, settled: tuple[str | None, str | None] | None
+    ) -> str | None:
+        """Why resolving this Report must not file it under `company` yet:
+        another Report holds its Fiscal year there. None when it may be filed,
+        and for a Report already filed in this very place -- one that clashed
+        before #183 is left as it is. Locks the Company: of two Reports
+        for one year resolving at once, the second sees the first."""
+        await self._companies.lock_for_update(company.id)
+        if settled == (company.id, doc.fiscal_year):
+            return None
+        standing = await self._standing_against(doc, company.id, doc.fiscal_year)
+        if standing is None:
+            return None
+        existing = _existing(standing)
+        reason = _waits_behind(company.name, existing)
+        if doc.link_status != AWAITING_CONFIRMATION:
+            # Recorded once, when it starts to wait -- not on every re-read.
+            record_audit(
+                self._s, action="report.link_disputed", path=AuditPath.FILINGS,
+                subject_type="report", subject_id=doc.id, company_id=company.id,
+                user_id=None, actor_kind=ActorKind.SYSTEM,
+                summary=f"Report {doc.filename or doc.id} awaits confirmation: "
+                        f"{_already_filed(company.name, existing)}",
+                details={"company_id": company.id, "fiscal_year": existing.fiscal_year,
+                         "existing_report_id": existing.doc_id},
+            )
+        return reason
+
+    async def _keep_filed(
+        self, doc: Document, settled: tuple[str | None, str | None] | None
+    ) -> ReportLink:
+        """A Report an Invitee filed keeps its Company. But when they filed it
+        before its Fiscal year was read, the year may turn out to be taken:
+        then it waits there, like any other."""
+        company = await self._companies.get(doc.company_id) if doc.company_id else None
+        if company is None:
+            return self._kept(doc)
+        waits = await self._waits(doc, company, settled)
+        link_status = LINKED if waits is None else AWAITING_CONFIRMATION
+        if link_status == doc.link_status and waits is None:
+            return self._kept(doc)
+        await self._companies.set_report_link(
+            doc.id, company_id=company.id, link_status=link_status,
+            link_method=LINK_METHOD_INVITEE,
+        )
+        return ReportLink(
+            doc_id=doc.id, company_id=company.id, cin=None, created_company=False,
+            reason=waits or "filed by an Invitee", link_status=link_status,
+            fiscal_year=doc.fiscal_year,
+        )
+
+    async def _replace(self, doc: Document, standing: Document, *, invitee_id: str) -> None:
+        """Record that an Invitee confirmed `doc` replaces `standing`: from
+        this moment it is the newer of the two (`CompanyRepository._history`)."""
+        await self._companies.record_report_change(
+            doc.id, invitee_id=invitee_id, action=CHANGE_REPLACE,
+            detail={"replaces": standing.id, "fiscal_year": standing.fiscal_year,
+                    "company_id": standing.company_id},
         )
 
     async def _check_assertion(
-        self, doc: Document, issuer: Mapping[str, object]
+        self, doc: Document, issuer: Mapping[str, object],
+        settled: tuple[str | None, str | None] | None,
     ) -> ReportLink:
         """Check the Company an Invitee uploaded the Report into against the
         CIN it prints (UX2, #83). Never re-files it on its own."""
@@ -256,27 +394,31 @@ class CompanyRegistry:
         if not isinstance(cin, str) or not isinstance(name, str):
             # Nothing confident printed to contradict the Invitee: their word
             # stands (and a dispute an earlier reading raised is cleared).
+            waits = await self._waits(doc, asserted, settled)
+            link_status = LINKED if waits is None else AWAITING_CONFIRMATION
             if not await self._companies.set_report_link(
-                doc.id, company_id=asserted.id, link_status=LINKED,
+                doc.id, company_id=asserted.id, link_status=link_status,
                 link_method=LINK_METHOD_ASSERTED, keep_method=LINK_METHOD_INVITEE,
             ):
                 return await self._kept_now(doc.id)
             return ReportLink(
                 doc_id=doc.id, company_id=asserted.id, cin=None, created_company=False,
-                reason=("uploaded into this Company by an Invitee; the Report prints no "
-                        "CIN that says otherwise"),
-                link_status=LINKED, fiscal_year=doc.fiscal_year,
+                reason=waits or ("uploaded into this Company by an Invitee; the Report "
+                                 "prints no CIN that says otherwise"),
+                link_status=link_status, fiscal_year=doc.fiscal_year,
             )
         if cin == asserted.cin:
             # The printed CIN confirms the Invitee's word: filed as by CIN.
+            waits = await self._waits(doc, asserted, settled)
+            link_status = LINKED if waits is None else AWAITING_CONFIRMATION
             if not await self._companies.set_report_link(
-                doc.id, company_id=asserted.id, link_status=LINKED,
+                doc.id, company_id=asserted.id, link_status=link_status,
                 link_method=LINK_METHOD_CIN, keep_method=LINK_METHOD_INVITEE,
             ):
                 return await self._kept_now(doc.id)
             return ReportLink(
                 doc_id=doc.id, company_id=asserted.id, cin=cin, created_company=False,
-                reason=str(issuer.get("reason", "")), link_status=LINKED,
+                reason=waits or str(issuer.get("reason", "")), link_status=link_status,
                 fiscal_year=doc.fiscal_year,
             )
         # The Report prints another issuer's CIN: it waits, under the Company
@@ -376,20 +518,32 @@ class CompanyRegistry:
     # --- an Invitee confirms or corrects a Report (S2.3) --------------------
 
     async def link_report(
-        self, doc_id: str, *, company_id: str, invitee_id: str
+        self, doc_id: str, *, company_id: str, invitee_id: str, replaces: str | None = None
     ) -> ReportView | None:
         """File a Report under `company_id` by an Invitee's word: confirming
         it (it was under no Company, or already under this one) or correcting
         it (it was under another). Its link method becomes
         `confirmed_by_invitee`, which re-resolving the Report never
-        overwrites. None when there is no such Report; raises
-        `UnknownCompany` when there is no such Company."""
+        overwrites. When that Company already has a Report for this one's
+        Fiscal year, `replaces` must name it -- the Invitee was told -- or
+        `ReportExists` is raised and nothing changes. None when there is no
+        such Report; raises `UnknownCompany` when there is no such Company."""
+        await self._companies.lock_report(doc_id)
         doc = await self._companies.report(doc_id)
         if doc is None:
             return None
-        if await self._companies.get(company_id) is None:
+        company = await self._companies.get(company_id)
+        if company is None:
             raise UnknownCompany(f"no Company {company_id}")
+        await self._companies.lock_for_update(company_id)
         previous = doc.company_id
+        standing = await self._standing_against(doc, company_id, doc.fiscal_year)
+        if standing is not None:
+            if replaces == standing.id:
+                await self._replace(doc, standing, invitee_id=invitee_id)
+            elif previous != company_id or doc.link_status == AWAITING_CONFIRMATION:
+                raise ReportExists(company.name, _existing(standing))
+            # else: confirmed where it is already filed. It takes no new place.
         await self._companies.set_report_link(
             doc_id, company_id=company_id, link_status=LINKED, link_method=LINK_METHOD_INVITEE
         )
@@ -404,21 +558,44 @@ class CompanyRegistry:
         return await self.report(doc_id)
 
     async def correct_fiscal_year(
-        self, doc_id: str, *, fiscal_year: str, invitee_id: str
+        self, doc_id: str, *, fiscal_year: str, invitee_id: str, replaces: str | None = None
     ) -> ReportView | None:
         """Set a Report's Fiscal year by an Invitee's word ("FY2024-25"): its
         period follows (April 2024 - March 2025), so does its place in its
         Company's history, and re-resolving the Report never overwrites it.
-        None when there is no such Report; raises `InvalidCompanyInput` for a
-        label that is not one Fiscal year."""
+        Moving a filed Report onto a year another one holds raises
+        `ReportExists` unless `replaces` names that one. A Report awaiting
+        confirmation replaces nothing by a new year: it is filed when the year
+        is free (and was all it waited for), else it goes on waiting. None
+        when there is no such Report; raises `InvalidCompanyInput` for a label
+        that is not one Fiscal year."""
         period = fiscal_year_period(fiscal_year)
         if period is None:
             raise InvalidCompanyInput(f"{fiscal_year!r} is not a Fiscal year like FY2024-25")
+        await self._companies.lock_report(doc_id)
         doc = await self._companies.report(doc_id)
         if doc is None:
             return None
         label, start, end = period
         previous = doc.fiscal_year
+        company = await self._companies.get(doc.company_id) if doc.company_id else None
+        if company is not None:
+            await self._companies.lock_for_update(company.id)
+            standing = await self._standing_against(doc, company.id, label)
+            replacing = standing is not None and replaces == standing.id
+            if doc.link_status == AWAITING_CONFIRMATION:
+                if (standing is None or replacing) and not await self._disputed(doc, company):
+                    if standing is not None:
+                        await self._replace(doc, standing, invitee_id=invitee_id)
+                    await self._companies.set_report_link(
+                        doc_id, company_id=company.id, link_status=LINKED,
+                        link_method=doc.link_method,
+                    )
+            elif standing is not None:
+                if replacing:
+                    await self._replace(doc, standing, invitee_id=invitee_id)
+                elif label != previous:
+                    raise ReportExists(company.name, _existing(standing))
         await self._companies.set_report_coverage(
             doc_id, fiscal_year=label, period_start=start, period_end=end,
             report_type=doc.report_type or REPORT_TYPE_ANNUAL,
@@ -429,6 +606,14 @@ class CompanyRegistry:
             detail={"fiscal_year": [previous, label]},
         )
         return await self.report(doc_id)
+
+    async def _disputed(self, doc: Document, company: Company) -> bool:
+        """Does the Report, uploaded into `company`, print another's CIN?"""
+        if doc.link_method != LINK_METHOD_ASSERTED:
+            return False
+        issuer = await read_artifact(
+            RegistryRepository(self._s), self._store, doc.id, ISSUER_STAGE) or {}
+        return _contradicting_cin(issuer, company) is not None
 
     async def report_changes(self, doc_id: str) -> list[ChangeView]:
         """Every manual change to the Report's link, oldest first."""
@@ -589,7 +774,8 @@ class CompanyRegistry:
         """Resolve a Company name, alias, identifier or CIN to the one Company
         it names, with that Company's Reports by Fiscal year -- the call
         agents (S4-S8) scope a question with, so it never depends on a
-        `doc_key`. Exact names only, spelling aside: "Reliance" alone is a
+        `doc_key`. A Report awaiting confirmation is not among them: nothing
+        is researched from it yet. Exact names only, spelling aside: "Reliance" alone is a
         search, not a resolution -- and so is an abbreviation ("TCS"), which
         `search` answers with every Company whose initials it is. The Reports
         are `company_reports`' own, so its ordering is the only one there is.
@@ -603,7 +789,9 @@ class CompanyRegistry:
             company = _company_view(exact[0])
             return CompanyResolution(
                 query=query, company=company,
-                reports=await self.company_reports(company.id), candidates=[company],
+                reports=[r for r in await self.company_reports(company.id)
+                         if r.link_status != AWAITING_CONFIRMATION],
+                candidates=[company],
             )
         candidates = [_company_view(c) for c in exact] if exact else await self.search(query)
         suggestions = [] if candidates else await self.near_misses(query)
@@ -647,26 +835,40 @@ class CompanyRegistry:
         self, company_id: str, *, filename: str, fiscal_year: str | None,
         report_type: str, replaces: str | None = None,
     ) -> str:
-        """The `doc_key` an upload into a Company takes, so that it becomes a
-        new version of the right Report (S2.6): the Report it `replaces`;
-        else the one standing for the same Fiscal year and type; else a key
-        of its own for that year and type -- or, with no Fiscal year given,
-        for its filename. Raises `InvalidCompanyInput` when `replaces` is not
-        one of this Company's Reports, or the Fiscal year is malformed."""
+        """The `doc_key` an upload into a Company takes: that of the Report it
+        `replaces`, so that it becomes its next version (S2.6); else one of
+        its own. Never another Report's unasked, however alike their year or
+        filename: that would replace it silently (ADR-0020). Raises
+        `InvalidCompanyInput` when `replaces` is not one of this Company's
+        Reports, or the Fiscal year is malformed."""
         if replaces is not None:
             doc = await self._companies.report(replaces)
             if doc is None or doc.company_id != company_id:
                 raise InvalidCompanyInput(f"{replaces} is not a Report of this Company")
             return doc.doc_key or doc.id
+        own = uuid.uuid4().hex[:8]
         if fiscal_year is not None:
             label = self.fiscal_year_label(fiscal_year)
-            current = await self._companies.current_report(
-                company_id, fiscal_year=label, report_type=report_type
-            )
-            if current is not None and current.doc_key:
-                return current.doc_key
-            return f"company/{company_id}/{label}/{report_type}"
-        return f"company/{company_id}/{filename}"
+            return f"company/{company_id}/{label}/{report_type}/{own}"
+        return f"company/{company_id}/{own}/{filename}"
+
+    async def check_place(
+        self, company_id: str, *, doc_key: str, fiscal_year: str | None, report_type: str,
+        doc_id: str | None = None,
+    ) -> None:
+        """Raise `ReportExists` when another Report already holds the Fiscal
+        year and type an upload states -- unless `doc_key` makes it that
+        Report's next version."""
+        if fiscal_year is None:
+            return
+        standing = await self._standing(
+            company_id, doc_id=doc_id, doc_key=doc_key,
+            fiscal_year=self.fiscal_year_label(fiscal_year), report_type=report_type,
+        )
+        if standing is not None:
+            company = await self._companies.get(company_id)
+            raise ReportExists(company.name if company is not None else company_id,
+                               _existing(standing))
 
     @staticmethod
     def check_report_type(report_type: str) -> None:
@@ -690,8 +892,16 @@ class CompanyRegistry:
         it into, as their assertion (`asserted_by_invitee`), with the report
         type and -- when they gave one -- the Fiscal year (theirs from then
         on, `confirmed_by_invitee`). Logged as an `assert_company` change.
-        Runs in the upload's own transaction; the caller commits."""
+        Runs in the upload's own transaction; the caller commits. Raises
+        `ReportExists` as `check_place`: asked again under the Company's lock,
+        for of two uploads for one year at once only the first may be filed."""
         self.check_report_type(report_type)
+        doc = await self._companies.report(doc_id)
+        await self._companies.lock_for_update(company_id)
+        await self.check_place(
+            company_id, doc_id=doc_id, doc_key=(doc.doc_key if doc is not None else None)
+            or doc_id, fiscal_year=fiscal_year, report_type=report_type,
+        )
         await self._companies.set_report_link(
             doc_id, company_id=company_id, link_status=LINKED,
             link_method=LINK_METHOD_ASSERTED,
@@ -732,10 +942,10 @@ class CompanyRegistry:
     async def report_documents(self, company_id: str) -> list[Document]:
         """The Document versions behind `company_reports` -- same rule, same
         order -- without building views: what the Retrieval service (S4)
-        resolves a Company scope to. Reads no artifacts. A Report uploaded
-        into the Company but printing another's CIN (awaiting confirmation)
-        is listed by `company_reports` but never researched as this
-        Company's until an Invitee confirms it."""
+        resolves a Company scope to. Reads no artifacts. A Report awaiting
+        confirmation (it prints another's CIN, or another Report holds its
+        Fiscal year) is listed by `company_reports` but never researched as
+        this Company's until an Invitee confirms it."""
         return [
             d for d in await self._companies.latest_documents(company_id)
             if d.link_status != AWAITING_CONFIRMATION
@@ -748,25 +958,37 @@ class CompanyRegistry:
         latest = {stage: run.status for stage, run in (await registry.latest_runs(doc.id)).items()}
         changes = await self._companies.report_changes(doc.id)
         manual_link = doc.link_method == LINK_METHOD_INVITEE
-        awaiting = doc.link_status == AWAITING_CONFIRMATION and not manual_link
+        awaiting = doc.link_status == AWAITING_CONFIRMATION
         link_reason = None if manual_link else str_or_none(issuer.get("reason"))
-        asserted: Company | None = None
-        if doc.link_method == LINK_METHOD_ASSERTED and doc.company_id is not None:
-            asserted = await self._companies.get(doc.company_id)
-            printed = issuer.get("cin")
-            if asserted is not None and awaiting and isinstance(printed, str):
-                link_reason = _disagreement(
-                    asserted, printed, await self._companies.get_by_cin(printed)
-                )
-            elif asserted is not None and not awaiting:
-                link_reason = "uploaded into this Company by an Invitee"
+        company: Company | None = None
+        existing: ExistingReport | None = None
+        if awaiting and doc.company_id is not None:
+            company = await self._companies.get(doc.company_id)
+        if company is not None:
+            # Read as things stand now, so a reason that has gone is not shown.
+            reasons: list[str] = []
+            printed = (_contradicting_cin(issuer, company)
+                       if doc.link_method == LINK_METHOD_ASSERTED else None)
+            if printed is not None:
+                reasons.append(_disagreement(
+                    company, printed, await self._companies.get_by_cin(printed)))
+            standing = await self._standing_against(doc, company.id, doc.fiscal_year)
+            if standing is not None:
+                existing = _existing(standing)
+                reasons.append(_waits_behind(company.name, existing))
+            link_reason = "; ".join(reasons) or (
+                f"{company.name} had another Report for {doc.fiscal_year or 'its Fiscal year'} "
+                "when this one was read; it no longer stands there. Confirm this one to file it.")
+        elif doc.link_method == LINK_METHOD_ASSERTED and doc.company_id is not None:
+            link_reason = "uploaded into this Company by an Invitee"
         failed = sorted(s for s, status in latest.items() if status == StageStatus.FAILED)
         return ReportView(
             company_id=doc.company_id,
             link_reason=link_reason,
             candidates=(
-                await self._candidates(issuer, asserted=asserted) if awaiting else None
+                await self._candidates(issuer, asserted=company) if awaiting else None
             ),
+            existing_report=existing,
             uploaded_at=doc.created_at,
             stages_done=sum(1 for status in latest.values() if status == StageStatus.DONE),
             stages_total=len(REGISTRY.all()),
@@ -784,6 +1006,14 @@ class CompanyRegistry:
             processing_status=processing_status(latest),
             page_count=await registry.page_count(doc.id),
         )
+
+
+def _contradicting_cin(issuer: Mapping[str, object], company: Company) -> str | None:
+    """The CIN the Report confidently prints when it is not `company`'s."""
+    cin = issuer.get("cin")
+    if not isinstance(cin, str) or not isinstance(issuer.get("issuer_name"), str):
+        return None
+    return cin if cin != company.cin else None
 
 
 def _disagreement(asserted: Company, printed_cin: str, other: Company | None) -> str:

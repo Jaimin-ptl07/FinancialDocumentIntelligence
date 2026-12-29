@@ -3,8 +3,9 @@
 Uploading INTO a Company wraps the one intake path (`intake_document`, the
 same as the legacy `POST /documents`) rather than repeating it: checksum,
 dedup, content-addressed store, next version of a `doc_key`. What it adds is
-which `doc_key` (so a re-upload for the same Company, Fiscal year and type is
-the next version of that Report, S2.6) and, inside intake's own transaction,
+which `doc_key` (that of the Report it `replaces`, whose next version it
+becomes, S2.6; else its own -- and then a Fiscal year another Report already
+holds is refused with `ReportExists`, ADR-0020) and, inside intake's own transaction,
 the Invitee's assertion of the Company (`CompanyRegistry.assert_upload`).
 Checking that assertion against the CIN the Report prints happens later, when
 the issuer stage has run (`CompanyRegistry.resolve_report`).
@@ -26,6 +27,7 @@ from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEra
 from fdi.modules.companies.services.registry import CompanyRegistry, UnknownCompany
 from fdi.modules.documents import DocumentRepository, intake_document
 from fdi.modules.documents.models import Document
+from fdi.shared.hashing import sha256_hex
 
 
 class FiledElsewhere(Exception):
@@ -68,7 +70,9 @@ async def upload_into_company(
 
     Raises `UnknownCompany` (no such Company), `InvalidCompanyInput` (a
     malformed Fiscal year or report type, or `replaces` not one of this
-    Company's Reports) before anything is stored, and `FiledElsewhere` when
+    Company's Reports) or `ReportExists` (the Company has another Report for
+    that Fiscal year and type, and `replaces` does not name it) before
+    anything is stored, and `FiledElsewhere` when
     the bytes are already a Report outside this Company. `on_created(session,
     doc)` runs only for a new row, inside the transaction that creates it and
     after the assertion is written -- where the Audit event goes."""
@@ -83,6 +87,10 @@ async def upload_into_company(
         # Validated here too, so a bad type is refused before the bytes are
         # stored, not inside intake's transaction.
         registry.check_report_type(report_type)
+        # The same bytes again are the same Report, not a second one.
+        if await DocumentRepository(s).get_by_checksum(sha256_hex(pdf)) is None:
+            await registry.check_place(company_id, doc_key=doc_key, fiscal_year=fiscal_year,
+                                       report_type=report_type)
 
     created: list[str] = []
 

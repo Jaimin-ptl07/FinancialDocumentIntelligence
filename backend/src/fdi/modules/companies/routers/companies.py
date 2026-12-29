@@ -355,15 +355,17 @@ async def upload_report(
 
     It wraps the same intake as `POST /documents` (dedup by checksum, next
     version of a key) and files the Report under this Company as the
-    Invitee's assertion. Uploading for the same Fiscal year and report type
-    -- or naming the Report it `replaces` -- adds the next version of that
-    Report (S2.6). Once read, a Report printing another Company's CIN awaits
-    confirmation here rather than being re-filed.
+    Invitee's assertion. Naming the Report it `replaces` adds the next version
+    of that Report (S2.6). Stating a Fiscal year that already has a Report,
+    without naming it, is refused with that Report in `existing_report`: ask,
+    then send it again with `replaces`. Once read, a Report printing another
+    Company's CIN, or a Fiscal year another Report holds, awaits confirmation
+    here rather than being re-filed or replacing it.
 
     201 with the new Report; 200 when the same bytes were already this
     Company's Report; 404 no such Company; 409 the bytes are a Report filed
-    elsewhere; 413 too large; 415 not a PDF; 422 a malformed Fiscal year,
-    report type or `replaces`."""
+    elsewhere, or the Fiscal year already has a Report; 413 too large; 415 not
+    a PDF; 422 a malformed Fiscal year, report type or `replaces`."""
     if file.content_type != "application/pdf":
         raise HTTPException(status_code=415, detail="only application/pdf is accepted")
     data = await file.read()

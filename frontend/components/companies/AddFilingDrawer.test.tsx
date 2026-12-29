@@ -118,6 +118,53 @@ describe("AddFilingDrawer", () => {
     expect(await screen.findByText(/filed under another Company/)).toBeInTheDocument();
   });
 
+  it("says which Report already covers the year, and replaces it only when asked (#183)", async () => {
+    const sent: FormDataEntryValue[][] = [];
+    server.use(
+      http.post(`${V1}/companies/c1/reports`, async ({ request }) => {
+        const form = await request.formData();
+        const file = form.get("file") as File;
+        const replaces = form.get("replaces");
+        sent.push([file.name, form.get("fiscal_year")!, replaces ?? "none"]);
+        if (file.name === "ar-2024-25.pdf" && !replaces) {
+          return HttpResponse.json(
+            {
+              detail: "Acme already has a Report for FY2024-25: first.pdf.",
+              existing_report: {
+                doc_id: "d1", filename: "first.pdf", fiscal_year: "FY2024-25", version: 1,
+                uploaded_at: "2026-11-29T10:00:00Z",
+              },
+            },
+            { status: 409 },
+          );
+        }
+        return HttpResponse.json(
+          { report: companyReport({ doc_id: `doc-${file.name}` }), created: true, ingestion_started: true },
+          { status: 201 },
+        );
+      }),
+      http.get(`${API}/documents/:docId/stages`, () =>
+        HttpResponse.json({ stages: [{ name: "ocr", status: "running", error: null }] }),
+      ),
+    );
+    renderWithQuery(<Harness />);
+    await userEvent.upload(screen.getByLabelText("Annual report PDFs"), [pdf("ar-2024-25.pdf"), pdf("ar-2023-24.pdf")]);
+    await userEvent.click(screen.getByRole("button", { name: "Upload 2 filings" }));
+
+    // The other year goes through; this one says why it did not.
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Not uploaded yet");
+    expect(alert).toHaveTextContent("FY2024-25 already has a report here: first.pdf");
+    expect(await screen.findByText(`0/${STAGES.length} stages`)).toBeInTheDocument();
+    expect(sent).toHaveLength(2);
+
+    await userEvent.click(within(alert).getByRole("button", { name: "Replace first.pdf with ar-2024-25.pdf" }));
+    await waitFor(() => expect(sent.at(-1)).toEqual(["ar-2024-25.pdf", "FY2024-25", "d1"]));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    const uploads = within(screen.getByRole("region", { name: "Uploads" }));
+    expect(uploads.getAllByRole("listitem", { name: "ar-2024-25.pdf" })).toHaveLength(1);
+  });
+
   it("cannot upload before a file is chosen", () => {
     renderWithQuery(<Harness />);
     expect(screen.getByRole("button", { name: "Upload filing" })).toBeDisabled();

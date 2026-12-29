@@ -279,9 +279,10 @@ class FinancialFactService:
         if doc.company_id is None:
             skip_reason = "not filed under a Company"
         elif doc.link_status == "awaiting_confirmation":
-            # Uploaded into a Company whose CIN it contradicts (UX2, #83):
-            # its figures are no Company's until an Invitee confirms one.
-            skip_reason = "awaiting confirmation of its Company"
+            # It contradicts its Company's CIN (UX2, #83), or another Report
+            # holds its Fiscal year (ADR-0020): its figures are not used until
+            # an Invitee confirms it.
+            skip_reason = "awaiting confirmation"
         elif not doc.fiscal_year:
             skip_reason = "no Fiscal year"
         registry = RegistryRepository(self._s)
@@ -383,7 +384,8 @@ class FinancialFactService:
     async def _rebuild_facts(self, company_id: str) -> int:
         rows = (await self._s.execute(
             sa.select(FinancialObservationRow)
-            .where(FinancialObservationRow.company_id == company_id)
+            .where(FinancialObservationRow.company_id == company_id,
+                   FinancialObservationRow.doc_id.not_in(await self._replaced(company_id)))
         )).scalars().all()
         facts = select_facts(_from_row(r) for r in rows)
         await self._s.execute(
@@ -391,6 +393,17 @@ class FinancialFactService:
         self._s.add_all(_fact_row(f) for f in facts)
         await self._s.flush()
         return len(facts)
+
+    async def _replaced(self, company_id: str) -> list[str]:
+        """The Reports whose Observations take no part any more: an Invitee
+        confirmed that another Report replaces them (ADR-0020), and that one
+        is projected. A superseded VERSION is `select_fact`'s own rule."""
+        projected = (await self._s.execute(
+            sa.select(FinancialObservationRow.doc_id)
+            .where(FinancialObservationRow.company_id == company_id).distinct()
+        )).scalars().all()
+        return sorted(await CompanyRepository(self._s).replaced_documents(
+            company_id, among=projected))
 
     async def _extracted_values(self, doc_id: str) -> list[ExtractedValue]:
         """Each Field's latest review on this Report version, where the Field
@@ -407,6 +420,7 @@ class FinancialFactService:
         q = sa.select(FinancialObservationRow).where(
             FinancialObservationRow.company_id == company_id,
             FinancialObservationRow.basis == basis,
+            FinancialObservationRow.doc_id.not_in(await self._replaced(company_id)),
         )
         if concepts is not None:
             q = q.where(FinancialObservationRow.concept.in_(sorted(set(concepts))))
