@@ -116,7 +116,7 @@ Modules are listed low to high, matching the import-linter layering.
 | `extraction_run` | `schema_id`, then either `schema_version_id` or `is_draft` + `draft_snapshot` (a CHECK enforces exactly one); `status` ∈ `queued/running/succeeded/partial/failed`, `field_ids`/`forced_field_ids`/`counts` (JSONB), `retry_of`, `api_job_id`. |
 | `extraction_run_report` | Per-Report status within a run. |
 | `extraction_run_item` | Per `(run, doc, field)` decision: `action`, `reason`, `outcome`, `read_id`. |
-| `field_read` | One Field × Report read: `cache_key`, `definition_hash`, `prompt_version`, `retrieval_version`, `model`, `status`, `value` (JSONB), `confidence`, `basis`, `provenance` (JSONB), `superseded_at`. Reused until stale. |
+| `field_read` | One Field × Report read: `cache_key`, `definition_hash`, `prompt_version`, `retrieval_version`, `model`, `status`, `value` (JSONB), `confidence`, `basis`, `provenance` (JSONB; `model_value` in it is the model's own number where FDI put a cut-off figure back, ADR-0030), `superseded_at`. Reused until stale. |
 | `value_review` | A reviewer's decision on a read: `action`, `value` (JSONB), `note`. |
 
 **agents** — agent runtime and chat (ADR-0008 to 0012)

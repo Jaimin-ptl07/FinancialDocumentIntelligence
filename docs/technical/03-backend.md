@@ -381,6 +381,11 @@ Standalone and consolidated are separate facts by construction.
   the value's own quoted text does not print, or a current tax that is really the whole
   tax charge; `problems` says which (ADR-0004). `POST /extract/document` and the
   factsheet return values without a status, so they do not show it.
+- **Cut-off figures** (`whole_value` in `domain/value_checks.py`). A figure the model cut
+  at a separator (99 quoted from `99,883`) is put back before the read is stored, when
+  exactly one printed figure fits. The model's number is kept as `model_value` in the
+  read's provenance and shown under the value and to agents. Stored reads and cache keys
+  do not change (ADR-0030).
 - **Plan** (`domain/plan.py`). For every Field × Report pair: `extract`, `reuse` or
   `derive`, with a reason (`forced`, `missing`, `previously_failed`,
   `definition_changed`, `prompt_changed`, `retrieval_changed`, `model_changed`). A read's

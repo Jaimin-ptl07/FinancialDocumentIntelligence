@@ -93,6 +93,21 @@ async def test_the_fields_a_reply_leaves_out_are_asked_for_again_over_the_same_c
     assert _paths(reads, failed=True) == []
 
 
+async def test_a_cut_off_figure_is_put_back_in_every_round(seen):
+    # ADR-0030: the first call and a follow-up share the way a reply is read.
+    class CutsOff(_Model):
+        def extract(self, *, system: str, user: str, meta: object = None) -> ExtractResult:
+            got = super().extract(system=system, user=user, meta=meta)
+            return ExtractResult(data={
+                p: {"value": 99, "confidence": 1.0, "source": {"snippet": "| 99,883 | 88,777 |"}}
+                for p in got.data}, usage=got.usage)
+
+    reads = await _read(_unit(4), CutsOff(lambda n, asked: asked[:2]))
+    assert [(r.call_round, len(r.records)) for r in reads] == [(1, 2), (2, 2)]
+    assert [(r["value"], r["source"]["model_value"]) for u in reads for r in u.records] == [
+        (99883, 99)] * 4
+
+
 async def test_rounds_are_limited_and_what_is_left_is_an_error(seen):
     model = _Model(lambda n, asked: asked[:1])
     reads = await _read(_unit(8), model)

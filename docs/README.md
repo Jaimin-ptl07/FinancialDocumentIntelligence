@@ -47,6 +47,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [0027](adr/0027-modular-monolith-by-business-module.md) | The backend is a modular monolith packaged by business module |
 | [0028](adr/0028-quiet-precision-design-system-and-grouped-navigation.md) | Quiet precision: one accent, semantic tokens, grouped navigation |
 | [0029](adr/0029-corrections-need-permission-from-atlas.md) | Corrections of Extracted values need permission from Atlas (pilot, off by default) |
+| [0030](adr/0030-a-cut-off-figure-is-put-back-when-it-is-read.md) | A figure the model cut off at a separator is put back when it is read |
 
 ## `technical/`: code-level reference
 

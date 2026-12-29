@@ -41,6 +41,16 @@ interface Provenance {
   snippet?: string | null;
   evidence_ids?: string[];
   bounding_regions?: { current?: Region[]; prior?: Region[] } | Region[];
+  /** The model's own value, when FDI put a cut-off figure back (ADR-0030). */
+  model_value?: unknown;
+}
+
+/** What to say of a value whose cut-off figure FDI put back: the model's own
+ *  number and where the shown one comes from. Null for any other value. */
+export function wholeFigureNote(value: Pick<ExtractedValue, "provenance">): string | null {
+  const model = ((value.provenance ?? {}) as Provenance).model_value;
+  if (model === null || model === undefined) return null;
+  return `The model returned ${formatValue(model)}, a cut-off figure. FDI took the whole one from the text it quoted.`;
 }
 
 /** Where a value was read: its Report page and regions, for the Evidence
