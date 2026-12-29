@@ -486,6 +486,50 @@ async def test_last_financial_year_is_the_latest_report_held_not_the_models_year
     assert "last financial year" in research["scope"]
 
 
+async def test_a_year_only_the_model_gave_is_not_researched(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    """#137: nobody named FY2023-24; the scope reads the latest Report and
+    says so."""
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2023-24"], "basis": "consolidated"})],
+        "research": _nothing_found(),
+    })
+    run_id = await _follow_up(session_factory, user_id, "acme's consolidated revenue", None)
+    assert await _runtime(make_runtime, agent).execute(run_id, 1) == "completed"
+    scope = (await run_row(session_factory, run_id)).result["scope"]
+    assert scope["fiscal_years"] == ["FY2025-26"]
+    assert "No year named" in scope["period_note"]
+
+
+async def test_a_year_stated_in_an_earlier_turn_is_still_the_invitees(
+    session_factory, make_runtime, user_id, acme
+) -> None:
+    from fdi.modules.agents.repositories.conversations import ConversationRepository
+    from fdi.modules.agents.runtime.runs import AgentRunService
+
+    async with session_factory() as s:
+        repo = ConversationRepository(s)
+        conversation = await repo.create(user_id=user_id, title="stated earlier")
+        await repo.add_message(conversation.id, role="user", kind="question",
+                               text=f"Did {acme.name} do well in FY25?")
+        await repo.add_message(conversation.id, role="assistant", kind="answer", text="Yes.")
+        submitted = await AgentRunService.submit(
+            s, SupervisorGraph(), user_id=user_id, request="And what was acme's profit?",
+            params={}, base_budget=BIG_BUDGET, correlation_id=str(uuid.uuid4()),
+            conversation_id=conversation.id)
+        await s.commit()
+    agent = RoleAgent({
+        "understand": [reply({"intent": "lookup", "company_names": [acme.name],
+                              "fiscal_years": ["FY2024-25"], "basis": "consolidated"})],
+        "research": _nothing_found(),
+    })
+    assert await _runtime(make_runtime, agent).execute(submitted.run_id, 1) == "completed"
+    scope = (await run_row(session_factory, submitted.run_id)).result["scope"]
+    assert scope["fiscal_years"] == ["FY2024-25"]
+
+
 async def test_a_follow_up_carries_the_company_and_moves_back_a_year(
     session_factory, make_runtime, user_id, acme
 ) -> None:

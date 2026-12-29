@@ -147,6 +147,7 @@ from fdi.modules.research.supervisor.periods import (
     current_fiscal_year,
     latest_years,
     resolve_fiscal_years,
+    stated_years,
     states_period,
 )
 from fdi.modules.research.supervisor.question import (
@@ -391,6 +392,8 @@ class SupervisorGraph:
                 memory = assemble_memory([(m.role, m.text, m.claims or []) for m in rows]).body()
                 # F-AN-8: the previous answer's scope, a follow-up's default.
                 memory["scope"] = carried_scope([(m.role, m.scope) for m in rows])
+                # #137: the years the Invitee gave, never an answer's own.
+                memory["stated_years"] = stated_years([m.text for m in rows if m.role == "user"])
                 turn = read_turn([(m.role, m.kind, m.text, m.scope) for m in rows],
                                  state["question"])
             if isinstance(session_id, str):
@@ -520,7 +523,8 @@ class SupervisorGraph:
             understood=fiscal_years([*as_list(u.get("fiscal_years")),
                                      *as_list(hint.get("fiscal_years"))]),
             carried=fiscal_years(as_list(carried.get("fiscal_years"))),
-            held=held, today=self._today())
+            held=held, today=self._today(),
+            stated=fiscal_years([*self._stated(state), *as_list(hint.get("fiscal_years"))]))
         if not years and clarification is not None:
             # The model asked for a year: read the latest Report, and say so.
             years, period_note = latest_years(held, self._today())
@@ -551,6 +555,12 @@ class SupervisorGraph:
                              "fdi.scope.restricted": bool(pinned_views)})
         return {"scope": resolved, "intent": intent}
 
+    @staticmethod
+    def _stated(state: SupervisorState) -> list[object]:
+        """The Fiscal years the Invitee's own turns state (#137)."""
+        return [*stated_years([state["question"]]),
+                *as_list((state.get("memory") or {}).get("stated_years"))]
+
     async def _out_of_scope(self, ctx: RunContext, state: SupervisorState) -> str:
         """Why the Reports cannot answer the question, and -- for the Companies
         it names, each resolved exactly (never a guess, never outside a pinned
@@ -575,9 +585,12 @@ class SupervisorGraph:
                                  "company_id": found.id}
                                 for r in await registry.company_reports(found.id)]
                 await s.rollback()
+        asked = fiscal_years(as_list(u.get("fiscal_years")))
+        if not states_period(state["question"]):
+            stated = self._stated(state)
+            asked = [y for y in asked if y in stated]  # #137: not the model's own
         missing, holdings = scope_gaps({"scope": {
-            "companies": companies, "reports": reports,
-            "fiscal_years": fiscal_years(as_list(u.get("fiscal_years")))}})
+            "companies": companies, "reports": reports, "fiscal_years": asked}})
         # Registry names and Fiscal-year labels only: no value is stated.
         return out_of_scope_answer(missing, holdings)
 
