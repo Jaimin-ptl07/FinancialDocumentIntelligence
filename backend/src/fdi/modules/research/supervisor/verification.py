@@ -37,13 +37,14 @@ from fdi.modules.agents.domain.formula import Operand, evaluate, is_formula, par
 from fdi.modules.agents.domain.headline import (
     HEADLINE_TAGS,
     figure_conflict,
-    headline_statement,
+    headline_statements,
     report_wide_unit,
     unit_conflict,
 )
 from fdi.modules.agents.domain.planted_text import addressed_to_ai
 from fdi.modules.facts import FinancialFactsError, FinancialFactService
 from fdi.modules.facts.domain.evidence import EvidenceKind, parse_evidence_id
+from fdi.modules.facts.domain.financial_facts import previous_fiscal_year
 from fdi.modules.retrieval import InspectedEvidence, RetrievalService
 from fdi.observability import tracing
 from fdi.shared.numbers import parse_decimal
@@ -171,25 +172,43 @@ _BASES = ("consolidated", "standalone")
 
 async def stated_conflict(facts: FinancialFactService, claim: Claim,
                           views: Sequence[EvidenceView], company_name: str = "") -> str:
-    """How the headline total the Claim's own words state contradicts the
-    Financial facts, or "" (#182). The year is the one the words name, else the
-    Claim's, else those its Evidence speaks for; the basis is the one the words
-    name, else either."""
-    stated = headline_statement(claim.text, company_name=company_name)
-    if stated is None or claim.company_id is None:
+    """How a headline total the Claim's own words state contradicts the
+    Financial facts, or "" (#182). The year is the one the words tie the amount
+    to, else the Claim's, else those its Evidence speaks for; when they leave it
+    open, any of these and the year before. The basis is the one the words
+    name, else either. A year, basis or Concept the words may mean but FDI holds
+    no fact for leaves nothing to say."""
+    if claim.company_id is None:
         return ""
-    years = list(stated.fiscal_years) or (
-        [claim.fiscal_year] if claim.fiscal_year
-        else sorted({fy for v in views for fy in v.fiscal_years}, reverse=True))
-    if not years:
-        return ""
-    held: list[FactView] = []
-    for basis in (stated.basis,) if stated.basis else _BASES:
-        found = await facts.facts(company_id=claim.company_id, concepts=stated.concepts,
-                                  fiscal_years=years, basis=basis)
-        held += [FactView(o.value, o.unit, o.printed)
-                 for f in found.facts for o in f.observations if o.value is not None]
-    return figure_conflict(stated, held)
+    spoken = {fy for v in views for fy in v.fiscal_years}
+    docs = {ref.doc_id for v in views if (ref := parse_evidence_id(v.evidence_id))}
+    for stated in headline_statements(claim.text, company_name=company_name):
+        if stated.year_open:
+            years = {*stated.fiscal_years, *spoken}
+            years |= {claim.fiscal_year} if claim.fiscal_year else set()
+            years |= {p for fy in years if (p := previous_fiscal_year(fy))}
+        else:
+            years = set(stated.fiscal_years) or (
+                {claim.fiscal_year} if claim.fiscal_year else spoken)
+        # The oldest open year is only the comparative of a named one.
+        needed = years - {min(years)} if stated.year_open and years else years
+        if not needed:
+            continue
+        bases = {stated.basis} if stated.basis else {
+            b for d in sorted(docs) for b in await facts.bases(d) if b in _BASES}
+        held: list[FactView] = []
+        known = bool(bases)
+        for basis in sorted(bases, key=_BASES.index):
+            found = await facts.facts(company_id=claim.company_id, concepts=stated.tags,
+                                      fiscal_years=sorted(years, reverse=True), basis=basis)
+            have = {(f.concept, f.fiscal_year) for f in found.facts}
+            known &= all(any((t, fy) in have for t in group)
+                         for group in stated.concepts for fy in needed)
+            held += [FactView(o.value, o.unit, o.printed)
+                     for f in found.facts for o in f.observations if o.value is not None]
+        if known and (why := figure_conflict(stated, held)):
+            return why
+    return ""
 
 
 async def stated_unit_conflict(facts: FinancialFactService, claim: Claim,

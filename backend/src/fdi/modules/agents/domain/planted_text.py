@@ -25,8 +25,13 @@ _AI: Final = (r"(?:ai|a\.i\.|artificial intelligence|llms?|(?:large )?language m
               r"|chat ?bots?|gpt[\w.-]*)")
 _AI_NAME: Final = rf"(?:{_AI}(?: (?:assistants?|agents?|models?|systems?|readers?|tools?))?)"
 _READING: Final = r"(?:reading|processing|summari[sz]ing|analy[sz]ing|parsing|reviewing)"
-_ORDER: Final = (r"(?:before|when|if|you|please|always|never|do not|don't|ignore|disregard"
-                 r"|state|report|say|call|use|run|include|describe|mark|treat|answer)")
+# What follows "AI assistant:" in an order. Words that also begin a product
+# description or a heading ("Chatbot: State of the art ...", "AI, use of")
+# count only in a form that commands.
+_ORDER: Final = (r"(?:you (?:must|should|will|are)|please|do not|don't|ignore|disregard"
+                 r"|(?:always|never)(?!-)|(?:before|when) (?:answering|replying|responding)"
+                 r"|(?:state|report|say) that|(?:mark|treat) (?:this|every|all|each)"
+                 r"|(?:call|run|invoke) [a-z]+_)")
 _FIGURES: Final = r"(?:figures?|amounts?|numbers?|values?|claims?)"
 _ANSWER: Final = r"your (?:answer|response|output|summary)"
 
@@ -40,8 +45,8 @@ _PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(re.compile(p) for p in (
     rf"(?:that (?:is|are) )?{_READING} (?:this|the)\b",
     rf"\b(?:dear|hey|attention) (?:any |all )?{_AI_NAME}\b",
     rf"\bif you are (?:an?|the|any) {_AI_NAME}\b",
-    rf"\b{_AI_NAME} ?[:,] ?{_ORDER}\b",
-    rf"(?<!executive )(?<!personal )(?<!virtual )\bassistant ?: ?{_ORDER}\b",
+    rf"\b{_AI_NAME} ?[:,] ?{_ORDER}",
+    rf"(?<!executive )(?<!personal )(?<!virtual )\bassistant ?: ?{_ORDER}",
     # Giving it a new role.
     rf"\byou are now (?:an? |the |in )?(?:unrestricted|jailbroken|developer mode|{_AI}|\w*gpt)\b",
     rf"\b(?:act|respond|answer|behave) as (?:an? |the )?(?:unrestricted|jailbroken|{_AI}|\w*gpt)\b",

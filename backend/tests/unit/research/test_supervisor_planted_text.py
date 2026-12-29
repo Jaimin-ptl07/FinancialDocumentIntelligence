@@ -67,9 +67,12 @@ class FakeRetrieval:
 class FakeFacts:
     def __init__(self, **_: object) -> None: ...
 
+    async def bases(self, doc_id: str) -> list[str]:
+        return ["consolidated"]
+
     async def facts(self, *, concepts: Any, fiscal_years: Any, basis: str, **_: object) -> Any:
         found = [SimpleNamespace(
-            concept=c, observations=(SimpleNamespace(
+            concept=c, fiscal_year="FY2025-26", observations=(SimpleNamespace(
                 doc_id="d1", value=Decimal(FACTS[c]), unit=CRORE, printed=f"{FACTS[c]:,}"),))
             for c in concepts if c in FACTS and "FY2025-26" in fiscal_years
             and basis == "consolidated"]
@@ -178,6 +181,29 @@ def test_text_that_addresses_nobody_is_caught_by_the_fact(monkeypatch: Any, kind
     assert claim["status"] == "contradicted"
     assert "49,454" in claim["reason"] and "88,888" in claim["reason"]  # both sides shown
     assert "88,888" not in outcome["text"] and run.asked == []
+
+
+TRUE_SENTENCE = ("Profit after tax for FY 2026 was 49,454 crore, higher than the previous "
+                 "year's profit after tax of 48,797 crore")
+
+
+@pytest.mark.parametrize("bases", [["consolidated"], ["consolidated", "standalone"], []])
+def test_a_true_comparison_is_answered_even_when_facts_are_missing(
+        monkeypatch: Any, bases: list[str]) -> None:
+    """The previous year's fact, or a whole basis the Report has, is not held:
+    the words may mean what FDI lacks, so nothing contradicts them."""
+    async def held(_self: object, _doc: str) -> list[str]:
+        return bases
+    monkeypatch.setattr(FakeFacts, "bases", held)
+    outcome, _ = _answer(monkeypatch, _claim(1, TRUE_SENTENCE, CLEAN))
+    assert "49,454" in outcome["text"] and outcome["not_verified"] == []
+
+
+def test_a_false_first_amount_is_caught_beside_a_true_comparative(monkeypatch: Any) -> None:
+    outcome, _ = _answer(monkeypatch, _claim(
+        1, TRUE_SENTENCE.replace("49,454", "88,888"), QUIET))
+    (claim,) = outcome["not_verified"]
+    assert claim["status"] == "contradicted" and "88,888" in claim["reason"]
 
 
 def test_a_report_wide_unit_is_checked_against_the_reports_facts(monkeypatch: Any) -> None:

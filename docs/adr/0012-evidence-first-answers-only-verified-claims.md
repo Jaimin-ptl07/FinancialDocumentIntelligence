@@ -29,8 +29,11 @@ Every statement an answer makes is a **Claim** tied to the Evidence it rests on.
   - A Claim with other Evidence is checked on what is left. A Claim with none is `unsupported` (`evidence_trusted`). When nothing verifies, the answer says that the text found is addressed to an AI, without repeating it.
   - Text that merely discusses AI is ordinary Report text.
 - **A page does not outvote a Financial fact by omitting its Concept (#182).** A figure Claim with no Concept, or a qualitative Claim that quotes a figure, used to be checked against page text alone.
-  - When a Claim's own words plainly state a headline total (revenue from operations, total income, profit before or after tax, total assets, total equity), code compares it with the Financial facts for that Fiscal year and basis (`fdi.modules.agents.domain.headline`). When its words say what unit the whole Report is in, code compares that with the unit of the Report's facts.
+  - When a Claim's own words plainly state a headline total (revenue from operations, total revenue, total income, profit before or after tax, total assets), code compares it with the Financial facts for that Fiscal year and basis (`fdi.modules.agents.domain.headline`). When its words say what unit the whole Report is in, code compares that with the unit of the Report's facts.
   - The comparison stays silent when in doubt: a segment, a quarter, a change, another entity, or no fact held. A figure agrees when it equals any value FDI holds for it, on either basis unless the words name one, as any Report printed it, in any unit, at the stated precision and whatever its sign.
+  - Each amount is bound to the year printed with it. When the words leave the year open (a comparison, several years), the amount may be that of any year they could mean. "Total revenue" may be revenue from operations or total income. When FDI lacks a fact the words may refer to, there is no comparison.
+  - Names that Reports use for more than one figure are left out: "profit for the year" and "net profit" (often the owners' share), "total equity" and "net worth".
+  - `scripts/check_planted_text_guard.py` measures both guards on real Report texts and stored facts, without a model. Run it after changing either.
   - A conflict is `contradicted`, and the reason names both the fact and what the page states. Neither side is trusted: the page may be right and the fact wrong.
 - **Status follows from the checks.**
   - A wrong scope (company, year, basis or unit) is `unsupported`.
