@@ -20,8 +20,10 @@ async def test_a_report_is_processed_by_real_workers(scenario) -> None:
     scenario.row("P0", fault="none", expected="every step done", epic="E2")
     async with FakeAzure() as azure, Cluster(azure) as c:
         doc = await c.upload(REPORT_PDF, year="FY2024-25")
+        # Steps run again as later ones finish, so wait until none is left open.
         await c.until(lambda s: s.latest(doc, "index") == "done"
-                      and s.latest(doc, "fog_reason") == "done", timeout_s=90)
+                      and s.latest(doc, "fog_reason") == "done"
+                      and all(step["status"] == "done" for step in s.steps), timeout_s=90)
         assert azure.ocr_submits == 1
         assert len(azure.chat_calls) == len(set(azure.chat_calls)) > 0
 
@@ -102,40 +104,52 @@ async def test_a_scenario_cannot_point_a_container_at_another_service(
 async def test_queued_work_survives_a_restart_of_the_services(
     cluster: Cluster, azure: FakeAzure
 ) -> None:
-    await cluster.kill("worker", 0)
-    await cluster.kill("worker", 1)
     submits = azure.ocr_submits
-    doc = await cluster.upload(_report(1), year="FY2023-24")
+    try:
+        await cluster.kill("worker", 0)
+        await cluster.kill("worker", 1)
+        doc = await cluster.upload(_report(1), year="FY2023-24")
 
-    for service in ("rabbitmq", "postgres", "minio", "redis"):
-        await cluster.stop_service(service)
-        await cluster.start_service(service)
-    assert await cluster.steps(doc) == []
+        for service in ("rabbitmq", "postgres", "minio", "redis"):
+            try:
+                await cluster.stop_service(service)
+            finally:
+                await cluster.start_service(service)
+        assert await cluster.steps(doc) == []
 
-    await cluster.start("worker")
-    await cluster.until(lambda s: s.latest(doc, "ocr") == "done", timeout_s=60)
-    assert azure.ocr_submits == submits + 1
-    assert (await cluster.steps(doc))[0]["stage_name"] == "ocr"
-    await cluster.start("worker")
+        await cluster.start("worker")
+        await cluster.until(lambda s: s.latest(doc, "ocr") == "done", timeout_s=60)
+        assert azure.ocr_submits == submits + 1
+        assert (await cluster.steps(doc))[0]["stage_name"] == "ocr"
+    finally:
+        await cluster.restore("worker")
 
 
 async def test_a_purged_queue_forgets_waiting_work(cluster: Cluster) -> None:
-    await cluster.kill("worker", 0)
-    await cluster.kill("worker", 1)
-    lost = await cluster.upload(_report(2), year="FY2022-23")
-    await cluster.purge_queue()
-    kept = await cluster.upload(_report(3), year="FY2021-22")
-
-    await cluster.start("worker")
-    await cluster.start("worker")
+    try:
+        await cluster.kill("worker", 0)
+        await cluster.kill("worker", 1)
+        lost = await cluster.upload(_report(2), year="FY2022-23")
+        await cluster.purge_queue()
+        kept = await cluster.upload(_report(3), year="FY2021-22")
+    finally:
+        await cluster.restore("worker")
     await cluster.until(lambda s: s.latest(kept, "ocr") == "done", timeout_s=60)
     assert await cluster.steps(lost) == []
 
 
-async def test_another_api_takes_over_when_one_is_killed(cluster: Cluster) -> None:
-    await cluster.kill("api")
-    assert await cluster.upload(_report(4), year="FY2020-21")
-    await cluster.start("api")
+async def test_another_api_takes_over_and_a_killed_api_and_relay_return(
+    cluster: Cluster,
+) -> None:
+    try:
+        await cluster.kill("relay")
+        await cluster.kill("api")
+        assert await cluster.upload(_report(4), year="FY2020-21")
+    finally:
+        await cluster.restore("api")
+        await cluster.restore("relay")  # returns once it relays again
+    for role in ("api", "relay"):
+        assert await cluster.run_in(role, "echo", "up") == "up\n"
 
 
 async def test_a_hung_api_fails_the_upload(cluster: Cluster) -> None:

@@ -13,17 +13,20 @@ import hashlib
 import itertools
 import json
 import socket
+import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
 from typing import Literal, Self
 from urllib.parse import parse_qs, urlsplit
 
 from tests.harness.processing.report import analyze_result
+from tests.harness.processing.waiting import raise_or_note
 
 Service = Literal["ocr", "chat", "vectors"]
 
@@ -46,7 +49,7 @@ class Reply:
 class _Answer:
     body: object
     status: int = 200
-    headers: tuple[tuple[str, str], ...] = ()
+    headers: Mapping[str, str] = field(default_factory=dict)
 
 
 class FakeAzure:
@@ -61,7 +64,10 @@ class FakeAzure:
     `delay` slows a service down. The work is counted when the request arrives,
     before the wait, so a scenario can wait for the count and then kill the
     caller mid-call. An OCR submit answers at once and its result is ready after
-    the delay, as at Azure."""
+    the delay, as at Azure.
+
+    A mistake in this fake, or a request it does not know, must not pass for a
+    network fault: leaving the `async with` raises it."""
 
     def __init__(self) -> None:
         self.ocr_submits = 0
@@ -77,6 +83,7 @@ class FakeAzure:
         self._ocr_ready_at: dict[str, float] = {}
         self._job_ids = itertools.count(1)
         self._lock = threading.Lock()
+        self._mistakes: list[Exception] = []
         self._server: _Server | None = None
 
     @property
@@ -99,7 +106,7 @@ class FakeAzure:
             self._delays[service] = seconds
 
     async def __aenter__(self) -> Self:
-        self._server = _Server(("0.0.0.0", 0), _handler(self))
+        self._server = _Server(("0.0.0.0", 0), _handler(self), self.mistake)
         threading.Thread(target=self._server.serve_forever, args=(0.05,),
                          name="fake-azure", daemon=True).start()
         return self
@@ -110,6 +117,10 @@ class FakeAzure:
         if server is not None:
             await asyncio.to_thread(server.shutdown)
             server.server_close()
+        raise_or_note("the fake Azure itself failed", self._mistakes, exc)
+
+    def mistake(self, error: Exception) -> None:
+        self._mistakes.append(error)
 
     # --- one request, on a server thread --------------------------------------
 
@@ -124,11 +135,11 @@ class FakeAzure:
         time.sleep(wait)
         if reply.drop is not None:
             return None
-        retry = (("Retry-After", reply.retry_after),) if reply.retry_after is not None else ()
+        retry = {"Retry-After": reply.retry_after} if reply.retry_after is not None else {}
         if answer is None:
             error = {"error": {"code": str(reply.status), "message": "scripted by the test"}}
             return _Answer(error, reply.status, retry)
-        return _Answer(answer.body, answer.status, (*answer.headers, *retry))
+        return _Answer(answer.body, answer.status, {**answer.headers, **retry})
 
     def handle(self, method: str, target: str, host: str, body: bytes) -> _Answer | None:
         url = urlsplit(target)
@@ -141,6 +152,7 @@ class FakeAzure:
             return self._respond("chat", lambda: self._chat(path, body))
         if path == "/vectors":
             return self._respond("vectors", lambda: self._vectors(method, url.query, body))
+        self.mistake(LookupError(f"the fake does not know {method} {path}"))
         return _Answer({"error": {"code": "404", "message": f"no {method} {path}"}}, 404)
 
     def _submit_ocr(self, path: str, query: str, host: str) -> _Answer:
@@ -148,7 +160,7 @@ class FakeAzure:
         job = str(next(self._job_ids))
         self._ocr_ready_at[job] = time.monotonic() + self._delays["ocr"]
         result = f"http://{host}{path.removesuffix(':analyze')}/analyzeResults/{job}?{query}"
-        return _Answer(None, 202, (("Operation-Location", result), ("Retry-After", _POLL_SECONDS)))
+        return _Answer(None, 202, {"Operation-Location": result, "Retry-After": _POLL_SECONDS})
 
     def _ocr_result(self, job: str) -> _Answer | None:
         with self._lock:
@@ -156,7 +168,7 @@ class FakeAzure:
         if ready_at is None:
             return _Answer({"error": {"code": "NotFound", "message": "no such result"}}, 404)
         if time.monotonic() < ready_at:
-            return _Answer({"status": "running"}, headers=(("Retry-After", _POLL_SECONDS),))
+            return _Answer({"status": "running"}, headers={"Retry-After": _POLL_SECONDS})
         return self._respond("ocr", self._collect_ocr)
 
     def _collect_ocr(self) -> _Answer:
@@ -194,8 +206,16 @@ class _Server(ThreadingHTTPServer):
     # Many workers connect at once; the default queue of 5 would refuse some.
     request_queue_size = 128
 
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler],
+                 mistake: Callable[[Exception], None]) -> None:
+        self._mistake = mistake
+        super().__init__(address, handler)
+
     def handle_error(self, request: object, client_address: object) -> None:
-        """A caller that was killed mid-call is a scenario, not an error to print."""
+        """A caller that was killed mid-call is a scenario; anything else is a bug here."""
+        error = sys.exception()
+        if isinstance(error, Exception) and not isinstance(error, ConnectionError):
+            self._mistake(error)
 
 
 def _handler(fake: FakeAzure) -> type[BaseHTTPRequestHandler]:
@@ -205,15 +225,19 @@ def _handler(fake: FakeAzure) -> type[BaseHTTPRequestHandler]:
         wbufsize = -1
 
         def _serve(self) -> None:
-            body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            length = int(self.headers.get("Content-Length") or 0)
+            body = self.rfile.read(length)
+            if len(body) < length:
+                raise ConnectionAbortedError("the caller left while sending")
             answer = fake.handle(self.command, self.path, self.headers["Host"], body)
             if answer is None:
                 self.close_connection = True
-                self.connection.shutdown(socket.SHUT_RDWR)
+                with suppress(OSError):  # the caller may be gone already
+                    self.connection.shutdown(socket.SHUT_RDWR)
                 return
             payload = b"" if answer.body is None else json.dumps(answer.body).encode()
             self.send_response(answer.status)
-            for name, value in answer.headers:
+            for name, value in answer.headers.items():
                 self.send_header(name, value)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))

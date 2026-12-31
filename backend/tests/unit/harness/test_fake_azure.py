@@ -1,9 +1,10 @@
 """The fake Azure behaves as the real SDKs expect, and fails as it is told to.
 
-Driven with the product's own clients. The tests are synchronous, so the event
+Driven with the product's own clients. Most tests are synchronous, so the event
 loop that started the fake is stopped while they run: the fake must still answer.
 """
 
+import asyncio
 import time
 from collections.abc import AsyncIterator
 
@@ -205,3 +206,62 @@ def test_a_delayed_ocr_is_submitted_at_once_and_ready_later(azure: FakeAzure) ->
 
 def test_containers_get_an_address_that_leads_to_the_host(azure: FakeAzure) -> None:
     assert azure.url == f"http://host.docker.internal:{azure.port}"
+
+
+def test_a_scripted_retry_after_replaces_the_usual_one(azure: FakeAzure) -> None:
+    azure.script("ocr", Reply(retry_after="7"))
+
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
+
+    assert submitted.status_code == 202
+    assert submitted.headers.get_list("retry-after") == ["7"]
+
+
+# --- mistakes in the harness are not faults -----------------------------------
+
+
+@pytest.mark.parametrize(("method", "path", "body", "error"), [
+    ("POST", "/vectors", b"not json", ValueError),
+    ("DELETE", "/vectors", b"", KeyError),
+])
+async def test_a_bug_in_the_fake_fails_the_scenario(
+    method: str, path: str, body: bytes, error: type[Exception]
+) -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake:
+            async with httpx.AsyncClient() as client:
+                with pytest.raises(httpx.TransportError):
+                    await client.request(method, f"{_local(fake)}{path}", content=body)
+    assert failed.group_contains(error)
+
+
+async def test_a_request_the_fake_does_not_know_fails_the_scenario() -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake, httpx.AsyncClient() as client:
+            assert (await client.get(f"{_local(fake)}/openai/models")).status_code == 404
+    assert failed.group_contains(LookupError, match="GET /openai/models")
+
+
+async def test_a_bug_in_the_fake_does_not_replace_the_error_of_the_test() -> None:
+    with pytest.raises(AssertionError, match="the test's own") as failed:
+        async with FakeAzure() as fake, httpx.AsyncClient() as client:
+            await client.get(f"{_local(fake)}/openai/models")
+            raise AssertionError("the test's own")
+    assert "GET /openai/models" in "".join(failed.value.__notes__)
+
+
+async def test_a_caller_that_dies_mid_call_is_not_a_bug_in_the_fake() -> None:
+    head = b"POST /vectors HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n"
+    async with FakeAzure() as fake:
+        # Leaves with its request half sent, then with its answer unread.
+        fake.delay("chat", 0.2)
+        chat = (b"POST /openai/deployments/gpt/chat/completions HTTP/1.1\r\nHost: x\r\n"
+                b"Content-Length: 2\r\n\r\n{}")
+        for request in (head + b'[{"id"', chat):
+            _, writer = await asyncio.open_connection("127.0.0.1", fake.port)
+            writer.write(request)
+            await writer.drain()
+            writer.transport.abort()
+        await asyncio.sleep(0.5)
+        assert fake.vectors == {}

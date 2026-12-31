@@ -14,6 +14,7 @@ testcontainers' reaper removes it.
 import asyncio
 import hashlib
 import io
+import logging
 import os
 import subprocess
 import tarfile
@@ -25,6 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from types import TracebackType
 from typing import Self
@@ -49,8 +51,19 @@ from testcontainers.core.network import Network
 
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.harness.processing.fake_azure import FakeAzure
+from tests.harness.processing.waiting import (
+    ReplicaCrashed,
+    Replicas,
+    Snapshot,
+    find_connection,
+    raise_or_note,
+    run_all,
+    wait_for,
+)
 
 LABEL = "fdi.harness.cluster"
+
+logger = logging.getLogger(__name__)
 
 _REPO = Path(__file__).resolve().parents[4]
 _BACKEND = _REPO / "backend"
@@ -76,6 +89,8 @@ _UNHASHED_IMAGE_INPUTS = ("backend/src", "backend/alembic")
 
 # Generous: on a slow disk RabbitMQ alone can take over two minutes the first time.
 _READY_SECONDS = 300.0
+# A build from scratch took 24 minutes on a slow disk; CI ends the job after 60.
+_BUILD_SECONDS = 45 * 60
 # For a connection from the host to a container that is up.
 _CONNECT_SECONDS = 120.0
 _STOP_SECONDS = 20
@@ -132,18 +147,6 @@ _API_PORT = 8000
 _MEMORY: Mapping[str, str] = {"worker": "1536m", "api": "1g", "relay": "768m", "migrate": "1g"}
 
 
-class Snapshot:
-    """Every step of every Report at one moment, oldest first."""
-
-    def __init__(self, steps: Sequence[dict[str, object]]) -> None:
-        self.steps = steps
-
-    def latest(self, doc_id: str, step: str) -> str | None:
-        """The status of the newest run of `step`, or None if it never started."""
-        runs = [s for s in self.steps if s["doc_id"] == doc_id and s["stage_name"] == step]
-        return str(runs[-1]["status"]) if runs else None
-
-
 class Cluster:
     """`async with Cluster(azure) as c`: a running system with nothing in it.
 
@@ -160,6 +163,7 @@ class Cluster:
         self._image = ""
         self._services: dict[str, DockerContainer] = {}
         self._replicas: dict[str, list[DockerContainer]] = {role: [] for role in _COMMANDS}
+        self._tracked = Replicas()
         self._company_id = ""
         self._email = f"invitee-{self.id}@example.test"
 
@@ -173,14 +177,24 @@ class Cluster:
             await asyncio.wait([starting])
             try:
                 exc.add_note(await asyncio.to_thread(self._logs))
-            finally:
-                await asyncio.to_thread(self._remove_everything)
+            except Exception as unread:
+                exc.add_note(f"the logs cannot be read: {unread!r}")
+            raise_or_note("cleaning up failed", await asyncio.to_thread(self._remove_everything),
+                          exc)
             raise
         return self
 
     async def __aexit__(self, exc_type: type[BaseException] | None,
                         exc: BaseException | None, tb: TracebackType | None) -> None:
-        await asyncio.to_thread(self._remove_everything)
+        """Fails a test that passed if a replica crashed or something is left behind."""
+        errors: list[Exception] = []
+        if exc is None:
+            try:
+                await asyncio.to_thread(self._check_replicas)
+            except Exception as crash:
+                errors.append(crash)
+        errors += await asyncio.to_thread(self._remove_everything)
+        raise_or_note("the cluster did not end well", errors, exc)
 
     # --- what a scenario does ------------------------------------------------
 
@@ -196,12 +210,17 @@ class Cluster:
 
     async def kill(self, role: str, index: int = 0) -> None:
         """SIGKILL one container of `role`: nothing in it gets to clean up."""
-        await asyncio.to_thread(self._kill, self._replicas[role][index])
+        await asyncio.to_thread(self._kill, role, self._replicas[role][index])
 
     async def start(self, role: str) -> None:
         """Start the first killed container of `role` again; with none killed,
         add one. Returns when it is working."""
         await asyncio.to_thread(self._start_replica, role)
+
+    async def restore(self, role: str) -> None:
+        """Start every killed container of `role` again."""
+        while self._tracked.to_restart(role) is not None:
+            await self.start(role)
 
     async def stop_service(self, name: str) -> None:
         """Stop postgres, rabbitmq, redis or minio, as an operator would. Its data stays."""
@@ -228,32 +247,23 @@ class Cluster:
         while True:
             try:
                 return [s for s in await self._all_steps() if s["doc_id"] == doc_id]
-            except TimeoutError:  # see _LoggedIn
+            except TimeoutError:  # a connection lost on the way: see find_connection
                 if time.monotonic() > deadline:
                     raise
+                logger.warning("reading the steps timed out; reading them again")
 
     async def until(self, predicate: Callable[[Snapshot], bool], timeout_s: float) -> float:
         """Wait until `predicate` holds; returns the seconds it took. Postgres may
-        be down meanwhile. On timeout, says what the steps and containers did."""
-        started = time.monotonic()
-        snapshot, unreadable = Snapshot([]), ""
-        while True:
-            try:
-                snapshot, unreadable = Snapshot(await self._all_steps()), ""
-            except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError,
-                    docker.errors.APIError) as exc:
-                unreadable = f"\nPostgres cannot be read: {exc!r}"
-            elapsed = time.monotonic() - started
-            if not unreadable and predicate(snapshot):
-                return elapsed
-            if elapsed > timeout_s:
-                logs = await asyncio.to_thread(self._logs)
-                steps = "\n".join(
-                    f"{s['doc_id']} {s['stage_name']}: {s['status']} {s['error'] or ''}"
-                    for s in snapshot.steps) or "(no steps)"
-                raise TimeoutError(
-                    f"not reached in {timeout_s} s{unreadable}\n{steps}\n{logs}")
-            await asyncio.sleep(_POLL_SECONDS)
+        be down meanwhile. On timeout, says what the steps and containers did.
+        Fails at once if a replica exited that no scenario killed."""
+        async def read() -> Snapshot:
+            await asyncio.to_thread(self._check_replicas)
+            return Snapshot(await self._all_steps())
+
+        return await wait_for(
+            read, predicate, timeout_s, logs=self._logs,
+            transient=(OSError, asyncpg.PostgresError, asyncpg.InterfaceError,
+                       docker.errors.APIError))
 
     # --- the API and the database, from the host -----------------------------
 
@@ -368,11 +378,13 @@ class Cluster:
         self._wait_for_replica(role, container)
 
     def _start_replica(self, role: str) -> None:
-        killed = next((c for c in self._replicas[role] if not _is_running(c)), None)
-        if killed is None:
+        id = self._tracked.to_restart(role)
+        if id is None:
             self._add_replica(role)
             return
+        killed = next(c for c in self._replicas[role] if c.get_wrapped_container().id == id)
         killed.get_wrapped_container().start()
+        self._tracked.started(role, id)
         self._wait_for_replica(role, killed)
 
     def _wait_for_replica(self, role: str, replica: DockerContainer) -> None:
@@ -383,10 +395,27 @@ class Cluster:
         else:
             _wait(role, container, _logged(container, _READY_LOG[role]))
 
-    def _kill(self, replica: DockerContainer) -> None:
+    def _kill(self, role: str, replica: DockerContainer) -> None:
         container = replica.get_wrapped_container()
-        container.kill(signal="SIGKILL")
+        # Before it dies, or a check at that moment would call it a crash.
+        self._tracked.killed(role, container.id)
+        try:
+            container.kill(signal="SIGKILL")
+        except docker.errors.APIError:
+            self._tracked.started(role, container.id)  # it had exited already
+            raise
         container.wait(timeout=_STOP_SECONDS)
+
+    def _check_replicas(self) -> None:
+        names = {replica.get_wrapped_container().id: f"{role} {index}"
+                 for role, replicas in self._replicas.items()
+                 for index, replica in enumerate(replicas)}
+        exited = {c.id for c in self._docker.containers.list(
+            all=True, sparse=True,
+            filters={"label": f"{LABEL}={self.id}", "status": ["exited", "dead"]})}
+        if crashed := self._tracked.crashed(names, exited):
+            raise ReplicaCrashed(
+                f"exited without being killed: {', '.join(crashed)}\n{self._logs()}")
 
     def _logs(self) -> str:
         return "\n".join(
@@ -394,32 +423,32 @@ class Cluster:
             for role, replicas in self._replicas.items()
             for index, replica in enumerate(replicas))
 
-    def _remove_everything(self) -> None:
-        """By label, not from our own lists: a container whose start failed is in none."""
+    def _remove_everything(self) -> list[Exception]:
+        """By label, not from our own lists: a container whose start failed is in
+        none. Tries everything; returns what could not be removed."""
         mine = {"label": f"{LABEL}={self.id}"}
 
-        def remove(container: docker.models.containers.Container) -> None:
-            container.remove(force=True, v=True)
+        def containers() -> list[Callable[[], object]]:
+            return [partial(c.remove, force=True, v=True)
+                    for c in self._docker.containers.list(all=True, filters=mine)]
 
-        with ThreadPoolExecutor() as pool:
-            list(pool.map(remove, self._docker.containers.list(all=True, filters=mine)))
-        for network in self._docker.networks.list(filters=mine):
-            network.remove()
+        def networks() -> list[Callable[[], object]]:
+            return [n.remove for n in self._docker.networks.list(filters=mine)]
+
+        errors: list[Exception] = []
+        for find in (containers, networks):
+            try:
+                errors += run_all(find(), ignore=docker.errors.NotFound)
+            except Exception as exc:
+                errors.append(exc)
         self._docker.close()
+        return errors
 
 
 class _LoggedIn:
-    """An HTTP client of one API, logged in as the cluster's Invitee.
-
-    While Docker Desktop is busy, its port forwarding leaves some new connections
-    from the host hanging: they never reach the container, which serves others
-    meanwhile. So a GET, safe to repeat, finds a connection that works, and the
-    login and what follows go over that one, each sent once.
-
-    This cannot hide a dead or hung API. A connection is only tried again if the
-    API answers from inside its own container, where nothing is forwarded; if it
-    does not answer there either, the test fails at once. What can pass is a stall
-    that ends within those two checks, about 10 seconds."""
+    """An HTTP client of one API, logged in as the cluster's Invitee. The login and
+    what follows go over a connection known to work, each sent once: see
+    `find_connection`."""
 
     def __init__(self, replica: DockerContainer, email: str) -> None:
         self._client = httpx.AsyncClient(base_url=_host_url(replica, _API_PORT), timeout=60)
@@ -428,7 +457,8 @@ class _LoggedIn:
 
     async def __aenter__(self) -> httpx.AsyncClient:
         try:
-            await self._connect()
+            await find_connection(self._client, partial(_check_from_inside, self._replica),
+                                  _CONNECT_SECONDS)
             await authenticate(self._client, (self._email, INVITEE_PASSWORD))
         except BaseException:
             await self._client.aclose()
@@ -437,17 +467,6 @@ class _LoggedIn:
 
     async def __aexit__(self, *exc: object) -> None:
         await self._client.aclose()
-
-    async def _connect(self) -> None:
-        deadline = time.monotonic() + _CONNECT_SECONDS
-        while True:
-            try:
-                await self._client.get("/health", timeout=5)
-                return
-            except httpx.TransportError:
-                await asyncio.to_thread(_check_from_inside, self._replica)
-                if time.monotonic() > deadline:
-                    raise
 
 
 def _product_env(azure: FakeAzure, extra: Mapping[str, str]) -> dict[str, str]:
@@ -505,7 +524,8 @@ def _ensure_image() -> str:
             archive.add(path, arcname=name)
     built = subprocess.run(
         ["docker", "build", "-f", "backend/Dockerfile", "-t", tag, "-"],
-        input=context.getvalue(), capture_output=True, env={**os.environ, "DOCKER_BUILDKIT": "1"})
+        input=context.getvalue(), capture_output=True, timeout=_BUILD_SECONDS,
+        env={**os.environ, "DOCKER_BUILDKIT": "1"})
     if built.returncode != 0:
         raise RuntimeError(f"the image did not build\n{built.stderr.decode(errors='replace')}")
     return tag
