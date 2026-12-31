@@ -44,6 +44,18 @@ _Avoid_: "FY26", "2025" (ambiguous between the year a period starts, ends or is 
 A Report whose issuer FDI could not identify confidently — no CIN printed, several CINs with no clear winner, or only a company name — and which therefore sits under no Company until an Invitee confirms one. Also a Report an Invitee uploaded into a Company that prints another issuer's CIN: it stays shown under the Company it was uploaded into, but is neither researched nor projected as that Company's until an Invitee confirms or corrects it (ADR-0020). Also a second Report for a Company and Fiscal year that already have one: the first stays in use until an Invitee confirms that the second replaces it, or corrects the second's Company or Fiscal year (#183). A Report printing neither a CIN nor a company name is _unidentified_. An Invitee's confirmation or correction of a Report's Company or Fiscal year is recorded with who and when, and re-processing the Report never undoes it.
 _Avoid_: "unlinked" (says nothing about why), "pending" (overloaded with processing)
 
+**Processing run**:
+One request to process a Report, from its starting step until nothing is left to run. It ends *complete*, *finished with gaps*, *stopped* or *cancelled*, and keeps its times, attempts, failures and cost. A Report has at most one open at a time.
+_Avoid_: "job" (the queueing mechanism), "ingestion", "run" unqualified (an Agent run and an Extraction run are different things)
+
+**Finished with gaps**:
+A Processing run with nothing left to run whose Report can be searched or has figures, but where something is missing and named. Never shown as finished. It says nothing about whether the figures are right.
+_Avoid_: "partial success", "completed_partial" (an Agent run's outcome)
+
+**Batch**:
+A named set of Processing runs an admin starts, pauses and resumes together, under one spending limit. A Report that stops never stops its Batch.
+_Avoid_: "bulk job", "import"
+
 ## Extraction
 
 **Extraction schema**:
