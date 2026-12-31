@@ -76,6 +76,14 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [`retrieval-roadmap.md`](architecture/retrieval-roadmap.md) | RT-1 … RT-8 |
 | [`2026-07-19-ingestion-audit-and-improvement-plan.md`](architecture/2026-07-19-ingestion-audit-and-improvement-plan.md) | The July 2026 audit |
 
+## `roadmap/`
+
+The current plan. Each epic is also a GitHub issue labelled `epic`.
+
+| Document | Covers |
+|---|---|
+| [`2026-12-30-next-epics.md`](roadmap/2026-12-30-next-epics.md) | Next epics E1 … E17: shared rules, analyst workflows, data contract, open decisions |
+
 ## `operations/`
 
 | Document | Covers |
