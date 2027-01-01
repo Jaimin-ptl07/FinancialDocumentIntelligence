@@ -1,8 +1,8 @@
-"""T7: per-user rate limits, observed through the HTTP API against real Redis.
+"""T7: per-user rate limits, observed through the HTTP API against real Postgres.
 
 Two meters, both keyed by the Invitee:
   - a daily quota on expensive job submissions and on uploads (a fixed window,
-    Redis counters), and
+    Postgres counters), and
   - a concurrency cap on expensive jobs still in flight (queued or running).
 
 Every refusal is a 429 problem+json naming its `reason`. Quota state rides
@@ -64,16 +64,16 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
     """An app on the real containers, logged in as `creds`, with `/ask`
     served by a fake agent and the limits given as FDI_ settings. Nothing
     consumes the broker, so a submitted job stays `queued` -- in flight --
-    until a test runs it eagerly."""
+    until a test runs it eagerly. `redis` is where the app is told Redis is."""
 
     @asynccontextmanager
-    async def _make(*, creds=None, **limits: int):
+    async def _make(*, creds=None, redis: str = redis_url, **limits: int):
         from fdi.modules.agents.dependencies import get_agent_client
 
         env = {
             "FDI_DATABASE_URL": postgres_url,
             "FDI_BROKER_URL": amqp_url,
-            "FDI_RESULT_BACKEND": redis_url,
+            "FDI_RESULT_BACKEND": redis,
             "FDI_S3_ENDPOINT": minio_endpoint,
             "FDI_S3_ACCESS_KEY": "minioadmin",
             "FDI_S3_SECRET_KEY": "minioadmin",
@@ -100,6 +100,11 @@ async def make_client(postgres_url, minio_endpoint, amqp_url, redis_url, monkeyp
 
 async def _ask(client: AsyncClient):
     return await client.post("/ask", json={"question": "What was revenue?"})
+
+
+def _cin() -> str:
+    n = uuid.uuid4().int
+    return f"L{n % 10**5:05d}MH2000PLC{(n // 10**5) % 10**6:06d}"
 
 
 async def _upload(client: AsyncClient):
@@ -318,3 +323,56 @@ async def test_an_unacceptable_upload_does_not_spend_quota(make_client, _alembic
         )
         assert bad.status_code == 415
         assert (await _upload(client)).status_code == 201
+
+
+async def test_fifty_simultaneous_uploads_at_a_limit_of_twenty_admit_twenty(
+    make_client, _alembic_applied
+) -> None:
+    """Also the proof that charging the quota cannot starve the app of database
+    connections while every request is holding one."""
+    async with make_client(uploads_per_day=20) as client:
+        results = await asyncio.gather(*(_upload(client) for _ in range(50)))
+    statuses = [r.status_code for r in results]
+    assert (statuses.count(201), statuses.count(429)) == (20, 30), statuses
+
+
+async def test_twenty_simultaneous_questions_by_one_invitee_all_get_an_answer(
+    make_client, _alembic_applied
+) -> None:
+    """A submission holds its session (and the Invitee's lock) while its quota
+    is charged: more of them than the connection pool holds must not deadlock."""
+    async with make_client(max_concurrent_jobs=100, jobs_per_day=20) as client:
+        results = await asyncio.wait_for(
+            asyncio.gather(*(_ask(client) for _ in range(20))), timeout=20
+        )
+    assert [r.status_code for r in results] == [202] * 20, [r.text for r in results]
+
+
+# --------------------------------------------------------------------------
+# Redis down
+# --------------------------------------------------------------------------
+
+REDIS_DOWN = "redis://127.0.0.1:1/0"  # nothing listens on port 1
+
+
+async def test_uploads_and_questions_work_with_redis_stopped(
+    make_client, _alembic_applied
+) -> None:
+    async with make_client(redis=REDIS_DOWN, uploads_per_day=2) as client:
+        created = await client.post(
+            "/api/v1/companies",
+            json={"name": f"Redis Down {uuid.uuid4().hex} Ltd", "cin": _cin()},
+        )
+        assert created.status_code == 201, created.text
+        filed = await client.post(
+            f"/api/v1/companies/{created.json()['id']}/reports",
+            files={"file": ("a.pdf", f"PDF-RD-{uuid.uuid4()}".encode(), "application/pdf")},
+        )
+        plain = await _upload(client)
+        asked = await _ask(client)
+
+    assert filed.status_code == 201, filed.text
+    assert filed.json()["ingestion_started"] is True
+    assert filed.headers["RateLimit-Remaining"] == "1"
+    assert plain.status_code == 201, plain.text
+    assert asked.status_code == 202, asked.text

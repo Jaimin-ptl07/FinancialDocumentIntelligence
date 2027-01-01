@@ -38,7 +38,7 @@ The Python backend is a modular monolith (FastAPI, Celery, LangGraph). The front
             │   ingestion stage DAG          ├ app tables                  content-addressed)
             │   jobs, fact projection        ├ graph_node / graph_edge
             └► agent-worker (queue fdi.agent)├ financial facts            Milvus (dense + BM25)
-                LangGraph supervisor +       ├ langgraph checkpoints      Redis (results, limits)
+                LangGraph supervisor +       ├ langgraph checkpoints      Redis (results)
                 specialists                  └ audit, registry, usage
    outbox-relay (fdi-agent relay)            Azure DI (OCR) · Azure OpenAI (LLM) · BGE-small (local)
 ```

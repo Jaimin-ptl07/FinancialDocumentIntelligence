@@ -67,7 +67,7 @@ browser can send the refresh cookie. Exposed headers: `RateLimit-Limit`,
 
 Expensive work is admitted through `fdi.modules.jobs.submit_job`
 ([`jobs/submission.py`](../../backend/src/fdi/modules/jobs/submission.py)): per-user
-daily quota (Redis), a cap on jobs in flight, and the daily spend cap. The metered
+daily quota, a cap on jobs in flight, and the daily spend cap. The metered
 routes are `POST /ask`, `POST /eval`, `POST /api/v1/extractions` (and its `/retry`),
 `POST /api/v1/conversations/{id}/messages`, `POST /api/v1/research/{id}/messages` and
 `POST /api/v1/research-reports`. Uploads (`POST /documents`,

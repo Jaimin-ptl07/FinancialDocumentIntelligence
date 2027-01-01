@@ -16,6 +16,10 @@ These checks are required before a deploy that changes anything under `backend/s
 6. **Before migration 0041** (Processing runs): stop all workers before running migration 0041. It marks every `running` step as failed with kind `interrupted`; a step a live worker finishes afterwards would be `done` and still carry that kind.
 7. **After deploy**: `dc exec api fdi-agent health` exits 0, and a Sentry trace of one `/ask` shows the run's spans under the request.
 
+## One-time notes
+
+- **Daily quotas move from Redis to Postgres (#230).** Counters start again once at this deploy, so an Invitee who had used up a daily limit gets a full one. The old `fdi:quota:*` keys in Redis expire by themselves. Remove `FDI_RATE_LIMIT_REDIS_URL` from `.env`: it is no longer a setting. Compose stops passing it; a process run outside Compose that still has a value for it refuses to start.
+
 `dc` above is shorthand for the deployment's Compose command, run from the repo root. Locally that is `docker compose -f docker/compose.yml --env-file .env` (add `-f docker/compose.override.yml` if you keep a local port-remap file); on the production host it is the `dc` the deploy-day runbook defines (`sudo docker compose -f docker/compose.prod.yml --env-file .env --profile graph`, run from `/opt/fdi`). For example, locally in bash:
 
 ```sh

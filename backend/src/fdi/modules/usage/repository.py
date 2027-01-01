@@ -14,28 +14,41 @@ It is also the usage ledger's writer (R3.3/R3.6): `UsageRepository.record_llm_us
 writes one `llm_usage_event` row. Every model call's row goes through it,
 so a caller that bills (the registry's test call, `record_llm_call`) needs
 the usage repository only.
+
+And the per-Invitee daily quotas (productionization T7): `DailyQuota`, a
+fixed-window counter per (bucket, user, window) in `daily_quota`. Windows are
+aligned to the epoch, so with the default 86400 s every quota resets together
+at 00:00 UTC -- one reset time an operator can state. A fixed window, not a
+sliding one: an Invitee can spend a full quota just before the reset and
+another just after, still bounded and simpler to explain than a sliding log.
+A refused request is never counted, so retrying past the cap does not push the
+reset away and `remaining` never goes negative.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final
 
-from sqlalchemy import Numeric, and_, delete, func, literal, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import Numeric, and_, delete, func, literal, or_, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
 
 from fdi.core.config import Settings
 from fdi.modules.agents.models import AgentRunRow
 from fdi.modules.jobs.models import ApiJob
-from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
+from fdi.modules.usage.models import DailyQuotaCount, LlmUsageEvent, OcrUsageEvent
 from fdi.shared.llm.call import CallMeta
 
 # llm_usage_event.status (migration 0033).
 CALL_OK: Final = "ok"
 CALL_FAILED: Final = "failed"
+# How long a quota window's row is kept once the window has started.
+QUOTA_RETENTION: Final = timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -188,3 +201,97 @@ class UsageRepository:
         await self._s.execute(
             delete(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
         )
+
+
+@dataclass(frozen=True)
+class QuotaState:
+    """One quota decision, in the units the caller is told: `reset_seconds`
+    is a whole number of seconds until the window rolls over, at least 1.
+    `window_start` names the window a refund has to go back to."""
+
+    allowed: bool
+    limit: int
+    remaining: int
+    reset_seconds: int
+    window_start: datetime
+
+
+def quota_window(moment: datetime, window_seconds: int) -> tuple[datetime, datetime]:
+    """The (start, end) of the epoch-aligned window holding `moment`."""
+    n = math.floor(moment.timestamp() / window_seconds)
+    start = datetime.fromtimestamp(n * window_seconds, UTC)
+    return start, start + timedelta(seconds=window_seconds)
+
+
+class DailyQuota:
+    """Each call is its own short transaction, so a unit stays spent whatever
+    becomes of the caller's. Time is the database's: every API process then
+    agrees on where a window ends.
+
+    `session_factory` must not share a connection pool with the caller: a
+    request is admitted while it holds a connection of its own, and enough of
+    them would wait on each other for a second one."""
+
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession], *, window_seconds: int
+    ) -> None:
+        self._sessions = session_factory
+        self._window = window_seconds
+
+    async def consume(self, bucket: str, user_id: str, limit: int) -> QuotaState:
+        """Spend one unit of `user_id`'s `bucket` quota if any is left."""
+        async with self._sessions.begin() as session:
+            now = await self._now(session)
+            start, end = quota_window(now, self._window)
+            count = None
+            # The upsert's WHERE guards only an existing row, not the first one.
+            if limit > 0:
+                spend = insert(DailyQuotaCount).values(
+                    bucket=bucket, user_id=user_id, window_start=start, count=1
+                )
+                count = await session.scalar(
+                    spend.on_conflict_do_update(
+                        index_elements=["bucket", "user_id", "window_start"],
+                        set_={"count": DailyQuotaCount.count + 1},
+                        where=DailyQuotaCount.count < limit,
+                    ).returning(DailyQuotaCount.count)
+                )
+        return QuotaState(
+            allowed=count is not None,
+            limit=limit,
+            remaining=0 if count is None else limit - count,
+            reset_seconds=max(math.ceil((end - now).total_seconds()), 1),
+            window_start=start,
+        )
+
+    async def refund(
+        self, bucket: str, user_id: str, *, window_start: datetime | None = None
+    ) -> None:
+        """Give back one unit -- for work that was admitted but never happened.
+        `window_start` is the spent `QuotaState`'s: without it the unit goes to
+        the current window, which is wrong once the window has rolled over."""
+        async with self._sessions.begin() as session:
+            if window_start is None:
+                window_start, _ = quota_window(await self._now(session), self._window)
+            await session.execute(
+                update(DailyQuotaCount)
+                .where(
+                    DailyQuotaCount.bucket == bucket,
+                    DailyQuotaCount.user_id == user_id,
+                    DailyQuotaCount.window_start == window_start,
+                    DailyQuotaCount.count > 0,
+                )
+                .values(count=DailyQuotaCount.count - 1)
+            )
+
+    async def purge(self) -> None:
+        """Delete the windows past `QUOTA_RETENTION`, never the current one."""
+        keep = max(QUOTA_RETENTION, timedelta(seconds=self._window))
+        async with self._sessions.begin() as session:
+            await session.execute(
+                delete(DailyQuotaCount).where(DailyQuotaCount.window_start < func.now() - keep)
+            )
+
+    @staticmethod
+    async def _now(session: AsyncSession) -> datetime:
+        return (await session.execute(select(func.now()))).scalar_one()

@@ -1,4 +1,4 @@
-"""usage: spend caps, rate-limit counters and cost attribution (S10 #39, registry R3).
+"""usage: spend caps, daily quotas and cost attribution (S10 #39, registry R3).
 
 The public API of this module: what other modules use, and nothing more. Never ORM
 models, never routers (the composition root imports `router` directly).
@@ -12,13 +12,11 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from fdi.modules.usage.infrastructure.redis_counters import (
-        DailyQuota,
-        QuotaState,
-    )
     from fdi.modules.usage.repository import (
         CALL_FAILED,
         CALL_OK,
+        DailyQuota,
+        QuotaState,
         UsagePrices,
         UsageRepository,
         usage_cost_usd,
@@ -32,8 +30,8 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS: dict[str, str] = {
-    "DailyQuota": "fdi.modules.usage.infrastructure.redis_counters",
-    "QuotaState": "fdi.modules.usage.infrastructure.redis_counters",
+    "DailyQuota": "fdi.modules.usage.repository",
+    "QuotaState": "fdi.modules.usage.repository",
     "CALL_FAILED": "fdi.modules.usage.repository",
     "CALL_OK": "fdi.modules.usage.repository",
     "UsagePrices": "fdi.modules.usage.repository",

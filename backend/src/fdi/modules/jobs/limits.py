@@ -2,13 +2,13 @@
 
 Two meters protect Azure spend in the Gated demo:
 
-  - Daily quotas (Redis, `fdi.modules.usage.infrastructure.redis_counters.DailyQuota`): one for
+  - Daily quotas (Postgres, `fdi.modules.usage.DailyQuota`): one for
     submissions to the four expensive job routes -- which SHARE it, because
     what is being bounded is one person's Azure spend, not traffic to a URL --
     and one for uploads.
   - A cap on expensive jobs in flight (queued or running), counted from
     `api_job` itself, which is the record of what is actually running. A
-    second counter in Redis could only ever disagree with it.
+    second counter could only ever disagree with it.
 
 Order matters, and is part of the contract: a request refused for any reason
 -- 404/409/503 at submit, the concurrency cap -- spends no quota. Only a job
@@ -26,6 +26,7 @@ What the caller sees:
 
 import contextlib
 from dataclasses import dataclass
+from datetime import datetime
 
 import structlog
 from fastapi import HTTPException, Response
@@ -135,11 +136,14 @@ async def admit_upload(limits: RateLimits, user_id: str) -> QuotaState:
     return state
 
 
-async def refund(limits: RateLimits, bucket: str, user_id: str) -> None:
-    """Return a unit for admitted work that never happened. Best-effort: it
-    runs while another exception is propagating, and must not replace it."""
+async def refund(
+    limits: RateLimits, bucket: str, user_id: str, *, window_start: datetime
+) -> None:
+    """Return a unit for admitted work that never happened, to the window it was
+    spent in. Best-effort: it runs while another exception is propagating, and
+    must not replace it."""
     try:
-        await limits.quota.refund(bucket, user_id)
+        await limits.quota.refund(bucket, user_id, window_start=window_start)
     except Exception as exc:  # noqa: BLE001
         with contextlib.suppress(Exception):
             log.warning("ratelimit.refund_failed", bucket=bucket, user_id=user_id, error=repr(exc))
