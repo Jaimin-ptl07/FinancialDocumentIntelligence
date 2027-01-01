@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Fact, History } from "@/lib/api/schema";
-import { companyReport } from "@/test/fixtures";
+import { companyReport, processingIn } from "@/test/fixtures";
 import { extractionOf, limiter, listingsOf } from "./data";
 import { headlineFigures, headlineText, rupeesOf } from "./figures";
 
@@ -19,7 +19,7 @@ describe("extractionOf", () => {
   });
 
   it("is in progress while any filing is still being read", () => {
-    expect(extractionOf([companyReport(), companyReport({ doc_id: "b", processing_status: "processing" })])).toMatchObject({
+    expect(extractionOf([companyReport(), companyReport({ doc_id: "b", processing: processingIn("processing") })])).toMatchObject({
       state: "in_progress",
       reading: 1,
       detail: "1 of 2 filings extracted, 1 in progress",
@@ -28,11 +28,28 @@ describe("extractionOf", () => {
 
   it("is failed when any filing failed, even beside one in progress", () => {
     const e = extractionOf([
-      companyReport({ processing_status: "processing" }),
-      companyReport({ doc_id: "b", processing_status: "failed", failed_stage: "table_merge" }),
+      companyReport({ processing: processingIn("processing") }),
+      companyReport({ doc_id: "b", processing: processingIn("stopped") }),
     ]);
     expect(e).toMatchObject({ state: "failed", failed: 1, reading: 1 });
-    expect(e.detail).toBe("0 of 2 filings extracted, 1 in progress, 1 failed (at table merge)");
+    expect(e.detail).toBe("0 of 2 filings extracted, 1 in progress, 1 failed");
+  });
+});
+
+describe("extractionOf, for a filing that is in use", () => {
+  it("stays extracted while it is updated, after that failed, and with gaps, which it counts", () => {
+    const e = extractionOf([
+      companyReport({ processing: processingIn("updating") }),
+      companyReport({ processing: processingIn("update_failed") }),
+      companyReport({ processing: processingIn("with_gaps") }),
+    ]);
+    expect(e.state).toBe("extracted");
+    expect(e.detail).toBe("3 of 3 filings extracted, 2 with gaps");
+  });
+
+  it("does not call a filing nobody has started in progress", () => {
+    const idle = companyReport({ processing: processingIn("waiting", { step: null, ahead: null }) });
+    expect(extractionOf([idle])).toMatchObject({ state: "not_started", reading: 0 });
   });
 });
 

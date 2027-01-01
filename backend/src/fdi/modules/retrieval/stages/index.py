@@ -2,9 +2,13 @@
 (one chunk = one vector) into a VectorStore via an injected client. Auto-chains
 off EmbeddingStage AND (v2, RT-1) ChunksStage via `deps=("embedding","chunks")`.
 The artifact is a small deterministic receipt (upserted count) -- the
-vector-store write is the side effect and the actual point; see design spec
-sec 2.9-10 for why a cache hit does not re-run the upsert, and why zero chunks
-skips the call entirely (unlike SP-9b's GraphLoadStage).
+vector-store write is the side effect and the actual point.
+
+The store then holds the Report's present chunks and no others (E2 spec sec 6.3): new
+ones are written first and entries that are no longer among them removed after, so
+search is never empty meanwhile. What another split left behind is gone, and so a
+stored receipt says nothing about the store: the step always does its work
+(`reuses_result`).
 
 RT-1 v2: metadata is enriched with `section_type`/`page` read from the `chunks`
 artifact (keyed by `chunk_id`), so a vector search can filter by statement type
@@ -37,7 +41,8 @@ re-segmenting a Report re-indexes it. Company and Fiscal year are NOT written:
 they are correctable and resolve to doc ids in Postgres at query time. The
 bump to v4 is again the reindex mechanism; `embedding` stays cached."""
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Mapping
 from typing import cast
 
 from fdi.modules.documents import REGISTRY, StageContext
@@ -46,10 +51,14 @@ from fdi.modules.facts.domain.evidence import chunk_kind
 from fdi.modules.retrieval.ports.vector import VectorStore
 
 
+def _nothing() -> None: ...
+
+
 class IndexStage:
     name = "index"
     version = 4
     deps: tuple[str, ...] = ("embedding", "chunks", "basis")
+    reuses_result = False
 
     async def run(self, ctx: StageContext) -> object:
         embedding = cast(Mapping[str, object], await ctx.read("embedding"))
@@ -105,8 +114,23 @@ class IndexStage:
                 },
             })
 
+        # A worker that was stopped for a while may have been overtaken by one with newer
+        # chunks: it must not write its own, and even less remove those.
+        still_ours = cast(Callable[[], None], ctx.services.get("still_ours", _nothing))
+        still_ours()
         upserted = cast(int, store.upsert(items)["upserted"]) if items else 0
+        still_ours()
+        store.delete_missing(ctx.doc_id, {str(item["id"]) for item in items})
         return {"schema_version": 1, "upserted": upserted}
+
+    async def forget(self, doc_id: str, services: Mapping[str, object]) -> None:
+        store = services.get("vector_store")
+        if store is not None:
+            await asyncio.to_thread(cast(VectorStore, store).delete_document, doc_id)
+
+    def gaps(self, body: object) -> Mapping[str, object] | None:
+        indexed = isinstance(body, Mapping) and body.get("upserted")
+        return None if indexed else {"nothing_to_search": True}
 
 
 REGISTRY.register(IndexStage())

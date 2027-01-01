@@ -1,5 +1,5 @@
-"""Migration 0041 on a database with rows in it, up and down. It runs in a database
-of its own: the shared one is already at head."""
+"""Migrations 0041, 0043, 0047 and 0048 on a database with rows in it, up and down. It runs in a
+database of its own: the shared one is already at head."""
 
 import asyncio
 import uuid
@@ -82,3 +82,74 @@ def test_old_rows_survive_the_migration_both_ways(own_database: str) -> None:
         ("done", "done", 3, "ih"), ("failed", "failed", 1, "ih"), ("lost1", "failed", 1, "ih"),
         ("lost2", "failed", 1, "ih"), ("owed", "failed", 0, "")]
     command.upgrade(alembic, "0041")
+
+
+def test_the_breakers_can_be_taken_back(own_database: str) -> None:
+    """0043 on a database with a step in it, up, down and up again."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0042")
+    _execute(
+        own_database,
+        "INSERT INTO document (id) VALUES ('d')",
+        "INSERT INTO stage_run (id, doc_id, stage_name, status) "
+        "VALUES ('s', 'd', 'ocr', 'queued')")
+    command.upgrade(alembic, "0043")
+    _execute(own_database, "INSERT INTO service_health (service) VALUES ('azure_ocr')")
+    assert _execute(own_database, "SELECT state, failures FROM service_health") == [
+        {"state": "closed", "failures": 0}]
+    command.downgrade(alembic, "0042")
+    command.upgrade(alembic, "0043")
+    assert _execute(own_database, "SELECT owed_since FROM stage_run") == [{"owed_since": None}]
+
+
+def test_the_batches_can_be_taken_back(own_database: str) -> None:
+    """0047 on a database with a Processing run in it, up, down and up again."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0046")
+    _execute(
+        own_database,
+        "INSERT INTO document (id) VALUES ('d')",
+        "INSERT INTO app_user (id, email, password_hash) VALUES ('u', 'u@example.test', 'x')",
+        "INSERT INTO processing_run (id, doc_id, from_stage, plan, cost_inr) "
+        "VALUES ('r', 'd', 'ocr', '[]', 5)")
+    command.upgrade(alembic, "0047")
+    assert _execute(own_database, "SELECT batch_id FROM processing_run") == [{"batch_id": None}]
+    _execute(
+        own_database,
+        "INSERT INTO processing_batch (id, name, owner_id, spending_limit_inr) "
+        "VALUES ('b', 'Ten banks', 'u', 100)",
+        "UPDATE processing_run SET batch_id = 'b'")
+    assert _execute(own_database, "SELECT status FROM processing_batch") == [{"status": "draft"}]
+    for wrong in ("spending_limit_inr = 0", "status = 'paused'", "status = 'finished'",
+                  "pause_reason = 'person'"):
+        with pytest.raises(sqlalchemy.exc.IntegrityError):
+            _execute(own_database, f"UPDATE processing_batch SET {wrong}")
+    with pytest.raises(RuntimeError, match="close-open-steps"):  # it would be started, and paid
+        command.downgrade(alembic, "0046")
+    _execute(own_database, "UPDATE processing_batch SET status = 'finished', finished_at = now()")
+    command.downgrade(alembic, "0046")
+    command.upgrade(alembic, "0047")
+    [run] = _execute(own_database, "SELECT batch_id, cost_inr FROM processing_run")
+    assert run["batch_id"] is None and run["cost_inr"] == 5
+
+
+def test_the_saved_answers_can_be_taken_back(own_database: str) -> None:
+    """0048, up, down and up again. They go with the person they are for."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0047")
+    _execute(own_database,
+             "INSERT INTO app_user (id, email, password_hash) VALUES ('u', 'u@example.test', 'x')")
+    for _ in range(2):
+        command.upgrade(alembic, "0048")
+        _execute(
+            own_database,
+            "INSERT INTO idempotency_key (user_id, route, key, request_hash) "
+            "VALUES ('u', 'ask', 'k', 'h')")
+        command.downgrade(alembic, "0047")
+    command.upgrade(alembic, "0048")
+    _execute(
+        own_database,
+        "INSERT INTO idempotency_key (user_id, route, key, request_hash) "
+        "VALUES ('u', 'ask', 'k', 'h')",
+        "DELETE FROM app_user WHERE id = 'u'")
+    assert _execute(own_database, "SELECT key FROM idempotency_key") == []

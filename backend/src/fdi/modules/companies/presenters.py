@@ -3,7 +3,10 @@ built from the registry's values (`company_out`, `change_out`, `report_out`), an
 a refused registry change becomes an HTTP error (`refused`). The HTTP glue companies'
 and research's routers share (R11.3)."""
 
+from collections.abc import Sequence
+
 from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.companies.schemas import (
     CandidatesOut,
@@ -24,6 +27,7 @@ from fdi.modules.companies.services.reports import (
     ExistingReport,
     ReportView,
 )
+from fdi.modules.documents import ProcessingOut, ReportStatuses
 
 
 def _existing_out(r: ExistingReport) -> ExistingReportOut:
@@ -53,7 +57,16 @@ def change_out(c: ChangeView) -> ChangeOut:
     )
 
 
-def report_out(r: ReportView) -> ReportOut:
+async def reports_out(
+    session: AsyncSession, statuses: ReportStatuses, reports: Sequence[ReportView]
+) -> list[ReportOut]:
+    """Each Report with what happened to it, for a number of queries that does not depend
+    on how many there are. Without one that was deleted since `reports` was read."""
+    processing = await statuses.of(session, [r.doc_id for r in reports])
+    return [report_out(r, processing[r.doc_id]) for r in reports if r.doc_id in processing]
+
+
+def report_out(r: ReportView, processing: ProcessingOut) -> ReportOut:
     candidates = r.candidates
     return ReportOut(
         doc_id=r.doc_id, doc_key=r.doc_key, version=r.version, filename=r.filename,
@@ -78,6 +91,7 @@ def report_out(r: ReportView) -> ReportOut:
         ),
         last_change=change_out(r.last_change) if r.last_change is not None else None,
         bases_present=list(r.bases_present), processing_status=r.processing_status,
+        processing=processing,
         page_count=r.page_count, uploaded_at=r.uploaded_at, stages_done=r.stages_done,
         stages_total=r.stages_total, failed_stage=r.failed_stage,
     )

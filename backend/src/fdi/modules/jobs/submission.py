@@ -16,10 +16,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 import structlog
-from fastapi import Response
+from fastapi import Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import fdi.modules.jobs.limits as ratelimit
+from fdi.modules.jobs.idempotency import Idempotency
 from fdi.modules.jobs.outbox import OutboxDispatcher
 from fdi.modules.jobs.repository import JobRepository
 from fdi.modules.jobs.schemas import JobAccepted
@@ -45,6 +46,8 @@ async def submit_job(
     correlation_id: str,
     before_commit: Callable[[str], Awaitable[None]] | None = None,
     enqueue: Callable[[str], Awaitable[str]] | None = None,
+    idempotency: Idempotency | None = None,
+    answer: Callable[[JobAccepted], object] | None = None,
 ) -> JobAccepted:
     """Admit (T7), persist with its outbox row, THEN publish: a worker that
     wins the race must find the row. The submitting request's correlation id
@@ -59,7 +62,10 @@ async def submit_job(
     atomically with it, and the worker can never see one without the other.
 
     `enqueue(job_id)` replaces the job's own outbox row with another's (it
-    returns that row's id): `/ask` queues an Agent run, not the job."""
+    returns that row's id): `/ask` queues an Agent run, not the job.
+
+    `idempotency`: the route has called its `replay` already; the answer is recorded here, with
+    the job. `answer(accepted)` is what the route answers, if that is not the JobAccepted."""
     if kind in SPEND_CAPPED_JOBS:
         # S10: spend-capped work an Agent run does not admit for itself.
         # Before the quota, so a refusal spends none.
@@ -77,6 +83,11 @@ async def submit_job(
             outbox_id = await enqueue(job_id)
         else:
             outbox_id = await dispatcher.enqueue_job(session, job_id, correlation_id)
+        accepted = JobAccepted(job_id=job_id, correlation_id=correlation_id, status="queued")
+        if idempotency is not None:
+            await idempotency.record(
+                session, status_code=status.HTTP_202_ACCEPTED,
+                body=accepted if answer is None else answer(accepted))
         await session.commit()
     except Exception:
         # Nothing committed, so nothing will be spent: charge nothing.
@@ -87,4 +98,4 @@ async def submit_job(
     await dispatcher.flush([outbox_id])
     log.info("job.queued", job_id=job_id, kind=kind)
     ratelimit.set_quota_headers(response, quota)
-    return JobAccepted(job_id=job_id, correlation_id=correlation_id, status="queued")
+    return accepted

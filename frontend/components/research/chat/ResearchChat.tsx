@@ -33,6 +33,7 @@ import {
   createResearchSession,
   decideApproval,
   generateResearchReport,
+  getAgentRun,
   getCompany,
   getConversation,
   listCompanies,
@@ -49,6 +50,7 @@ import {
   useConversationListOpen,
   useEvidencePaneOpen,
 } from "@/lib/researchPrefs";
+import { useSendOnce } from "@/lib/sendOnce";
 import { useConversationEvents } from "@/lib/useEventFeed";
 import { EvidencePanel, type EvidenceTarget } from "@/components/evidence/EvidencePanel";
 import { ReportPreview } from "@/components/reports/ResearchReports";
@@ -216,13 +218,18 @@ function NewChat({ initialCompanyId, listToggle }: { initialCompanyId: string | 
   const fiscalYears = useFiscalYears(scopeIds);
   const prompts = useMemo(() => suggestedPrompts(fiscalYears), [fiscalYears]);
 
+  const sendOnce = useSendOnce();
   const start = useMutation({
-    mutationFn: async (text: string) => {
-      const conversation = await createConversation({ company_ids: scopeIds });
+    mutationFn: (text: string) => {
       const sent = messageContext(context);
-      rememberContext(conversation.conversation_id, context);
-      await postMessage(conversation.conversation_id, { message: text, ...(sent ? { context: sent } : {}) });
-      return conversation;
+      const message = { message: text, ...(sent ? { context: sent } : {}) };
+      // One key for both, so what is sent again ends in the same Conversation.
+      return sendOnce([scopeIds, message], async (key) => {
+        const conversation = await createConversation({ company_ids: scopeIds }, key);
+        rememberContext(conversation.conversation_id, context);
+        await postMessage(conversation.conversation_id, message, key);
+        return conversation;
+      });
     },
     onSuccess: (conversation) => {
       void queryClient.invalidateQueries({ queryKey: ["conversations"] });
@@ -401,9 +408,11 @@ function ChatThread({
     null;
 
   const [draft, setDraft] = useState("");
+  const sendOnce = useSendOnce();
   const ask = (text: string) => {
     const sent = messageContext(context);
-    return postMessage(conversationId, { message: text, ...(sent ? { context: sent } : {}) });
+    const body = { message: text, ...(sent ? { context: sent } : {}) };
+    return sendOnce([conversationId, scopeIds, body], (key) => postMessage(conversationId, body, key));
   };
   const send = useMutation({
     mutationFn: ask,
@@ -426,7 +435,12 @@ function ChatThread({
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] }),
   });
   const resume = useMutation({
-    mutationFn: (runId: string) => resumeAgentRun(runId),
+    mutationFn: async (runId: string) => {
+      const run = await getAgentRun(runId);
+      // Resumed already: only the answer that said so was lost.
+      if (run.status !== "failed") return run;
+      return sendOnce([runId, run.dispatch_version], (key) => resumeAgentRun(runId, key));
+    },
     onSuccess: () => {
       setResumes((n) => n + 1);
       void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
@@ -445,11 +459,12 @@ function ChatThread({
           company_id: conversation.data?.company_id ?? null,
           conversation_id: conversationId,
         }));
-      return generateResearchReport({
+      const body = {
         research_session_id: session.research_session_id,
-        kind: "financial_analysis",
+        kind: "financial_analysis" as const,
         instructions: question ? `Write up the verified answer to: ${question}` : "",
-      });
+      };
+      return sendOnce(body, (key) => generateResearchReport(body, key));
     },
     onSuccess: (accepted) => {
       void queryClient.invalidateQueries({ queryKey: ["research-sessions"] });

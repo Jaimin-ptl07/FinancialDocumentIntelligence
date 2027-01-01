@@ -19,6 +19,12 @@ const json = (method: string, body: unknown): RequestInit & { method: string } =
   body: JSON.stringify(body),
 });
 
+/** For what starts work. `key`: from `useSendOnce` (lib/sendOnce). */
+const keyed = (key: string, init: RequestInit & { method: string }) => ({
+  ...init,
+  headers: { ...(init.headers as Record<string, string>), "idempotency-key": key },
+});
+
 const qs = (params: Record<string, string | number | boolean | string[] | null | undefined>) => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -100,6 +106,14 @@ export const getReport = (docId: string) =>
 
 export const listAwaitingConfirmation = () =>
   request<{ reports: S.CompanyReport[] }>(`${V1}/reports/awaiting-confirmation`);
+
+export const getProcessing = (docId: string) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing`);
+
+/** Ask again for what failed or is missing in a Report. `agreed` is the cost
+ *  the person was shown and accepted; a dearer Retry is refused (409). */
+export const retryProcessing = (docId: string, agreed: S.RetryRequest, key: string) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing/retry`, keyed(key, json("POST", agreed)));
 
 /** Confirm (same id) or correct (another id) a Report's Company. */
 /** `replaces` names the Report already filed for that Company and Fiscal
@@ -227,13 +241,13 @@ export const discardDraft = (schemaId: string, revision: number) =>
 export const planExtraction = (body: In["ExtractionIn"]) =>
   request<S.ExtractionPlan>(`${V1}/extractions/plan`, json("POST", body));
 
-export const startExtraction = (body: In["ExtractionIn"]) =>
-  request<S.ExtractionRunAccepted>(`${V1}/extractions`, json("POST", body));
+export const startExtraction = (body: In["ExtractionIn"], key: string) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions`, keyed(key, json("POST", body)));
 
 /** A new run that reads only the Fields `runId` failed to read. Refused
  *  (409) when that run had no failed read. */
-export const retryExtraction = (runId: string) =>
-  request<S.ExtractionRunAccepted>(`${V1}/extractions/${enc(runId)}/retry`, { method: "POST" });
+export const retryExtraction = (runId: string, key: string) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions/${enc(runId)}/retry`, keyed(key, { method: "POST" }));
 
 /** The caller's runs, newest first, with summary counts (#87): one schema's,
  *  one published version's, or only draft (`use_draft: true`) runs. */
@@ -334,8 +348,8 @@ export const runEventsPath = (runId: string) => `${V1}/agent-runs/${enc(runId)}/
 export const cancelAgentRun = (runId: string) =>
   request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/cancel`, { method: "POST" });
 
-export const resumeAgentRun = (runId: string) =>
-  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, { method: "POST" });
+export const resumeAgentRun = (runId: string, key: string) =>
+  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, keyed(key, { method: "POST" }));
 
 /** Approve or reject a run's pending Approval, with an optional note (#85). */
 export const decideApproval = (
@@ -369,8 +383,8 @@ export const listConversations = (
 export const getConversation = (conversationId: string) =>
   request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`);
 
-export const createConversation = (body: In["ConversationIn"]) =>
-  request<S.Conversation>(`${V1}/conversations`, json("POST", body));
+export const createConversation = (body: In["ConversationIn"], key: string) =>
+  request<S.Conversation>(`${V1}/conversations`, keyed(key, json("POST", body)));
 
 export const updateConversation = (conversationId: string, body: In["ConversationPatchIn"]) =>
   request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`, json("PATCH", body));
@@ -390,8 +404,8 @@ export const listMessages = (conversationId: string) =>
     `${V1}/conversations/${enc(conversationId)}/messages`,
   );
 
-export const postMessage = (conversationId: string, body: In["MessageIn"]) =>
-  request<S.Posted>(`${V1}/conversations/${enc(conversationId)}/messages`, json("POST", body));
+export const postMessage = (conversationId: string, body: In["MessageIn"], key: string) =>
+  request<S.Posted>(`${V1}/conversations/${enc(conversationId)}/messages`, keyed(key, json("POST", body)));
 
 export const conversationEventsPath = (conversationId: string) =>
   `${V1}/conversations/${enc(conversationId)}/events`;
@@ -425,13 +439,13 @@ export const listSessionEvidence = (sessionId: string) =>
 export const getSessionResults = (sessionId: string) =>
   request<S.SessionResults>(`${V1}/research/${enc(sessionId)}/results`);
 
-export const postSessionMessage = (sessionId: string, body: In["MessageIn"]) =>
-  request<S.Posted>(`${V1}/research/${enc(sessionId)}/messages`, json("POST", body));
+export const postSessionMessage = (sessionId: string, body: In["MessageIn"], key: string) =>
+  request<S.Posted>(`${V1}/research/${enc(sessionId)}/messages`, keyed(key, json("POST", body)));
 
 // ---------------------------------------------------------- Research reports
 
-export const generateResearchReport = (body: In["ReportIn"]) =>
-  request<S.ResearchReportAccepted>(`${V1}/research-reports`, json("POST", body));
+export const generateResearchReport = (body: In["ReportIn"], key: string) =>
+  request<S.ResearchReportAccepted>(`${V1}/research-reports`, keyed(key, json("POST", body)));
 
 export const listResearchReports = (sessionId?: string) =>
   request<{ reports: S.ResearchReport[] }>(
@@ -514,8 +528,10 @@ export const getRegistryPromptVersion = (name: string, version: number) =>
  *  just that text, so the screen can show it beside the control. */
 async function refusal(response: Response): Promise<ApiError> {
   let text = response.statusText;
+  let problem: unknown;
   try {
     const body = (await response.json()) as { detail?: unknown };
+    problem = body;
     if (typeof body.detail === "string") text = body.detail;
     else if (body.detail && typeof body.detail === "object" && "message" in body.detail
       && typeof (body.detail as { message: unknown }).message === "string") {
@@ -531,7 +547,7 @@ async function refusal(response: Response): Promise<ApiError> {
   } catch {
     /* not JSON: the status text stands */
   }
-  return new ApiError(text, response.status);
+  return new ApiError(text, response.status, problem);
 }
 
 /** Create the prompt's draft, or replace the text of the one the screen holds. */
@@ -584,8 +600,12 @@ export async function getRegistryEvalEstimate(kind: RegistryKind, name: string, 
 
 /** Queue the draft's eval (202). A 409 says why not: over the cap, another
  *  eval running, prod, or a review-only operation. */
-export async function startRegistryEval(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalAccepted> {
-  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval`, json("POST", { include_judge: includeJudge }));
+export async function startRegistryEval(
+  kind: RegistryKind, name: string, includeJudge: boolean, key: string,
+): Promise<S.RegistryEvalAccepted> {
+  const response = await authorizedFetch(
+    `${draftPath(kind, name)}/draft/eval`, keyed(key, json("POST", { include_judge: includeJudge })),
+  );
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryEvalAccepted;
 }
@@ -607,3 +627,29 @@ export async function rollbackRegistryVersion(kind: RegistryKind, name: string, 
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryChange;
 }
+
+// ------------------------------------------------- Report processing (admin)
+
+/** Steps that stopped, the last one first (#226). */
+export const listStoppedSteps = (kind: string | null, cursor: string | null) =>
+  request<S.StoppedSteps>(`${V1}/processing/stopped${qs({ kind, cursor })}`);
+
+/** What a Retry is for: some steps, or all that stopped in one way. */
+export type RetryChoice = { stepIds: string[] } | { kind: string };
+
+export const getStoppedRetryCost = (choice: RetryChoice) =>
+  request<S.StoppedRetryCost>(`${V1}/processing/stopped/retry-cost${
+    qs("kind" in choice ? { kind: choice.kind } : { step_id: choice.stepIds })}`);
+
+/** Retry the Reports that were counted in the cost, and for no more than that.
+ *  Without a key: each Report is started by itself, and one sent again joins
+ *  what is open. */
+export const retryStopped = (shown: S.StoppedRetryCost) =>
+  request<S.StoppedRetry>(`${V1}/processing/stopped/retry`, json("POST", {
+    step_ids: shown.step_ids,
+    accepted_cost_inr: shown.cost_inr,
+    accepted_unknown_cost: shown.unknown_cost,
+  } satisfies In["RetryStoppedIn"]));
+
+export const listServiceStates = () =>
+  request<{ services: S.ServiceState[] }>(`${V1}/processing/services`);

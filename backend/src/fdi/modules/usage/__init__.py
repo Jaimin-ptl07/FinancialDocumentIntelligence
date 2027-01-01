@@ -19,6 +19,7 @@ if TYPE_CHECKING:
         QuotaState,
         UsagePrices,
         UsageRepository,
+        ocr_counted,
         usage_cost_usd,
     )
     from fdi.modules.usage.service import (
@@ -36,6 +37,7 @@ _EXPORTS: dict[str, str] = {
     "CALL_OK": "fdi.modules.usage.repository",
     "UsagePrices": "fdi.modules.usage.repository",
     "UsageRepository": "fdi.modules.usage.repository",
+    "ocr_counted": "fdi.modules.usage.repository",
     "usage_cost_usd": "fdi.modules.usage.repository",
     "DailySpendExceeded": "fdi.modules.usage.service",
     "SpendCap": "fdi.modules.usage.service",
@@ -70,6 +72,7 @@ __all__ = [
     "UsageRepository",
     "admit_spend",
     "cost_usd_expr",
+    "ocr_counted",
     "spend_today",
     "usage_cost_usd",
 ]

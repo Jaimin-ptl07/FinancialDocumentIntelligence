@@ -50,7 +50,13 @@ from fdi.modules.agents.models import ConversationRow
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
+from fdi.modules.jobs import (
+    IdempotencyDep,
+    JobAccepted,
+    JobDispatcherDep,
+    RateLimitsDep,
+    submit_job,
+)
 from fdi.modules.research.presenters import (
     conversation_out,
     message_out,
@@ -92,8 +98,12 @@ def _audit(session: SessionDep, user_id: str, action: str, row: ConversationRow,
 
 @router.post("", response_model=ConversationOut, status_code=status.HTTP_201_CREATED)
 @audited("conversation.created")
-async def create_conversation(body: ConversationIn, session: SessionDep,
-                              user_id: CurrentUserDep) -> ConversationOut:
+async def create_conversation(body: ConversationIn, session: SessionDep, user_id: CurrentUserDep,
+                              idempotency: IdempotencyDep) -> ConversationOut | Response:
+    """It starts no work, but the first question does, which is sent just after: sent again with
+    the same key, both end in the same Conversation."""
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     try:
         row = await ConversationService(session).create(
             user_id, title=body.title,
@@ -104,8 +114,10 @@ async def create_conversation(body: ConversationIn, session: SessionDep,
     _audit(session, user_id, "conversation.created", row,
            f"started the Conversation {row.title}",
            {"title": row.title, "company_ids": list(row.company_ids or [])})
+    created = conversation_out(row)
+    await idempotency.record(session, status_code=status.HTTP_201_CREATED, body=created)
     await session.commit()
-    return conversation_out(row)
+    return created
 
 
 @router.get("", response_model=ConversationListOut)
@@ -200,8 +212,8 @@ async def post_message(
     conversation_id: str, body: MessageIn, session: SessionDep, user_id: CurrentUserDep,
     agent_client: AgentClientDep, dispatcher: JobDispatcherDep, limits: RateLimitsDep,
     budget: AgentBudgetDep, graphs: AgentGraphsDep, correlation_id: CorrelationIdDep,
-    response: Response,
-) -> PostedOut:
+    response: Response, idempotency: IdempotencyDep,
+) -> PostedOut | Response:
     """Ask a question in the Conversation: it becomes an Agent run of the
     supervisor, admitted like `/ask`; the answer is written back as the
     next message when the run finishes (follow `/events`)."""
@@ -210,6 +222,8 @@ async def post_message(
             status_code=503,
             detail="conversations are not configured: missing agent_client "
                    "(set FDI_GPT_ENDPOINT/FDI_GPT_KEY)")
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     service = ConversationService(session)
     try:
         conversation = await service.get(conversation_id, user_id)
@@ -234,16 +248,20 @@ async def post_message(
                f"asked: {clip(body.message, 200)}", details)
         return result.outbox_id
 
+    def answer(accepted: JobAccepted) -> PostedOut:
+        [p] = posted
+        return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
+                         run_id=p.run_id, job_id=accepted.job_id, title=p.retitled)
+
     try:
         accepted = await submit_job(
             session, dispatcher, limits, response, user_id=user_id, kind="ask",
             params={"question": body.message, "conversation_id": conversation_id},
-            correlation_id=correlation_id, enqueue=enqueue)
+            correlation_id=correlation_id, enqueue=enqueue, idempotency=idempotency,
+            answer=answer)
     except RunRejected as exc:
         raise refused(exc) from exc
-    p = posted[0]
-    return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
-                     run_id=p.run_id, job_id=accepted.job_id, title=p.retitled)
+    return answer(accepted)
 
 
 @router.get("/{conversation_id}/messages", response_model=MessageListOut)

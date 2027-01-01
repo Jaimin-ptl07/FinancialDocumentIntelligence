@@ -42,16 +42,6 @@ export const handlers = [
     }),
   ),
 
-  http.get(`${API}/documents/:docId/stages`, () =>
-    HttpResponse.json({
-      stages: [
-        { name: "ocr", status: "done", error: null },
-        { name: "ast", status: "running", error: null },
-      ],
-    }),
-  ),
-
-
   // The navigation's Workspace filter asks on every gated screen; none by
   // default, so it stays out of the way of tests about something else.
   http.get(`${API}/api/v1/workspaces`, () => HttpResponse.json({ workspaces: [] })),

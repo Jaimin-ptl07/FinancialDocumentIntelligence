@@ -83,6 +83,36 @@ describe("Extraction tab: running a schema", () => {
     expect(bodies[1]).toEqual(bodies[0]);
   });
 
+  it("starts a run of the latest version anew once another is published, though no answer came", async () => {
+    const keys: (string | null)[] = [];
+    api();
+    server.use(
+      http.post(`${V1}/extractions/plan`, () => HttpResponse.json({ schema_id: "s1", version: 2, is_draft: false,
+        to_extract: 1, summary: {}, cells: [] })),
+      http.post(`${V1}/extractions`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return HttpResponse.error();
+      }),
+    );
+    const { client } = renderTab(<ExtractionTab schema={schema()} companyId="c1" />);
+    await userEvent.click(await screen.findByRole("button", { name: "New run" }));
+    await userEvent.click(await screen.findByRole("checkbox", { name: /FY2024-25/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Check what it will read" }));
+    await screen.findByRole("status", { name: "Plan" });
+    const press = async (times: number) => {
+      await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+      await waitFor(() => expect(keys).toHaveLength(times));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Start run" })).toBeEnabled());
+    };
+    await press(1);
+    await press(2);
+    expect(keys[1]).toBe(keys[0]);
+    client.setQueryData(["schema-versions", "s1"], { versions: [{ version: 3 }, { version: 2 }] });
+    await screen.findByRole("option", { name: "Latest published (v3)" });
+    await press(3);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("labels a draft run as a dry run, and can pin an earlier version", async () => {
     const bodies: Record<string, unknown>[] = [];
     api();

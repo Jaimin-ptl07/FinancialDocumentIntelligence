@@ -13,7 +13,7 @@ reads Settings.
 
 It is also the boot wiring (R3.2): importing this module registers every job
 kind's handler with the job runner, every outbox topic's stale sweeper with
-the relay (in today's order: agent runs, then API jobs) and the built-in eval
+the relay (in this order: agent runs, API jobs, then the steps of Reports) and the built-in eval
 candidates, and every Report erase hook (R3.4: the vector delete, then the
 facts rebuild -- the order an erase always ran them in). The worker, the
 relay CLI and the API (through `fdi.workers.tasks`) all import it, so the
@@ -54,6 +54,7 @@ from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.companies import (
     stages as companies_stages,  # noqa: F401 - import for its registration side effect
 )
+from fdi.modules.documents import DispatchLimits, RetryRules, sweep_lost_steps
 from fdi.modules.documents import (
     stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )
@@ -241,6 +242,15 @@ def _register_stale_sweepers() -> None:
     sweep looks for stale jobs -- the order the sweep always ran in."""
     agent_runs.register_stale_sweepers(STALE_SWEEPERS)
     register_stale_sweeper(TOPIC_API_JOB, sweep_stale_jobs)
+    register_stale_sweeper("step", _sweep_steps)
+
+
+async def _sweep_steps(s: AsyncSession, _agent_lease_seconds: int) -> int:
+    """Steps have a lease of their own, apart from the one the relay sweeps with."""
+    settings = get_settings()
+    return await sweep_lost_steps(
+        s, settings.step_lease_seconds, limits=DispatchLimits.from_settings(settings),
+        rules=RetryRules.from_settings(settings))
 
 
 def _register_erase_hooks() -> None:

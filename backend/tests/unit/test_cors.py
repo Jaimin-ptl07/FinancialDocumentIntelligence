@@ -133,3 +133,17 @@ async def test_the_ui_origin_may_send_and_receive_the_refresh_cookie(
     assert simple.headers["access-control-allow-credentials"] == "true"
     # Credentialed grants must name the origin; a wildcard would be refused.
     assert simple.headers["access-control-allow-origin"] == DEV_ORIGIN
+
+
+async def test_the_ui_may_send_an_idempotency_key(client: AsyncClient) -> None:
+    """A browser sends no request whose header the preflight did not allow (#231)."""
+    r = await client.options("/ask", headers={
+        "Origin": DEV_ORIGIN, "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "authorization,content-type,idempotency-key"})
+    assert r.status_code == 200
+    assert "idempotency-key" in r.headers["access-control-allow-headers"].lower()
+
+
+async def test_the_ui_may_read_that_an_answer_is_a_stored_one(client: AsyncClient) -> None:
+    r = await client.get("/health", headers={"Origin": DEV_ORIGIN})
+    assert "Idempotency-Replayed" in r.headers["access-control-expose-headers"]

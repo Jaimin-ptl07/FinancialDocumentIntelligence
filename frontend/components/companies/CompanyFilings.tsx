@@ -1,9 +1,9 @@
 "use client";
 
 /** A Company's Reports tab (ADR-0028, plan decision 6): its Reports grouped
- *  by Fiscal year, newest first, each with its type, statement bases, status,
- *  how far its processing has got, its page count, and its actions -- open
- *  it in the viewer, upload a new version, delete it. A Report that prints
+ *  by Fiscal year, newest first, each with its type, statement bases, what
+ *  happens to it (and its Retry), its page count, and its actions -- open it
+ *  in the viewer, upload a new version, delete it. A Report that prints
  *  another Company's CIN, or a Fiscal year that already has a Report (#183),
  *  raises the awaiting-confirmation notice; it is never re-filed, and never
  *  replaces the other, on its own. `?confirm=<doc>` opens that Report's confirmation. */
@@ -15,7 +15,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { ConfirmLink } from "@/components/companies/ConfirmLink";
+import { companyReportsKey, companyReportsQuery, useListState, useReportChanged } from "@/components/companies/companyReports";
 import { useFilingUploadDrawer } from "@/components/companies/FilingUploads";
+import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, IconButton, buttonClass } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { Dialog } from "@/components/ui/Dialog";
@@ -24,18 +26,31 @@ import { ErrorState } from "@/components/ui/Feedback";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/Menu";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusPill } from "@/components/ui/StatusPill";
-import type { CompanyReport } from "@/lib/api/schema";
-import { deleteCompanyReport, listCompanyReports } from "@/lib/api/v1client";
-import { groupByFiscalYear, isReading, needsConfirmation, reportTypeLabel } from "@/lib/filings";
+import type { CompanyReport, Processing } from "@/lib/api/schema";
+import { deleteCompanyReport } from "@/lib/api/v1client";
+import { groupByFiscalYear, needsConfirmation, reportTypeLabel } from "@/lib/filings";
 import { formatDateTime, formatFiscalYear, formatRelative } from "@/lib/format";
 
-const COLUMNS = 8;
+const COLUMNS = 7;
+/** On a phone a row is a small card: name and actions, and the status below. */
+const WIDE = "max-md:hidden";
 const TH = "whitespace-nowrap px-3 py-2 text-left text-xs font-medium text-fg-muted";
-const TD = "px-3 py-2.5 align-middle text-sm text-fg";
+const TD = "px-3 py-2.5 align-top text-sm text-fg";
 
 export const reportName = (r: CompanyReport) => r.filename ?? r.doc_key ?? r.doc_id;
 
 const basisLabel = (basis: string) => basis.charAt(0).toUpperCase() + basis.slice(1);
+
+/** What the columns left out on a phone say, in one line. */
+const phoneDetails = (r: CompanyReport) =>
+  [
+    reportTypeLabel(r.report_type),
+    r.bases_present.map(basisLabel).join(", "),
+    r.page_count ? `${r.page_count} pages` : "",
+    formatRelative(r.uploaded_at),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 export function CompanyFilings({ companyId }: { companyId: string }) {
   const confirmParam = useSearchParams().get("confirm");
@@ -45,12 +60,9 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
   const [deleting, setDeleting] = useState<CompanyReport | null>(null);
   const { openUpload } = useFilingUploadDrawer();
 
-  const reports = useQuery({
-    queryKey: ["company-reports", companyId],
-    queryFn: () => listCompanyReports(companyId),
-    // While anything is being processed, its row follows along.
-    refetchInterval: (query) => ((query.state.data?.reports ?? []).some(isReading) ? 5_000 : false),
-  });
+  const reports = useQuery(companyReportsQuery(companyId));
+  const reportChanged = useReportChanged(companyId);
+  const state = useListState(reports);
   const list = reports.data?.reports ?? [];
   const groups = groupByFiscalYear(list);
   const awaiting = list.filter(needsConfirmation);
@@ -100,16 +112,17 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
         </section>
       ) : null}
 
-      {reports.isError ? (
+      {state.outdated ? <Outdated /> : null}
+      {state.failed ? (
         <ErrorState
           title="The reports did not load"
-          error={reports.error}
-          onRetry={() => void reports.refetch()}
-          retrying={reports.isRefetching}
+          error={state.error}
+          onRetry={state.retry}
+          retrying={state.retrying}
         />
       ) : null}
-      {reports.isPending ? <ReportsSkeleton /> : null}
-      {reports.isSuccess && list.length === 0 ? (
+      {state.loading ? <ReportsSkeleton /> : null}
+      {reports.data && list.length === 0 ? (
         <EmptyState
           title="No reports yet"
           description="Upload this company's annual reports, several years at once if you have them. Each is read and filed under its fiscal year."
@@ -129,25 +142,23 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
             <h3 className="tabular text-sm font-semibold text-fg">{year}</h3>
             <div className="overflow-x-auto rounded-lg border border-line bg-surface-1">
               {/* Fixed column widths, so the years line up under one another. */}
-              <table className="w-full min-w-280 table-fixed border-collapse">
+              <table className="w-full table-fixed max-md:block md:min-w-280 border-collapse">
                 <caption className="sr-only">{`Reports for ${g.fiscalYear ? year : "an unknown fiscal year"}`}</caption>
-                <colgroup>
+                <colgroup className={WIDE}>
                   <col />
                   <col className="w-28" />
                   <col className="w-36" />
-                  <col className="w-52" />
-                  <col className="w-32" />
+                  <col className="w-88" />
                   <col className="w-16" />
                   <col className="w-32" />
                   <col className="w-28" />
                 </colgroup>
-                <thead>
+                <thead className={WIDE}>
                   <tr className="border-b border-line">
                     <th scope="col" className={TH}>Report</th>
                     <th scope="col" className={TH}>Type</th>
                     <th scope="col" className={TH}>Basis</th>
                     <th scope="col" className={TH}>Status</th>
-                    <th scope="col" className={TH}>Processing</th>
                     <th scope="col" className={cn(TH, "text-right")}>Pages</th>
                     <th scope="col" className={TH}>Uploaded</th>
                     <th scope="col" className={cn(TH, "text-right")}>
@@ -155,7 +166,7 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
                     </th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="max-md:block">
                   {g.reports.map((r) => (
                     <ReportRow
                       key={r.doc_id}
@@ -163,6 +174,7 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
                       report={r}
                       confirming={confirming === r.doc_id}
                       onConfirm={() => toggleConfirm(r.doc_id)}
+                      onStatus={(next) => void reportChanged(r.doc_id, next)}
                       onReupload={() => openUpload(r)}
                       onDelete={() => setDeleting(r)}
                     />
@@ -193,52 +205,12 @@ function ReportsSkeleton() {
   );
 }
 
-/** A Report's state in one pill: ready, being processed, failed at a stage,
- *  or awaiting the reader's confirmation. */
-export function FilingStatus({ report: r }: { report: CompanyReport }) {
-  if (needsConfirmation(r)) return <StatusPill tone="warning">Awaiting confirmation</StatusPill>;
-  if (r.processing_status === "failed") {
-    return <StatusPill tone="negative">{r.failed_stage ? `Failed at ${r.failed_stage}` : "Failed"}</StatusPill>;
-  }
-  if (r.processing_status === "ready") return <StatusPill tone="positive">Ready</StatusPill>;
-  return <StatusPill tone="running">Processing</StatusPill>;
-}
-
-/** How many of the pipeline's stages have finished for this Report. This is
- *  processing progress, not how much of an extraction schema was filled. */
-export function StageProgress({ report: r }: { report: CompanyReport }) {
-  if (!r.stages_total) return <span className="text-fg-subtle">Not started</span>;
-  const done = Math.min(r.stages_done, r.stages_total);
-  const failed = r.processing_status === "failed";
-  const complete = done === r.stages_total;
-  return (
-    <div className="flex flex-col gap-1">
-      <div
-        role="progressbar"
-        aria-label={`Processing of ${reportName(r)}`}
-        aria-valuemin={0}
-        aria-valuemax={r.stages_total}
-        aria-valuenow={done}
-        aria-valuetext={`${done} of ${r.stages_total} stages`}
-        className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-surface-2"
-      >
-        <div
-          className={cn("h-full rounded-full", failed ? "bg-negative" : complete ? "bg-positive" : "bg-fg-muted")}
-          style={{ width: `${(done / r.stages_total) * 100}%` }}
-        />
-      </div>
-      <span className="tabular whitespace-nowrap text-xs text-fg-muted">
-        {done} of {r.stages_total} stages
-      </span>
-    </div>
-  );
-}
-
 function ReportRow({
   companyId,
   report: r,
   confirming,
   onConfirm,
+  onStatus,
   onReupload,
   onDelete,
 }: {
@@ -246,6 +218,8 @@ function ReportRow({
   report: CompanyReport;
   confirming: boolean;
   onConfirm: () => void;
+  /** A Retry brought a newer status; null: the Report is gone. */
+  onStatus: (processing: Processing | null) => void;
   onReupload: () => void;
   onDelete: () => void;
 }) {
@@ -253,43 +227,44 @@ function ReportRow({
   const name = reportName(r);
   return (
     <>
-      <tr className="border-b border-line last:border-b-0 hover:bg-surface-2">
-        <td className={cn(TD, "break-words")}>
+      <tr className="border-b border-line last:border-b-0 hover:bg-surface-2 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto]">
+        <td className={cn(TD, "wrap-anywhere")}>
           <Link href={href} className="focus-ring rounded-sm font-medium text-fg underline-offset-2 hover:underline">
             {name}
           </Link>
           {r.version && r.version > 1 ? (
             <span className="tabular ml-2 text-xs text-fg-subtle">v{r.version}</span>
           ) : null}
+          <p className="mt-0.5 text-xs text-fg-muted md:hidden">{phoneDetails(r)}</p>
         </td>
-        <td className={cn(TD, "whitespace-nowrap text-fg-muted")}>{reportTypeLabel(r.report_type)}</td>
-        <td className={cn(TD, "text-fg-muted")}>
+        <td className={cn(TD, WIDE, "whitespace-nowrap text-fg-muted")}>{reportTypeLabel(r.report_type)}</td>
+        <td className={cn(TD, WIDE, "text-fg-muted")}>
           {r.bases_present.length ? r.bases_present.map(basisLabel).join(", ") : <span className="text-fg-subtle">Not known yet</span>}
         </td>
-        <td className={TD}>
-          <span className="flex flex-wrap items-center gap-2">
-            <FilingStatus report={r} />
-            {needsConfirmation(r) ? (
+        <td className={cn(TD, "max-md:order-last max-md:col-span-2 max-md:pt-0")}>
+          {needsConfirmation(r) ? (
+            <span className="mb-2 flex flex-wrap items-center gap-2">
+              <StatusPill tone="warning">Awaiting confirmation</StatusPill>
               <Button size="sm" aria-expanded={confirming} onClick={onConfirm}>
                 Review
               </Button>
-            ) : null}
-          </span>
+            </span>
+          ) : null}
+          <ReportProcessing docId={r.doc_id} name={name} processing={r.processing} onChange={onStatus} />
         </td>
-        <td className={TD}>
-          <StageProgress report={r} />
-        </td>
-        <td className={cn(TD, "tabular text-right")}>
+        <td className={cn(TD, WIDE, "tabular text-right")}>
           {r.page_count ?? <span className="text-fg-subtle">—</span>}
         </td>
-        <td className={cn(TD, "whitespace-nowrap text-fg-muted")}>
+        <td className={cn(TD, WIDE, "whitespace-nowrap text-fg-muted")}>
           <span title={formatDateTime(r.uploaded_at)}>{formatRelative(r.uploaded_at)}</span>
         </td>
         <td className={cn(TD, "text-right")}>
           <span className="flex items-center justify-end gap-1">
-            <Link href={href} className={buttonClass("secondary", "sm")} aria-label={`Open ${name} in the viewer`}>
-              Open
-            </Link>
+            <span className={WIDE}>
+              <Link href={href} className={buttonClass("secondary", "sm")} aria-label={`Open ${name} in the viewer`}>
+                Open
+              </Link>
+            </span>
             <Menu>
               <MenuTrigger asChild>
                 <IconButton size="sm" label={`Actions for ${name}`}>
@@ -307,8 +282,8 @@ function ReportRow({
         </td>
       </tr>
       {confirming ? (
-        <tr className="border-b border-line last:border-b-0">
-          <td colSpan={COLUMNS} className="bg-surface-2 px-3 py-3">
+        <tr className="border-b border-line last:border-b-0 max-md:block">
+          <td colSpan={COLUMNS} className="max-md:block bg-surface-2 px-3 py-3">
             <ConfirmLink report={r} companyId={companyId} onDone={onConfirm} />
           </td>
         </tr>
@@ -322,7 +297,7 @@ function DeleteFiling({ companyId, report, onClose }: { companyId: string; repor
   const remove = useMutation({
     mutationFn: () => deleteCompanyReport(companyId, report.doc_id),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["company-reports", companyId] });
+      void queryClient.invalidateQueries({ queryKey: companyReportsKey(companyId) });
       void queryClient.invalidateQueries({ queryKey: ["companies"] });
       onClose();
     },

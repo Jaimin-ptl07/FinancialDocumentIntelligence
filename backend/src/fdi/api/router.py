@@ -25,13 +25,16 @@ from fdi.modules.companies.routers.companies import router as companies_router
 from fdi.modules.companies.routers.entities import router as entities_router
 from fdi.modules.companies.routers.erase import router as erase_router
 from fdi.modules.companies.routers.workspaces import router as workspaces_router
+from fdi.modules.documents.batch_router import router as batches_router
 from fdi.modules.documents.router import (
     costing_router,
     intake_router,
     ping_router,
+    processing_router,
     staleness_router,
 )
 from fdi.modules.documents.router import router as documents_router
+from fdi.modules.documents.stopped_router import router as stopped_router
 from fdi.modules.evaluation.routers.evals import router as evals_router
 from fdi.modules.evaluation.routers.registry_eval import router as llm_registry_eval_router
 from fdi.modules.extraction.routers.extractions import router as extractions_router
@@ -55,6 +58,9 @@ from fdi.modules.usage.router import router as usage_router
 v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(companies_router)
 v1_router.include_router(reports_router)
+v1_router.include_router(batches_router)
+v1_router.include_router(processing_router)
+v1_router.include_router(stopped_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(extraction_schemas_router)
 v1_router.include_router(extractions_router)

@@ -672,3 +672,24 @@ async def test_extraction_uses_pinned_extract_model(
         ("gpt-next-deployment", draft.version)}
     assert {m.prompt_hash for m in model.metas} == {EXTRACT_UNIT_PROMPT.hash}  # type: ignore[attr-defined]
     assert set(model.systems) == {EXTRACT_UNIT_PROMPT.text}
+
+
+async def test_an_extraction_and_its_retry_sent_again_are_one_run_each(
+    api, invitee, reports, session_factory, store, fakes
+) -> None:
+    flaky = AnsweringClient(fail=lambda paths: "AUD" in paths)
+    async with api(invitee, flaky) as client:
+        version = await _publish(client, "Sent again", TOTALS, GROUPS)
+        body = {"schema_id": version["schema_id"], "report_ids": reports[:1]}
+        first, again = [await client.post(
+            RUNS, json=body, headers={"Idempotency-Key": "start"}) for _ in range(2)]
+        assert first.status_code == 202, first.text
+        assert (again.status_code, again.json()) == (202, first.json())
+        await _work(session_factory, store, fakes, first.json(), flaky)
+        retry, retry_again = [await client.post(
+            f"{RUNS}/{first.json()['run_id']}/retry", headers={"Idempotency-Key": "start"})
+            for _ in range(2)]
+        listed = (await client.get(RUNS)).json()["runs"]
+    assert retry.status_code == 202, retry.text
+    assert (retry_again.status_code, retry_again.json()) == (202, retry.json())
+    assert {r["id"] for r in listed} == {first.json()["run_id"], retry.json()["run_id"]}

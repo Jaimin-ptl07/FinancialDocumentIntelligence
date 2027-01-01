@@ -5,7 +5,7 @@ Two meters protect Azure spend in the Gated demo:
   - Daily quotas (Postgres, `fdi.modules.usage.DailyQuota`): one for
     submissions to the four expensive job routes -- which SHARE it, because
     what is being bounded is one person's Azure spend, not traffic to a URL --
-    and one for uploads.
+    one for uploads, and one for retries of a Report's processing.
   - A cap on expensive jobs in flight (queued or running), counted from
     `api_job` itself, which is the record of what is actually running. A
     second counter could only ever disagree with it.
@@ -32,6 +32,7 @@ import structlog
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.jobs.idempotency import REPLAYED_HEADER
 from fdi.modules.jobs.repository import JobRepository
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.usage import DailyQuota, QuotaState, SpendCap
@@ -42,11 +43,12 @@ JOBS = "jobs"
 # Job kinds the in-flight cap does not count (see `admit_job`).
 UNMETERED_JOB_KINDS = (LLM_EVAL_JOB,)
 UPLOADS = "uploads"
+RETRIES = "retries"
 
 # Headers a cross-origin browser may read: CORSMiddleware's expose_headers.
 # `X-Audit-Truncated` tells the Audit log's CSV export (#89) it was cut short.
 EXPOSED_HEADERS = ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Retry-After",
-                   "X-Audit-Truncated"]
+                   "X-Audit-Truncated", REPLAYED_HEADER]
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,7 @@ class RateLimits:
     # S10: the per-Invitee daily spend cap on Agent runs and Extraction runs
     # (fdi.modules.usage.service). None: no cap.
     spend: SpendCap | None = None
+    retries_per_day: int = 20
 
 
 def _quota_headers(state: QuotaState) -> dict[str, str]:
@@ -133,6 +136,14 @@ async def admit_upload(limits: RateLimits, user_id: str) -> QuotaState:
     state = await limits.quota.consume(UPLOADS, user_id, limits.uploads_per_day)
     if not state.allowed:
         raise _quota_exceeded("uploads", state)
+    return state
+
+
+async def admit_retry(limits: RateLimits, user_id: str) -> QuotaState:
+    """One Retry of a Report's processing (E2 spec §13.3)."""
+    state = await limits.quota.consume(RETRIES, user_id, limits.retries_per_day)
+    if not state.allowed:
+        raise _quota_exceeded("retries", state)
     return state
 
 

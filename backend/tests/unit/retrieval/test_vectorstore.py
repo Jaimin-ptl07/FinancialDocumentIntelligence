@@ -126,3 +126,16 @@ def test_fake_search_without_filter_is_unscoped() -> None:
         _item("b:s1", [1.0, 0.0], doc_id="b"),
     ])
     assert len(store.search([1.0, 0.0], 10)) == 2
+
+
+def test_fake_delete_missing_removes_only_the_reports_other_entries() -> None:
+    store = FakeVectorStore()
+    store.upsert([
+        _item("d1:s0", [1.0, 0.0], doc_id="d1"),
+        _item("d1:s1", [1.0, 0.0], doc_id="d1"),
+        _item("d2:s1", [1.0, 0.0], doc_id="d2"),
+    ])
+    assert store.delete_missing("d1", {"d1:s0", "d1:s9"}) == 1
+    assert {hit["id"] for hit in store.search([1.0, 0.0], k=9)} == {"d1:s0", "d2:s1"}
+    assert store.delete_missing("d1", []) == 1
+    assert store.count() == 1
