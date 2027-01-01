@@ -25,6 +25,7 @@ import {
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
 import { duration } from "@/lib/format";
+import { useSendOnce } from "@/lib/sendOnce";
 import { specialistLabel } from "@/lib/timeline";
 import { useRunEvents } from "@/lib/useEventFeed";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
@@ -67,7 +68,12 @@ export function RunDetail({
     void queryClient.invalidateQueries({ queryKey: ["agent-tasks", runId] });
   };
   const cancel = useMutation({ mutationFn: () => cancelAgentRun(runId), onSuccess: refresh });
-  const resume = useMutation({ mutationFn: () => resumeAgentRun(runId), onSuccess: refresh });
+  const sendOnce = useSendOnce();
+  const resume = useMutation({
+    // A run that failed again is resumed again: another dispatch, another action.
+    mutationFn: () => sendOnce([runId, run.data?.dispatch_version], (key) => resumeAgentRun(runId, key)),
+    onSuccess: refresh,
+  });
   const decide = useMutation({
     mutationFn: (v: { approvalId: string; decision: "approve" | "reject" }) => decideApproval(runId, v.approvalId, v.decision),
     onSuccess: refresh,

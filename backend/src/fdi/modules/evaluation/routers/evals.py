@@ -10,7 +10,7 @@ from fdi.modules.evaluation.dependencies import CandidatesDep
 from fdi.modules.evaluation.repositories.eval_runs import EvalRepository
 from fdi.modules.evaluation.schemas import EvalRequest, LeaderboardEntry, LeaderboardView
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobAccepted, JobDispatcherDep, RateLimitsDep
+from fdi.modules.jobs import IdempotencyDep, JobAccepted, JobDispatcherDep, RateLimitsDep
 from fdi.modules.jobs import submit_job as _submit_job
 from fdi.observability.correlation import CorrelationIdDep
 
@@ -27,15 +27,19 @@ async def run_eval_endpoint(
     response: Response,
     user_id: CurrentUserDep,
     correlation_id: CorrelationIdDep,
-) -> JobAccepted:
+    idempotency: IdempotencyDep,
+) -> JobAccepted | Response:
     """Queue one candidate against one dataset version (T5); the job's
     result is `{run_id, aggregate}`. An unknown candidate is refused here;
     a missing dataset surfaces as the failed job's error."""
     if body.candidate not in candidates.all():
         raise HTTPException(status_code=404, detail=f"candidate {body.candidate!r} not found")
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     return await _submit_job(
         session, dispatcher, limits, response, user_id=user_id, kind="eval",
         params=body.model_dump(), correlation_id=correlation_id,
+        idempotency=idempotency,
     )
 
 

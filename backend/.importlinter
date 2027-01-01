@@ -59,7 +59,7 @@ ignore_imports =
 # The composition root may name ONE worker module, the task shims, and nothing
 # else of `workers` (R19.3(a)). `fdi.lifespan` is the API's composition root
 # (`fdi.main` imports it): the only module allowed to know both that
-# `StageDispatcher` exists and which task goes in it; routes take a dispatcher
+# `StepDispatcher` exists and which task goes in it; routes take a dispatcher
 # and never name the task. A router importing the task fails `api | workers`
 # independence in `fdi-entrypoints`; anything else in `fdi.main`/`fdi.lifespan`
 # naming a worker module fails here. The ignore is ONE edge, named in full on
@@ -84,7 +84,7 @@ ignore_imports =
 # specialist registry); agents runtime <-> prompts; documents pipeline ->
 # services (run -> intake.document_key) while stages -> pipeline and companies
 # services -> stages, so the application tier is one `:` layer (jobs' top-level
-# submission, limits, outbox, leases and dispatch files belong to it);
+# submission, idempotency, limits, outbox, leases and dispatch files belong to it);
 # agents infrastructure -> repositories (notify -> EVENT_CHANNEL); repositories
 # -> models; ports/models/schemas -> domain. Every module is listed in
 # `containers`; a new module is added there. A layer name no module has yet is
@@ -108,17 +108,17 @@ containers =
     fdi.modules.research
     fdi.modules.evaluation
 layers =
-    (routers) | (router) | (cli)
+    (routers) | (router) | (batch_router) | (stopped_router) | (cli)
 # R11.5: presenters (response mappers, refusal helpers) sit beside the
 # request dependencies, above the services whose values they map.
     (dependencies) : (presenters)
     (graphs)
     (supervisor)
-    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch)
+    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (idempotency) : (limits) : (outbox) : (leases) : (dispatch)
     (repository) : (repositories) : (infrastructure)
 # evaluation's built-in eval candidates are pure (they import only its
 # domain types), below the runner that registers them.
-    (ports) : (models) : (schemas) : (erase) : (candidates)
+    (ports) : (models) : (schemas) : (batch_schemas) : (stopped_schemas) : (erase) : (candidates)
     (domain)
 
 # --- Rule 3: domain purity (replaces and generalises the old core-no-langgraph /
@@ -192,7 +192,7 @@ unmatched_ignore_imports_alerting = none
 # protected: service/services, repository/repositories, models, schemas,
 # dependencies, presenters, ports, stages, infrastructure, router/routers, cli,
 # and the module-specific sub-packages and files (pipeline, runtime, tools,
-# prompts, supervisor, graphs, submission, limits, outbox, leases, dispatch,
+# prompts, supervisor, graphs, submission, idempotency, limits, outbox, leases, dispatch,
 # erase, candidates, ...).
 #
 # Every module has a pair of contracts, listing only the children it actually has
@@ -333,10 +333,10 @@ protected_modules =
     fdi.modules.jobs.dependencies
     fdi.modules.jobs.service
     fdi.modules.jobs.submission
+    fdi.modules.jobs.idempotency
     fdi.modules.jobs.limits
     fdi.modules.jobs.outbox
     fdi.modules.jobs.leases
-    fdi.modules.jobs.dispatch
     fdi.modules.jobs.repository
     fdi.modules.jobs.schemas
 allowed_importers =
@@ -363,6 +363,8 @@ name = documents is reached only through its __init__ and domain
 type = protected
 protected_modules =
     fdi.modules.documents.router
+    fdi.modules.documents.batch_router
+    fdi.modules.documents.stopped_router
     fdi.modules.documents.dependencies
     fdi.modules.documents.services
     fdi.modules.documents.pipeline
@@ -371,6 +373,8 @@ protected_modules =
     fdi.modules.documents.infrastructure
     fdi.modules.documents.ports
     fdi.modules.documents.schemas
+    fdi.modules.documents.batch_schemas
+    fdi.modules.documents.stopped_schemas
 allowed_importers =
     fdi.modules.documents
     fdi.main
@@ -446,6 +450,7 @@ name = facts is reached only through its __init__ and domain
 type = protected
 protected_modules =
     fdi.modules.facts.router
+    fdi.modules.facts.requests
     fdi.modules.facts.service
     fdi.modules.facts.stages
     fdi.modules.facts.repository
@@ -692,6 +697,7 @@ source_modules =
     fdi.modules.*.tools
     fdi.modules.*.prompts
     fdi.modules.*.submission
+    fdi.modules.*.idempotency
     fdi.modules.*.limits
     fdi.modules.*.outbox
     fdi.modules.*.leases

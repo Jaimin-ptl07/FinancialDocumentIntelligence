@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         AdminUserDep,
         CurrentUserDep,
         require_access_token,
+        require_admin,
     )
     from fdi.modules.identity.repository import is_admin
 
@@ -23,6 +24,7 @@ _EXPORTS: dict[str, str] = {
     "AdminUserDep": "fdi.modules.identity.dependencies",
     "CurrentUserDep": "fdi.modules.identity.dependencies",
     "require_access_token": "fdi.modules.identity.dependencies",
+    "require_admin": "fdi.modules.identity.dependencies",
     "is_admin": "fdi.modules.identity.repository",
 }
 
@@ -46,4 +48,5 @@ __all__ = [
     "CurrentUserDep",
     "is_admin",
     "require_access_token",
+    "require_admin",
 ]

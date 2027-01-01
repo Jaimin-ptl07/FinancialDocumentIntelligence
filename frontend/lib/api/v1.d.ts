@@ -596,6 +596,181 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Batches
+         * @description Newest first.
+         */
+        get: operations["list_batches_api_v1_batches_get"];
+        put?: never;
+        /**
+         * Create Batch
+         * @description A draft without Reports. Nothing is processed until it is started.
+         */
+        post: operations["create_batch_api_v1_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Batch
+         * @description The Batch, and `limit` of its Reports from `offset` on, in the order they were added.
+         *     The answer to every change of it has the first of them.
+         */
+        get: operations["get_batch_api_v1_batches__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Batch */
+        patch: operations["change_batch_api_v1_batches__batch_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Batch
+         * @description No further step starts. What is running finishes, but for a step that asks a model:
+         *     it stops after the call it is in, and goes on from there once the Batch is resumed. Of a
+         *     Batch at its spending limit this also holds back what costs nothing.
+         */
+        post: operations["pause_batch_api_v1_batches__batch_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Reports
+         * @description Add Reports FDI holds already: the Batch makes only what they lack. A Report that
+         *     lacks nothing or is being processed is refused with the reason, and the others are
+         *     added; 409 if that leaves none.
+         */
+        post: operations["add_reports_api_v1_batches__batch_id__reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Report
+         * @description Take a Report out of a Batch that has not started. The Report itself stays.
+         */
+        delete: operations["remove_report_api_v1_batches__batch_id__reports__doc_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports/{doc_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Report
+         * @description Ask again for what failed or is missing in a Report of the Batch, with the Batch's
+         *     money. A finished Batch runs again; a paused one stays paused.
+         *
+         *     The cost is accepted, and a 409 gives its `reason`, as for
+         *     `POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch
+         *     at its spending limit is not opened again for what costs money: `spending_limit`.
+         */
+        post: operations["retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Batch
+         * @description 409 with the reason `spending_limit` while the limit leaves no money to go on with, or
+         *     not enough for the next PDF. `more_needed_inr` says how much is missing.
+         *     A Batch that a person had paused is not refused then: it stays `paused`, with the reason
+         *     `spending_limit`, and what costs nothing goes on.
+         */
+        post: operations["resume_batch_api_v1_batches__batch_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Batch */
+        post: operations["start_batch_api_v1_batches__batch_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companies": {
         parameters: {
             query?: never;
@@ -787,6 +962,11 @@ export interface paths {
          *     Company's CIN, or a Fiscal year another Report holds, awaits confirmation
          *     here rather than being re-filed or replacing it.
          *
+         *     With `batch_id`, which is for admins, it is read when that Batch runs, and does not
+         *     count against the daily upload limit. If FDI holds these bytes already, that Report is
+         *     added to the Batch as `POST /batches/{id}/reports` does it, or `batch_refused` says why
+         *     not.
+         *
          *     201 with the new Report; 200 when the same bytes were already this
          *     Company's Report; 404 no such Company; 409 the bytes are a Report filed
          *     elsewhere, or the Fiscal year already has a Report; 413 too large; 415 not
@@ -865,7 +1045,11 @@ export interface paths {
         /** List Conversations */
         get: operations["list_conversations_api_v1_conversations_get"];
         put?: never;
-        /** Create Conversation */
+        /**
+         * Create Conversation
+         * @description It starts no work, but the first question does, which is sent just after: sent again with
+         *     the same key, both end in the same Conversation.
+         */
         post: operations["create_conversation_api_v1_conversations_post"];
         delete?: never;
         options?: never;
@@ -1462,6 +1646,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Service States */
+        get: operations["list_service_states_api_v1_processing_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Stopped Steps
+         * @description Every step that stopped and has neither succeeded nor been asked for again since, the
+         *     last to stop first.
+         */
+        get: operations["list_stopped_steps_api_v1_processing_stopped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Stopped Steps
+         * @description Retry the Reports of these steps, or of every step that stopped in this way, 100 at
+         *     most. Each is retried as a whole and by itself, and the answer says what came of it.
+         *
+         *     Send the cost that `retry-cost` showed. No more than that is started: a Report that no
+         *     longer fits in it is `cost_not_accepted`. It counts as one of the admin's Retries of the
+         *     day, and as none if nothing was asked for.
+         */
+        post: operations["retry_stopped_steps_api_v1_processing_stopped_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped/retry-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stopped Retry Cost
+         * @description What the Retry of these would cost, to be shown before it is asked for. Send either
+         *     `step_id`, once for each, or `kind`. To retry no Report but those counted here, send its
+         *     `step_ids` then, also for a `kind`: another may have stopped meanwhile.
+         */
+        get: operations["stopped_retry_cost_api_v1_processing_stopped_retry_cost_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reports/awaiting-confirmation": {
         parameters: {
             query?: never;
@@ -1581,6 +1850,50 @@ export interface paths {
          */
         put: operations["correct_fiscal_year_api_v1_reports__doc_id__fiscal_year_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{doc_id}/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Processing */
+        get: operations["report_processing_api_v1_reports__doc_id__processing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{doc_id}/processing/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Report Processing
+         * @description Ask again for what failed or is missing. What is saved is not paid for again.
+         *
+         *     Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
+         *     was null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be
+         *     told; `processing` has the new status), `nothing_to_retry`, `being_processed`, or
+         *     `in_batch` (it is being processed in the Batch that `message` names). What is refused
+         *     uses up none of the day's retries, nor does a press that finds all of it asked for
+         *     already.
+         */
+        post: operations["retry_report_processing_api_v1_reports__doc_id__processing_retry_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2282,8 +2595,157 @@ export interface components {
          * @enum {string}
          */
         BasisIn: "consolidated" | "standalone" | "unknown";
+        /**
+         * BatchDetailOut
+         * @description `reports`: one page of them, in the order they were added. How many there are in all
+         *     is the sum of `outcomes`.
+         */
+        BatchDetailOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Estimated Ocr Inr */
+            estimated_ocr_inr: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** More Needed Inr */
+            more_needed_inr: number | null;
+            /** Name */
+            name: string;
+            outcomes: components["schemas"]["OutcomesOut"];
+            /** Owner Id */
+            owner_id: string;
+            /** Pause Reason */
+            pause_reason: ("person" | "spending_limit") | null;
+            /** Reports */
+            reports: components["schemas"]["BatchReportOut"][];
+            /** Spending Limit Inr */
+            spending_limit_inr: number;
+            /** Spent Inr */
+            spent_inr: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "running" | "paused" | "finished";
+        };
+        /**
+         * BatchFailureOut
+         * @description A step whose last attempt failed. `kind` is no technical text.
+         */
+        BatchFailureOut: {
+            /** Kind */
+            kind: string;
+            /** Step */
+            step: string;
+        };
+        /** BatchIn */
+        BatchIn: {
+            /** Name */
+            name: string;
+            /** Spending Limit Inr */
+            spending_limit_inr: number | string;
+        };
+        /** BatchListOut */
+        BatchListOut: {
+            /** Batches */
+            batches: components["schemas"]["BatchOut"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * BatchOut
+         * @description `spent_inr` counts what was paid for in the Batch, also for deleted Reports.
+         *     `estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one
+         *     is sent to Azure nobody has counted its pages, and it is taken to have 500.
+         *     `more_needed_inr`: by about how much the limit of a paused Batch must be raised before it
+         *     can pay for its next step, as it is used up or the next PDF does not fit.
+         *     Null if it need not be.
+         */
+        BatchOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Estimated Ocr Inr */
+            estimated_ocr_inr: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** More Needed Inr */
+            more_needed_inr: number | null;
+            /** Name */
+            name: string;
+            outcomes: components["schemas"]["OutcomesOut"];
+            /** Owner Id */
+            owner_id: string;
+            /** Pause Reason */
+            pause_reason: ("person" | "spending_limit") | null;
+            /** Spending Limit Inr */
+            spending_limit_inr: number;
+            /** Spent Inr */
+            spent_inr: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "running" | "paused" | "finished";
+        };
+        /** BatchPatchIn */
+        BatchPatchIn: {
+            /** Name */
+            name?: string | null;
+            /** Spending Limit Inr */
+            spending_limit_inr?: number | string | null;
+        };
+        /**
+         * BatchReportOut
+         * @description `doc_id` and `processing` are null once the Report is deleted, and `outcome` while it is
+         *     unfinished. `minutes`: from the start of its first step, a pause included. `outcome`,
+         *     `minutes`, `cost_inr` and `failures` are of the Batch; `processing` is the Report's status
+         *     now, whoever asked for it, but a Retry it offers is the Batch's.
+         */
+        BatchReportOut: {
+            /** Cost Inr */
+            cost_inr: number;
+            /** Doc Id */
+            doc_id: string | null;
+            /** Failures */
+            failures: components["schemas"]["BatchFailureOut"][];
+            /** Filename */
+            filename: string | null;
+            /** Minutes */
+            minutes: number | null;
+            /** Outcome */
+            outcome: ("complete" | "with_gaps" | "stopped" | "cancelled") | null;
+            processing: components["schemas"]["ProcessingOut"] | null;
+        };
+        /** BatchReportsIn */
+        BatchReportsIn: {
+            /** Doc Ids */
+            doc_ids: string[];
+        };
+        /** BatchReportsOut */
+        BatchReportsOut: {
+            /** Added */
+            added: string[];
+            /** Refused */
+            refused: components["schemas"]["RefusedReportOut"][];
+        };
         /** Body_upload_report_api_v1_companies__company_id__reports_post */
         Body_upload_report_api_v1_companies__company_id__reports_post: {
+            /** Batch Id */
+            batch_id?: string | null;
             /** File */
             file: string;
             /** Fiscal Year */
@@ -2458,6 +2920,8 @@ export interface components {
          * @description The Report an upload into a Company made (or found).
          */
         CompanyUploadOut: {
+            /** Batch Refused */
+            batch_refused?: string | null;
             /** Created */
             created: boolean;
             /** Ingestion Started */
@@ -3791,6 +4255,37 @@ export interface components {
             /** Review Only */
             review_only: boolean;
         };
+        /**
+         * OutcomesOut
+         * @description How many Reports of the Batch ended how. `cancelled`: the Report was deleted.
+         */
+        OutcomesOut: {
+            /**
+             * Cancelled
+             * @default 0
+             */
+            cancelled: number;
+            /**
+             * Complete
+             * @default 0
+             */
+            complete: number;
+            /**
+             * Stopped
+             * @default 0
+             */
+            stopped: number;
+            /**
+             * Unfinished
+             * @default 0
+             */
+            unfinished: number;
+            /**
+             * With Gaps
+             * @default 0
+             */
+            with_gaps: number;
+        };
         /** PathOutcomeOut */
         PathOutcomeOut: {
             /** Evidence Count */
@@ -3881,6 +4376,70 @@ export interface components {
             title?: string | null;
         };
         /**
+         * ProcessingOut
+         * @description What happened to a Report, in plain words (E2 spec §9). `search` and `figures` say
+         *     what can be used now, also while an update is under way (`updating`) or after one that
+         *     failed. No text in it is technical: nothing here is for admins only.
+         */
+        ProcessingOut: {
+            /** Ahead */
+            ahead: number | null;
+            /** Attempt */
+            attempt: number | null;
+            /** Can Retry */
+            can_retry: boolean;
+            /** Cost Inr */
+            cost_inr: number;
+            /**
+             * Figures
+             * @enum {string}
+             */
+            figures: "ready" | "incomplete" | "needs_confirmation" | "not_ready";
+            /** Gaps */
+            gaps: string[];
+            /** Max Attempts */
+            max_attempts: number | null;
+            /** Message */
+            message: string;
+            /** Next Attempt At */
+            next_attempt_at: string | null;
+            progress: components["schemas"]["ProgressOut"] | null;
+            /** Retry Cost Basis */
+            retry_cost_basis: string | null;
+            /** Retry Cost Inr */
+            retry_cost_inr: number | null;
+            /**
+             * Search
+             * @enum {string}
+             */
+            search: "ready" | "not_ready";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "processing" | "retrying" | "waiting_for_service" | "finished" | "with_gaps" | "stopped";
+            /** Step */
+            step: string | null;
+            /** Steps */
+            steps: components["schemas"]["StepOut"][];
+            /** Steps Done */
+            steps_done: number;
+            /** Steps Total */
+            steps_total: number;
+            /** Updating */
+            updating: boolean;
+        };
+        /**
+         * ProgressOut
+         * @description How far the current model step has got, in calls.
+         */
+        ProgressOut: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * PromptDetailOut
          * @description A prompt's live version, draft and history, and the draft's line
          *     diff against live (unified, None when there is no draft).
@@ -3967,6 +4526,13 @@ export interface components {
             notes: string;
             /** Revision */
             revision: number;
+        };
+        /** RefusedReportOut */
+        RefusedReportOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Reason */
+            reason: string;
         };
         /**
          * RegistryChangeOut
@@ -4079,6 +4645,27 @@ export interface components {
             research_session_id: string;
         };
         /**
+         * RetriedReportOut
+         * @description A Retry of it was open already in `added`, which put more steps into it, and in
+         *     `joined`, which had nothing to add. `in_batch`: it is open in a Batch.
+         *     `cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error
+         *     of FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:
+         *     expected, of what was asked for; null if unknown.
+         */
+        RetriedReportOut: {
+            /** Cost Inr */
+            cost_inr: number | null;
+            /** Doc Id */
+            doc_id: string | null;
+            /** Filename */
+            filename: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "started" | "added" | "joined" | "nothing_to_retry" | "being_processed" | "in_batch" | "cost_not_accepted" | "gone" | "failed";
+        };
+        /**
          * RetrievalPath
          * @enum {string}
          */
@@ -4124,6 +4711,80 @@ export interface components {
              * @default []
              */
             targets: components["schemas"]["StructuralTarget"][];
+        };
+        /**
+         * RetryCostOut
+         * @description What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask
+         *     something of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is
+         *     not. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those
+         *     past the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to
+         *     send with the Retry. `from_batch`: how many of these were last processed in a Batch, whose
+         *     spending limit does not hold this Retry.
+         */
+        RetryCostOut: {
+            /** Beyond Limit */
+            beyond_limit: number;
+            /** Cost Inr */
+            cost_inr: number;
+            /** From Batch */
+            from_batch: number;
+            /** Not Now */
+            not_now: number;
+            /** Reports */
+            reports: number;
+            /** Step Ids */
+            step_ids: string[];
+            /** Unknown Cost */
+            unknown_cost: number;
+        };
+        /**
+         * RetryIn
+         * @description What the person agreed to pay, as it was shown. Without it, only what is free.
+         *     `accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.
+         */
+        RetryIn: {
+            /**
+             * Accept Unknown Cost
+             * @default false
+             */
+            accept_unknown_cost: boolean;
+            /**
+             * Accepted Cost Inr
+             * @default 0
+             */
+            accepted_cost_inr: number;
+        };
+        /**
+         * RetryStoppedIn
+         * @description Either `step_ids` or a `kind`. The cost is accepted for all of them together:
+         *     `accepted_cost_inr` is the sum that was shown, `accepted_unknown_cost` the number of
+         *     Reports whose cost could not be told. Without them only what is free is started.
+         */
+        RetryStoppedIn: {
+            /**
+             * Accepted Cost Inr
+             * @default 0
+             */
+            accepted_cost_inr: number;
+            /**
+             * Accepted Unknown Cost
+             * @default 0
+             */
+            accepted_unknown_cost: number;
+            /** Kind */
+            kind?: string | null;
+            /** Step Ids */
+            step_ids?: string[] | null;
+        };
+        /**
+         * RetryStoppedOut
+         * @description One entry for each Report. `beyond_limit`: how many were not looked at.
+         */
+        RetryStoppedOut: {
+            /** Beyond Limit */
+            beyond_limit: number;
+            /** Reports */
+            reports: components["schemas"]["RetriedReportOut"][];
         };
         /** ReviewIn */
         ReviewIn: {
@@ -4439,6 +5100,40 @@ export interface components {
          * @enum {string}
          */
         SectionType: "BALANCE_SHEET" | "INCOME_STATEMENT" | "CASH_FLOW" | "NOTES" | "MDNA" | "AUDITORS_REPORT" | "DIRECTORS_REPORT" | "OTHER";
+        /**
+         * ServiceStateOut
+         * @description `unavailable_since` and `retry_at` come together, and only while `unavailable`. In
+         *     `not_tried` it was away when a step last needed it, and nothing has tried it since.
+         *     `error`: the technical text of the last failure, while it is not `available`.
+         */
+        ServiceStateOut: {
+            /** Error */
+            error: string | null;
+            /** Error Cut */
+            error_cut: boolean;
+            /** Message */
+            message: string;
+            /** Name */
+            name: string;
+            /** Retry At */
+            retry_at: string | null;
+            /** Service */
+            service: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "available" | "unavailable" | "being_tried" | "not_tried" | "not_watched";
+            /** Steps Waiting */
+            steps_waiting: number;
+            /** Unavailable Since */
+            unavailable_since: string | null;
+        };
+        /** ServiceStatesOut */
+        ServiceStatesOut: {
+            /** Services */
+            services: components["schemas"]["ServiceStateOut"][];
+        };
         /** SessionIn */
         SessionIn: {
             /** Company Id */
@@ -4558,6 +5253,85 @@ export interface components {
              * Format: date-time
              */
             window_start: string;
+        };
+        /**
+         * StepOut
+         * @description One processing step of a Report. `problem`: why it stopped, in plain words.
+         */
+        StepOut: {
+            /** Name */
+            name: string;
+            /** Problem */
+            problem?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "done" | "running" | "queued" | "failed" | "not_done";
+            /** Title */
+            title: string;
+        };
+        /** StoppedKindOut */
+        StoppedKindOut: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Reports */
+            reports: number;
+            /** Steps */
+            steps: number;
+        };
+        /**
+         * StoppedStepOut
+         * @description `error`: the technical text, without the keys and passwords found in it. `error_cut`:
+         *     it was longer. `being_processed`: other steps of the Report are still at work, so it
+         *     cannot be retried yet.
+         */
+        StoppedStepOut: {
+            /** Attempts */
+            attempts: number;
+            /** Being Processed */
+            being_processed: boolean;
+            /** Company */
+            company: string | null;
+            /** Doc Id */
+            doc_id: string;
+            /** Error */
+            error: string | null;
+            /** Error Cut */
+            error_cut: boolean;
+            /** Filename */
+            filename: string | null;
+            /** Fiscal Year */
+            fiscal_year: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Problem */
+            problem: string;
+            /** Step */
+            step: string;
+            /**
+             * Stopped At
+             * Format: date-time
+             */
+            stopped_at: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * StoppedStepsOut
+         * @description `kinds` counts everything that has stopped, whatever `kind` was asked for.
+         */
+        StoppedStepsOut: {
+            /** Kinds */
+            kinds: components["schemas"]["StoppedKindOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Steps */
+            steps: components["schemas"]["StoppedStepOut"][];
         };
         /**
          * StructuralTarget
@@ -4984,6 +5758,7 @@ export interface components {
             period_end: string | null;
             /** Period Start */
             period_start: string | null;
+            processing: components["schemas"]["ProcessingOut"];
             /** Processing Status */
             processing_status: string;
             /** Report Type */
@@ -5393,7 +6168,10 @@ export interface operations {
     start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 /** @description `prompt` or `model` */
                 kind: "prompt" | "model";
@@ -5670,7 +6448,10 @@ export interface operations {
     resume_run_api_v1_agent_runs__run_id__resume_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 run_id: string;
             };
@@ -5990,6 +6771,343 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_batches_api_v1_batches_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_batch_api_v1_batches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_batch_api_v1_batches__batch_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_batch_api_v1_batches__batch_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_batch_api_v1_batches__batch_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_reports_api_v1_batches__batch_id__reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchReportsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchReportsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_report_api_v1_batches__batch_id__reports__doc_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                batch_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_batch_api_v1_batches__batch_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_batch_api_v1_batches__batch_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -6564,7 +7682,10 @@ export interface operations {
     create_conversation_api_v1_conversations_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6763,7 +7884,10 @@ export interface operations {
     post_message_api_v1_conversations__conversation_id__messages_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 conversation_id: string;
             };
@@ -7528,7 +8652,10 @@ export interface operations {
     create_extraction_api_v1_extractions_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7759,7 +8886,10 @@ export interface operations {
     retry_extraction_api_v1_extractions__run_id__retry_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 run_id: string;
             };
@@ -7774,6 +8904,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_service_states_api_v1_processing_services_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceStatesOut"];
+                };
+            };
+        };
+    };
+    list_stopped_steps_api_v1_processing_stopped_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoppedStepsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_stopped_steps_api_v1_processing_stopped_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryStoppedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryStoppedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stopped_retry_cost_api_v1_processing_stopped_retry_cost_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                step_id?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryCostOut"];
                 };
             };
             /** @description Validation Error */
@@ -7973,6 +9221,75 @@ export interface operations {
             };
         };
     };
+    report_processing_api_v1_reports__doc_id__processing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_report_processing_api_v1_reports__doc_id__processing_retry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_api_v1_research_get: {
         parameters: {
             query?: {
@@ -8073,7 +9390,10 @@ export interface operations {
     generate_report_api_v1_research_reports_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8360,7 +9680,10 @@ export interface operations {
     extend_session_api_v1_research__session_id__messages_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 session_id: string;
             };

@@ -194,4 +194,4 @@ class DownVectorStore:
     def _down(self, *_a: object, **_k: object) -> object:
         raise ConnectionRefusedError("milvus: connection refused (harness fault)")
 
-    search = search_text = upsert = count = delete_document = _down
+    search = search_text = upsert = count = delete_document = delete_missing = _down

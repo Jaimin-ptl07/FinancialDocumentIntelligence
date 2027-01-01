@@ -8,6 +8,8 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
+from fdi.modules.documents import ProcessingOut
+
 
 class CompanyOut(BaseModel):
     id: str
@@ -83,7 +85,10 @@ class ReportOut(BaseModel):
     # The latest manual change to its Company or Fiscal year: who and when.
     last_change: ChangeOut | None
     bases_present: list[str]
+    # "ready" once it can be searched, "failed" or "processing": kept for callers that only
+    # ask whether it can be researched. `processing` says what happened, in plain words.
     processing_status: str
+    processing: ProcessingOut
     # Pages as OCR read them; None before OCR has run.
     page_count: int | None = None
     # UX2 (#83): when it was uploaded, and how far ingestion has got.

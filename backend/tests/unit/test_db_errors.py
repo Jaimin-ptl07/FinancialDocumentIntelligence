@@ -16,6 +16,7 @@ def _wrapped(orig: Exception, *, lost: bool = False) -> DBAPIError:
     builtins.TimeoutError(), TimeoutError("pool"),
     asyncpg.ConnectionDoesNotExistError("closed in the middle of operation"),
     asyncpg.CannotConnectNowError("starting up"), asyncpg.TooManyConnectionsError("full"),
+    asyncpg.IdleInTransactionSessionTimeoutError("stood idle"),
     _wrapped(Exception("closed"), lost=True), _wrapped(asyncpg.AdminShutdownError("bye")),
 ])
 def test_a_connection_that_failed(exc: Exception) -> None:

@@ -4,6 +4,8 @@
 //   c-airtel one report failed and one still processing; no facts yet
 //   c-sun    no reports at all
 
+import { processingIn } from "./fixtures-processing.mjs";
+
 // Relative to the moment the shots are taken, so nothing reads as the future.
 const day = (n) => new Date(Date.now() - 600_000 - n * 86_400_000).toISOString();
 const CRORE = 1e7;
@@ -11,12 +13,12 @@ const unit = { label: "₹ crore", currency: "INR", scale: "10000000", printed: 
 
 // ------------------------------------------------------------------ reports
 
-const report = (over) => ({
+export const report = (over) => ({
   doc_id: "d-tcs-26", doc_key: "company/c-tcs/FY2025-26/annual_report", version: 1,
   filename: "TCS-Annual-Report-2025-26.pdf", fiscal_year: "FY2025-26", fiscal_year_confidence: "high",
   fiscal_year_reason: null, fiscal_year_method: null, period_start: "2025-04-01", period_end: "2026-03-31",
   report_type: "annual_report", company_id: "c-tcs", link_status: "linked", link_method: "cin", link_reason: null,
-  candidates: null, last_change: null, bases_present: ["consolidated", "standalone"], processing_status: "ready",
+  candidates: null, last_change: null, bases_present: ["consolidated", "standalone"], processing_status: "ready", processing: processingIn("finished"),
   page_count: 348, uploaded_at: day(2), stages_done: 21, stages_total: 21, failed_stage: null, ...over,
 });
 
@@ -30,16 +32,17 @@ const reportsByCompany = {
   "c-airtel": [
     report({
       doc_id: "d-air-26", company_id: "c-airtel", filename: "Bharti-Airtel-Integrated-Report-2025-26.pdf",
-      processing_status: "processing", stages_done: 9, stages_total: 21, bases_present: [], page_count: 412, uploaded_at: day(0.01),
+      processing_status: "processing", processing: processingIn("processing"), stages_done: 9, stages_total: 21, bases_present: [], page_count: 412, uploaded_at: day(0.01),
     }),
     report({
       doc_id: "d-air-25", company_id: "c-airtel", filename: "Bharti-Airtel-Integrated-Report-2024-25.pdf", fiscal_year: "FY2024-25",
-      processing_status: "failed", failed_stage: "structure", stages_done: 2, stages_total: 21, bases_present: [], page_count: 398, uploaded_at: day(0.02),
+      processing_status: "failed", processing: processingIn("stopped"), failed_stage: "structure", stages_done: 2, stages_total: 21, bases_present: [], page_count: 398, uploaded_at: day(0.02),
     }),
     report({
       doc_id: "d-air-xx", company_id: "c-airtel", filename: "Airtel-Africa-plc-Annual-Report-2025.pdf", fiscal_year: "FY2024-25",
       link_status: "awaiting_confirmation", link_method: "asserted_by_invitee",
       link_reason: "Uploaded into Bharti Airtel Limited, but the report prints the name of Airtel Africa plc and no CIN.",
+      processing: processingIn("with_gaps", { message: "Search ready. Figures waiting for you to confirm the Company", figures: "needs_confirmation", gaps: ["Figures waiting for you to confirm the Company"], can_retry: false }),
       candidates: { cins: [], names: ["Airtel Africa plc"], companies: [] }, page_count: 286, uploaded_at: day(0.03),
     }),
   ],
@@ -332,7 +335,6 @@ export const routes = [
   ["GET", /^\/api\/v1\/reports\/([^/]+)$/, (_u, m) => allReports.find((r) => r.doc_id === m[1]) ?? allReports[0]],
   ["GET", /^\/documents\/([^/]+)\/file$/, { __raw: { status: 200, contentType: "application/pdf", body: pdf } }],
   ["GET", /^\/documents\/([^/]+)\/artifacts\/(fog_objects|fog_mapping|fog_reason)$/, (_u, m) => artifacts[m[2]]],
-  ["GET", /^\/documents\/([^/]+)\/stages$/, { stages: [] }],
   ["GET", /^\/documents\/([^/]+)$/, (_u, m) => {
     const r = allReports.find((x) => x.doc_id === m[1]) ?? allReports[0];
     return { id: r.doc_id, checksum: "c0ffee", filename: r.filename, byte_size: 9_400_000, doc_key: r.doc_key, version: r.version, content_type: "application/pdf" };

@@ -15,7 +15,7 @@ the package is imported. Importing any `fdi.modules.facts.domain` module runs th
 `__init__` first; loading the service and the stages eagerly would make every pure
 domain import (agents' `core.claims` reads `domain.financial_facts`) pull in
 sqlalchemy, the companies and documents repositories and the model clients -- and
-would register the five FOG stages as an import side effect. Stages register only
+would register facts' stages as an import side effect. Stages register only
 when the collector imports `fdi.modules.facts.stages` (or a stage is named).
 """
 
@@ -23,10 +23,14 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    # Asking for a Report's facts to be stored again, with the correction that needs it.
+    from fdi.modules.facts.requests import request_facts
+
     # Service: the Financial fact service, its refusal, projecting one Report in its
     # own session (the worker, the API and `fdi-facts`), reading the standard schema
     # document, and the Report-erase hook the composition root registers (R3.4).
     from fdi.modules.facts.service import (
+        ArtifactUnreadable,
         FinancialFactsError,
         FinancialFactService,
         project_document,
@@ -34,12 +38,13 @@ if TYPE_CHECKING:
         register_erase_hooks,
     )
 
-    # Stages: the mapping stage the registry eval runs off-DAG, and the reasoning
-    # stage whose completion triggers a projection.
+    # Stages: the mapping stage the registry eval runs off-DAG, and the reasoning stage.
     from fdi.modules.facts.stages.fog_mapping import FogMappingStage
     from fdi.modules.facts.stages.fog_reason import FogReasonStage
 
 _EXPORTS: dict[str, str] = {
+    "request_facts": "fdi.modules.facts.requests",
+    "ArtifactUnreadable": "fdi.modules.facts.service",
     "FinancialFactsError": "fdi.modules.facts.service",
     "FinancialFactService": "fdi.modules.facts.service",
     "project_document": "fdi.modules.facts.service",
@@ -66,11 +71,13 @@ def __dir__() -> list[str]:
 
 __all__ = [
     # service
+    "ArtifactUnreadable",
     "FinancialFactService",
     "FinancialFactsError",
     "project_document",
     "read_json_document",
     "register_erase_hooks",
+    "request_facts",
     # stages
     "FogMappingStage",
     "FogReasonStage",

@@ -4,6 +4,7 @@ the Invitee who owns a Conversation can see or touch it; `/ask` runs the
 supervisor and keeps its response contract."""
 
 import json
+import uuid
 from contextlib import asynccontextmanager
 
 import pytest
@@ -186,3 +187,29 @@ async def test_ask_runs_the_supervisor_and_keeps_its_contract(
         assert body["claims"][0]["status"] == "verified" and body["not_verified"] == []
         run = await run_row(session_factory, run_id)
         assert run.status == "completed"
+
+
+async def test_a_first_question_sent_again_ends_in_the_same_conversation_and_run(
+    make_client, acme
+) -> None:
+    """The screen sends both requests again, with the key they had (#231)."""
+    key = {"Idempotency-Key": str(uuid.uuid4())}
+    async with make_client() as client:
+        async def first_question() -> tuple[dict, dict]:
+            made = await client.post("/api/v1/conversations", headers=key,
+                                     json={"title": "ACME", "company_id": acme.company_id})
+            assert made.status_code == 201, made.text
+            posted = await client.post(
+                f"/api/v1/conversations/{made.json()['conversation_id']}/messages",
+                headers=key, json={"message": "What was revenue?"})
+            assert posted.status_code == 202, posted.text
+            return made.json(), posted.json()
+
+        first, again = await first_question(), await first_question()
+        listed = (await client.get("/api/v1/conversations")).json()["conversations"]
+        thread = (await client.get(
+            f"/api/v1/conversations/{first[0]['conversation_id']}/messages")).json()
+        runs = (await client.get("/api/v1/agent-runs")).json()["runs"]
+    assert again == first
+    assert len(listed) == 1 and len(runs) == 1
+    assert [m["role"] for m in thread["messages"]] == ["user"]

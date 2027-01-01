@@ -135,10 +135,12 @@ async def test_a_conversation_saved_as_a_session_is_reopened_and_extended(
         assert again.status_code == 422  # one session per Conversation
 
         # Extend: a follow-up starts from the session's Findings, saves into it.
-        posted = await client.post(f"/api/v1/research/{session_id}/messages",
-                                   json={"message": "And profit after tax?"})
+        posted, again = [await client.post(
+            f"/api/v1/research/{session_id}/messages", headers={"Idempotency-Key": session_id},
+            json={"message": "And profit after tax?"}) for _ in range(2)]
         assert posted.status_code == 202, posted.text
         follow = posted.json()
+        assert (again.status_code, again.json()) == (202, follow), "it was sent again"
         assert follow["conversation_id"] == conversation_id
         run = await run_row(session_factory, follow["run_id"])
         assert run.research_session_id == session_id
@@ -172,10 +174,13 @@ async def test_a_research_report_is_generated_exported_and_private(
         refused = await owner.post("/api/v1/research-reports", json={
             "research_session_id": session_id, "kind": "custom"})
         assert refused.status_code == 422  # a custom report needs instructions
-        r = await owner.post("/api/v1/research-reports", json={
-            "research_session_id": session_id, "kind": "financial_analysis"})
+        r, again = [await owner.post(
+            "/api/v1/research-reports", headers={"Idempotency-Key": session_id},
+            json={"research_session_id": session_id, "kind": "financial_analysis"})
+            for _ in range(2)]
         assert r.status_code == 202, r.text
         accepted = r.json()
+        assert (again.status_code, again.json()) == (202, accepted), "it was sent again"
         report_id = accepted["research_report_id"]
         pending = (await owner.get(f"/api/v1/research-reports/{report_id}")).json()
         assert pending["status"] == "generating" and pending["body"] is None

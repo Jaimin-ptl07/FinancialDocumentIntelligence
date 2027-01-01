@@ -78,10 +78,15 @@ def usage_cost_usd(e: type[LlmUsageEvent], prices: UsagePrices) -> ColumnElement
     return func.coalesce(e.cost_usd, legacy, type_=Numeric(24, 8))
 
 
+def ocr_counted(read_id: ColumnElement[str]) -> ColumnElement[bool]:
+    """Whether the OCR read with this id is in the ledger, for a query of another module."""
+    return select(OcrUsageEvent.id).where(OcrUsageEvent.id == read_id).exists()
+
+
 class UsageRepository:
     """Writes the usage ledger (`llm_usage_event`, `ocr_usage_event`) and reads
     an owner's spend from it. Other modules write the ledger only through it
-    (R10.1): documents records OCR usage and drops a Report's rows here."""
+    (R10.1): documents records OCR usage and detaches a Report's rows here."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -178,6 +183,7 @@ class UsageRepository:
         page_count: int,
         azure_model: str,
         duration_ms: int,
+        uncertain: bool = False,
     ) -> None:
         """One billed OCR read (costing feature), flushed on the caller's
         session. Moved verbatim from documents' `RegistryRepository` (R10.1)."""
@@ -185,22 +191,34 @@ class UsageRepository:
             OcrUsageEvent(
                 id=id, doc_id=doc_id, stage_run_id=stage_run_id,
                 correlation_id=correlation_id, page_count=page_count,
-                azure_model=azure_model, duration_ms=duration_ms,
+                azure_model=azure_model, duration_ms=duration_ms, uncertain=uncertain,
             )
         )
         await self._s.flush()
 
-    async def delete_for_document(self, doc_id: str) -> None:
-        """Delete a Report's usage rows -- OCR first, then LLM -- on the caller's
-        session, without a flush: the caller deletes the rows they reference
-        (stage_run, then document) and flushes. Moved verbatim from documents'
-        `DocumentRepository.delete` (R10.1)."""
+    async def ocr_pages(self, id: str) -> int | None:
+        """The pages this read was counted with, or None if it was not counted."""
+        pages: int | None = await self._s.scalar(
+            select(OcrUsageEvent.page_count).where(OcrUsageEvent.id == id))
+        return pages
+
+    async def confirm_ocr_usage(self, id: str, *, page_count: int) -> None:
+        """The result of an uncertain charge has come, with its real number of pages."""
         await self._s.execute(
-            delete(OcrUsageEvent).where(OcrUsageEvent.doc_id == doc_id)
-        )
-        await self._s.execute(
-            delete(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
-        )
+            update(OcrUsageEvent)
+            .where(OcrUsageEvent.id == id, OcrUsageEvent.uncertain)
+            .values(page_count=page_count, uncertain=False)
+            .execution_options(synchronize_session=False))
+
+    async def detach_from_document(self, doc_id: str) -> None:
+        """Before a Report and its steps are deleted: its usage rows stay, without saying
+        whose they were. The money was spent, so no total, and no Invitee's daily spend,
+        may shrink by a deletion."""
+        for event in (OcrUsageEvent, LlmUsageEvent):
+            await self._s.execute(
+                update(event).where(event.doc_id == doc_id)
+                .values(doc_id=None, stage_run_id=None)
+                .execution_options(synchronize_session=False))
 
 
 @dataclass(frozen=True)

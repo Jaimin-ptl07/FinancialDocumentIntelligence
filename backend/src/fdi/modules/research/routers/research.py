@@ -44,7 +44,13 @@ from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import StoreDep
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
+from fdi.modules.jobs import (
+    IdempotencyDep,
+    JobAccepted,
+    JobDispatcherDep,
+    RateLimitsDep,
+    submit_job,
+)
 from fdi.modules.research.models import ResearchReportRow
 from fdi.modules.research.presenters import (
     analytics_out,
@@ -246,14 +252,16 @@ async def extend_session(
     session_id: str, body: MessageIn, session: SessionDep, user_id: CurrentUserDep,
     agent_client: AgentClientDep, dispatcher: JobDispatcherDep, limits: RateLimitsDep,
     budget: AgentBudgetDep, graphs: AgentGraphsDep, correlation_id: CorrelationIdDep,
-    response: Response,
-) -> PostedOut:
+    response: Response, idempotency: IdempotencyDep,
+) -> PostedOut | Response:
     """A follow-up question in the session: asked in its Conversation (one is
     created on first use), answered from its Findings onwards, and saved into
     it when the run finishes."""
     if agent_client is None:
         raise HTTPException(status_code=503, detail="research is not configured: missing "
                                                     "agent_client")
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     research = ResearchService(session)
     try:
         conversation_id = await research.ensure_conversation(session_id, user_id)
@@ -276,17 +284,21 @@ async def extend_session(
                 "question": body.message})
         return result.outbox_id
 
+    def answer(accepted: JobAccepted) -> PostedOut:
+        [p] = posted
+        return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
+                         run_id=p.run_id, job_id=accepted.job_id)
+
     try:
         accepted = await submit_job(
             session, dispatcher, limits, response, user_id=user_id, kind="ask",
             params={"question": body.message, "conversation_id": conversation_id,
                     "research_session_id": session_id},
-            correlation_id=correlation_id, enqueue=enqueue)
+            correlation_id=correlation_id, enqueue=enqueue, idempotency=idempotency,
+            answer=answer)
     except RunRejected as exc:
         raise refused(exc) from exc
-    p = posted[0]
-    return PostedOut(conversation_id=p.conversation_id, message_id=p.message_id,
-                     run_id=p.run_id, job_id=accepted.job_id)
+    return answer(accepted)
 
 
 # --------------------------------------------------------------------------
@@ -326,7 +338,8 @@ async def generate_report(
     body: ReportIn, session: SessionDep, user_id: CurrentUserDep, agent_client: AgentClientDep,
     dispatcher: JobDispatcherDep, limits: RateLimitsDep, budget: AgentBudgetDep,
     graphs: AgentGraphsDep, correlation_id: CorrelationIdDep, response: Response,
-) -> ReportAccepted:
+    idempotency: IdempotencyDep,
+) -> ReportAccepted | Response:
     """Generate a Research report from one of my sessions: an Agent run of
     the Reporting agent, admitted like `/ask`. Follow it at
     `/api/v1/agent-runs/{run_id}/events`; the report is at
@@ -334,6 +347,8 @@ async def generate_report(
     if agent_client is None:
         raise HTTPException(status_code=503, detail="research reports are not configured: "
                                                     "missing agent_client")
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     try:
         research_session = await ResearchService(session).get(body.research_session_id,
                                                                user_id)
@@ -361,17 +376,21 @@ async def generate_report(
         )
         return submitted.run.outbox_id
 
+    def answer(accepted: JobAccepted) -> ReportAccepted:
+        [m] = made
+        return ReportAccepted(research_report_id=m.report_id,
+                              research_session_id=body.research_session_id,
+                              run_id=m.run.run_id, job_id=accepted.job_id)
+
     try:
         accepted = await submit_job(
             session, dispatcher, limits, response, user_id=user_id, kind="research_report",
             params={"research_session_id": body.research_session_id, "kind": body.kind.value},
-            correlation_id=correlation_id, enqueue=enqueue)
+            correlation_id=correlation_id, enqueue=enqueue, idempotency=idempotency,
+            answer=answer)
     except RunRejected as exc:
         raise refused(exc) from exc
-    m = made[0]
-    return ReportAccepted(research_report_id=m.report_id,
-                          research_session_id=body.research_session_id,
-                          run_id=m.run.run_id, job_id=accepted.job_id)
+    return answer(accepted)
 
 
 @router.get("/research-reports", response_model=ReportListOut)

@@ -489,12 +489,18 @@ async def filed_report(session_factory, store) -> dict[str, str]:
 # also an Audit event test: a request answered 2xx must have written EXACTLY
 # one `audit_event` row (with one of the route's declared actions) under its
 # request id, and a request answered otherwise must have written none -- its
-# transaction rolled back. The sentinel watches requests at the correlation-id
+# transaction rolled back. So must a request that was sent again and got the stored
+# answer of the first (#231). The sentinel watches requests at the correlation-id
 # middleware every app installs, so no test has to opt in.
 
 # Routes allowed to answer 2xx without a row: re-uploading bytes FDI already
-# holds returns the existing Report and changes nothing.
-_AUDIT_MAY_SKIP = frozenset({"report.uploaded"})
+# holds returns the existing Report and changes nothing, and a second press of Retry
+# finds all of it asked for already.
+_AUDIT_MAY_SKIP = frozenset({
+    "report.uploaded", "report.processing_retried", "batch.report_retried"})
+
+# Routes that change several Reports at once: one row for each, every one the declared action.
+_AUDIT_WRITES_MANY = frozenset({"/api/v1/processing/stopped/retry"})
 
 # Declared action -> further actions the same 2xx request may also write.
 # Starting a registry eval first reaps any eval left queued or running past
@@ -515,7 +521,7 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
     from fdi.api import middleware
     from fdi.modules.audit.dependencies import AUDITED
 
-    seen: list[tuple[object, str, str, int | None, str | None]] = []
+    seen: list[tuple[object, str, str, int | None, str | None, bool]] = []
     original = middleware.CorrelationIdMiddleware.__call__
 
     async def watched(self, scope, receive, send):  # type: ignore[no-untyped-def]
@@ -530,13 +536,16 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
                 for name, value in message.get("headers", []):
                     if name.decode().lower() == middleware.HEADER:
                         answer["request_id"] = value.decode()
+                    if name.decode().lower() == "idempotency-replayed":
+                        answer["replayed"] = True
             await send(message)
 
         try:
             await original(self, scope, receive, capture)
         finally:
             seen.append((scope.get("endpoint"), scope["method"], scope["path"],
-                         answer.get("status"), answer.get("request_id")))  # type: ignore[arg-type]
+                         answer.get("status"), answer.get("request_id"),  # type: ignore[arg-type]
+                         "replayed" in answer))
 
     monkeypatch.setattr(middleware.CorrelationIdMiddleware, "__call__", watched)
     yield
@@ -563,17 +572,22 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
 
     found = asyncio.run(actions_by_request())
     problems = []
-    for endpoint, method, path, status, rid in checks:
+    for endpoint, method, path, status, rid, replayed in checks:
         declared = AUDITED[endpoint]  # type: ignore[index]
         actions = found.get(rid or "", [])
         ok_status = status is not None and 200 <= status < 300
-        if ok_status:
+        if replayed:
+            if actions:
+                problems.append(f"{method} {path} -> {status}: a stored answer, yet wrote "
+                                f"{actions}")
+        elif ok_status:
             extra = frozenset().union(*(_AUDIT_MAY_ALSO_WRITE.get(a, frozenset())
                                         for a in declared))
             own = [a for a in actions if a in declared]
-            if len(own) == 1 and all(a in declared or a in extra for a in actions):
+            many = path in _AUDIT_WRITES_MANY and len(own) > 1
+            if (len(own) == 1 or many) and all(a in declared or a in extra for a in actions):
                 continue
-            if not actions and declared <= _AUDIT_MAY_SKIP:
+            if not actions and declared & _AUDIT_MAY_SKIP:
                 continue
             problems.append(f"{method} {path} -> {status}: expected one of {sorted(declared)} "
                             f"once, found {actions}")
