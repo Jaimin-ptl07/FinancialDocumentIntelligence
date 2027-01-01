@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents.domain.batch import batch_share
+from fdi.modules.documents.domain.batch import PauseReason, batch_share
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.models import ProcessingRun, StageStatus
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
@@ -235,7 +235,8 @@ async def run_step(
             except StepYield as stop:
                 log.info("step.yielded", step_id=step_id, doc_id=step.doc_id,
                          stage=step.stage, reason=stop.reason)
-                return await ending.given_back()
+                return await ending.given_back(
+                    has_to_pay=stop.reason == PauseReason.SPENDING_LIMIT)
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
@@ -353,13 +354,14 @@ class _Ending:
 
         return await self._record(end, lambda s: self._use.report_end(s, made))
 
-    async def given_back(self) -> tuple[str, ...]:
+    async def given_back(self, *, has_to_pay: bool) -> tuple[str, ...]:
         """The step stopped between two paid calls because its Batch may not go on. It waits
         as if this attempt had not begun. To its services this says what it has seen of
         them; a test that saw nothing is over, as the step is not running (`take_test`)."""
         async def write(s: AsyncSession) -> None:
             await RegistryRepository(s).lock_document(self._step.doc_id)
-            await StepRepository(s).give_back(self._step.id, self._token)
+            await StepRepository(s).give_back(
+                self._step.id, self._token, has_to_pay=has_to_pay)
             await self._record_usage(s)
             await self._use.report(s)
 

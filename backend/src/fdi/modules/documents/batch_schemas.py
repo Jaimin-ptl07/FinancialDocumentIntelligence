@@ -49,7 +49,9 @@ class OutcomesOut(BaseModel):
 
 
 class BatchOut(BaseModel):
-    """`spent_inr` counts what was paid for in the Batch, also for deleted Reports."""
+    """`spent_inr` counts what was paid for in the Batch, also for deleted Reports.
+    `estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one
+    is sent to Azure nobody has counted its pages, and it is taken to have 500."""
 
     id: str
     name: str
@@ -58,6 +60,7 @@ class BatchOut(BaseModel):
     pause_reason: Literal["person", "spending_limit"] | None
     spending_limit_inr: float
     spent_inr: float
+    estimated_ocr_inr: float
     outcomes: OutcomesOut
     created_at: datetime
     started_at: datetime | None

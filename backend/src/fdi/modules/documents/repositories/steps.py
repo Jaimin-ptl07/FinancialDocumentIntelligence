@@ -16,6 +16,7 @@ from typing import Final
 from sqlalchemy import delete, extract, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.batch import PauseReason
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.repositories.batches import BatchRepository, due_since, in_batch
 from fdi.modules.documents.repositories.dispatch import lock_for_all
@@ -254,7 +255,7 @@ class StepRepository:
                    StageRun.processing_run_id.is_not(None),
                    or_(StageRun.available_at.is_(None), StageRun.available_at <= now))
             .values(status=StageStatus.RUNNING, lease_token=token, started_at=now,
-                    heartbeat_at=now, updated_at=now, error=None)
+                    heartbeat_at=now, updated_at=now, error=None, error_kind=None)
             .returning(StageRun.processing_run_id, StageRun.doc_id, StageRun.stage_name,
                        StageRun.attempt, StageRun.correlation_id)
             .execution_options(synchronize_session=False)
@@ -302,12 +303,16 @@ class StepRepository:
             raise
         return True
 
-    async def give_back(self, step_id: str, token: str) -> None:
+    async def give_back(
+        self, step_id: str, token: str, *, has_to_pay: bool = False
+    ) -> None:
         """Have a running step wait again, as if this attempt had not begun. Whoever asked
-        for it once more while it ran is served by the attempt that follows."""
+        for it once more while it ran is served by the attempt that follows. `has_to_pay`:
+        its Batch is at its spending limit, and holds it back from now on (`held_back`)."""
         await self._update_running(
             step_id, token, status=StageStatus.QUEUED, lease_token=None, started_at=None,
-            heartbeat_at=None, dispatched_at=None, rerun_requested=False)
+            heartbeat_at=None, dispatched_at=None, rerun_requested=False,
+            error_kind=PauseReason.SPENDING_LIMIT if has_to_pay else None)
 
     async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
         """Record why the step ended; `error` is the technical text, for admins only.

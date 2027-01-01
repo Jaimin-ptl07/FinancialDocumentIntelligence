@@ -1,6 +1,7 @@
 """The PDFs sent to OCR and what they cost (`OcrOperationRepository`; E2 spec §6.2). The
 caller owns the transaction, and holds the Report's lock (`lock_document`)."""
 
+from collections.abc import Collection
 from datetime import datetime
 from decimal import Decimal
 from typing import Final
@@ -14,7 +15,7 @@ from fdi.modules.documents.domain.ocr_operation import (
     RESULT_KEPT,
     OcrState,
 )
-from fdi.modules.documents.models import OcrOperation
+from fdi.modules.documents.models import OcrOperation, StageRun, StageStatus
 from fdi.modules.documents.repositories.steps import INR_PLACES, StepRepository
 from fdi.modules.usage import UsageRepository
 
@@ -104,6 +105,32 @@ class OcrOperationRepository:
         operation = await self.open(doc_id)
         if operation is not None:
             await self.charge(operation, uncertain=True)
+
+    async def estimates(
+        self, doc_ids: Collection[str], *, page_price_inr: Decimal
+    ) -> dict[str, Decimal]:
+        """What reading the PDF of each of these Reports will still cost, by what is on
+        record. Nothing if it was read, or is being read and was counted. The pages are those
+        counted when the PDF was last sent: before that nobody has, and it is taken to have
+        `ASSUMED_PAGES`."""
+        if not doc_ids:
+            return {}
+        found = dict.fromkeys(doc_ids, ASSUMED_PAGES * page_price_inr)
+        sent = await self._s.scalars(
+            select(OcrOperation).where(OcrOperation.doc_id.in_(list(doc_ids)))
+            .order_by(OcrOperation.submitted_at, OcrOperation.id))
+        for operation in sent:  # the last one of each Report counts
+            pages = ASSUMED_PAGES if operation.pages is None else operation.pages
+            reading = operation.state in OPEN_STATES
+            found[operation.doc_id] = pages * (
+                operation.page_price_inr if reading else page_price_inr)
+            if reading and await UsageRepository(self._s).ocr_pages(operation.id) is not None:
+                found[operation.doc_id] = Decimal(0)
+        read = await self._s.scalars(
+            select(StageRun.doc_id).where(
+                StageRun.doc_id.in_(list(doc_ids)), StageRun.stage_name == "ocr",
+                StageRun.status == StageStatus.DONE).distinct())
+        return found | dict.fromkeys(read, Decimal(0))
 
     async def lost_count(self, doc_id: str) -> int:
         """How many PDFs were sent for the Report with no result to show for it, since a

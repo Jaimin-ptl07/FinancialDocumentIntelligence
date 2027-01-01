@@ -4,12 +4,14 @@ Every route is for admins only, and every change is recorded in the Audit log wi
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from decimal import Decimal
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
@@ -31,6 +33,7 @@ from fdi.modules.documents.dependencies import (
     ReportStatusesDep,
     ResolverDep,
 )
+from fdi.modules.documents.domain.batch import PauseReason
 from fdi.modules.documents.presenters import no_report, retry_refusals
 from fdi.modules.documents.repositories.batches import (
     BatchReport,
@@ -40,8 +43,10 @@ from fdi.modules.documents.repositories.batches import (
 )
 from fdi.modules.documents.schemas import ProcessingOut, RetryIn
 from fdi.modules.documents.services import batches as service
+from fdi.modules.documents.services.ocr_operations import OcrSettings
 from fdi.modules.documents.services.report_retry import AcceptedCost
 from fdi.modules.documents.services.report_statuses import ReportStatuses
+from fdi.modules.documents.services.spending import estimate_inr
 from fdi.modules.identity import AdminUserDep
 from fdi.observability.correlation import CorrelationIdDep
 
@@ -57,6 +62,9 @@ def _problems() -> Iterator[None]:
         yield
     except (service.NoSuchBatch, service.NoSuchReport) as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except service.LimitReached as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, {
+            "message": str(exc), "reason": PauseReason.SPENDING_LIMIT.value}) from exc
     except service.BatchRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
@@ -84,7 +92,9 @@ async def list_batches(
     batches = BatchRepository(session)
     page, total = await batches.page(limit=limit, offset=offset)
     totals = await batches.totals([batch.id for batch in page])
-    return BatchListOut(batches=[BatchOut(**_fields(b, totals[b.id])) for b in page], total=total)
+    estimates = await _estimates(session, [batch.id for batch in page])
+    return BatchListOut(total=total, batches=[
+        BatchOut(**_fields(b, totals[b.id], estimates[b.id])) for b in page])
 
 
 @router.get("/{batch_id}", response_model=BatchDetailOut)
@@ -163,9 +173,11 @@ async def retry_report(
     money. A finished Batch runs again; a paused one stays paused.
 
     The cost is accepted, and a 409 gives its `reason`, as for
-    `POST /reports/{id}/processing/retry`. It is none of the day's retries."""
+    `POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch
+    at its spending limit is not opened again for what costs money: `spending_limit`."""
     agreed = body or RetryIn()
-    with _problems(), retry_refusals(doc_id, passing=(service.NoSuchBatch, service.NoSuchReport)):
+    with _problems(), retry_refusals(doc_id, passing=(
+            service.NoSuchBatch, service.NoSuchReport, service.LimitReached)):
         retry = await service.retry_report(
             session, resolver, statuses, batch_id, doc_id, user_id=user_id,
             accepted=AcceptedCost(agreed.accepted_cost_inr, agreed.accept_unknown_cost),
@@ -219,6 +231,7 @@ async def resume_batch(
     batch_id: str, session: SessionDep, statuses: ReportStatusesDep, dispatcher: DispatcherDep,
     user_id: AdminUserDep,
 ) -> BatchDetailOut:
+    """409 with the reason `spending_limit` while the limit is not above what was spent."""
     with _problems():
         await service.resume_batch(session, batch_id)
     _audit(session, "batch.resumed", batch_id, user_id, "resumed a Batch")
@@ -245,19 +258,29 @@ async def _detail(
     if batch is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no Batch {batch_id}")
     totals = (await batches.totals([batch_id]))[batch_id]
+    estimate = (await _estimates(session, [batch_id]))[batch_id]
     reports = await batches.reports(batch_id)
     shown = await statuses.of(
         session, [r.doc_id for r in reports if r.doc_id is not None], for_batch=batch_id)
-    return BatchDetailOut(**_fields(batch, totals), reports=[
+    return BatchDetailOut(**_fields(batch, totals, estimate), reports=[
         _report(r, shown.get(r.doc_id or "")) for r in reports])
 
 
-def _fields(batch: BatchRow, totals: BatchTotals) -> dict[str, Any]:
+async def _estimates(session: AsyncSession, batch_ids: list[str]) -> dict[str, Decimal]:
+    """What OCR will still cost in each of these Batches."""
+    unfinished = await BatchRepository(session).unfinished_reports(batch_ids)
+    price = OcrSettings.from_settings(get_settings()).page_price_inr
+    return {batch_id: await estimate_inr(session, doc_ids, page_price_inr=price)
+            for batch_id, doc_ids in unfinished.items()}
+
+
+def _fields(batch: BatchRow, totals: BatchTotals, estimated_ocr: Decimal) -> dict[str, Any]:
     return {
         "id": batch.id, "name": batch.name, "owner_id": batch.owner_id,
         "status": batch.status.value, "pause_reason": batch.pause_reason,
         "spending_limit_inr": float(batch.spending_limit_inr),
         "spent_inr": float(totals.spent_inr),
+        "estimated_ocr_inr": float(estimated_ocr),
         "outcomes": OutcomesOut(**{outcome or "unfinished": count
                                    for outcome, count in totals.outcomes.items()}),
         "created_at": batch.created_at, "started_at": batch.started_at,

@@ -17,6 +17,7 @@ from fdi.modules.documents.pipeline.failures import (
     FailureKind,
     public_message,
 )
+from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.status import BatchRef, StepRow
 from fdi.modules.documents.schemas import ProcessingOut, StepOut
 from fdi.modules.documents.services.report_facts import (
@@ -82,8 +83,23 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
 
 
 def _held_by(facts: StatusFacts) -> BatchRef | None:
+    """The Batch, if it keeps every step of the Report that is queued from starting."""
     batch = facts.open_run.batch if facts.open_run is not None else None
-    return batch if batch is not None and batch.held else None
+    if batch is None or batch.held:
+        return batch
+    queued = [row.stage for _, row in _queued(facts)]
+    return batch if batch.at_limit and queued and PAID_STAGES.issuperset(queued) else None
+
+
+def _of_run(facts: StatusFacts) -> list[tuple[StepFacts, StepRow]]:
+    """The steps the open run has begun with, as they are in it."""
+    run = facts.open_run
+    return [(step, step.latest) for step in facts.steps
+            if step.latest is not None and run is not None and step.latest.run_id == run.id]
+
+
+def _queued(facts: StatusFacts) -> list[tuple[StepFacts, StepRow]]:
+    return [(step, row) for step, row in _of_run(facts) if row.status == StageStatus.QUEUED]
 
 
 def _updating(facts: StatusFacts) -> bool:
@@ -101,23 +117,21 @@ def _updating(facts: StatusFacts) -> bool:
 
 
 def _at_work(facts: StatusFacts, now: datetime) -> _Now:
-    run = facts.open_run
-    of_run = [step for step in facts.steps
-              if step.latest is not None and run is not None and step.latest.run_id == run.id]
-    for step in of_run:
-        if step.latest is not None and step.latest.status == StageStatus.RUNNING:
-            return _processing(facts, step.latest)
+    of_run, queued = _of_run(facts), _queued(facts)
+    for _, row in of_run:
+        if row.status == StageStatus.RUNNING:
+            return _processing(facts, row)
     if (batch := _held_by(facts)) is not None:
         return _held(facts, batch)
-    queued = [(step, step.latest) for step in of_run
-              if step.latest is not None and step.latest.status == StageStatus.QUEUED]
+    started = len(queued) < len(of_run) or any(row.attempt > 1 for _, row in queued)
+    batch = facts.open_run.batch if facts.open_run is not None else None
+    if batch is not None and batch.at_limit:  # the others wait for the limit
+        queued = [(step, row) for step, row in queued if row.stage not in PAID_STAGES]
     held = [(row, service) for _, row in queued if (service := _away(facts, row)) is not None]
     free = [(step, row) for step, row in queued if _away(facts, row) is None]
     due = [row for _, row in free if row.available_at is None or row.available_at <= now]
     if due:
-        if len(queued) == len(of_run) and all(row.attempt == 1 for _, row in queued):
-            return _waiting(facts, due[0])
-        return _processing(facts, due[0])
+        return _processing(facts, due[0]) if started else _waiting(facts, due[0])
     if free:
         return _retrying(facts, *min(free, key=lambda f: f[1].available_at or now), now)
     if held:
@@ -134,7 +148,8 @@ def _held(facts: StatusFacts, batch: BatchRef) -> _Now:
     """Whatever else its steps wait for, they wait for this first."""
     message = (f'Waiting for the Batch "{batch.name}" to start'
                if batch.status == BatchStatus.DRAFT
-               else f'Waiting: the Batch "{batch.name}" is paused')
+               else f'Waiting: the Batch "{batch.name}" has reached its spending limit'
+               if batch.at_limit else f'Waiting: the Batch "{batch.name}" is paused')
     step = next((step.name for step in facts.steps if step.latest is not None
                  and step.latest.status == StageStatus.QUEUED), None)
     return _Now("waiting", message, step=step)

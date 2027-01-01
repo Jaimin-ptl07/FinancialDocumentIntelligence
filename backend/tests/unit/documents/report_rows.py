@@ -42,12 +42,14 @@ class Report:
 
     def run(self, at: float, *, plan: tuple[str, ...] = PLAN, ended: bool = True,
             retry_of: str | None = None, requested: tuple[str, ...] = (),
-            batch: str | None = None) -> "Report":
+            batch: str | None = None,
+            pause_reason: str | None = None) -> "Report":
         """`batch`: the status of the Batch "Ten banks" that it belongs to."""
         self.runs.append(RunRow(
             id=f"run-{len(self.runs) + 1}", plan=plan, requested_steps=requested,
             retry_of=retry_of, requested_at=minutes(at), open=not ended,
-            batch=BatchRef("batch", "Ten banks", BatchStatus(batch)) if batch else None))
+            batch=BatchRef("batch", "Ten banks", BatchStatus(batch), pause_reason)
+            if batch else None))
         return self
 
     def step(self, stage: str, status: str = "done", at: float = -60, *, attempt: int = 1,

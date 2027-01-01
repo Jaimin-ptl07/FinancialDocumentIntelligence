@@ -56,6 +56,7 @@ class Batch:
 
     def __init__(self) -> None:
         self.status = BatchStatus.RUNNING
+        self.room = 1000  # so many more calls
 
     def __call__(self, session: object) -> "Batch":
         return self
@@ -70,15 +71,20 @@ class Batch:
         return BatchRow(batch_id, "Ten banks", "admin", self.status, None, None,  # type: ignore
                         datetime(2027, 1, 1, tzinfo=UTC), None, None)
 
-    async def why_stop(self, step_id: str) -> str | None:
+    async def why_stop(self, s: object, step_id: str) -> str | None:
+        """Stands in for `services/spending.py`."""
+        self.room -= 1
+        if self.room < 0:
+            return "spending_limit"
         return "paused" if self.status == BatchStatus.PAUSED else None
 
 
 @pytest.fixture
 def batch(monkeypatch: pytest.MonkeyPatch) -> Batch:
     batch = Batch()
-    for module in (step_module, paid_calls, processing):
+    for module in (step_module, processing):
         monkeypatch.setattr(module, "BatchRepository", batch)
+    monkeypatch.setattr(paid_calls, "why_stop", batch.why_stop)
     return batch
 
 
@@ -129,6 +135,37 @@ async def test_a_pause_stops_a_step_after_the_call_it_is_in(
     assert asking.asked == [0, 1, 2, 3, 4], "nothing is asked twice"
     assert [(s.status, s.attempt) for s in worker.steps] == [("done", 1)]
     assert worker.runs[-1].outcome == "complete"
+
+
+async def test_the_limit_stops_a_step_before_the_call_it_has_no_money_for(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    """It is no failure, and the mark says that the step waits for the limit."""
+    batch.room = 2
+    assert await worker.deliver("semantic") == ()
+    [step] = worker.steps
+    assert (step.status, step.attempt, step.error_kind) == ("queued", 1, "spending_limit")
+    assert asking.asked == [0, 1] and len(worker.charges) == 2
+    assert worker.runs[-1].finished_at is None
+
+    batch.room = 1000
+    await worker.deliver("semantic")
+    assert asking.asked == [0, 1, 2, 3, 4], "nothing is asked twice"
+    assert (step.status, step.attempt, step.error_kind) == ("done", 1, None)
+
+
+async def test_a_step_whose_answers_are_all_saved_needs_no_room(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    """Its worker was lost after the last answer, and since then the limit was reached."""
+    await worker.deliver("semantic")
+    step = worker.steps[-1]
+    step.status, step.output_hash, step.artifact_key = "queued", None, None
+    worker.store.objects.clear()
+    batch.room = 0
+    await worker.deliver("semantic")
+    assert step.status == "done" and asking.calls == 2
+    assert asking.asked == [0, 1, 2, 3, 4]
 
 
 async def test_a_pause_in_the_last_attempt_does_not_end_the_step(

@@ -181,7 +181,7 @@ class HealthRepository:
             .where(ServiceHealth.state == BreakerState.OPEN, ServiceHealth.retry_at > _NOW,
                    ServiceHealth.unavailable_since <= latest_start,
                    StageRun.processing_run_id.is_not(None),
-                   StageRun.status == StageStatus.QUEUED, ~held_back(),
+                   StageRun.status == StageStatus.QUEUED, ~held_back(or_may_pay=True),
                    due_since() <= latest_start)
             .order_by(StageRun.created_at, StageRun.id, ServiceHealth.service))
         if step_id is not None:

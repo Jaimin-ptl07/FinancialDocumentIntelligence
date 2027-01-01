@@ -1098,6 +1098,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "estimated_ocr_inr": {
+            "title": "Estimated Ocr Inr",
+            "type": "number"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -1186,6 +1190,7 @@
           "pause_reason",
           "spending_limit_inr",
           "spent_inr",
+          "estimated_ocr_inr",
           "outcomes",
           "created_at",
           "started_at",
@@ -1265,12 +1270,16 @@
         "type": "object"
       },
       "BatchOut": {
-        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.",
+        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.",
         "properties": {
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "estimated_ocr_inr": {
+            "title": "Estimated Ocr Inr",
+            "type": "number"
           },
           "finished_at": {
             "anyOf": [
@@ -1353,6 +1362,7 @@
           "pause_reason",
           "spending_limit_inr",
           "spent_inr",
+          "estimated_ocr_inr",
           "outcomes",
           "created_at",
           "started_at",
@@ -14896,7 +14906,7 @@
     },
     "/api/v1/batches/{batch_id}/reports/{doc_id}/retry": {
       "post": {
-        "description": "Ask again for what failed or is missing in a Report of the Batch, with the Batch's\nmoney. A finished Batch runs again; a paused one stays paused.\n\nThe cost is accepted, and a 409 gives its `reason`, as for\n`POST /reports/{id}/processing/retry`. It is none of the day's retries.",
+        "description": "Ask again for what failed or is missing in a Report of the Batch, with the Batch's\nmoney. A finished Batch runs again; a paused one stays paused.\n\nThe cost is accepted, and a 409 gives its `reason`, as for\n`POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch\nat its spending limit is not opened again for what costs money: `spending_limit`.",
         "operationId": "retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post",
         "parameters": [
           {
@@ -14965,6 +14975,7 @@
     },
     "/api/v1/batches/{batch_id}/resume": {
       "post": {
+        "description": "409 with the reason `spending_limit` while the limit is not above what was spent.",
         "operationId": "resume_batch_api_v1_batches__batch_id__resume_post",
         "parameters": [
           {

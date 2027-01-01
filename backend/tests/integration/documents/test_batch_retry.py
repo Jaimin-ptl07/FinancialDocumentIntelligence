@@ -151,3 +151,20 @@ async def test_what_the_batch_does_not_have_is_not_retried_from_it(batch: InBatc
     other = f"{BATCHES}/{(await create_batch(batch.client))['id']}"
     for url in (f"{other}/reports/{batch.doc_id}/retry", f"{BATCHES}/none/reports/x/retry"):
         assert (await batch.client.post(url)).status_code == 404
+
+
+async def test_a_batch_without_room_is_not_opened_again_for_what_costs_money(
+    batch: InBatch
+) -> None:
+    """It has spent 5. What was asked for is not queued either."""
+    r = await batch.client.patch(batch.one, json={"spending_limit_inr": 5})
+    assert r.status_code == 200, r.text
+    refused = await batch.press_at_the_cost_shown()
+    assert refused.status_code == 409 and refused.json()["reason"] == "spending_limit"
+    assert "more than INR 5.00 to retry the Report" in refused.json()["detail"]
+    assert await queued(batch.sf, batch.doc_id) == []
+    assert (await batch.seen())["status"] == "finished"
+
+    await batch.client.patch(batch.one, json={"spending_limit_inr": 6})
+    assert (await batch.press_at_the_cost_shown()).status_code == 202
+    assert (await batch.seen())["status"] == "running"

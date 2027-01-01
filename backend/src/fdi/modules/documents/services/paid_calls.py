@@ -24,7 +24,6 @@ from fdi.core.config import Settings
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.llm.model_policy import before_each_send, effective_model
 from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure, classify
-from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository, SavedAnswer
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import (
@@ -32,6 +31,7 @@ from fdi.modules.documents.repositories.steps import (
     ClaimedStep,
     StepRepository,
 )
+from fdi.modules.documents.services.spending import why_stop
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import CallMeta
@@ -100,10 +100,10 @@ def save_in_time[T](
 
 
 def ask_batch(lease: LeaseThread, step: ClaimedStep) -> None:
-    """Call it before everything that costs money in a Batch: each new question to a model,
-    and each PDF sent to OCR. Only here is it asked whether the Batch may go on. If not, the
-    step gives its place back (`StepYield`)."""
-    reason = save_in_time(lease, step.id, lambda s: BatchRepository(s).why_stop(step.id))
+    """Call it before each new question to a model in a Batch. OCR asks the same when it
+    notes that it sends a PDF (`OcrOperations`), and nobody else does. If not, the
+    step gives its place back (`StepYield`). `services/spending.py` has the limit."""
+    reason = save_in_time(lease, step.id, lambda s: why_stop(s, step.id))
     if reason is not None:
         raise StepYield(reason)
 

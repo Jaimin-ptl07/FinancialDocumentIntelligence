@@ -58,6 +58,25 @@ def test_waiting_in_a_batch_that_holds_it_back(batch: str, message: str) -> None
     assert out.ahead is None and out.next_attempt_at is None and not out.can_retry
 
 
+def test_waiting_in_a_batch_at_its_spending_limit() -> None:
+    report = (Report(None).run(-40, ended=False, batch="paused", pause_reason="spending_limit")
+              .step("ocr", at=-30).step("semantic", "queued", -20))
+    report.ahead = 3
+    out = shown(report)
+    assert (out.state, out.message, out.step, out.ahead) == (
+        "waiting", 'Waiting: the Batch "Ten banks" has reached its spending limit', "semantic",
+        None)
+
+
+def test_what_is_free_goes_on_at_the_spending_limit() -> None:
+    """The step that has to pay is not spoken of, nor the service it would need."""
+    report = (Report(None).run(-40, ended=False, batch="paused", pause_reason="spending_limit")
+              .step("ocr", at=-30).step("semantic", "queued", -20).step("chunks", "queued", -1)
+              .away(Service.AZURE_OPENAI, -20))
+    out = shown(report)
+    assert (out.state, out.step) == ("processing", "chunks")
+
+
 def test_waiting_in_a_batch_that_runs() -> None:
     report = Report(None).run(-1, ended=False, batch="running").step("ocr", "queued", -1)
     report.ahead = 3

@@ -716,7 +716,8 @@ export interface paths {
          *     money. A finished Batch runs again; a paused one stays paused.
          *
          *     The cost is accepted, and a 409 gives its `reason`, as for
-         *     `POST /reports/{id}/processing/retry`. It is none of the day's retries.
+         *     `POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch
+         *     at its spending limit is not opened again for what costs money: `spending_limit`.
          */
         post: operations["retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post"];
         delete?: never;
@@ -734,7 +735,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resume Batch */
+        /**
+         * Resume Batch
+         * @description 409 with the reason `spending_limit` while the limit is not above what was spent.
+         */
         post: operations["resume_batch_api_v1_batches__batch_id__resume_post"];
         delete?: never;
         options?: never;
@@ -2501,6 +2505,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Estimated Ocr Inr */
+            estimated_ocr_inr: number;
             /** Finished At */
             finished_at: string | null;
             /** Id */
@@ -2553,6 +2559,8 @@ export interface components {
         /**
          * BatchOut
          * @description `spent_inr` counts what was paid for in the Batch, also for deleted Reports.
+         *     `estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one
+         *     is sent to Azure nobody has counted its pages, and it is taken to have 500.
          */
         BatchOut: {
             /**
@@ -2560,6 +2568,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Estimated Ocr Inr */
+            estimated_ocr_inr: number;
             /** Finished At */
             finished_at: string | null;
             /** Id */

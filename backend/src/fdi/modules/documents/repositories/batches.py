@@ -14,8 +14,14 @@ from typing import Any, Final
 from sqlalchemy import ColumnElement, and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.batch import HELD, BatchStatus
-from fdi.modules.documents.domain.ocr_operation import RESULT_KEPT, OcrState
+from fdi.modules.documents.domain.batch import HELD, BatchStatus, PauseReason
+from fdi.modules.documents.domain.health import STEP_SERVICE, Service
+from fdi.modules.documents.domain.ocr_operation import (
+    ASSUMED_PAGES,
+    OPEN_STATES,
+    RESULT_KEPT,
+    OcrState,
+)
 from fdi.modules.documents.models import (
     OcrOperation,
     ProcessingBatch,
@@ -23,16 +29,26 @@ from fdi.modules.documents.models import (
     StageRun,
     StageStatus,
 )
+from fdi.modules.usage import ocr_counted
 
 _ACTIVE: Final = (BatchStatus.RUNNING, BatchStatus.PAUSED)
 
+_PAID_STAGES: Final = tuple(
+    stage for stage, service in STEP_SERVICE.items()
+    if service in (Service.AZURE_OCR, Service.AZURE_OPENAI))
 
-def held_back() -> ColumnElement[bool]:
+
+def held_back(*, or_may_pay: bool = False) -> ColumnElement[bool]:
     """Whether the Batch of a `stage_run` row keeps it from starting: no place is given to
     it, nothing is paid for it, and it waits for no service.
 
     Not an `ocr` whose PDF Azure has accepted, while the Batch is paused. It only collects
-    what is paid for, and after a day the result would be gone and paid for again."""
+    what is paid for, and after a day the result would be gone and paid for again.
+
+    A Batch at its spending limit holds back only the steps that have to pay. A step finds
+    that out by itself: its saved answers may be all it needs. So each is let through once,
+    and is marked when it gives its place back (`StepRepository.give_back`). With
+    `or_may_pay` every step that asks Azure counts as held back then, marked or not."""
     collects = and_(
         StageRun.stage_name == "ocr",
         select(OcrOperation.id).where(
@@ -40,12 +56,16 @@ def held_back() -> ColumnElement[bool]:
             OcrOperation.token.is_not(None),
             OcrOperation.submitted_at > func.clock_timestamp() - RESULT_KEPT,
         ).correlate(StageRun).exists())
+    has_to_pay = (StageRun.stage_name.in_(_PAID_STAGES) if or_may_pay
+                  else StageRun.error_kind == PauseReason.SPENDING_LIMIT)
+    holds_all = ProcessingBatch.pause_reason.is_distinct_from(PauseReason.SPENDING_LIMIT)
     return (
         select(ProcessingBatch.id)
         .join(ProcessingRun, ProcessingRun.batch_id == ProcessingBatch.id)
         .where(ProcessingRun.id == StageRun.processing_run_id,
                or_(ProcessingBatch.status == BatchStatus.DRAFT,
-                   and_(ProcessingBatch.status == BatchStatus.PAUSED, ~collects)))
+                   and_(ProcessingBatch.status == BatchStatus.PAUSED, ~collects,
+                        or_(holds_all, func.coalesce(has_to_pay, False)))))
         .correlate(StageRun).exists())
 
 
@@ -84,6 +104,16 @@ class BatchRow:
 
 
 @dataclass(frozen=True)
+class Standing:
+    """How the Batch of a running step stands. `room_inr`: what it may still spend."""
+
+    batch_id: str
+    status: BatchStatus
+    pause_reason: str | None
+    room_inr: Decimal
+
+
+@dataclass(frozen=True)
 class BatchTotals:
     """`outcomes`: how many Reports ended how; those under `None` have not ended."""
 
@@ -105,6 +135,30 @@ class BatchReport:
     minutes: float | None
     cost_inr: Decimal
     failures: tuple[tuple[str, str], ...]
+
+
+def _room() -> ColumnElement[Decimal]:
+    """The limit of a `processing_batch` row, without what its Processing runs have cost and
+    what the PDFs they sent are expected to cost: those that Azure has, or may have. One that
+    was counted already, as its step stopped, is in the cost.
+
+    One expression, so read in one statement: a charge moves from one sum to the other in a
+    commit, and is never seen in both or in neither."""
+    spent = (
+        select(func.coalesce(func.sum(ProcessingRun.cost_inr), 0))
+        .where(ProcessingRun.batch_id == ProcessingBatch.id)
+        .correlate(ProcessingBatch).scalar_subquery())
+    being_read = (
+        select(func.coalesce(func.sum(
+            func.coalesce(OcrOperation.pages, ASSUMED_PAGES) * OcrOperation.page_price_inr), 0))
+        .join(StageRun, StageRun.id == OcrOperation.stage_run_id)
+        .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+        .where(ProcessingRun.batch_id == ProcessingBatch.id,
+               OcrOperation.state.in_(OPEN_STATES),
+               ~ocr_counted(OcrOperation.id.expression))
+        .correlate(ProcessingBatch).scalar_subquery())
+    room: ColumnElement[Decimal] = ProcessingBatch.spending_limit_inr - spent - being_read
+    return room
 
 
 _COLUMNS: Final = (
@@ -141,6 +195,10 @@ class BatchRepository:
         batch.finished_at = None
         await self._s.flush()
 
+    async def pause_now(self, batch: ProcessingBatch, reason: PauseReason) -> None:
+        batch.status, batch.pause_reason = BatchStatus.PAUSED, reason
+        await self._s.flush()
+
     async def finish_if_done(self, batch_id: str) -> None:
         """Call it in the transaction that ended a Processing run of the Batch, as the last
         thing that takes a lock. Two that end at the same moment wait for each other here,
@@ -174,15 +232,24 @@ class BatchRepository:
         return bool(await self._s.scalar(
             select(StageRun.id).where(StageRun.id == step_id, held_back())))
 
-    async def why_stop(self, step_id: str) -> str | None:
-        """Why the running step may not make another paid call, as `StepYield` says it, or
-        None. Asked before every one of them."""
-        status = await self._s.scalar(
-            select(ProcessingBatch.status)
-            .join(ProcessingRun, ProcessingRun.batch_id == ProcessingBatch.id)
-            .join(StageRun, StageRun.processing_run_id == ProcessingRun.id)
-            .where(StageRun.id == step_id))
-        return "paused" if status == BatchStatus.PAUSED else None
+    async def room(self, batch_id: str) -> Decimal:
+        """What the Batch may still spend (spec §7); below zero once it has spent more."""
+        room = await self._s.scalar(select(_room()).where(ProcessingBatch.id == batch_id))
+        return Decimal(room or 0)
+
+    async def standing(self, step_id: str) -> Standing | None:
+        """Of the step's Batch; None for an everyday step."""
+        row = (await self._s.execute(
+            select(ProcessingBatch.id, ProcessingBatch.status, ProcessingBatch.pause_reason,
+                   _room())
+            .select_from(StageRun)
+            .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+            .join(ProcessingBatch, ProcessingBatch.id == ProcessingRun.batch_id)
+            .where(StageRun.id == step_id))).one_or_none()
+        if row is None:
+            return None
+        batch_id, status, reason, room = row
+        return Standing(batch_id, BatchStatus(status), reason, Decimal(room))
 
     # -- what an admin sees --------------------------------------------------------
 
@@ -223,6 +290,18 @@ class BatchRepository:
             sofar = found[str(batch_id)]
             counts = {**sofar.outcomes, outcome: int(count)} if count else sofar.outcomes
             found[str(batch_id)] = BatchTotals(counts, sofar.spent_inr + spent)
+        return found
+
+    async def unfinished_reports(self, batch_ids: Collection[str]) -> dict[str, list[str]]:
+        """Those each of these Batches still has to process."""
+        found: dict[str, list[str]] = {batch_id: [] for batch_id in batch_ids}
+        if found:
+            for batch_id, doc_id in await self._s.execute(
+                    select(ProcessingRun.batch_id, ProcessingRun.doc_id)
+                    .where(ProcessingRun.batch_id.in_(list(found)),
+                           ProcessingRun.finished_at.is_(None),
+                           ProcessingRun.doc_id.is_not(None))):
+                found[batch_id].append(doc_id)
         return found
 
     async def reports(self, batch_id: str) -> Sequence[BatchReport]:

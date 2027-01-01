@@ -78,6 +78,11 @@ def usage_cost_usd(e: type[LlmUsageEvent], prices: UsagePrices) -> ColumnElement
     return func.coalesce(e.cost_usd, legacy, type_=Numeric(24, 8))
 
 
+def ocr_counted(read_id: ColumnElement[str]) -> ColumnElement[bool]:
+    """Whether the OCR read with this id is in the ledger, for a query of another module."""
+    return select(OcrUsageEvent.id).where(OcrUsageEvent.id == read_id).exists()
+
+
 class UsageRepository:
     """Writes the usage ledger (`llm_usage_event`, `ocr_usage_event`) and reads
     an owner's spend from it. Other modules write the ledger only through it
