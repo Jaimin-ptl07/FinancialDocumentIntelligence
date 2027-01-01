@@ -253,7 +253,8 @@ def attempts(runs: Sequence[dict[str, object]]) -> int:
 
 async def most_attempts(c: System, *doc_ids: str) -> int:
     """The highest number any attempt at any step of these Reports had."""
-    return max(int(str(s["attempt"])) for d in doc_ids for s in await c.stores.steps(d))
+    steps = [step for doc_id in doc_ids for step in await c.stores.steps(doc_id)]
+    return max(int(str(step["attempt"])) for step in steps)
 
 
 async def needing_retry(c: System, *doc_ids: str) -> int:
