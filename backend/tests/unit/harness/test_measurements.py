@@ -132,6 +132,43 @@ def test_a_run_that_died_early_belongs_to_its_row(script: ModuleType, tmp_path: 
         "failure": "TimeoutError: the API did not start", "notes": ["2 of 3 runs passed"]}
 
 
+def test_a_scenario_that_never_named_its_row_is_listed_as_failed(
+    script: ModuleType, tmp_path: Path
+) -> None:
+    for run in (1, 2, 3):
+        for arm in ("defaults", "one-lane-4", "two-lanes-4", "before"):
+            rows = [_row("P1", reports_per_minute=3)]
+            if arm != "before":
+                rows.append({**_died("F13a"), "test": "tests/load.py::test_f13a_twenty"})
+            _write(tmp_path, arm, "speed", run, *rows)
+    text = _rendered(script, tmp_path)
+    lanes = text.partition("## Two lanes")[2].partition("\n## ")[0]
+    before = text.partition("## Before and after")[2].partition("\n## ")[0]
+    shipped = text.partition("## Every row, as shipped")[2]
+
+    assert "| test_f13a_twenty | failed, 0 of 3 | failed, 0 of 3 |" in lanes
+    assert lanes.count("TimeoutError: the API did not start") == 6
+    assert "| F13a |" not in lanes and "- F13a," not in lanes, "it was run"
+    assert "No result under this name: F13a, F13b." in lanes
+    assert "test_f13a_twenty" not in before, "P1 has its results, so this is not P1"
+    assert "| test_f13a_twenty |" in shipped and "| FAILED |" in shipped
+    assert "**1 of 2 scenarios passed in every run" in text
+    assert "**1/2 scenarios passed**" in shipped
+
+
+def test_the_headline_says_when_a_job_has_no_report(script: ModuleType, tmp_path: Path) -> None:
+    for job in script.JOBS:
+        for run in (1, 2, 3):
+            _write(tmp_path, "defaults", job, run, _row(f"row-{job}"))
+    assert "settings as shipped.**" in _rendered(script, tmp_path)
+    for run in (1, 2):
+        (tmp_path / f"defaults__outages__{run}.json").unlink()
+    assert "settings as shipped.**" in _rendered(script, tmp_path), "the third run counts it"
+    (tmp_path / "defaults__outages__3.json").unlink()
+    assert ("**3 of 3 scenarios passed in every run with the settings as shipped, of those "
+            "with a report.**") in _rendered(script, tmp_path)
+
+
 def test_a_run_without_a_report_did_not_pass(script: ModuleType, tmp_path: Path) -> None:
     for run in (1, 3):
         _write(tmp_path, "defaults", "failures", run, _row("F2"))
