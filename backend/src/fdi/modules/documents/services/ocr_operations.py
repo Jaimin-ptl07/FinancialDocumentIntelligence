@@ -30,6 +30,7 @@ from fdi.core.config import Settings
 from fdi.infrastructure.llm.model_policy import retry_after_seconds
 from fdi.infrastructure.ocr.errors import OcrResultLost, OcrUncertain, OcrUnreadable
 from fdi.infrastructure.ocr.page_count import count_pages
+from fdi.modules.documents.domain.ocr_operation import OcrState
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
     FailureKind,
@@ -39,7 +40,7 @@ from fdi.modules.documents.pipeline.failures import (
     classify,
 )
 from fdi.modules.documents.ports.ocr import OcrClient
-from fdi.modules.documents.repositories.ocr import OcrOperationRepository, OcrState
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.paid_calls import save_in_time
