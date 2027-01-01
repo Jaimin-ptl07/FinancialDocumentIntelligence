@@ -1,7 +1,7 @@
 """Waiting for a container, reading it and running commands in it."""
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from datetime import datetime
 
@@ -53,6 +53,32 @@ def execute(container: Container, command: Sequence[str]) -> str:
     if result.exit_code != 0:
         raise RuntimeError(f"{' '.join(command)[:80]} exited {result.exit_code}\n{output}")
     return output
+
+
+# Run in a container: signal the processes that own these local TCP ports. The container
+# shares one network, so `/proc/net` names the sockets and `/proc/*/fd` who holds them.
+_SIGNAL_OWNERS = """
+import glob, os, signal, sys
+ports = {f"{int(port):04X}" for port in sys.argv[2:]}
+inodes = {f"socket:[{line.split()[9]}]" for line in open("/proc/net/tcp").readlines()[1:]
+          if line.split()[1].split(":")[1] in ports}
+def holds(fd):
+    try:
+        return os.readlink(fd) in inodes
+    except OSError:
+        return False
+owners = sorted({int(fd.split("/")[2]) for fd in glob.glob("/proc/[0-9]*/fd/*") if holds(fd)})
+for pid in owners:
+    os.kill(pid, getattr(signal, sys.argv[1]))
+print(*owners)
+"""
+
+
+def signal_owners(container: Container, name: str, ports: Collection[int]) -> list[int]:
+    """Send signal `name` to the processes of `container` that own these local TCP ports;
+    returns their ids."""
+    output = execute(container, ["python", "-c", _SIGNAL_OWNERS, name, *map(str, ports)])
+    return [int(pid) for pid in output.split()]
 
 
 def host_port(container: Container, port: int) -> int:

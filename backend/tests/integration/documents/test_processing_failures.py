@@ -9,6 +9,8 @@ Outages of a service are in test_processing_outages.py, load in test_processing_
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Collection
+from contextlib import AsyncExitStack
 
 import httpx
 import pytest
@@ -375,21 +377,22 @@ async def _mapping_held(c, azure) -> str:
     return doc
 
 
-async def _waiting_for_a_lock(c, table: str) -> list[int]:
-    """Wait until queries about `table` wait for a lock; returns their connections' ids."""
+async def _waiting_for_a_lock(c, table: str) -> dict[int, int]:
+    """Wait until queries about `table` wait for a lock. Returns their connections: the
+    id at Postgres, and the port at the client."""
     with setting_up():
         waiting = await hold_still(lambda: c.stores.rows(
-            "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+            "SELECT pid, client_port FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
             "AND query LIKE '%' || $1 || '%'", table), bool, seconds=0, timeout_s=90)
-    return [int(w["pid"]) for w in waiting]
+    return {int(w["pid"]): int(w["client_port"]) for w in waiting}
 
 
-async def _are_connected(c, connections: list[int]) -> bool:
+async def _are_connected(c, connections: Collection[int]) -> bool:
     return bool(await c.stores.rows(
-        "SELECT 1 FROM pg_stat_activity WHERE pid = ANY($1)", connections))
+        "SELECT 1 FROM pg_stat_activity WHERE pid = ANY($1)", list(connections)))
 
 
-async def _have_ended(c, connections: list[int]) -> None:
+async def _have_ended(c, connections: Collection[int]) -> None:
     """Wait until the tasks that used these connections are over."""
     async def look() -> bool:
         return not await _are_connected(c, connections)
@@ -438,40 +441,34 @@ async def test_f21_the_company_corrected_while_facts_are_stored(c, azure, scenar
 
 
 @fails_today(6)
-async def test_f21_the_company_corrected_after_it_was_read(clusters, azure, scenario) -> None:
+async def test_f21_the_company_corrected_after_it_was_read(c, azure, scenario) -> None:
     scenario.row("F21b", fault="Company corrected, and the correction's facts stored by another "
-                               "worker, after the step had read the earlier Company",
+                               "process, after the step had read the earlier Company",
                  expected="facts end under the corrected Company", epic="E2")
-    c = await clusters.get(workers=2, pairs=2)
-    await c.kill("worker", 1)
     with setting_up():
         other = await c.create_company("Osprey Harness Fasteners Limited", "L28990MH1999PLC654322")
     doc = await _mapping_held(c, azure)
-    # What it reads right after the Report. That lock stops it there; freezing its worker
-    # keeps it there when the lock is gone.
+    # What it reads right after the Report. That lock stops it there; freezing its process
+    # keeps it there when the lock is gone. Only that process: its neighbour may be inside
+    # a transaction that every other step waits for.
     lock = await c.stores.connect()
-    try:
-        await lock.execute("BEGIN")
-        await lock.execute("LOCK TABLE financial_projection IN ACCESS EXCLUSIVE MODE")
-        azure.release("chat")
-        late = await _waiting_for_a_lock(c, "financial_projection")
-        await c.pause("worker", 0)
-    finally:
-        await lock.close()
-    try:
-        # RabbitMQ would give the frozen worker more work.
-        await c.take_back_messages()
-        await c.start("worker")
+    async with AsyncExitStack() as frozen:
+        try:
+            await lock.execute("BEGIN")
+            await lock.execute("LOCK TABLE financial_projection IN ACCESS EXCLUSIVE MODE")
+            azure.release("chat")
+            late = await _waiting_for_a_lock(c, "financial_projection")
+            await frozen.enter_async_context(c.frozen_process(late.values()))
+        finally:
+            await lock.close()
         await c.request("PUT", f"/api/v1/reports/{doc}/company", {"company_id": other})
         with setting_up():
             await hold_still(lambda: c.stores.rows(
                 "SELECT 1 FROM financial_projection WHERE doc_id = $1 AND company_id = $2 "
-                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=LOST_STEP)
+                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=REPORT)
             prove("the corrected facts are stored",
                   set(await _facts_by_company(c, doc)) == {other})
             prove("the late projection is still open", await _are_connected(c, late))
-    finally:
-        await c.resume("worker", 0)
     await _have_ended(c, late)
 
     await finish(c, azure, doc, within=REPORT)

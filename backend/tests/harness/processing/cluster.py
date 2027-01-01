@@ -21,8 +21,9 @@ import tarfile
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -53,6 +54,7 @@ from tests.harness.processing.containers import (
     host_port,
     log_tail,
     logged,
+    signal_owners,
     wait_until_ready,
 )
 from tests.harness.processing.environment import WORK, product_env
@@ -266,6 +268,20 @@ class Cluster:
         """Let a frozen container go on, as if no time had passed for it."""
         await asyncio.to_thread(self._replicas[role][index].get_wrapped_container().unpause)
         self._paused.discard((role, index))
+
+    @asynccontextmanager
+    async def frozen_process(self, ports: Collection[int], role: str = "worker",
+                             index: int = 0) -> AsyncIterator[None]:
+        """Freeze only the process that owns these local TCP ports, such as the one of a
+        database connection. The container's other processes go on."""
+        container = self._replicas[role][index].get_wrapped_container()
+        try:
+            owners = await asyncio.to_thread(signal_owners, container, "SIGSTOP", ports)
+            if len(owners) != 1:
+                raise RuntimeError(f"one process was to be frozen, not {owners}")
+            yield
+        finally:
+            await asyncio.to_thread(signal_owners, container, "SIGCONT", ports)
 
     async def stop_service(self, name: str) -> None:
         """Stop postgres, rabbitmq, redis or minio, as an operator would. Its data stays."""
