@@ -25,6 +25,7 @@ from fdi.modules.documents import (
     repair_runs,
     stop_waiting_steps,
 )
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.models import ServiceHealth, StageRun
 from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
@@ -351,6 +352,20 @@ async def test_a_batch_step_is_not_claimed_beyond_its_share(new_report, new_batc
     assert await second.statuses() == [("a", "queued")]
     everyday = await new_report()
     assert len(await everyday.deliver("a", running_limit=2)) == 2
+
+
+async def test_batches_have_a_share_of_each_lane(new_report, new_batch) -> None:
+    """One of the two places, and only the Batch's steps in the same lane take it."""
+    busy, report = [await new_report(request=None) for _ in range(2)]
+    await new_batch(busy, report, running=True)
+    lanes = Lanes(split=True)
+    await busy.set_step("a", stage_name="chunks", status="running", started_at=ago(5),
+                        heartbeat_at=ago(1))
+    assert await report.deliver("a", lanes=lanes) == ()
+    assert await report.statuses() == [("a", "queued")]
+    await busy.set_step("chunks", stage_name="semantic")
+    assert await report.deliver("a", lanes=Lanes()) == (), "without lanes it is one share"
+    assert len(await report.deliver("a", lanes=lanes)) == 2
 
 
 async def test_a_batch_goes_report_by_report(new_report, new_batch, broker: Broker) -> None:

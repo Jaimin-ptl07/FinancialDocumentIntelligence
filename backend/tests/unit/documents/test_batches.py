@@ -10,6 +10,7 @@ import pytest
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.batch import BatchStatus, batch_share
 from fdi.modules.documents.domain.health import BreakerState
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.failures import FailureKind, Service, StepFailure
@@ -254,11 +255,23 @@ async def test_an_everyday_step_does_not_ask_about_batches(
 async def test_a_batch_step_beyond_its_share_is_given_back(
     worker: Worker, batch: Batch, asking: Asking  # noqa: F811
 ) -> None:
-    worker.running_elsewhere = worker.batch_steps_elsewhere = 1
+    worker.running_elsewhere = worker.batch_steps_elsewhere = ["semantic"]
     await worker.deliver("semantic", running_limit=2)
     assert worker.states("semantic") == ["queued"]
-    worker.batch_steps_elsewhere = 0
+    worker.batch_steps_elsewhere = []
     await worker.deliver("semantic", running_limit=2)
+    assert worker.states("semantic") == ["done"]
+
+
+async def test_batches_have_a_share_in_each_lane(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    lanes = Lanes(split=True)
+    worker.running_elsewhere = worker.batch_steps_elsewhere = ["ocr"]
+    await worker.deliver("semantic", lanes=lanes)
+    assert worker.states("semantic") == ["queued"]
+    worker.running_elsewhere = worker.batch_steps_elsewhere = ["chunks"]
+    await worker.deliver("semantic", lanes=lanes)
     assert worker.states("semantic") == ["done"]
 
 

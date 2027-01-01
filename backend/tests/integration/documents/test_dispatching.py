@@ -376,6 +376,72 @@ async def test_changing_the_setting_while_steps_are_queued_sends_each_of_them_on
     assert broker.queues[4:] == ["celery"] * 2
 
 
+@pytest.mark.parametrize("lanes", [(Lanes(), Lanes(split=True)), (Lanes(split=True), Lanes())])
+async def test_dispatchers_with_and_without_lanes_wait_for_each_other(
+    new_report, broker: Broker, lanes: tuple[Lanes, Lanes]
+) -> None:
+    """The second starts while the first is publishing. Going on at once, it would not see
+    what the first has sent."""
+    first, second = (DispatchLimits(lanes=of, breakers=BreakerRules(enabled=False))
+                     for of in lanes)
+    reports = [await new_report() for _ in range(3)]
+    for report in reports:
+        await report.set_step("a", stage_name="ocr")
+    loop, waiting, waited = asyncio.get_running_loop(), [], []
+
+    def meanwhile(_: str) -> None:
+        if not waiting:
+            waiting.append(asyncio.run_coroutine_threadsafe(
+                dispatch_due(reports[0].sf, broker, second), loop))
+            time.sleep(1)
+            waited.append(not waiting[0].done())
+
+    broker.on_publish = meanwhile
+    assert await dispatch_due(reports[0].sf, broker, first) == 2
+    assert await asyncio.wait_for(asyncio.wrap_future(waiting[0]), 20) == 0
+    assert waited == [True]
+    assert len(broker.messages) == len(set(broker.messages)) == 2
+
+
+async def test_claims_with_and_without_lanes_keep_to_the_limit_together(
+    new_report, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Six workers at once, half of them with lanes. Each claim takes a while to commit:
+    one that did not wait for it would count too few steps at work."""
+    claim = StepRepository.claim
+
+    async def slowly(self: StepRepository, step_id: str, token: str):
+        claimed = await claim(self, step_id, token)
+        await asyncio.sleep(0.5)
+        return claimed
+
+    monkeypatch.setattr(StepRepository, "claim", slowly)
+    one, two = Lanes(1), Lanes(split=True, steps=1)
+    reports = [await new_report() for _ in range(6)]
+    running = refused = 0
+    everyone_is_answered = asyncio.Event()
+
+    def answered() -> None:
+        if running + refused == len(reports):
+            everyone_is_answered.set()
+
+    async def work() -> None:
+        nonlocal running
+        running += 1
+        answered()
+        await asyncio.wait_for(everyone_is_answered.wait(), 60)
+
+    async def deliver(n: int, report: Report) -> None:
+        nonlocal refused
+        report.stages["a"].during = work
+        if await report.deliver("a", lanes=two if n % 2 else one) == ():
+            refused += 1
+            answered()
+
+    await asyncio.gather(*(deliver(n, report) for n, report in enumerate(reports)))
+    assert (running, refused) == (1, 5)
+
+
 async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
     new_report, broker: Broker
 ) -> None:

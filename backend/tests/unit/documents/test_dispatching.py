@@ -174,6 +174,7 @@ async def test_a_change_of_the_setting_sends_nothing_twice() -> None:
         await dispatch_due(queue, broker, DispatchLimits(lanes=lanes),  # type: ignore[arg-type]
                            resolver=LANES)
     assert broker.ids == ["ocr0", "semantic0", "chunks0", "facts0"]
+    assert len(queue.locks) == 3 and len(set(queue.locks)) == 1, "they wait for each other"
 
 
 def test_everyday_steps_may_take_every_place() -> None:
@@ -228,6 +229,7 @@ class Queue:
         self.taken: set[str] = set()  # claimed since they were read
         self.fail_commit = False
         self.lane_taken = False
+        self.locks: list[str] = []
         self._marked: list[str] = []
 
     def __call__(self) -> "Queue":
@@ -245,9 +247,11 @@ class Queue:
             raise ConnectionError("the reply was lost")
         self.sent += self._marked
 
-    async def lock_dispatch(self, name: str) -> None: ...
+    async def lock_dispatch(self, name: str) -> None:
+        self.locks.append(name)
 
     async def try_lock_dispatch(self, name: str) -> bool:
+        self.locks.append(name)
         return not self.lane_taken
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:

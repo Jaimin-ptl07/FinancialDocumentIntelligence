@@ -105,7 +105,10 @@ class Worker(Report):
         self.charges: list[str] = []  # the ids of the usage records
         self.services: dict[str, object] = {}
         self.pages: list[int] = []
-        self.running_elsewhere = 0
+        # The stages of other Reports' running steps: of all, and of those in a Batch.
+        self.running_elsewhere: list[str] = []
+        self.batch_steps_elsewhere: list[str] = []
+        self.claim_locks: list[str] = []
         self.deleted = False  # the Report
         self.lease = Lease(self)
 
@@ -183,13 +186,13 @@ class Worker(Report):
         step = await self.get_step(step_id)
         return step is not None and step.status == "queued"
 
-    async def lock_claims(self, name: str) -> None: ...
-
-    batch_steps_elsewhere = 0
+    async def lock_claims(self, name: str) -> None:
+        self.claim_locks.append(name)
 
     async def count_running(self, lane: Lane, *, of_batches: bool = False) -> int:
         elsewhere = self.batch_steps_elsewhere if of_batches else self.running_elsewhere
-        return elsewhere + sum(s.status == "running" for s in self.steps)
+        own = [s.stage_name for s in self.steps if s.status == "running"]
+        return sum(lane.takes(stage) for stage in [*elsewhere, *own])
 
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         step = await self.get_step(step_id)
@@ -265,12 +268,13 @@ class Worker(Report):
 
     async def deliver(
         self, stage: str, *, running_limit: int | None = None,
-        rules: RetryRules = DEFAULT_RULES,
+        rules: RetryRules = DEFAULT_RULES, lanes: Lanes | None = None,
     ) -> tuple[str, ...]:
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
             registry=self.registry, resolver=self.resolver, services=self.services, database_url="",
-            lease_seconds=120, lanes=Lanes(running_limit) if running_limit else None, rules=rules)
+            lease_seconds=120, lanes=lanes or (Lanes(running_limit) if running_limit else None),
+            rules=rules)
 
     async def drain(self, *, rules: RetryRules = DEFAULT_RULES) -> None:
         """Deliver every step, one that waits for a retry without its wait."""
@@ -687,12 +691,31 @@ async def test_a_step_beyond_the_limit_is_given_back(worker: Worker) -> None:
     await worker.request("a")
     step = worker.steps[-1]
     step.dispatched_at = worker.now()
-    worker.running_elsewhere = 2
+    worker.running_elsewhere = ["a", "a"]
     assert await worker.deliver("a", running_limit=2) == ()
     assert (step.status, step.dispatched_at) == ("queued", None)
     assert worker.stages["a"].calls == 0
-    worker.running_elsewhere = 1
+    worker.running_elsewhere = ["a"]
     assert len(await worker.deliver("a", running_limit=2)) == 2
+
+
+async def test_only_the_steps_in_its_own_lane_keep_a_step_out(worker: Worker) -> None:
+    await worker.request("a")
+    worker.running_elsewhere = ["semantic", "semantic"]
+    assert await worker.deliver("a", lanes=Lanes()) == ()
+    assert len(await worker.deliver("a", lanes=Lanes(split=True))) == 2
+    worker.running_elsewhere = ["chunks", "chunks"]
+    assert await worker.deliver("b", lanes=Lanes(split=True)) == ()
+
+
+async def test_claims_with_and_without_lanes_wait_for_each_other(worker: Worker) -> None:
+    """While the setting is being changed, workers that count different lanes must still
+    count one after another."""
+    await worker.request("a")
+    worker.running_elsewhere = ["a", "a"]
+    for lanes in (Lanes(), Lanes(split=True)):
+        assert await worker.deliver("a", lanes=lanes) == ()
+    assert len(worker.claim_locks) == 2 and len(set(worker.claim_locks)) == 1
 
 
 # --- a service that is away ---
