@@ -13,13 +13,21 @@ from fdi.shared.llm.pricing import llm_cost_usd
 _OPERATIONS: Final = {
     "semantic": Operation.SEMANTIC_CLASSIFY, "fog_mapping": Operation.FOG_MAPPING}
 
+# The version of every model in an outage's pin (`llmops`, `degraded_versions`).
+_STANDS_IN: Final = 0
+
 
 def live_prices(
     keys: Mapping[str, object], settings: UsagePrices
 ) -> dict[str, UsagePrices | None]:
     """By model step. `settings`: the prices of the model that a worker uses where the
-    registry names none. None if a price is missing: the registry reads that as 0."""
+    registry names none. None if a price is missing: the registry reads that as 0.
+
+    Empty while the registry cannot be read: what it pins then only stands in for the
+    models in use."""
     pinned = cast("PinnedVersions | None", keys.get("llm_pinned"))
+    if pinned is not None and any(m.version == _STANDS_IN for m in pinned.models.values()):
+        return {}
     prices: dict[str, UsagePrices | None] = {}
     for step, operation in _OPERATIONS.items():
         model = pinned.model(operation) if pinned is not None else None

@@ -2,8 +2,6 @@
  *  Pydantic views — there is no camelCase translation layer, so a drift
  *  between the two files is visible rather than laundered. */
 
-export type StageStatus = "queued" | "running" | "done" | "failed";
-
 export interface DocumentView {
   id: string;
   checksum: string | null;
@@ -30,16 +28,6 @@ export interface DocumentListView {
 
 export interface DocumentVersionsView {
   versions: DocumentView[];
-}
-
-export interface StageView {
-  name: string;
-  status: StageStatus;
-  error: string | null;
-}
-
-export interface StagesView {
-  stages: StageView[];
 }
 
 /** Azure Document Intelligence geometry: `polygon` is eight numbers — four

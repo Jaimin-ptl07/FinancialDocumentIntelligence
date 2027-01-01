@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
 from fdi.infrastructure.db.base import Base
+from fdi.modules.companies.models import Company
 from fdi.modules.documents import REGISTRY
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import (
@@ -43,6 +44,7 @@ from fdi.modules.documents.services.report_retry import (
 from fdi.modules.documents.services.report_statuses import ReportStatuses, StatusSettings, StepKeys
 from fdi.modules.facts.models import FinancialProjection
 from fdi.modules.llmops import PinnedVersions
+from fdi.modules.llmops.services.resolver import degraded_versions
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
 from fdi.shared.llm.call import ModelChoice, Operation
@@ -57,14 +59,20 @@ class Database(AsyncOverSync):
     async def scalars(self, *args: Any, **kw: Any) -> Any:
         return self.sync.scalars(*args, **kw)
 
+    async def commit(self) -> None:
+        self.sync.commit()
+
+    async def rollback(self) -> None:
+        self.sync.rollback()
+
     def report(self, doc_id: str, **columns: object) -> None:
         self.add(Document(id=doc_id, checksum=doc_id, filename=f"{doc_id}.pdf", **columns))
         self.sync.flush()
 
     def run(self, doc_id: str, run_id: str, at: int = 0, **columns: object) -> None:
-        ended = {"finished_at": T0, "outcome": "with_gaps"} | columns
+        ended = {"finished_at": T0, "outcome": "with_gaps", "plan": list(PLAN)} | columns
         self.add(ProcessingRun(
-            id=run_id, doc_id=doc_id, from_stage="ocr", plan=list(PLAN),
+            id=run_id, doc_id=doc_id, from_stage="ocr",
             requested_at=T0 + timedelta(minutes=at), **ended))
         self.sync.flush()
 
@@ -105,6 +113,10 @@ def db() -> Iterator[Database]:
             "clock_timestamp", 0, lambda: datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"))
         connection.create_function("clock_timestamp_later", 7, lambda *interval: (
             datetime.now(UTC) + timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
+        connection.create_function("clock_timestamp_before", 7, lambda *interval: (
+            datetime.now(UTC) - timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
+        connection.create_function("greatest", -1, lambda *values: max(
+            (v for v in values if v is not None), default=None))
         connection.create_function("hashtextextended", 2, lambda text, seed: 0)
         connection.create_function("pg_advisory_xact_lock", 1, lambda key: None)
         connection.create_function("set_config", 3, lambda name, value, is_local: value)
@@ -113,11 +125,14 @@ def db() -> Iterator[Database]:
     def _intervals(conn: object, cursor: object, statement: str, parameters: object,
                    context: object, many: bool) -> tuple[str, object]:
         """SQLite cannot add an interval to a time."""
-        return statement.replace(
-            "clock_timestamp() + make_interval(", "clock_timestamp_later("), parameters
+        for sign, name in (("+", "later"), ("-", "before")):
+            statement = statement.replace(
+                f"clock_timestamp() {sign} make_interval(", f"clock_timestamp_{name}(")
+        return statement, parameters
 
     Base.metadata.create_all(engine, tables=[m.__table__ for m in (  # type: ignore[misc]
-        Document, ProcessingBatch, ProcessingRun, StageRun, PaidAnswer, OcrOperation, ServiceHealth,
+        Company, Document, ProcessingBatch, ProcessingRun, StageRun, PaidAnswer, OcrOperation,
+        ServiceHealth,
         FinancialProjection, LlmUsageEvent, OcrUsageEvent)])
     with engine.begin() as connection:  # SQLite's are over every row: Postgres' partial ones
         connection.exec_driver_sql("DROP INDEX uq_processing_run_open")
@@ -381,6 +396,33 @@ async def test_the_cost_is_unknown_while_the_model_in_use_cannot_be_read(db: Dat
 
 
 @pytest.mark.usefixtures("no_clock")
+async def test_no_file_is_read_for_a_cost_that_cannot_be_told(db: Database) -> None:
+    """With the store away each Report would wait for it, and its cost stay unknown."""
+    async def away() -> dict[str, object]:
+        raise ConnectionError("the store is away")
+
+    for doc_id in "ab":
+        made_again(db, doc_id, "quality")
+        db.step(doc_id, "semantic", run=None, at=62, **FAILED)
+    files = Files()
+    shown = await statuses(away, files).of(db, ["a", "b"])  # type: ignore[arg-type]
+    assert [shown[doc_id].retry_cost_inr for doc_id in "ab"] == [None, None]
+    assert files.read == []
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_the_price_of_a_model_that_only_stands_in_is_not_shown(db: Database) -> None:
+    """The registry could not be read, so the settings' model was given instead."""
+    with_gaps(db, "a")
+    choice = ModelChoice(version=1, deployment="d", model="m", temperature=0.0,
+                         input_usd_per_mtok=1.0, output_usd_per_mtok=1.0)
+    stands_in = degraded_versions(PinnedVersions({}, {op.value: choice for op in Operation}))
+    shown = (await statuses(using(stands_in)).of(db, ["a"]))["a"]  # type: ignore[arg-type]
+    assert shown.can_retry and shown.retry_cost_inr is None
+    assert "which model is in use could not be read" in (shown.retry_cost_basis or "")
+
+
+@pytest.mark.usefixtures("no_clock")
 async def test_calls_without_tokens_do_not_make_it_free(db: Database) -> None:
     db.report("a")
     db.run("a", "first")
@@ -625,6 +667,32 @@ async def test_a_report_that_changed_before_it_was_locked_has_to_be_accepted_aga
     assert refused.value.processing.retry_cost_inr is None
     assert await queued(db) == []
     assert (await retry(db)).steps == ("semantic",)
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_progress_that_cannot_be_counted_refuses_no_retry(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker took `semantic` while the press for `fog_mapping` waited for the lock. How
+    many sections there are is only shown then, and no part of the cost."""
+    db.report("a", link_status="linked")
+    db.run("a", "first")
+    db.read("a", "first", but={"fog_mapping": {"gaps": {"line_groups": [
+        {"title": "Tax", "basis": "consolidated"}]}}})
+    spent(db, "a", "fog_mapping", PLAN.index("fog_mapping"))
+    await retry(db)  # so that a Retry is open
+    for row in await db.scalars(select(StageRun).where(StageRun.status == "queued")):
+        row.status, row.error_kind, row.error = "failed", "timed_out", "x"
+        row.available_at = None
+    db.sync.flush()
+
+    async def lock(self: object, doc_id: str) -> None:
+        if await db.get(StageRun, "a-semantic-9000000") is None:
+            run = (await StatusRepository(db).reports(["a"]))["a"].runs[-1]  # type: ignore[arg-type]
+            db.step("a", "semantic", "running", 9_000_000, run=run.id, input_hash="in")
+
+    monkeypatch.setattr(RegistryRepository, "lock_document", lock)
+    assert (await retry(db)).steps == ("fog_mapping",)
 
 
 @pytest.mark.usefixtures("no_clock")

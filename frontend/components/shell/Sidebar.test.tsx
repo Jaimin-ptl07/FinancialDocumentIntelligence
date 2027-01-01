@@ -68,9 +68,11 @@ describe("Sidebar", () => {
     const link = await sections().findByRole("link", { name: "Prompts & models" });
     expect(link).toHaveAttribute("href", "/prompts");
     expect(link).toHaveAttribute("aria-current", "page");
-    expect(within(sections().getByRole("group", { name: "Configure" })).getAllByRole("link")).toEqual([link]);
+    expect(within(sections().getByRole("group", { name: "Configure" })).getAllByRole("link")).toEqual([
+      link, sections().getByRole("link", { name: "Processing" }),
+    ]);
     expect(sections().getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual([
-      "/companies", "/research", "/schemas", "/audit", "/prompts",
+      "/companies", "/research", "/schemas", "/audit", "/prompts", "/processing",
     ]);
   });
 

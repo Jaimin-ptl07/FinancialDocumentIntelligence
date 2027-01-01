@@ -867,6 +867,54 @@
   ],
   [
     [
+      "GET"
+    ],
+    "/api/v1/processing/stopped",
+    "list_stopped_steps",
+    "list_stopped_steps_processing_stopped_get",
+    "StoppedStepsOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
+      "GET"
+    ],
+    "/api/v1/processing/stopped/retry-cost",
+    "stopped_retry_cost",
+    "stopped_retry_cost_processing_stopped_retry_cost_get",
+    "RetryCostOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
+      "POST"
+    ],
+    "/api/v1/processing/stopped/retry",
+    "retry_stopped_steps",
+    "retry_stopped_steps_processing_stopped_retry_post",
+    "RetryStoppedOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
+      "GET"
+    ],
+    "/api/v1/processing/services",
+    "list_service_states",
+    "list_service_states_processing_services_get",
+    "ServiceStatesOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
       "POST"
     ],
     "/api/v1/workspaces",

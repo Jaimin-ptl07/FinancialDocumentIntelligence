@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { HttpResponse, http } from "msw";
 import { server } from "@/test/setup";
-import { getStages, listDocuments, pdfUrl } from "./api";
+import { listDocuments, pdfUrl } from "./api";
 
 describe("listDocuments", () => {
   it("returns the filings the backend reports", async () => {
@@ -19,13 +19,6 @@ describe("listDocuments", () => {
     await expect(listDocuments()).rejects.toThrow(
       /GET \/documents.* failed \(503\): database unavailable/,
     );
-  });
-});
-
-describe("getStages", () => {
-  it("returns one entry per stage that has run", async () => {
-    const result = await getStages("doc-1");
-    expect(result.stages.map((s) => s.name)).toEqual(["ocr", "ast"]);
   });
 });
 

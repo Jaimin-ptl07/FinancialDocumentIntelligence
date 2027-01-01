@@ -9474,6 +9474,67 @@
         "title": "ResultsOut",
         "type": "object"
       },
+      "RetriedReportOut": {
+        "description": "A Retry of it was open already in `added`, which put more steps into it, and in\n`joined`, which had nothing to add. `in_batch`: it is open in a Batch.\n`cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error\nof FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:\nexpected, of what was asked for; null if unknown.",
+        "properties": {
+          "cost_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Inr"
+          },
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "outcome": {
+            "enum": [
+              "started",
+              "added",
+              "joined",
+              "nothing_to_retry",
+              "being_processed",
+              "in_batch",
+              "cost_not_accepted",
+              "gone",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "filename",
+          "outcome",
+          "cost_inr"
+        ],
+        "title": "RetriedReportOut",
+        "type": "object"
+      },
       "RetrievalPath": {
         "enum": [
           "structured",
@@ -9563,6 +9624,53 @@
         "title": "RetrievalRequest",
         "type": "object"
       },
+      "RetryCostOut": {
+        "description": "What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask\nsomething of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is\nnot. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those\npast the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to\nsend with the Retry. `from_batch`: how many of these were last processed in a Batch, whose\nspending limit does not hold this Retry.",
+        "properties": {
+          "beyond_limit": {
+            "title": "Beyond Limit",
+            "type": "integer"
+          },
+          "cost_inr": {
+            "title": "Cost Inr",
+            "type": "number"
+          },
+          "from_batch": {
+            "title": "From Batch",
+            "type": "integer"
+          },
+          "not_now": {
+            "title": "Not Now",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "step_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Step Ids",
+            "type": "array"
+          },
+          "unknown_cost": {
+            "title": "Unknown Cost",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reports",
+          "cost_inr",
+          "unknown_cost",
+          "not_now",
+          "beyond_limit",
+          "step_ids",
+          "from_batch"
+        ],
+        "title": "RetryCostOut",
+        "type": "object"
+      },
       "RetryIn": {
         "description": "What the person agreed to pay, as it was shown. Without it, only what is free.\n`accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.",
         "properties": {
@@ -9579,6 +9687,76 @@
           }
         },
         "title": "RetryIn",
+        "type": "object"
+      },
+      "RetryStoppedIn": {
+        "description": "Either `step_ids` or a `kind`. The cost is accepted for all of them together:\n`accepted_cost_inr` is the sum that was shown, `accepted_unknown_cost` the number of\nReports whose cost could not be told. Without them only what is free is started.",
+        "properties": {
+          "accepted_cost_inr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Accepted Cost Inr",
+            "type": "number"
+          },
+          "accepted_unknown_cost": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Accepted Unknown Cost",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "step_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Ids"
+          }
+        },
+        "title": "RetryStoppedIn",
+        "type": "object"
+      },
+      "RetryStoppedOut": {
+        "description": "One entry for each Report. `beyond_limit`: how many were not looked at.",
+        "properties": {
+          "beyond_limit": {
+            "title": "Beyond Limit",
+            "type": "integer"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/RetriedReportOut"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reports",
+          "beyond_limit"
+        ],
+        "title": "RetryStoppedOut",
         "type": "object"
       },
       "ReviewIn": {
@@ -10581,6 +10759,106 @@
         "title": "SemanticTriggerView",
         "type": "object"
       },
+      "ServiceStateOut": {
+        "description": "`unavailable_since` and `retry_at` come together, and only while `unavailable`. In\n`not_tried` it was away when a step last needed it, and nothing has tried it since.\n`error`: the technical text of the last failure, while it is not `available`.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_cut": {
+            "title": "Error Cut",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "unavailable",
+              "being_tried",
+              "not_tried",
+              "not_watched"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "steps_waiting": {
+            "title": "Steps Waiting",
+            "type": "integer"
+          },
+          "unavailable_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Since"
+          }
+        },
+        "required": [
+          "service",
+          "name",
+          "state",
+          "message",
+          "unavailable_since",
+          "retry_at",
+          "steps_waiting",
+          "error",
+          "error_cut"
+        ],
+        "title": "ServiceStateOut",
+        "type": "object"
+      },
+      "ServiceStatesOut": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceStateOut"
+            },
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "required": [
+          "services"
+        ],
+        "title": "ServiceStatesOut",
+        "type": "object"
+      },
       "SessionIn": {
         "properties": {
           "company_id": {
@@ -11129,6 +11407,179 @@
           "status"
         ],
         "title": "StepOut",
+        "type": "object"
+      },
+      "StoppedKindOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "steps",
+          "reports"
+        ],
+        "title": "StoppedKindOut",
+        "type": "object"
+      },
+      "StoppedStepOut": {
+        "description": "`error`: the technical text, without the keys and passwords found in it. `error_cut`:\nit was longer. `being_processed`: other steps of the Report are still at work, so it\ncannot be retried yet.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "being_processed": {
+            "title": "Being Processed",
+            "type": "boolean"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_cut": {
+            "title": "Error Cut",
+            "type": "boolean"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "fiscal_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Year"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "stopped_at": {
+            "format": "date-time",
+            "title": "Stopped At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "doc_id",
+          "filename",
+          "company",
+          "fiscal_year",
+          "step",
+          "title",
+          "kind",
+          "problem",
+          "attempts",
+          "stopped_at",
+          "error",
+          "error_cut",
+          "being_processed"
+        ],
+        "title": "StoppedStepOut",
+        "type": "object"
+      },
+      "StoppedStepsOut": {
+        "description": "`kinds` counts everything that has stopped, whatever `kind` was asked for.",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/StoppedKindOut"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StoppedStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "next_cursor",
+          "kinds"
+        ],
+        "title": "StoppedStepsOut",
         "type": "object"
       },
       "StructuralTarget": {
@@ -17909,6 +18360,223 @@
         "summary": "Retry Extraction",
         "tags": [
           "extractions"
+        ]
+      }
+    },
+    "/api/v1/processing/services": {
+      "get": {
+        "operationId": "list_service_states_api_v1_processing_services_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Service States",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped": {
+      "get": {
+        "description": "Every step that stopped and has neither succeeded nor been asked for again since, the\nlast to stop first.",
+        "operationId": "list_stopped_steps_api_v1_processing_stopped_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoppedStepsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Stopped Steps",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped/retry": {
+      "post": {
+        "description": "Retry the Reports of these steps, or of every step that stopped in this way, 100 at\nmost. Each is retried as a whole and by itself, and the answer says what came of it.\n\nSend the cost that `retry-cost` showed. No more than that is started: a Report that no\nlonger fits in it is `cost_not_accepted`. It counts as one of the admin's Retries of the\nday, and as none if nothing was asked for.",
+        "operationId": "retry_stopped_steps_api_v1_processing_stopped_retry_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryStoppedIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryStoppedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Stopped Steps",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped/retry-cost": {
+      "get": {
+        "description": "What the Retry of these would cost, to be shown before it is asked for. Send either\n`step_id`, once for each, or `kind`. To retry no Report but those counted here, send its\n`step_ids` then, also for a `kind`: another may have stopped meanwhile.",
+        "operationId": "stopped_retry_cost_api_v1_processing_stopped_retry_cost_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Step Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryCostOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stopped Retry Cost",
+        "tags": [
+          "processing"
         ]
       }
     },

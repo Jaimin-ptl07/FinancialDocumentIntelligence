@@ -8,6 +8,7 @@
 * `worker_app`, `api_app`: the product's apps with the embedder and the vector
   store replaced by `stand_ins` (`patches` does it); nothing else of the product is.
 * `outcomes`: what a scenario waits for and checks about a Report.
+* `serve`: a cluster that stays up for the browser test of the web app.
 * `report`: the made-up annual report all of it reads.
 
 `worker_app`, `api_app`, `patches` and `stand_ins` are imported inside the

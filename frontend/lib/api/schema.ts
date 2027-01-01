@@ -18,6 +18,9 @@ export type CompanyUpload = Schemas["CompanyUploadOut"];
 export type CompanyReport = Schemas["fdi__api__v1__companies__ReportOut"];
 /** The Report already filed for a Company and Fiscal year (#183). */
 export type ExistingReport = Schemas["ExistingReportOut"];
+/** What happened to a Report, in the API's words (E2, #224). */
+export type Processing = Schemas["ProcessingOut"];
+export type RetryRequest = Partial<Schemas["RetryIn"]>;
 export type Identifier = Schemas["IdentifierOut"];
 export type WorkspaceSummary = Schemas["WorkspaceSummaryOut"];
 export type Workspace = Schemas["WorkspaceOut"];
@@ -50,6 +53,15 @@ export type ComparedCell = Schemas["CompareCellOut"];
 
 // The prompt & model registry (admin only, spec 2026-12-02 sec 5.6).
 export type RegistryContext = Schemas["ContextOut"];
+
+// Report processing, for admins (#226)
+export type StoppedStep = Schemas["StoppedStepOut"];
+export type StoppedKind = Schemas["StoppedKindOut"];
+export type StoppedSteps = Schemas["StoppedStepsOut"];
+export type StoppedRetryCost = Schemas["RetryCostOut"];
+export type StoppedRetry = Schemas["RetryStoppedOut"];
+export type RetryOutcome = Schemas["RetriedReportOut"]["outcome"];
+export type ServiceState = Schemas["ServiceStateOut"];
 export type RegistryOperation = Schemas["OperationOut"];
 export type RegistryDraftSummary = Schemas["DraftSummaryOut"];
 export type RegistryGate = Schemas["GateOut"];
