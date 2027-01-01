@@ -1,0 +1,84 @@
+"""The SQL of claiming, renewing and ending a step: only the database's clock, and
+always the lease token."""
+
+from datetime import date, datetime
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import ClauseElement
+from sqlalchemy.dialects import postgresql
+
+from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.jobs import LeaseLost
+
+
+class Recorder:
+    """A session that records each statement; `row` is what every one returns."""
+
+    def __init__(self, row: object) -> None:
+        self.row = row
+        self.statements: list[tuple[str, dict[str, object]]] = []
+
+    def _record(self, statement: ClauseElement) -> None:
+        compiled = statement.compile(dialect=postgresql.dialect())
+        self.statements.append((str(compiled), compiled.params))
+
+    async def execute(self, statement: ClauseElement) -> object:
+        self._record(statement)
+        return SimpleNamespace(one_or_none=lambda: self.row)
+
+    async def scalar(self, statement: ClauseElement) -> object:
+        self._record(statement)
+        return self.row
+
+
+async def test_lease_time_is_the_databases() -> None:
+    s = Recorder(("run", "doc", "a", 1, None))
+    steps = StepRepository(s)  # type: ignore[arg-type]
+    await steps.claim("step", "token")
+    await steps.record_input("step", "token", stage_version=1, input_hash="h")
+    await steps.renew("step", "token")
+    await steps.finish("step", "token", output_hash="h", artifact_key="k")
+    await steps.fail("step", "token", kind="code_error", error="boom")
+    await steps.fail("step", None, kind="worker_lost", error="lost")
+
+    assert len(s.statements) == 6
+    for sql, params in s.statements:
+        assert "clock_timestamp()" in sql
+        assert "now()" not in sql, "now() is when the transaction began, before the lock"
+        assert not [v for v in params.values() if isinstance(v, date | datetime)]
+    claim, renew = s.statements[0][0], s.statements[2][0]
+    assert "started_at=clock_timestamp()" in claim and "heartbeat_at=clock_timestamp()" in claim
+    assert "heartbeat_at=clock_timestamp()" in renew
+
+
+async def test_every_write_of_a_worker_is_conditional_on_its_token() -> None:
+    s = Recorder("step")
+    steps = StepRepository(s)  # type: ignore[arg-type]
+    await steps.record_input("step", "token", stage_version=1, input_hash="h")
+    await steps.renew("step", "token")
+    await steps.finish("step", "token", output_hash="h", artifact_key="k")
+    await steps.fail("step", "token", kind="code_error", error="boom")
+    for sql, params in s.statements:
+        assert "stage_run.lease_token = " in sql.split("WHERE")[1]
+        assert "token" in params.values() and "running" in params.values()
+
+
+async def test_a_write_that_matches_no_row_is_a_lost_lease() -> None:
+    steps = StepRepository(Recorder(None))  # type: ignore[arg-type]
+    assert await steps.claim("step", "token") is None
+    for write in (steps.renew("step", "token"),
+                  steps.finish("step", "token", output_hash="h", artifact_key="k"),
+                  steps.fail("step", "token", kind="code_error", error="boom"),
+                  steps.fail("step", None, kind="worker_lost", error="lost")):
+        with pytest.raises(LeaseLost):
+            await write
+
+
+async def test_a_step_cannot_finish_without_a_stored_result() -> None:
+    """`settle_run` ignores a done row without one, and would queue the step for ever."""
+    s = Recorder("step")
+    with pytest.raises(ValueError, match="without a stored result"):
+        await StepRepository(s).finish(  # type: ignore[arg-type]
+            "step", "token", output_hash="h", artifact_key="")
+    assert s.statements == []

@@ -12,6 +12,7 @@ settings an operator would use, shrunk so a test exhausts them in a few calls.
 """
 
 import asyncio
+import time
 import uuid
 from contextlib import asynccontextmanager
 
@@ -192,10 +193,17 @@ async def test_quota_is_per_invitee(make_client, session_factory, _alembic_appli
 
 
 async def test_quota_window_resets(make_client, _alembic_applied) -> None:
-    """A 2-second window: exhaust it, wait out the advertised reset, and the
-    next submission is accepted again."""
+    """A short window: exhaust it, wait out the advertised reset, and the next
+    submission is accepted again.
+
+    Windows follow the clock, not the first request, so both requests must fall
+    in the same one: start with at least half of a window left."""
+    window = 10
+    left = window - time.time() % window
+    if left < window / 2:
+        await asyncio.sleep(left + 0.1)
     async with make_client(
-        jobs_per_day=1, max_concurrent_jobs=10, window_seconds=2
+        jobs_per_day=1, max_concurrent_jobs=10, window_seconds=window
     ) as client:
         assert (await _ask(client)).status_code == 202
         refused = await _ask(client)
