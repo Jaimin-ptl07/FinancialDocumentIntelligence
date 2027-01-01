@@ -102,7 +102,7 @@ class MappedReport(StepWorker):
                 sa.select(FinancialObservationRow.concept)
                 .where(FinancialObservationRow.doc_id == self.doc_id)))
 
-    async def paid(self) -> tuple[int, int, Decimal]:
+    async def paid_so_far(self) -> tuple[int, int, Decimal]:
         """Saved answers, usage records of calls that were answered, and the runs' cost."""
         async with self.sf() as s:
             answers = await s.scalar(
@@ -153,7 +153,7 @@ async def test_without_failures_the_result_is_what_it_always_was(report: MappedR
     assert step.output_hash == output_hash(expected)
     assert step.input_hash and step.input_hash in (step.artifact_key or "")
     assert await report.figures() == {"RFOGRS", "TOTCAR", "TOTCLR"}
-    assert await report.paid() == (2, 2, 2 * COST)
+    assert await report.paid_so_far() == (2, 2, 2 * COST)
     assert (await report.run()).outcome == "complete"
 
 
@@ -166,7 +166,7 @@ async def test_a_temporary_failure_is_tried_again_and_not_stored_as_final(
     assert (first.status, first.error_kind, first.artifact_key) == (
         "failed", "unavailable", None)
     assert await report.queued() == ["fog_mapping"]
-    assert await report.paid() == (1, 1, COST), "the other answer is kept"
+    assert await report.paid_so_far() == (1, 1, COST), "the other answer is kept"
     report.model.errors = {}
     await report.finish_all()
     second = await report.mapping()
@@ -201,7 +201,7 @@ async def test_a_retry_asks_only_what_is_missing_and_updates_the_figures(
     for stage in ("fog_reason", "facts"):
         assert await with_gap.ends(stage) == ["done", "done"]
     assert await with_gap.figures() == {"RFOGRS", "TOTCAR", "TOTCLR"}
-    assert await with_gap.paid() == (2, 2, 2 * COST)
+    assert await with_gap.paid_so_far() == (2, 2, 2 * COST)
     run = await with_gap.run()
     assert (run.outcome, run.gaps) == ("complete", None) and run.cost_inr == COST
 
@@ -245,7 +245,7 @@ async def test_a_lost_result_is_made_again_from_the_answers(report: MappedReport
     await report.process("fog_reason")
     assert await report.ends("fog_mapping") == ["done", "done"]
     assert report.model.asked == [BALANCE, PROFIT]
-    assert await report.paid() == (2, 2, 2 * COST)
+    assert await report.paid_so_far() == (2, 2, 2 * COST)
     assert (await report.run()).outcome == "complete"
 
 
