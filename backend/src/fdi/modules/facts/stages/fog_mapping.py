@@ -52,6 +52,7 @@ from fdi.modules.facts.domain.fog.mapping import (
     unmapped_labels,
 )
 from fdi.modules.facts.domain.fog.memory import MemoryStore
+from fdi.modules.facts.stages.taxonomy import needed_taxonomy
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
 from fdi.shared.llm.paid import CallFailed, CallsFailed, DirectCalls, PaidCaller
@@ -426,7 +427,7 @@ class FogMappingStage:
 
     async def run(self, ctx: StageContext) -> object:
         fog = cast(Mapping[str, object], await ctx.read("fog_objects"))
-        schema = cast(Mapping[str, object], ctx.services.get("schema") or {})
+        schema = needed_taxonomy(ctx)
         client = ctx.services.get("extractor")
         usage = cast(UsageAccumulator | None, ctx.services.get("usage"))
         # The versions `body_services` pinned for this run (registry R2); none

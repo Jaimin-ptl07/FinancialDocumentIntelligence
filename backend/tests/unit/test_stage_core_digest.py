@@ -100,7 +100,10 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # byte-identical (hashes of the release before: facts/test_fog_mapping_answers.py), and
     # a stored body with failures is filled by a Retry, not by a new version: not bumped.
     # Nor for the question that tells an outage from a gap: no reply to it is in the body.
-    "fog_mapping": (12, "805e8e18b9f6b575"),
+    # #232: a comment, and the step fails for want of the taxonomy instead of making an
+    # empty body. With a taxonomy the body is the same, and an empty one was never stored
+    # under the key of a taxonomy (`key_material`): not bumped, here and in fog_reason.
+    "fog_mapping": (12, "c770c3246f417499"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared
@@ -121,7 +124,7 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # (its AST and its two helpers' unchanged), so derivation, ratios and
     # fog.formula left this closure; every other file in it is byte-identical.
     # No body changed, no version bumped.
-    "fog_reason": (5, "d28f752fe3b23e76"),  # v5: not_reported, not_answered filled (#67)
+    "fog_reason": (5, "0751ed345c704f75"),  # v5: not_reported, not_answered filled (#67)
     "note_index": (3, "fcdaf1fe3166a730"),
     "statement_index": (5, "884c02b9277497e4"),
 }

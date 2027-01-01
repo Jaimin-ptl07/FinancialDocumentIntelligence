@@ -4,6 +4,8 @@ from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
 
 import pytest
+from minio.error import S3Error
+from urllib3.exceptions import MaxRetryError
 
 from fdi.core.config import Settings
 from fdi.modules.documents import BreakerRules, RetryRules
@@ -18,6 +20,8 @@ class Worker:
         self.did: list[str] = []
         self.start_error: Exception | None = None
         self.run_error: Exception | None = None
+        self.schema_errors: list[Exception] = []  # one for each time it is read
+        self.services: dict[str, object] = {}
 
     async def get_step(self, step_id: str) -> object:
         return self.step
@@ -50,6 +54,7 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
         async def run_step(step_id: str, **values: object) -> tuple[str, ...]:
             w.did.append(f"run, {values['lanes'].total} at once")
             assert values["rules"] == RetryRules()
+            w.services = values["services"]  # type: ignore[assignment]
             if w.run_error:
                 raise w.run_error
             assert w.step is not None
@@ -63,7 +68,9 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
             w.did.append(f"record {error}")
 
         async def schema(**_: object) -> tuple[dict[str, object], str]:
-            return {}, "seed"
+            if w.schema_errors:
+                raise w.schema_errors.pop(0)
+            return {"modules": ["one"]}, "seed"
 
         monkeypatch.setattr(tasks, "task_runtime", runtime)
         monkeypatch.setattr(tasks, "StepRepository", lambda s: w)
@@ -137,3 +144,44 @@ async def test_what_kept_a_step_from_starting_counts_by_the_rules_of_the_setting
     down = ConnectionError("no MinIO")
     await tasks._record_unstarted("s1", down, "postgresql+asyncpg://h/d")
     assert postponed == [("s1", repr(down), down, 7, False), ("commit",)]
+
+
+def _minio(code: str) -> S3Error:
+    return S3Error(None, code, "", "", "", "", bucket_name="b", object_name="k")  # type: ignore[arg-type]
+
+
+DOWN = MaxRetryError(None, "/artifacts")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("stage", ["fog_mapping", "fog_reason", "facts"])
+@pytest.mark.parametrize("error", [DOWN, _minio("SlowDown"), _minio("AccessDenied")])
+async def test_a_step_that_needs_the_taxonomy_waits_while_it_cannot_be_read(  # type: ignore[no-untyped-def]
+    worker, stage: str, error: Exception
+) -> None:
+    """Begun without it, the step would end with no figures, for good."""
+    w = worker(stage)
+    w.schema_errors = [error]
+    with pytest.raises(type(error)):
+        await w.deliver()
+    assert w.did == ["flush, wait=True", f"record {error}"]
+    assert await w.deliver() == ["run, 2 at once", "flush, wait=True"]
+    assert w.services["schema"] == {"modules": ["one"]}
+
+
+async def test_the_other_steps_do_not_wait_for_the_taxonomy(  # type: ignore[no-untyped-def]
+    worker,
+) -> None:
+    w = worker("ocr")
+    w.schema_errors = [DOWN]
+    assert await w.deliver() == ["run, 2 at once", "flush, wait=True"]
+
+
+@pytest.mark.parametrize("error", [ValueError("no JSON"), _minio("NoSuchKey")])
+async def test_a_taxonomy_that_is_damaged_or_gone_is_not_waited_for(  # type: ignore[no-untyped-def]
+    worker, error: Exception
+) -> None:
+    """The step begins, and fails for want of it: that uses an attempt, so it ends."""
+    w = worker("fog_mapping")
+    w.schema_errors = [error]
+    assert await w.deliver() == ["run, 2 at once", "flush, wait=True"]
+    assert "schema" not in w.services

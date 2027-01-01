@@ -10,14 +10,9 @@ from typing import cast
 
 import structlog
 
-from fdi.modules.documents import (
-    REGISTRY,
-    FailureKind,
-    StageContext,
-    StepFailure,
-    effect_access,
-)
+from fdi.modules.documents import REGISTRY, StageContext, effect_access
 from fdi.modules.facts.service import AWAITING_CONFIRMATION, project_document
+from fdi.modules.facts.stages.taxonomy import needed_taxonomy
 
 log = structlog.get_logger(__name__)
 
@@ -32,11 +27,7 @@ class FactsStage:
 
     async def run(self, ctx: StageContext) -> object:
         access = effect_access(ctx)
-        schema = ctx.services.get("schema")
-        if not isinstance(schema, Mapping) or not schema:
-            # Without its formulas the composed sums would be dropped without a word.
-            # It was read from the store before the step began, and may be next time.
-            raise StepFailure(FailureKind.UNAVAILABLE, "the taxonomy document could not be read")
+        schema = needed_taxonomy(ctx)
         outcome = await project_document(
             session_factory=access.session_factory, store=access.store, doc_id=ctx.doc_id,
             formulas_schema=schema,

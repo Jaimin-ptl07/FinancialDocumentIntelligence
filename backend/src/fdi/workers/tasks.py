@@ -39,6 +39,7 @@ from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import Final
 
 import structlog
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -70,6 +71,7 @@ from fdi.modules.documents import (
     StageStatus,
     StepDispatcher,
 )
+from fdi.modules.documents.pipeline.failures import FailureKind, classify
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.dispatching import StepSender, postpone_step
@@ -92,6 +94,10 @@ from fdi.workers.app import AGENT_QUEUE, app
 from fdi.workers.composition import ALL_PROMPTS, JobServices, TaskRuntime, task_runtime
 
 log = structlog.get_logger(__name__)
+
+
+_NEED_THE_TAXONOMY: Final = frozenset({"fog_mapping", "fog_reason", "facts"})
+_NOT_AN_OUTAGE: Final = frozenset({FailureKind.CODE_ERROR, FailureKind.MISSING_INPUT})
 
 
 async def _run_step_async(
@@ -163,19 +169,18 @@ async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, 
     _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
     services["llm_registry"] = llm_registry(rt.settings)
     services["standard_schema_path"] = rt.settings.standard_schema_path  # the Concepts
-    # Unlike the clients, this is I/O (a store read, maybe a file read)
-    # rather than inert construction, and it runs on EVERY stage for EVERY
-    # document -- including OCR, which has nothing to do with FOG mapping. A
-    # bad seed file or an unreachable bucket must degrade to "no schema
-    # key" (fog_mapping/fog_reason then map nothing and record that
-    # honestly in their own diagnostics, and the facts step fails), never take
-    # the whole DAG down.
+    # Read for every step, and not one of them should fail for want of what it does not use.
+    # Those that use it do not begin while the store is away: they are sent again later, and
+    # no attempt is used. A document that is damaged or gone is not waited for: the step
+    # begins without it, and fails for that (`needed_taxonomy`).
     try:
         schema, _schema_source = await load_schema(
             store=rt.store, seed_path=rt.settings.extraction_schema_path
         )
         services["schema"] = schema
-    except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the DAG
+    except Exception as exc:
+        if stage in _NEED_THE_TAXONOMY and classify(exc, stage).kind not in _NOT_AN_OUTAGE:
+            raise
         log.warning("fog.schema_load_failed", doc_id=doc_id, stage=stage, error=repr(exc))
     return services
 

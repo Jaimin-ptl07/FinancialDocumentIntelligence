@@ -13,8 +13,9 @@ from pathlib import Path
 
 import pytest
 from minio import Minio
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from urllib3.exceptions import MaxRetryError
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.documents import RegistryRepository, close_open_steps, request_processing
@@ -188,6 +189,61 @@ async def test_a_step_that_cannot_reach_the_store_is_tried_later_and_says_why(
         [step] = await s.scalars(select(StageRun).where(StageRun.doc_id == doc_id))
     assert (step.status, step.attempt, step.dispatched_at) == ("queued", 1, None)
     assert "no MinIO" in step.error
+
+
+@pytest.mark.integration
+async def test_figures_wait_for_a_taxonomy_that_cannot_be_read_just_now(
+    stub_fdi_env: None, session_factory, minio_client: Minio, postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It fails once: the step is still to be done, with every attempt left, and is then
+    done with the taxonomy."""
+    from fdi.infrastructure.storage.artifact_store import ArtifactStore
+    from fdi.workers import tasks
+
+    answers: list[object] = [
+        MaxRetryError(None, "/test-artifacts"), {"modules": []}]  # type: ignore[arg-type]
+
+    async def load_schema(**_: object) -> tuple[object, str]:
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer, "store"
+
+    monkeypatch.setattr(tasks, "load_schema", load_schema)
+    store = ArtifactStore(minio_client, bucket="test-artifacts")
+    await store.ensure_bucket()
+    doc_id = str(uuid.uuid4())
+    async with session_factory() as s:
+        await close_open_steps(s)  # other tests share the limit
+        repo = RegistryRepository(s)
+        await repo.create_document(doc_id)
+        for stage in ("fog_objects", "fog_mapping"):
+            run_id, key = str(uuid.uuid4()), f"test/{doc_id}/{stage}.json"
+            await store.put_json(key, {"doc_id": doc_id, "bases": {}})
+            await repo.start_run(run_id, doc_id, stage, 1, stage, "c1")
+            await repo.finish_run(run_id, stage, key)
+        await s.commit()
+    step_id = await _request(session_factory, doc_id, "fog_reason", only={"fog_reason"})
+
+    async def deliver() -> None:
+        await tasks._run_step_async(step_id, db_url=postgres_url, client=minio_client,
+                                    store_bucket="test-artifacts", sender=Broker())
+
+    with pytest.raises(MaxRetryError):
+        await deliver()
+    async with session_factory() as s:
+        step = await s.get(StageRun, step_id)
+        assert step is not None
+        assert (step.status, step.attempt, step.started_at) == ("queued", 1, None)
+        assert "MaxRetryError" in (step.error or "")
+        step.available_at = func.now()
+        await s.commit()
+    await deliver()
+    async with session_factory() as s:
+        step = await s.get(StageRun, step_id)
+        assert step is not None and step.status == "done", step
+    assert answers == []
 
 
 @pytest.mark.integration
