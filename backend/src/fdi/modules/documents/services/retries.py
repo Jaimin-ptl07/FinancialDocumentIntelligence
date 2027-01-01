@@ -116,15 +116,18 @@ async def _for_ocr(
     return wait
 
 
-async def on_last_attempt(
+async def last_attempt_for(
     steps: StepRepository, run_id: str, stage: str, rules: RetryRules
-) -> bool:
-    """Whether the attempt at `stage` that is running is the last one, should a service it
-    needs fail."""
+) -> frozenset[FailureKind]:
+    """The kinds of failure after which the attempt at `stage` that is running would have no
+    other: as `_next_wait` decides once it has failed."""
     series = await steps.retry_series(run_id, stage)
-    return len(series) >= rules.total or any(
-        sum(attempt.error_kind == kind for attempt in series) + 1 >= rules.attempts.get(kind, 1)
-        for kind in (FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE))
+    if len(series) >= rules.total:
+        return frozenset(FailureKind)
+    return frozenset(
+        kind for kind in FailureKind
+        if sum(attempt.error_kind == kind for attempt in series) + 1
+        >= rules.attempts.get(kind, 1))
 
 
 async def _next_wait(

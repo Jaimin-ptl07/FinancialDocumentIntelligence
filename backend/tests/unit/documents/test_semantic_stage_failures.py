@@ -150,7 +150,7 @@ class _Scripted:
 def _attempt(client: _Scripted, n: int = 40, *, final: bool) -> dict[str, object]:
     usage = UsageAccumulator()
     calls = DirectCalls(usage)
-    calls.final_attempt = final
+    calls.is_last_attempt = lambda kind: final  # type: ignore[method-assign]
 
     async def read_artifact(doc_id: str, stage: str) -> object:
         return _ast(n)

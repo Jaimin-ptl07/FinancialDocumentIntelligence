@@ -455,7 +455,8 @@ async def test_the_token_is_saved_after_a_short_outage(reading: Reading) -> None
 async def test_a_token_that_cannot_be_saved_is_an_uncertain_charge(reading: Reading) -> None:
     def away() -> None:
         reading.worker.lease.is_safe = False
-        reading.worker.lease.failures.append(ConnectionError())
+        # The first try, and the last one after the lease has run out.
+        reading.worker.lease.failures.extend([ConnectionError(), ConnectionError()])
 
     reading.azure.on_submit = away
     with structlog.testing.capture_logs() as logs:

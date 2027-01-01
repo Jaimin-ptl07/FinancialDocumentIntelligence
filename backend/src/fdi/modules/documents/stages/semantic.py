@@ -83,9 +83,11 @@ def _section_type(label: object) -> SectionType:
 
 
 def _load(saved: object) -> ClassifyResult:
-    """A saved answer, if it holds a label that is still known."""
-    return ClassifyResult(
-        label=_section_type(cast("Mapping[str, object]", saved)["label"]).value)
+    """A saved reply, also one that is no label: asking again would be paid for again."""
+    label = cast("Mapping[str, object]", saved)["label"]
+    if not isinstance(label, str):
+        raise TypeError("not a saved label")
+    return ClassifyResult(label=label)
 
 
 class SemanticStage:
@@ -112,7 +114,7 @@ class SemanticStage:
         )
         tolerance = failure_tolerance(len(sections))
         paid = cast("PaidCaller", ctx.services.get("paid_calls") or DirectCalls(usage))
-        tally = CallTally(final_attempt=paid.final_attempt)
+        tally = CallTally()
 
         def ask(heading: str, snippet: str) -> ClassifyResult:
             result = client.classify(heading, snippet, meta=meta, system=prompt.text)
@@ -148,7 +150,8 @@ class SemanticStage:
                 )
                 kind = classify(exc, self.name).kind
                 tally.failed(heading, temporary=kind in _TEMPORARY,
-                             refused=kind is FailureKind.REFUSED, error=exc)
+                             refused=kind is FailureKind.REFUSED,
+                             last=paid.is_last_attempt(kind), error=exc)
                 if tally.count > tolerance:
                     raise SemanticClassificationError(
                         f"{tally.count} of {len(sections)} sections failed to "

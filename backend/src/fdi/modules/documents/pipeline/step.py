@@ -59,7 +59,7 @@ from fdi.modules.documents.services.paid_calls import (
     PaidCallSettings,
 )
 from fdi.modules.documents.services.processing import OPEN, settle_run
-from fdi.modules.documents.services.retries import fail_step, on_last_attempt
+from fdi.modules.documents.services.retries import fail_step, last_attempt_for
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.observability.sentry import capture_failure
 
@@ -140,8 +140,8 @@ async def run_step(
                                  input_hash=source.input_hash)
         only_stored = (stage.name in PAID_STAGES
                        and stage.name in await not_paid_again(steps, step.run_id))
-        last_attempt = (stage.name in SAVED_ANSWER_STAGES
-                        and await on_last_attempt(steps, step.run_id, stage.name, rules))
+        last_for = (await last_attempt_for(steps, step.run_id, stage.name, rules)
+                    if stage.name in SAVED_ANSWER_STAGES else frozenset())
         await s.commit()
 
     async def still_ours() -> None:
@@ -161,7 +161,7 @@ async def run_step(
                 lease.check()  # not `still_ours`: no paid work starts in doubt
                 output = await stored_output(store, stage, source.key)
                 if output is None and stage.name in SAVED_ANSWER_STAGES:
-                    paid = PaidCalls(lease, step, token=token, final_attempt=last_attempt,
+                    paid = PaidCalls(lease, step, token=token, last_attempt_for=last_for,
                                      may_pay=not only_stored, settings=paid_settings)
                     await asyncio.to_thread(paid.load)
                     svcs["paid_calls"] = paid

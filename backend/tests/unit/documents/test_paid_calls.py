@@ -11,12 +11,13 @@ import pytest
 import structlog
 
 from fdi.core.config import Settings
+from fdi.infrastructure.llm.model_policy import ModelCallPolicy
 from fdi.modules.documents import StepFailure
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
 from fdi.modules.documents.repositories.steps import ClaimedStep
 from fdi.modules.documents.services.paid_calls import PaidCalls, PaidCallSettings
-from fdi.modules.documents.services.retries import on_last_attempt
+from fdi.modules.documents.services.retries import last_attempt_for
 from fdi.modules.jobs import LeaseLost
 from fdi.shared.llm.call import CallMeta, ModelChoice, Operation
 from fdi.shared.llm.paid import CallFailed
@@ -51,7 +52,7 @@ class Caller:
     def attempt(self, **options: object) -> PaidCalls:
         calls = PaidCalls(
             self.worker.lease, self.step, token="token",  # type: ignore[arg-type]
-            final_attempt=False, **options)  # type: ignore[arg-type]
+            **options)  # type: ignore[arg-type]
         calls.load()
         return calls
 
@@ -145,6 +146,22 @@ async def test_no_call_starts_once_the_lease_is_not_safe(caller: Caller) -> None
     assert caller.asked == []
 
 
+async def test_nothing_is_sent_again_once_the_lease_is_not_safe(caller: Caller) -> None:
+    """One call may send several requests, with waits of up to a minute between them."""
+    sent: list[bool] = []
+    lease = caller.worker.lease
+
+    def send() -> str:
+        sent.append(lease.safe())
+        raise TimeoutError
+
+    policy = ModelCallPolicy(sleep=lambda _: setattr(lease, "is_safe", False))
+    caller.during = lambda: policy.call(send, meta=META)
+    with pytest.raises(LeaseLost):
+        caller.ask()
+    assert sent == [True]
+
+
 async def test_an_error_of_the_call_is_told_from_one_of_saving(caller: Caller) -> None:
     def fail() -> None:
         raise ConnectionError("Azure")
@@ -162,6 +179,15 @@ async def test_an_error_of_the_call_is_told_from_one_of_saving(caller: Caller) -
 
 async def test_saving_is_tried_again_while_postgres_is_away(caller: Caller) -> None:
     caller.worker.lease.failures = [ConnectionResetError(), ConnectionRefusedError()]
+    assert caller.ask() == "yes"
+    assert caller.asked == ["q"] and caller.worker.cost == COST
+
+
+async def test_saving_waits_as_long_as_the_lease_may_still_be_renewed(caller: Caller) -> None:
+    """An outage that outlasts the two thirds in which the lease is safe, not the lease."""
+    lease = caller.worker.lease
+    caller.during = lambda: (setattr(lease, "is_safe", False), setattr(lease, "regains", True))
+    lease.failures = [ConnectionRefusedError(), ConnectionRefusedError()]
     assert caller.ask() == "yes"
     assert caller.asked == ["q"] and caller.worker.cost == COST
 
@@ -209,7 +235,7 @@ async def test_a_worker_that_lost_the_step_writes_nothing(caller: Caller) -> Non
 
 
 async def test_the_first_answer_saved_is_the_one_used(caller: Caller) -> None:
-    """Two threads ask the same: both get one answer, and one charge is counted."""
+    """Two threads ask the same: both get one answer, and both charges are counted."""
     def meanwhile() -> None:
         other = Caller(caller.worker)
         other.step, other.answer = caller.step, "first"
@@ -218,7 +244,30 @@ async def test_the_first_answer_saved_is_the_one_used(caller: Caller) -> None:
 
     caller.during = meanwhile
     assert caller.ask() == "first"
-    assert caller.worker.cost == COST
+    assert caller.worker.cost == 2 * COST and len(caller.worker.usage) == 2
+
+
+async def test_the_charge_of_a_second_answer_is_not_counted_twice_either(
+    caller: Caller,
+) -> None:
+    """Another answer was first, and the reply to the commit that says so is lost."""
+    commit = caller.worker.lease.run
+
+    def commit_and_lose_the_reply(fn: Callable[..., object]) -> object:
+        commit(fn)
+        caller.worker.lease.run = commit  # type: ignore[method-assign]
+        raise ConnectionResetError
+
+    def meanwhile() -> None:
+        other = Caller(caller.worker)
+        other.step, other.answer = caller.step, "first"
+        other.calls = other.attempt()
+        other.ask()
+        caller.worker.lease.run = commit_and_lose_the_reply  # type: ignore[method-assign]
+
+    caller.during = meanwhile
+    assert caller.ask() == "first"
+    assert caller.worker.cost == 2 * COST and len(caller.worker.usage) == 2
 
 
 async def test_answers_are_not_logged(caller: Caller) -> None:
@@ -250,19 +299,23 @@ async def test_a_step_that_may_not_pay_cannot(caller: Caller) -> None:
 # --- the last attempt ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("earlier", "last"), [
-    ([], False), (["unavailable"] * 3, False), (["unavailable"] * 4, True),
-    (["rate_limited"] * 4, True), (["worker_lost"] * 2, False),
-    (["worker_lost", "timed_out", "resource"] * 2 + ["code_error"], True)])
-async def test_the_last_attempt_is_the_one_after_which_a_service_gets_no_other(
-    worker: Worker, earlier: list[str], last: bool  # noqa: F811
+# These are never tried again in the same way.
+ONCE = {"missing_input", "outdated_input", "refused", "interrupted"}
+
+
+@pytest.mark.parametrize(("earlier", "used_up"), [
+    ([], set()), (["unavailable"] * 3, set()), (["unavailable"] * 4, {"unavailable"}),
+    (["rate_limited"] * 4, {"rate_limited"}), (["worker_lost"] * 2, {"worker_lost"}),
+    (["worker_lost", "timed_out", "resource"] * 2 + ["code_error"], set(FailureKind))])
+async def test_the_last_attempt_is_the_one_after_which_this_failure_gets_no_other(
+    worker: Worker, earlier: list[str], used_up: set[str]  # noqa: F811
 ) -> None:
     await worker.request("a")
     for n, kind in enumerate(earlier, start=1):
         worker.steps[-1].status, worker.steps[-1].error_kind = "failed", kind
         await worker.queue_step(run_id="0", doc_id="doc", stage="a", attempt=n + 1)
-    assert await on_last_attempt(
-        worker, "0", "a", RetryRules()) is last  # type: ignore[arg-type]
+    kinds = await last_attempt_for(worker, "0", "a", RetryRules())  # type: ignore[arg-type]
+    assert set(kinds) - ONCE == used_up - ONCE
 
 
 def test_the_settings_hold_the_same_prices() -> None:

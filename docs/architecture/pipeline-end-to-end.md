@@ -471,8 +471,11 @@ temperature, heading and snippet. So:
 
 - A worker that is lost repeats at most the call it was in.
 - A new prompt or model is asked again. A new price is not.
-- An answer in a format that can no longer be read is asked again and replaced.
-- No call starts when the lease was not renewed for two thirds of its length. An answer
+- An answer in a format that can no longer be read is asked again and replaced. A reply
+  that is no label is kept, and its section is a gap, also when the Report is reprocessed,
+  until the prompt or the model changes.
+- No request is sent, also not as a retry within a call, when the lease was not renewed
+  for two thirds of its length. An answer
   that arrives after the step was given to another worker is not saved, and neither is
   its charge: the log line `paid_call.not_saved` has its tokens and cost. The same
   happens when Postgres is away for longer than the lease.
@@ -631,7 +634,9 @@ the step is done with the gap `awaiting_confirmation`, the Processing run ends
 claims of the lane. The projection has to lock Companies first, as it recomputes their
 facts; it therefore only *tries* the Report's lock, and lets go of everything and starts
 again when somebody else holds it. Steps, requests for them and corrections keep to this
-order. Deleting a Report does not take its lock yet (#223).
+order. So does deleting a Report: after its files and vectors, which can take long, and
+before its rows. A step at work then finds no row to end, as if it had lost its lease, and
+writes none. The result it had just made can stay behind in MinIO (#223).
 
 Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
 that one fails).

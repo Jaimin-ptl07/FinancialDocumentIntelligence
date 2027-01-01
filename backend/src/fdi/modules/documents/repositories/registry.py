@@ -349,6 +349,10 @@ class RegistryRepository:
                 CompletedRun(output or "", key, began, finished, gaps))
         return history
 
+    async def has_llm_call(self, id: str) -> bool:
+        return await self._s.scalar(
+            select(LlmUsageEvent.id).where(LlmUsageEvent.id == id)) is not None
+
     async def calls_behind_result(self, doc_id: str, stage_name: str) -> int:
         """How many model calls were paid for to make the latest completed result of a
         stage: those of every attempt on the same input, as one goes on where another

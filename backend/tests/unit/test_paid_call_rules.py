@@ -10,43 +10,53 @@ from fdi.shared.llm.usage import UsageAccumulator
 META = Prompt("p", 1, "text").meta(Operation.SEMANTIC_CLASSIFY)
 
 
-def tally(*, final: bool) -> CallTally:
-    return CallTally(final_attempt=final)
+TEMPORARY = {"temporary": True, "refused": False}
 
 
 def test_what_is_refused_is_a_gap_at_once() -> None:
-    t = tally(final=False)
+    t = CallTally()
     t.failed("Risks", temporary=False, refused=True)
     assert t.gaps() == ["Risks"]
 
 
 def test_a_temporary_failure_is_tried_again_and_a_gap_only_at_the_end() -> None:
     error = TimeoutError()
-    t = tally(final=False)
-    t.failed("Risks", temporary=True, refused=False, error=error)
+    t = CallTally()
+    t.failed("Risks", **TEMPORARY, error=error)
     with pytest.raises(CallsFailed) as raised:
         t.gaps()
     assert raised.value.__cause__ is error
-    t = tally(final=True)
-    t.failed("Risks", temporary=True, refused=False, error=error)
+    t = CallTally()
+    t.failed("Risks", **TEMPORARY, last=True, error=error)
     assert t.gaps() == ["Risks"]
+
+
+@pytest.mark.parametrize("order", [(True, False), (False, True)])
+def test_one_that_has_another_attempt_decides(order: tuple[bool, bool]) -> None:
+    """The step must end in the kind of failure that is tried again."""
+    t, errors = CallTally(), {True: TimeoutError("last"), False: TimeoutError("not last")}
+    for last in order:
+        t.failed("Risks", **TEMPORARY, last=last, error=errors[last])
+    with pytest.raises(CallsFailed) as raised:
+        t.gaps()
+    assert raised.value.__cause__ is errors[False] and t.cause is errors[False]
 
 
 @pytest.mark.parametrize("final", [False, True])
 def test_three_temporary_failures_in_a_row_are_an_outage(final: bool) -> None:
-    t, error = tally(final=final), TimeoutError()
-    t.failed("1", temporary=True, refused=False)
-    t.failed("2", temporary=True, refused=False)
+    t, error = CallTally(), TimeoutError()
+    t.failed("1", **TEMPORARY, last=final)
+    t.failed("2", **TEMPORARY, last=final)
     with pytest.raises(CallsFailed) as raised:
-        t.failed("3", temporary=True, refused=False, error=error)
+        t.failed("3", **TEMPORARY, last=final, error=error)
     assert raised.value.__cause__ is error
 
 
 @pytest.mark.parametrize("works_again", ["answer", "refusal"])
 def test_any_reply_shows_that_the_service_works(works_again: str) -> None:
-    t = tally(final=True)
+    t = CallTally()
     for n in range(6):
-        t.failed(str(n), temporary=True, refused=False)
+        t.failed(str(n), **TEMPORARY, last=True)
         if works_again == "answer":
             t.succeeded()
         else:
@@ -55,8 +65,8 @@ def test_any_reply_shows_that_the_service_works(works_again: str) -> None:
 
 
 def test_the_cause_given_is_the_one_that_can_pass() -> None:
-    t, passing = tally(final=False), TimeoutError()
-    t.failed("1", temporary=True, refused=False, error=passing)
+    t, passing = CallTally(), TimeoutError()
+    t.failed("1", **TEMPORARY, error=passing)
     t.failed("2", temporary=False, refused=True, error=ValueError())
     assert t.cause is passing and t.count == 2
 
@@ -70,7 +80,7 @@ def test_direct_calls_record_their_usage_and_save_nothing() -> None:
                           fn=fn, usage_of=lambda _: of,  # type: ignore
                           dump=lambda a: a, load=lambda a: a)
 
-    assert calls.final_attempt, "nothing tries again"
+    assert calls.is_last_attempt("unavailable"), "nothing tries again"
     assert ask(lambda: "yes") == "yes" and ask(lambda: "yes", None) == "yes"
     assert [call.usage for call in usage.llm_calls] == [spent]
     with pytest.raises(CallFailed) as failed:
