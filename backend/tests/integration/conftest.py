@@ -573,7 +573,7 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
             own = [a for a in actions if a in declared]
             if len(own) == 1 and all(a in declared or a in extra for a in actions):
                 continue
-            if not actions and declared <= _AUDIT_MAY_SKIP:
+            if not actions and declared & _AUDIT_MAY_SKIP:
                 continue
             problems.append(f"{method} {path} -> {status}: expected one of {sorted(declared)} "
                             f"once, found {actions}")

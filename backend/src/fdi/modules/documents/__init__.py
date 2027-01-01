@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from fdi.modules.documents.services.batches import (
         BatchRefused,
         NoSuchBatch,
+        add_reports,
         add_upload_to_batch,
         check_batch_open,
     )
@@ -111,6 +112,7 @@ _EXPORTS: dict[str, str] = {
     "read_artifact": "fdi.modules.documents.services.artifacts",
     "BatchRefused": "fdi.modules.documents.services.batches",
     "NoSuchBatch": "fdi.modules.documents.services.batches",
+    "add_reports": "fdi.modules.documents.services.batches",
     "add_upload_to_batch": "fdi.modules.documents.services.batches",
     "check_batch_open": "fdi.modules.documents.services.batches",
     "DispatchLimits": "fdi.modules.documents.services.dispatching",
@@ -178,6 +180,7 @@ __all__ = [
     "ReportBusy",
     "RequestedRun",
     "StepDispatcher",
+    "add_reports",
     "add_upload_to_batch",
     "artifact_prefix",
     "check_batch_open",

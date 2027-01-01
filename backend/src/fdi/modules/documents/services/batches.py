@@ -68,6 +68,7 @@ class Refused:
 class Added:
     doc_ids: tuple[str, ...]
     refused: tuple[Refused, ...]
+    running: bool  # whether the Batch is, so that they are processed now
 
 
 async def create_batch(
@@ -117,12 +118,13 @@ async def resume_batch(s: AsyncSession, batch_id: str) -> None:
 async def add_upload_to_batch(
     s: AsyncSession, resolver: DagResolver, batch_id: str, *, doc_id: str, requested_by: str,
     correlation_id: str = "",
-) -> None:
-    """Have a Report that was just uploaded processed in the Batch."""
+) -> bool:
+    """Have a Report that was just uploaded processed in the Batch. Whether the Batch is
+    running, so that it is processed now."""
     await request_processing(
         s, resolver, doc_id=doc_id, from_stage="ocr", requested_by=requested_by,
         correlation_id=correlation_id, batch_id=batch_id)
-    _expect_open(await _locked(s, batch_id))
+    return _is_running(await _locked(s, batch_id))
 
 
 async def add_reports(
@@ -147,8 +149,8 @@ async def add_reports(
             added.append(doc_id)
         else:
             refused.append(Refused(doc_id, reason))
-    _expect_open(await _locked(s, batch_id))
-    return Added(tuple(added), tuple(refused))
+    running = _is_running(await _locked(s, batch_id))
+    return Added(tuple(added), tuple(refused), running)
 
 
 async def remove_report(s: AsyncSession, batch_id: str, doc_id: str) -> None:
@@ -241,9 +243,11 @@ async def _locked(s: AsyncSession, batch_id: str) -> ProcessingBatch:
     return batch
 
 
-def _expect_open(batch: ProcessingBatch) -> None:
+def _is_running(batch: ProcessingBatch) -> bool:
+    """Raises if the Batch has finished, and so takes no Report."""
     if batch.status == BatchStatus.FINISHED:
         raise BatchRefused(_FINISHED)
+    return batch.status == BatchStatus.RUNNING
 
 
 def _expect(batch: ProcessingBatch, status: BatchStatus, what: str) -> None:

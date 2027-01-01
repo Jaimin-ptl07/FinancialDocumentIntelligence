@@ -51,10 +51,12 @@ from fdi.modules.companies.services.reports import (
 )
 from fdi.modules.documents import (
     BatchRefused,
+    DagResolver,
     DispatcherDep,
     DocumentRepository,
     ResolverDep,
     StoreDep,
+    add_reports,
     add_upload_to_batch,
     request_processing,
 )
@@ -322,9 +324,11 @@ class CompanyUploadOut(BaseModel):
     report: ReportOut
     # False when these bytes were already this Company's Report (200).
     created: bool
-    # Whether its reading was queued; False when nothing new was uploaded,
-    # or the broker refused (re-run it from the Report's stages).
+    # Whether it is read now. False when nothing new was uploaded, or while its Batch has
+    # not started or is paused.
     ingestion_started: bool
+    # Why a Report FDI held already was not added to the Batch `batch_id` names.
+    batch_refused: str | None = None
 
 
 def _upload_refused(exc: CompanyCurationError | FiledElsewhere) -> HTTPException:
@@ -340,7 +344,7 @@ def _upload_refused(exc: CompanyCurationError | FiledElsewhere) -> HTTPException
     response_model=CompanyUploadOut,
     status_code=status.HTTP_201_CREATED,
 )
-@audited("report.uploaded")
+@audited("report.uploaded", "batch.reports_added")
 async def upload_report(
     company_id: str,
     session: SessionDep,
@@ -370,8 +374,9 @@ async def upload_report(
     here rather than being re-filed or replacing it.
 
     With `batch_id`, which is for admins, it is read when that Batch runs, and does not
-    count against the daily upload limit. The same bytes again are not added to the Batch:
-    `POST /batches/{id}/reports` does that.
+    count against the daily upload limit. If FDI holds these bytes already, that Report is
+    added to the Batch as `POST /batches/{id}/reports` does it, or `batch_refused` says why
+    not.
 
     201 with the new Report; 200 when the same bytes were already this
     Company's Report; 404 no such Company; 409 the bytes are a Report filed
@@ -391,7 +396,10 @@ async def upload_report(
         if quota is not None:
             await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
 
+    started = False
+
     async def record_and_request(s: AsyncSession, doc: Document) -> None:
+        nonlocal started
         record_audit(
             s, action="report.uploaded", path=AuditPath.FILINGS, subject_type="report",
             subject_id=doc.id, company_id=company_id, user_id=invitee_id,
@@ -405,11 +413,13 @@ async def upload_report(
         )
         # Commits with the Report: none is stored that nobody will read.
         if batch_id is not None:
-            await add_upload_to_batch(s, resolver, batch_id, doc_id=doc.id,
-                                      requested_by=invitee_id, correlation_id=correlation_id)
+            started = await add_upload_to_batch(
+                s, resolver, batch_id, doc_id=doc.id, requested_by=invitee_id,
+                correlation_id=correlation_id)
         else:
             await request_processing(s, resolver, doc_id=doc.id, from_stage="ocr",
                                      requested_by=invitee_id, correlation_id=correlation_id)
+            started = True
 
     try:
         upload = await upload_into_company(
@@ -429,17 +439,45 @@ async def upload_report(
     if quota is not None:
         set_quota_headers(response, quota)
 
-    if upload.created:
-        await dispatcher.flush()
-    else:
+    not_added = None
+    if not upload.created:
         response.status_code = status.HTTP_200_OK
+        if batch_id is not None:
+            started, not_added = await _add_to_batch(
+                session, resolver, batch_id, upload.doc.id, company_id=company_id,
+                user_id=invitee_id, correlation_id=correlation_id)
+    if started or upload.created:
+        await dispatcher.flush()
     report = await CompanyRegistry(session, store).report(upload.doc.id)
     if report is None:  # deleted between the upload and this read
         raise HTTPException(status_code=404, detail=f"report {upload.doc.id} not found")
     return CompanyUploadOut(
         report=report_out(report), created=upload.created,
-        ingestion_started=upload.created and batch_id is None,
+        ingestion_started=started, batch_refused=not_added,
     )
+
+
+async def _add_to_batch(
+    s: AsyncSession, resolver: DagResolver, batch_id: str, doc_id: str, *, company_id: str,
+    user_id: str, correlation_id: str,
+) -> tuple[bool, str | None]:
+    """Add a Report FDI held already. Whether it is processed now, and why it was not added."""
+    try:
+        added = await add_reports(s, resolver, batch_id, [doc_id], requested_by=user_id,
+                                  correlation_id=correlation_id)
+    except BatchRefused as exc:
+        await s.rollback()
+        return False, str(exc)
+    if added.refused:
+        await s.rollback()
+        return False, added.refused[0].reason
+    record_audit(
+        s, action="batch.reports_added", path=AuditPath.FILINGS, subject_type="processing_batch",
+        subject_id=batch_id, company_id=company_id, user_id=user_id,
+        actor_kind=ActorKind.USER, summary="added 1 Report to a Batch",
+        details={"doc_ids": [doc_id], "refused": []})
+    await s.commit()
+    return added.running, None
 
 
 @router.delete("/{company_id}/reports/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
