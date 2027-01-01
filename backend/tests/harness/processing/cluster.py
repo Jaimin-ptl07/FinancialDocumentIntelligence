@@ -61,7 +61,7 @@ from tests.harness.processing.containers import (
 from tests.harness.processing.environment import WORK, product_env
 from tests.harness.processing.fake_azure import FakeAzure
 from tests.harness.processing.report import REPORT_CIN
-from tests.harness.processing.stores import CONNECT_SECONDS, Stores
+from tests.harness.processing.stores import CONNECT_SECONDS, LANE_QUEUES, Stores
 from tests.harness.processing.waiting import (
     Queue,
     ReplicaCrashed,
@@ -144,15 +144,19 @@ _SERVICES: Mapping[str, _Service] = {
 _COMMANDS: Mapping[str, tuple[str, ...]] = {
     "worker": ("celery", "-A", "tests.harness.processing.worker_app", "worker",
                "-Q", "celery", "--pool=prefork", "--loglevel=INFO"),
+    "azure-worker": ("celery", "-A", "tests.harness.processing.worker_app", "worker",
+                     "-Q", "fdi.azure", "-n", "azure@%h", "--pool=prefork", "--loglevel=INFO"),
     "api": ("uvicorn", "tests.harness.processing.api_app:app", "--host", "0.0.0.0",
             "--port", "8000"),
     "relay": ("fdi-agent", "relay"),
 }
 # What each prints once it is working; the API is asked over HTTP instead.
-_READY_LOG: Mapping[str, bytes] = {"worker": b" ready.", "relay": b"outbox.relay_started"}
+_READY_LOG: Mapping[str, bytes] = {"worker": b" ready.", "azure-worker": b" ready.",
+                                "relay": b"outbox.relay_started"}
 _API_PORT = 8000
 # Well above what each needs: a runaway test hits its own limit, not the machine's.
-_MEMORY: Mapping[str, str] = {"worker": "1536m", "api": "1g", "relay": "768m", "migrate": "1g"}
+_MEMORY: Mapping[str, str] = {"worker": "1536m", "azure-worker": "1536m", "api": "1g",
+                             "relay": "768m", "migrate": "1g"}
 
 
 class Refused(RuntimeError):
@@ -168,12 +172,15 @@ class Cluster:
     """`async with Cluster(azure) as c`: a running system with nothing in it.
 
     `env` adds or changes FDI_ settings of every product container, except those
-    that decide which outside services it talks to."""
+    that decide which outside services it talks to. With `FDI_SPLIT_LANES` there is one
+    worker more, for the steps that wait for Azure."""
 
     def __init__(self, azure: FakeAzure, *, workers: int = 1, apis: int = 1, relays: int = 1,
                  env: Mapping[str, str] | None = None) -> None:
         self.id = uuid.uuid4().hex[:12]
-        self._counts = {"worker": workers, "api": apis, "relay": relays}
+        self._lanes = (env or {}).get("FDI_SPLIT_LANES", "").lower() == "true"
+        self._counts = {"worker": workers, "azure-worker": int(self._lanes), "api": apis,
+                        "relay": relays}
         self._env = product_env(azure.url, env or {})
         self._docker = docker.from_env()
         self._network = Network(docker_network_kw={"labels": {LABEL: self.id}})
@@ -324,13 +331,16 @@ class Cluster:
             await hold_still(self._work_left, lambda left: left == (Queue(0, 0), 0),
                              seconds=3, timeout_s=_TIDY_SECONDS)
         except TimeoutError:  # a step that never ends, or waits to be sent again
-            for index in range(len(self._replicas["worker"])):
-                await self.kill("worker", index)
+            workers = [(role, index) for role in ("worker", "azure-worker")
+                       for index in range(len(self._replicas[role]))]
+            for role, index in workers:
+                await self.kill(role, index)
             # Before a worker returns, or the relay would give it the same work again.
             await self.stores.forget_reports()
             await self.take_back_messages()
             await self.purge_queue()
-            await self.restore("worker")
+            for role, _ in workers:
+                await self.restore(role)
             await hold_still(self.stores.queue, lambda queue: queue.empty,
                              seconds=3, timeout_s=_TIDY_SECONDS)
         await self.stores.forget_reports()
@@ -346,9 +356,10 @@ class Cluster:
     async def purge_queue(self) -> None:
         """Lose every message waiting for a pipeline worker. One a worker already
         holds stays with it."""
-        await asyncio.to_thread(
-            execute, self._services["rabbitmq"].get_wrapped_container(),
-            ("rabbitmqctl", "purge_queue", "celery"))
+        for queue in ("celery", *(LANE_QUEUES if self._lanes else ())):
+            await asyncio.to_thread(
+                execute, self._services["rabbitmq"].get_wrapped_container(),
+                ("rabbitmqctl", "purge_queue", queue))
 
     async def take_back_messages(self) -> None:
         """Make RabbitMQ put back in the queue what a killed worker held. It closes

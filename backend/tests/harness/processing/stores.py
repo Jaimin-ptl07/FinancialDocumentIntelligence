@@ -22,6 +22,8 @@ from tests.harness.processing.waiting import Queue, Unreadable
 # fdi.core.config's default for FDI_S3_BUCKET.
 _BUCKET = "artifacts"
 _QUEUE = "celery"
+# Those of the two lanes (`FDI_SPLIT_LANES`). A worker that reads one declares it.
+LANE_QUEUES = ("fdi.azure", "fdi.steps")
 # For a connection from the host to a container that is up; see find_connection.
 CONNECT_SECONDS = 120.0
 
@@ -172,9 +174,20 @@ class Stores:
             return None
 
     async def _queue(self) -> Queue:
+        """Every queue that steps may be in, as one. A lane's that nobody declared is empty."""
+        found = [await self._totals(_QUEUE)]
+        for lane in LANE_QUEUES:
+            try:
+                found.append(await self._totals(lane))
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != httpx.codes.NOT_FOUND:
+                    raise
+        return Queue(sum(q.waiting for q in found), sum(q.held for q in found))
+
+    async def _totals(self, queue: str) -> Queue:
         # Without statistics, which are seconds old; the totals are not.
         body = await self._rabbitmq(
-            "GET", f"queues/%2F/{_QUEUE}?disable_stats=true&enable_queue_totals=true")
+            "GET", f"queues/%2F/{queue}?disable_stats=true&enable_queue_totals=true")
         assert isinstance(body, dict)
         return Queue(body["messages_ready"], body["messages_unacknowledged"])
 

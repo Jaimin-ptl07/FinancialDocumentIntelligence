@@ -70,6 +70,8 @@ async def test_f13a_twenty_uploads_at_once(c, azure, scenario) -> None:
     azure.delay("ocr", 1)
     speed, slowest = await _process(c, azure, 20, within=1200)
     scenario.note(f"{speed:.2f} Reports per minute, p95 {slowest:.1f} s")
+    scenario.measure(burst_reports_per_minute=round(speed, 3),
+                     burst_p95_report_seconds=round(slowest, 1))
     assert repeated_paid_calls(azure, reports=20) == 0
 
 
@@ -93,6 +95,7 @@ async def test_f13b_an_ordinary_upload_during_a_batch(c, azure, scenario) -> Non
     seconds = await c.until(processed, 2 * REPORT)
     scenario.note(f"processed after {seconds:.1f} s, with {len(open_then)} of the Batch's 6 "
                   "Reports unfinished")
+    scenario.measure(everyday_report_seconds=round(seconds, 1))
     # A Batch goes Report by Report, one step at a time: meanwhile it can finish the one it
     # was at and, in the place the ordinary one leaves free, hardly more than another.
     assert len(open_then) >= 4, "the Batch went first"

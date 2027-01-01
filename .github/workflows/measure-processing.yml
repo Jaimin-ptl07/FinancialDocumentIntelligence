@@ -1,0 +1,99 @@
+# What the parts of report processing are worth, measured (E2 spec §10; #232): see
+# scripts/measure_processing.py. Started by a person only. Not part of any check: it never
+# runs for a pull request, or for a push to another branch than `measure/...`.
+#
+# GitHub offers the "Run workflow" button only once this file is on the default branch.
+# Until then:  git push origin HEAD:refs/heads/measure/e2-after
+#
+# 12 jobs at once, about 75 minutes. No paid service: Azure is a fake.
+name: Measure processing
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["measure/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: measure-processing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read  # the MinIO mirror, as in ci.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [speed, failures, outages, long-outage]
+        run: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+
+      # The product before the epic (backend/src as in ea1b6e96), with the scenarios that
+      # recorded its baseline (#213).
+      - uses: actions/checkout@v4
+        if: matrix.job == 'speed'
+        with:
+          ref: 2fef1cdebfbbbfd46ffe18bc374607c088b0e494
+          path: before
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.28"
+          enable-cache: true
+
+      - name: Sync
+        run: uv sync --project backend --locked
+
+      - name: Sync the product before the epic
+        if: matrix.job == 'speed'
+        run: uv sync --project before/backend --locked
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Measure
+        run: >-
+          python3 scripts/measure_processing.py run ${{ matrix.job }} --run ${{ matrix.run }}
+          --out measured ${{ matrix.job == 'speed' && '--before before' || '' }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: measured-${{ matrix.job }}-${{ matrix.run }}
+          path: measured/
+          if-no-files-found: error
+
+  report:
+    needs: measure
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: measured-*
+          path: measured
+      - name: One JSON and the report
+        run: |
+          name="$(date -u +%F)-e2-after"
+          mkdir after
+          python3 scripts/measure_processing.py combine measured --out "after/$name.json" --commit "$GITHUB_SHA"
+          python3 scripts/measure_processing.py report "after/$name.json" \
+            --baseline docs/operations/failure-matrix/2027-01-01-e2-baseline.json > "after/$name.md"
+          cat "after/$name.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: e2-after
+          path: after/

@@ -15,6 +15,8 @@ _UPLOADS_PER_DAY = {"FDI_RATE_LIMIT_UPLOADS_PER_DAY": "1000"}
 # Settings for every cluster of this run, "NAME=value NAME=value", to measure the same
 # scenarios with something turned off.
 _FOR_ALL = "HARNESS_SETTINGS"
+# How many pipeline workers a cluster has whose scenario does not ask for a number.
+_WORKERS = "HARNESS_WORKERS"
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +30,11 @@ class SharedCluster:
         self._cluster: Cluster | None = None
         self._kind: tuple[int, int, dict[str, str]] | None = None
 
-    async def get(self, *, workers: int = 1, pairs: int = 1,
+    async def get(self, *, workers: int | None = None, pairs: int = 1,
                   env: Mapping[str, str] | None = None) -> Cluster:
         """One with this many workers, and `pairs` of API and relay."""
         for_all = dict(s.split("=", 1) for s in os.environ.get(_FOR_ALL, "").split())
+        workers = workers or int(os.environ.get(_WORKERS) or 1)
         kind = (workers, pairs, {**for_all, **(env or {})})
         if self._cluster is None or self._kind != kind:
             await self.close()
