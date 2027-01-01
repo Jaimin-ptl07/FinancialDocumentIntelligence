@@ -22,7 +22,7 @@ export function UploadList({ uploads, draft }: { uploads: BatchUploads; draft: b
   return (
     <div className="flex flex-col gap-2">
       <h2 className="text-base font-semibold text-fg">Uploads</h2>
-      {uploads.left > 0 ? <p className="text-xs text-fg-muted">Leaving this page drops those that still wait.</p> : null}
+      {uploads.left > 0 ? <p className="text-xs text-fg-muted">Leaving this page drops those that still wait; those being uploaded are still added.</p> : null}
       <ul aria-label="Uploads into the Batch" className="flex flex-col divide-y divide-line">
         {uploads.items.map((item) => <Upload key={item.pending.key} item={item} draft={draft}
           onSend={(replaces) => uploads.start([{ ...item, replaces }])} />)}
