@@ -6,6 +6,8 @@ For whoever runs FDI: what to do when a Report does not move on, a service is aw
 dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
+**With [two lanes](#two-lanes)**, wherever a command here names `worker`, name `azure-worker` too, and use `dc --profile lanes`. The paid steps run there, and so are their log lines.
+
 ## In short
 
 - A Report's work is rows in Postgres (`stage_run`). RabbitMQ only carries their ids; losing its messages loses no work.
@@ -22,7 +24,7 @@ Open **Processing**, tab Stopped steps (`/processing?tab=stopped`). It lists eve
 | `refused` | A key, a permission, or a PDF that Azure does not read |
 | `unavailable`, `rate_limited` | A service was away, or too busy, for too long |
 | `uncertain_charge` | See below |
-| `missing_input` | A stored result has gone. Restore it, or ask for its stage: that costs money for `ocr`, and for what `semantic` and `fog_mapping` have no saved answer for |
+| `missing_input` | A stored result has gone. Restore it, or ask for its stage: that costs money for `ocr`, and for what `semantic` and `fog_mapping` have no saved answer for. Another Batch does not repair it, as it keeps the stored result's record |
 | `timed_out`, `resource`, `worker_lost` | The step took too long, ran out of memory, or killed its worker, several times |
 | `code_error` | A bug |
 
@@ -74,17 +76,17 @@ from stage_run where doc_id = '<doc_id>' order by created_at;
 
 ## Azure, MinIO or Milvus is away
 
-The steps that need it wait, use no attempt, and go on by themselves, as a rule within 10 minutes of its return. The tab Stopped steps shows it, and so does `select * from service_health where state <> 'closed'`: since when (`unavailable_since`), the last error, and when one step tries it next (`retry_at`). In `dc logs worker outbox-relay` there is one `service.breaker_opened`, `service.still_unavailable` for each try, and one `service.breaker_closed`.
+The steps that need it wait, use no attempt, and go on by themselves, as a rule within 10 minutes of its return. The tab Stopped steps shows it, and so does `select * from service_health where state <> 'closed'`: since when (`unavailable_since`), the last error, and when one step tries it next (`retry_at`). In `dc logs worker outbox-relay` (two lanes: `dc --profile lanes logs worker azure-worker outbox-relay`) there is one `service.breaker_opened`, `service.still_unavailable` for each try, and one `service.breaker_closed`.
 
 - To try it now: `update service_health set retry_at = now() where state = 'open'`.
 - A step that waited 24 hours stops as `unavailable`. Retry it once the service is back.
 - It can take one wait longer when the step that tries it ends without having asked the service, and up to 5 minutes longer when that step's worker or message is lost.
 - While `azure_ocr` is away each try sends a PDF, unless Azure has accepted that one already, and may be charged for. `select count(*) from ocr_usage_event where uncertain` counts the uncertain charges.
-- To switch this off: `FDI_CIRCUIT_BREAKERS_ENABLED=false`, then `dc up -d api worker outbox-relay`. Every failure then uses an attempt.
+- To switch this off: `FDI_CIRCUIT_BREAKERS_ENABLED=false`, then `dc up -d api worker outbox-relay` (two lanes: `dc --profile lanes up -d api worker azure-worker outbox-relay`), [which restarts the workers](#more-steps-at-once). Every failure then uses an attempt.
 
 ## Batches and the spending limit
 
-Only admins make, start, pause and resume Batches: on **Processing**, tab Batches, or through `/api/v1/batches`. Everyday uploads go first: all Batches together get one place fewer than the limit, at least one. A Batch goes Report by Report.
+Only admins make, start, pause and resume Batches: on **Processing**, tab Batches, or through `/api/v1/batches`. Everyday uploads go first: all Batches together get one place fewer than the limit, at least one; with two lanes that holds in each lane, for its own limit. A Batch goes Report by Report.
 
 ```sql
 select b.id, b.name, b.status, b.pause_reason, r.doc_id
@@ -94,7 +96,7 @@ where r.finished_at is null order by b.created_at, r.requested_at;
 
 - **`draft` or `paused`:** its steps stay `queued` until an admin starts or resumes it, on its page or with `POST /api/v1/batches/<id>/start` or `/resume`. Another request for one of its Reports gets 409 with the Batch's name. Only an `ocr` whose PDF Azure has accepted still runs: its result is paid for and is gone after a day.
 - **An everyday request that joined a running Batch's Report** waits with it once the Batch is paused.
-- **A Batch keeps a result whose prompt, model or version has changed**, without looking whether its file is still in MinIO. If it is gone, what reads it stops with `missing_input`; an everyday reprocess repairs it, and pays.
+- **A Batch keeps a result whose prompt, model or version has changed**, without looking whether its file is still in MinIO. If it is gone, what reads it stops with `missing_input`. An everyday reprocess from the step whose file is gone repairs it, and pays; another Batch does not.
 
 ### It stopped at its limit
 
@@ -103,6 +105,16 @@ It is `paused` with the reason `spending_limit`. Nothing failed: free steps are 
 1. `GET /api/v1/batches/<id>` shows `spent_inr`, `spending_limit_inr`, `estimated_ocr_inr` (the PDFs still to be read, with 500 pages for each that was never sent) and `more_needed_inr`, about what the **next** step in line lacks. That is also the amount the page proposes.
 2. Raise the limit: `PATCH /api/v1/batches/<id>` with `{"spending_limit_inr": <more>}`. This alone starts nothing.
 3. `POST /api/v1/batches/<id>/resume`. It answers 409 and names the amount while the limit is too low. A Batch a person had paused is resumed but stays at its limit, with only its free steps going on.
+
+Which Reports wait, and what each PDF is expected to cost (empty for questions to a model, whose cost nobody knows):
+
+```sql
+select r.doc_id, s.stage_name, s.gaps->>'needs_inr' as needs_inr
+from processing_run r join stage_run s on s.processing_run_id = r.id
+where r.batch_id = '<id>' and r.finished_at is null and s.status = 'queued'
+  and s.error_kind = 'spending_limit'
+order by r.requested_at, r.id;
+```
 
 To leave it, do nothing: its finished Reports are not touched. To stop its free steps too, pause it.
 
@@ -119,7 +131,7 @@ from (select (s.gaps->>'needs_inr')::numeric as needs, r.requested_at, r.id
 
 If `more_needed_inr` is null and nothing is larger, just resume: it had stopped for the estimate of a PDF that has been read since.
 
-**The limit bounds what FDI has recorded, not the Azure bill.** It can be passed by one model call for each of the Batch's steps that was running. An answer that was paid for and could not be recorded (`paid_call.not_saved` in `dc logs worker`), and a request that timed out, may be on the bill without being in the cost. Why a Batch stopped is in the Audit log (`batch.paused`).
+**The limit bounds what FDI has recorded, not the Azure bill.** It can be passed by one model call for each of the Batch's steps that was running. An answer that was paid for and could not be recorded (`paid_call.not_saved` in `dc logs worker`, or with two lanes `dc --profile lanes logs azure-worker`), and a request that timed out, may be on the bill without being in the cost. Why a Batch stopped is in the Audit log (`batch.paused`).
 
 ## Alerts
 
@@ -141,37 +153,63 @@ If `more_needed_inr` is null and nothing is larger, just resume: it had stopped 
 
 ## More steps at once
 
-Set `FDI_STEP_LIMIT_TOTAL`, with as many worker processes (`FDI_WORKER_CONCURRENCY`), then `dc up -d api worker outbox-relay`: all three send steps and must agree. With unequal values nothing is lost or done twice, but the lower one decides and messages are sent for nothing.
+Set `FDI_STEP_LIMIT_TOTAL`, with as many worker processes (`FDI_WORKER_CONCURRENCY`), then `dc up -d api worker outbox-relay`: all three send steps and must agree. With unequal values the lower one decides and messages are sent for nothing.
+
+With two lanes `FDI_STEP_LIMIT_TOTAL` is not used. Raise the limit of the lane that is short of places, with its worker's processes: `FDI_STEP_LIMIT_AZURE` with `FDI_AZURE_WORKER_CONCURRENCY`, or `FDI_STEP_LIMIT_STEPS` with `FDI_WORKER_CONCURRENCY`. A Batch's share follows each lane's own limit: with 2 and 2, one paid step and one other.
+
+**Restarting a worker interrupts what it runs.** Queued steps are not affected. A running one is killed after 10 seconds, begins again once its lease has run out (2 minutes) and has then used one of its three `worker_lost` attempts. What was saved is not paid for again, but the call it was in may be paid twice, a whole OCR too if the PDF was just being sent. So pause running Batches, and wait until no paid step runs:
+
+```sql
+select doc_id, stage_name, started_at from stage_run
+where status = 'running' and stage_name in ('ocr', 'semantic', 'fog_mapping');
+```
 
 ### Two lanes
 
 Off by default. With `FDI_SPLIT_LANES=true` the steps that wait for Azure (`ocr`, `semantic`, `fog_mapping`) have a queue (`fdi.azure`), a worker (`azure-worker`) and a limit of their own, and the others theirs (`fdi.steps`, read by `worker`). A long Azure step then never keeps the quick ones waiting. Whether it is worth a second worker: [measured](#measured).
 
-**On.** In `.env`: `FDI_SPLIT_LANES=true`. Start the worker of the profile `lanes` with everything that sends steps: `dc --profile lanes up -d api worker azure-worker outbox-relay`. Keep the profile from then on, or the next `dc up` leaves `azure-worker` as it was: `COMPOSE_PROFILES=lanes` in `.env` is enough if the command names no profile, but Compose ignores it beside `--profile graph`, as in production, so add `--profile lanes` to `dc` there.
+**On.** Wait until no paid step runs ([why, and the query](#more-steps-at-once)). In `.env`: `FDI_SPLIT_LANES=true`. Start the worker of the profile `lanes` with everything that sends steps: `dc --profile lanes up -d api worker azure-worker outbox-relay`. Keep the profile from then on, or the next `dc up` leaves `azure-worker` as it was: `COMPOSE_PROFILES=lanes` in `.env` is enough if the command names no profile, but Compose ignores it beside `--profile graph`, as in production, so add `--profile lanes` to `dc` there. Then check that somebody reads each queue:
 
-**Off.** `FDI_SPLIT_LANES=false`, `dc --profile lanes stop azure-worker`, `dc up -d api worker outbox-relay`, and take the profile away. `worker` reads all the queues then, so nothing stays behind.
+```sh
+dc exec rabbitmq rabbitmqctl list_queues name consumers
+```
 
-Either way may be done with steps queued or running: none is lost or done twice, as both belong to Postgres. A step that is running when `azure-worker` is stopped is taken over after its lease. Switch the lanes off before going back to a release without them.
+`celery`, `fdi.steps` and `fdi.azure` must each have at least one consumer. With none on `fdi.azure`, no Report gets past `ocr`.
+
+**Off.** Wait in the same way. `FDI_SPLIT_LANES=false`, `dc --profile lanes stop azure-worker`, `dc up -d api worker outbox-relay`, and take the profile away. `worker` reads all the queues then, so nothing stays behind; the same check shows it.
+
+Either way may be done with steps queued: none is lost or done twice, as they belong to Postgres. Only running ones are the reason to wait. Switch the lanes off before going back to a release without them.
 
 ### Connections to Postgres
 
-Postgres allows 100, of which 3 are kept for administrators. Every engine has a pool of up to 15, so the theoretical most is far above that, with and without lanes:
+Postgres allows 100 (`max_connections`). Every engine has a pool of up to 15, so full pools would need far more than that, with and without lanes:
 
-| Process | Number | Pool | Others | Most in theory | Expected, from the code |
+| Process | Number | Pool | Others | With full pools | Expected, from the code |
 |---|---|---|---|---|---|
-| `api` | 1 | 15, and 15 for the quotas | 2 LISTEN, 1 to send steps | 33 | 33 |
+| `api` | 1 | 15, and 15 for the quotas | 2 LISTEN, and 1 for each request that is sending steps | 33 or more | 33 |
 | `worker` | 2 | 15 | lease, sending | 34 | 8 |
 | `azure-worker` (lanes) | 2 | 15 | lease, sending | 34 | 8 |
 | `agent-worker` | 2 | 15 | lease, checkpoints | 34 | 20 |
 | `outbox-relay` | 1 | 15 | watchdog | 16 | 4 |
 | a command (`fdi-...`) | 1 | 15 | sending | 16 | 3 |
-| **Total** | | | | **167** (133 without lanes) | **76** (68) |
+| **Total** | | | | **167 or more** (133 without lanes) | **76** (68) |
 
-A worker process does one step or job at a time and uses few sessions for it, so its pool stays nearly empty. The last column is an estimate, not a measurement. Before adding an API process, or raising `FDI_WORKER_CONCURRENCY` or `FDI_AGENT_WORKER_CONCURRENCY` much, raise `max_connections`. To see what is in use: `select count(*) from pg_stat_activity where datname = current_database()`.
+A worker process does one step or job at a time and uses few sessions for it, so its pool stays nearly empty. The last column is an estimate, not a measurement, and no maximum: every upload, retry or start of a Batch that sends steps opens one connection more while it does.
+
+Three of the 100 are reserved for superusers. That helps nobody here: with `.env.example` the application's own user is the superuser, so it can use those too, and then `psql` is refused like everything else.
+
+Watch this, above all before and after adding an API process or raising one of the `..._CONCURRENCY` settings:
+
+```sql
+select client_addr, state, count(*) from pg_stat_activity
+where datname = current_database() group by 1, 2 order by 3 desc;
+```
+
+Act when the sum stays above 80, or a log says `too many clients already`: lower the concurrency again, or raise `max_connections`. Raising it needs more memory for Postgres, which has 1 GB in production (`docker/compose.prod.yml`), and a restart of it.
 
 ## Settings
 
-All optional. `.env.example` explains each. After a change: `dc up -d api worker outbox-relay` (and `azure-worker`).
+All optional. `.env.example` explains each. After a change: `dc up -d api worker outbox-relay`, with two lanes `dc --profile lanes up -d api worker azure-worker outbox-relay`. [That restarts the workers](#more-steps-at-once).
 
 | Setting | Default |
 |---|---|
@@ -217,4 +255,4 @@ Before this design, 8 of 32 failure scenarios passed ([baseline](failure-matrix/
 | The repair check | _to be measured_ |
 | Half an hour's outage with 10 Reports | With the breakers none needed a Retry; without, all 10 did (one run, #219). _Median of 3: to be measured_ |
 
-To measure again: `scripts/measure_processing.py`, on GitHub as the workflow "Measure processing" (no Azure, no cost).
+To measure again: `scripts/measure_processing.py`, on GitHub as the workflow "Measure processing" (no Azure, no cost). It compares the runs in pairs, as both sides of a run have the same machine, and says better or worse only if all three agree and the median change is more than 5%. Three runs are weak evidence.
