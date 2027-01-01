@@ -468,6 +468,12 @@ class Settings(BaseSettings):
     alert_zero_tool_research_min_runs: int = Field(default=5, ge=1)
     alert_policy_replaced_rate: float = Field(default=0.30, gt=0, le=1)
     alert_policy_replaced_min_runs: int = Field(default=5, ge=1)
+    # E2 (#226): steps of report processing that stopped in the last so many hours; a
+    # service that is away for longer than a blip; and a step that should have started,
+    # or whose worker last gave a sign of life, longer ago than this.
+    alert_stopped_steps_hours: int = Field(default=24, ge=1)
+    alert_service_unavailable_seconds: int = Field(default=300, ge=0)
+    alert_processing_wait_seconds: int = Field(default=3_600, ge=60)
     # Run events and the tool audit are kept this long after a run ends,
     # then summarised onto the run and deleted.
     agent_activity_retention_days: int = Field(default=180, ge=1)
