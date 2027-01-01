@@ -931,19 +931,25 @@ table is not read. `modules/jobs/idempotency.py` says how a route takes part.
 - **Routes:** `/ask`, `/eval`, creating a Conversation, a message in one or in a Research
   session, `/research-reports`, starting and retrying an extraction, the eval of a draft in the
   registry, resuming an Agent run, the Retry of a Report (from its page or a Batch), creating
-  and starting a Batch. Uploads need no key: the checksum does it.
+  and starting a Batch. Uploads need no key: the checksum does it. The Retry of many stopped
+  steps (§7.9) takes none: each Report has a transaction of its own, which one key cannot cover,
+  and sent again it joins what is open.
 - **At the same moment:** the row in `idempotency_key` is the first thing the request writes, in
-  the transaction of the work. The second waits for it, for at most 5 seconds and with one
-  database connection, and then has the stored answer; after 5 seconds it gets 409 with
-  `reason: "request_in_progress"` and `Retry-After`. If the first fails or its process dies,
-  nothing was stored, and the second does the work.
+  the transaction of the work. The second waits for whoever has the key and then has the stored
+  answer. If that takes more than 5 seconds it gets 409 with `reason: "request_in_progress"` and
+  `Retry-After`. If the first fails or its process dies, nothing was stored, and the second does
+  the work; a third waits for that one, for up to 5 seconds again. Who waits holds a database
+  connection, so at most 4 requests of a person wait in one API process, and a further one gets
+  the 409 at once.
 - **What is stored:** only the answer to what was accepted, also by a press that joined a Retry
   that is open. After a refusal (`cost_not_accepted`, a quota, a validation error) the key is free.
   The answer is from then: a replayed status is that of the first press.
 - **Locks:** the key comes before every lock of §7.7, and a request takes one, so nobody who holds
   one of those waits for a key. The relay deletes old keys every hour and skips any that is held.
 - **The screens** use `useSendOnce` (`frontend/lib/sendOnce.ts`): one key per press, the same again
-  until it was answered, another one for other content, such as a cost that is accepted anew.
+  while its answer is missing (no reply, a 5xx, `request_in_progress`), for 5 minutes at most.
+  After an answer or a refusal, or for other content, such as a cost that is accepted anew, it is
+  another one.
 
 ### 7.11 The test stage
 

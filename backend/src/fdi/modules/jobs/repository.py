@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import sqlalchemy
-from sqlalchemy import ColumnElement, and_, delete, func, or_, select, text, tuple_, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -297,8 +297,8 @@ class IdempotencyRepository:
         is free.
 
         The stored answer's row stays locked until this transaction ends."""
-        await self._s.execute(select(
-            func.set_config("lock_timeout", f"{int(wait.total_seconds() * 1000)}ms", True)))
+        before = await self._s.scalar(select(func.current_setting("lock_timeout")))
+        await self._set_lock_timeout(f"{int(wait.total_seconds() * 1000)}ms")
         new = insert(IdempotencyKey).values(
             user_id=owner.user_id, route=owner.route, key=owner.key, request_hash=request_hash)
         try:
@@ -314,13 +314,17 @@ class IdempotencyRepository:
             if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
                 raise KeyInUse(owner.key) from exc
             raise
-        await self._s.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+        await self._set_lock_timeout(before)
         if taken is not None:
             return None
         row = (await self._s.execute(
             select(IdempotencyKey.request_hash, IdempotencyKey.status_code, IdempotencyKey.body)
             .where(*_is(owner)))).one()
         return StoredAnswer(row.request_hash, row.status_code, row.body)
+
+    async def _set_lock_timeout(self, value: str | None) -> None:
+        """For this transaction."""
+        await self._s.execute(select(func.set_config("lock_timeout", value, True)))
 
     async def answer(self, owner: KeyOwner, *, status_code: int, body: object) -> None:
         await self._s.execute(

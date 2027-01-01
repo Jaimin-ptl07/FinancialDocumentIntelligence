@@ -2,7 +2,9 @@
 what counts as the same request, what is answered, and when `submit_job` records the answer.
 That two at once wait for each other is tests/integration/jobs/test_idempotency.py."""
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Annotated, Any
 from unittest.mock import AsyncMock
@@ -26,12 +28,20 @@ class Session:
 
     def __init__(self, did: list[str]) -> None:
         self.did = did
+        self.info: dict[str, object] = {}
+        self.sync_session = self
+        self._transaction = object()
+
+    def get_transaction(self) -> object:
+        return self._transaction
 
     async def commit(self) -> None:
         self.did.append("commit")
+        self._transaction = object()
 
     async def rollback(self) -> None:
         self.did.append("rollback")
+        self._transaction = object()
 
 
 class Keys:
@@ -43,8 +53,11 @@ class Keys:
 
     def __init__(self, _session: object) -> None: ...
 
-    async def claim(self, owner: KeyOwner, request_hash: str, **_: object) -> Any:
+    async def claim(self, owner: KeyOwner, request_hash: str, *, wait: Any, **_: object) -> Any:
         if owner in self.held:
+            if wait >= idempotency.LONGEST_WAIT and self.let_go is not None:
+                self.arrived.release()
+                await self.let_go.wait()
             raise KeyInUse(owner.key)
         if owner not in self.stored:
             self.hashes[owner] = request_hash
@@ -55,6 +68,9 @@ class Keys:
         self.stored[owner] = StoredAnswer(self.hashes[owner], status_code, body)
 
     hashes: dict[KeyOwner, str]
+    # Counts who waits, if the test lets them.
+    arrived: asyncio.Semaphore
+    let_go: asyncio.Event | None = None
 
 
 @pytest.fixture
@@ -64,7 +80,8 @@ def did() -> list[str]:
 
 @pytest.fixture
 def keys(monkeypatch: pytest.MonkeyPatch, did: list[str]) -> type[Keys]:
-    fresh = type("FreshKeys", (Keys,), {"stored": {}, "held": set(), "hashes": {}, "did": did})
+    fresh = type("FreshKeys", (Keys,), {"stored": {}, "held": set(), "hashes": {}, "did": did,
+                                    "arrived": asyncio.Semaphore(0)})
     monkeypatch.setattr(idempotency, "IdempotencyRepository", fresh)
     return fresh
 
@@ -165,7 +182,83 @@ async def test_a_key_that_stays_in_use_says_to_try_again(
     assert busy.status_code == 409
     assert busy.json()["detail"]["reason"] == "request_in_progress"
     assert int(busy.headers["retry-after"]) >= 1
-    assert did == ["rollback"]
+    assert set(did) == {"rollback"}
+
+
+async def test_only_four_requests_of_a_person_wait_at_once(
+    client: AsyncClient, keys: type[Keys]
+) -> None:
+    """Each holds a connection of the pool that everybody shares."""
+    keys.held |= {KeyOwner(user, "ask", KEY) for user in ("ann", "bob")}
+    keys.let_go = asyncio.Event()
+
+    async def until_waiting(count: int) -> None:
+        async with asyncio.timeout(10):
+            for _ in range(count):
+                await keys.arrived.acquire()
+
+    waiting = [asyncio.create_task(ask(client)) for _ in range(4)]
+    await until_waiting(4)
+    fifth = await asyncio.wait_for(ask(client), timeout=10)
+    assert fifth.status_code == 409
+    assert fifth.json()["detail"]["reason"] == "request_in_progress"
+    assert (await ask(client, key="another")).status_code == 202, "it has nobody to wait for"
+    waiting.append(asyncio.create_task(ask(client, user="bob")))
+    await until_waiting(1)
+    keys.let_go.set()
+    await asyncio.gather(*waiting)
+    await ask(client)
+    await until_waiting(1)  # there is room again
+
+
+async def test_no_more_than_four_wait_if_all_come_together(
+    client: AsyncClient, keys: type[Keys], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def slow(self: Session) -> None:
+        await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(Session, "rollback", slow)
+    keys.held.add(KeyOwner("ann", "ask", KEY))
+    keys.let_go = asyncio.Event()
+    together = [asyncio.create_task(ask(client)) for _ in range(6)]
+    done, _ = await asyncio.wait(together, timeout=1)
+    keys.let_go.set()
+    await asyncio.gather(*together)
+    assert len(done) == 2
+
+
+async def test_an_answer_is_recorded_only_with_the_work(
+    keys: type[Keys], did: list[str]
+) -> None:
+    """A commit before it lets go of the key: another request could do the work again."""
+    idem = idempotency.Idempotency(KeyOwner("ann", "ask", KEY), {})
+    session: Any = Session(did)
+    with pytest.raises(RuntimeError):
+        await idem.record(session, status_code=202, body={})
+    assert await idem.replay(session, None) is None
+    await session.commit()
+    with pytest.raises(RuntimeError):
+        await idem.record(session, status_code=202, body={})
+    assert keys.stored == {}
+
+
+class Money(BaseModel):
+    limit: Decimal
+
+
+@pytest.mark.parametrize(("other", "same"), [("500.00", True), ("5E+2", True), ("500.01", False)])
+async def test_the_same_sum_written_otherwise_is_the_same_request(
+    keys: type[Keys], did: list[str], other: str, same: bool
+) -> None:
+    idem = idempotency.Idempotency(KeyOwner("ann", "ask", KEY), {})
+    session: Any = Session(did)
+    assert await idem.replay(session, Money(limit=Decimal("500"))) is None
+    await idem.record(session, status_code=202, body={})
+    if same:
+        assert await idem.replay(session, Money(limit=Decimal(other))) is not None
+    else:
+        with pytest.raises(HTTPException):
+            await idem.replay(session, Money(limit=Decimal(other)))
 
 
 async def test_without_a_key_nothing_is_looked_up_or_kept(
@@ -269,6 +362,11 @@ HONOUR_THE_KEY = {
 }
 
 
+# Starts paid work too, but each Report in a transaction of its own, which one key cannot
+# cover. Sent again it joins what is open, and starts no more than the accepted cost.
+TAKES_NO_KEY = "/api/v1/processing/stopped/retry"
+
+
 def test_every_request_that_starts_paid_work_honours_the_key() -> None:
     """And their endpoints have different names, which is what tells their keys apart."""
     from fdi.main import create_app
@@ -276,7 +374,9 @@ def test_every_request_that_starts_paid_work_honours_the_key() -> None:
     def asks_for_it(dependant: Any) -> bool:
         return any(d.call is get_idempotency or asks_for_it(d) for d in dependant.dependencies)
 
-    found = [r for r in iter_route_contexts(create_app().routes)
+    routes = list(iter_route_contexts(create_app().routes))
+    assert TAKES_NO_KEY in {r.path for r in routes}
+    found = [r for r in routes
              if getattr(r, "dependant", None) is not None and asks_for_it(r.dependant)]
     assert {r.path for r in found} == HONOUR_THE_KEY
     assert {m for r in found for m in r.methods or ()} == {"POST"}

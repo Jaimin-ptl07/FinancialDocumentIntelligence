@@ -146,6 +146,27 @@ async def test_a_cost_that_was_not_accepted_leaves_the_key_free(
     assert await queued(session_factory, report) == ["ocr"]
 
 
+async def test_a_limit_that_is_used_up_leaves_the_key_free(
+    make_client: Any, invitee: Any, session_factory: Any, report: str,
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await read(session_factory, report, but={"quality": FAILED})
+    url, one_key = processing(report) + "/retry", key()
+    monkeypatch.setenv("FDI_RATE_LIMIT_RETRIES_PER_DAY", "1")
+    async with make_client(invitee) as client:
+        cost = await agreed(client, report)
+        assert (await client.post(url, json=cost, headers=key())).status_code == 202
+        await end_open_run(session_factory, report)
+        refused = await client.post(url, json=cost, headers=one_key)
+    assert refused.status_code == 429, refused.text
+    assert await queued(session_factory, report) == []
+    monkeypatch.setenv("FDI_RATE_LIMIT_RETRIES_PER_DAY", "2")
+    async with make_client(invitee) as client:
+        later = await client.post(url, json=cost, headers=one_key)
+    assert later.status_code == 202 and not is_replay(later)
+    assert await queued(session_factory, report) == ["quality"]
+
+
 async def test_the_key_is_for_one_report(
     make_client: Any, invitee: Any, session_factory: Any, report: str
 ) -> None:

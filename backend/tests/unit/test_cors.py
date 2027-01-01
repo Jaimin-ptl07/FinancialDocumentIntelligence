@@ -142,3 +142,8 @@ async def test_the_ui_may_send_an_idempotency_key(client: AsyncClient) -> None:
         "Access-Control-Request-Headers": "authorization,content-type,idempotency-key"})
     assert r.status_code == 200
     assert "idempotency-key" in r.headers["access-control-allow-headers"].lower()
+
+
+async def test_the_ui_may_read_that_an_answer_is_a_stored_one(client: AsyncClient) -> None:
+    r = await client.get("/health", headers={"Origin": DEV_ORIGIN})
+    assert "Idempotency-Replayed" in r.headers["access-control-expose-headers"]

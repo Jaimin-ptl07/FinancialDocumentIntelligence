@@ -193,6 +193,27 @@ async def test_the_second_does_the_work_if_the_process_of_the_first_dies(
     assert await person.runs() == 1
 
 
+async def test_a_fifth_that_would_wait_is_told_at_once(
+    make_client: Any, person: Person, first_is_slow: Gate
+) -> None:
+    """Six at the same moment: one works, four wait, one is sent away."""
+    async with make_client(**ROOMY) as client:
+        one = asyncio.create_task(ask(client))
+        await asyncio.wait_for(first_is_slow.reached.wait(), timeout=30)
+        others = [asyncio.create_task(ask(client)) for _ in range(5)]
+        try:
+            done, waiting = await asyncio.wait(
+                others, timeout=3, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            first_is_slow.open.set()
+        answers = await asyncio.wait_for(asyncio.gather(one, *waiting), timeout=30)
+    [sent_away] = done
+    assert sent_away.result().status_code == 409
+    assert sent_away.result().json()["reason"] == "request_in_progress"
+    assert [r.status_code for r in answers] == [202] * 5
+    assert await person.runs() == 1
+
+
 async def test_who_waited_too_long_is_told_to_send_it_again(
     make_client: Any, person: Person, first_is_slow: Gate, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -292,3 +313,31 @@ async def test_old_keys_are_purged_and_nobody_is_waited_for(
         assert [k for k, _ in await person.keys()] == ["held", "new"]
     await forget_old_answers(session_factory)
     assert [k for k, _ in await person.keys()] == ["new"]
+
+
+async def test_an_eval_sent_again_is_one_job(make_client: Any, person: Person) -> None:
+    body = {"candidate": "uppercase", "dataset": "toy", "dataset_version": 1}
+    async with make_client(**ROOMY) as client:
+        first, again = [await client.post(
+            "/eval", json=body, headers={"Idempotency-Key": KEY}) for _ in range(2)]
+    assert first.status_code == 202, first.text
+    assert again.status_code == 202 and replayed(again) and again.json() == first.json()
+    assert (await person.jobs(), await person.quota_used()) == (1, 1)
+
+
+async def test_the_work_waits_for_locks_as_long_as_it_did_before(
+    person: Person, session_factory: Any
+) -> None:
+    """The short wait is for the key only. Seven seconds: what the session was given."""
+    owner = KeyOwner(await person.id(), "ask", KEY)
+    async with session_factory() as s:
+        await s.execute(text("SET lock_timeout = '7s'"))
+        await s.commit()
+        try:
+            assert await IdempotencyRepository(s).claim(
+                owner, "x", kept=idempotency.KEPT, wait=timedelta(seconds=1)) is None
+            assert await s.scalar(text("SHOW lock_timeout")) == "7s"
+            await s.rollback()
+        finally:
+            await s.execute(text("RESET lock_timeout"))
+            await s.commit()

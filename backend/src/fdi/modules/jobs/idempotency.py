@@ -22,9 +22,11 @@ Without the header both calls do nothing."""
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 from typing import Final
 
 import structlog
@@ -34,20 +36,34 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from fdi.modules.jobs.repository import IdempotencyRepository, KeyInUse, KeyOwner
+from fdi.modules.jobs.repository import (
+    IdempotencyRepository,
+    KeyInUse,
+    KeyOwner,
+    StoredAnswer,
+)
 
 log = structlog.get_logger(__name__)
 
 KEPT: Final = timedelta(hours=24)
-# For how long a request waits for the same one that came before it. It holds a database
-# connection meanwhile.
+# For how long a request waits for the same one that has the key. If that one fails and
+# another that waited takes the key, the wait begins anew.
 LONGEST_WAIT: Final = timedelta(seconds=5)
+# Who waits holds a database connection, so a person has no more than this waiting in one
+# process. Further ones are told at once to try again.
+MOST_WAITING: Final = 4
+_waiting: Counter[str] = Counter()
+# Long enough to see whether there is anybody to wait for.
+_NO_WAIT: Final = timedelta(milliseconds=10)
 _TRY_AGAIN_AFTER_SECONDS: Final = 2
 
 MAX_KEY_LENGTH: Final = 128
 KEY_PATTERN: Final = r"^[A-Za-z0-9._:-]+$"
 # On an answer that was stored: nothing was done for it.
 REPLAYED_HEADER: Final = "Idempotency-Replayed"
+
+# In `session.info`: the transaction that has the key.
+_HAS_KEY: Final = "idempotency.transaction"
 
 
 @dataclass(frozen=True)
@@ -76,8 +92,7 @@ class Idempotency:
             return None
         asked = _hash(self.path, request)
         try:
-            stored = await IdempotencyRepository(s).claim(
-                self.owner, asked, kept=KEPT, wait=LONGEST_WAIT)
+            stored = await _claim(s, self.owner, asked)
         except KeyInUse as exc:
             await s.rollback()
             raise HTTPException(
@@ -85,6 +100,7 @@ class Idempotency:
                                  "moment.", "reason": "request_in_progress"},
                 headers={"Retry-After": str(_TRY_AGAIN_AFTER_SECONDS)}) from exc
         if stored is None:
+            s.info[_HAS_KEY] = s.sync_session.get_transaction()
             return None
         await s.rollback()
         if stored.request_hash != asked:
@@ -95,10 +111,33 @@ class Idempotency:
         return Replay(stored.status_code, stored.body)
 
     async def record(self, s: AsyncSession, *, status_code: int, body: object) -> None:
-        """Keep the answer. Call it last in the transaction that did the work."""
-        if self.owner is not None:
-            await IdempotencyRepository(s).answer(
-                self.owner, status_code=status_code, body=jsonable_encoder(body))
+        """Keep the answer. Call it last in the transaction that did the work, which has to be
+        the one of `replay`: a commit in between would have let go of the key."""
+        if self.owner is None:
+            return
+        transaction = s.sync_session.get_transaction()
+        if transaction is None or s.info.get(_HAS_KEY) is not transaction:
+            raise RuntimeError(f"{self.owner.route}: the transaction does not have the key")
+        await IdempotencyRepository(s).answer(
+            self.owner, status_code=status_code, body=jsonable_encoder(body))
+
+
+async def _claim(s: AsyncSession, owner: KeyOwner, asked: str) -> StoredAnswer | None:
+    """Like `IdempotencyRepository.claim`, with the bound on those who wait."""
+    keys = IdempotencyRepository(s)
+    try:
+        return await keys.claim(owner, asked, kept=KEPT, wait=_NO_WAIT)
+    except KeyInUse:
+        if _waiting[owner.user_id] >= MOST_WAITING:
+            raise
+    _waiting[owner.user_id] += 1
+    try:
+        await s.rollback()
+        return await keys.claim(owner, asked, kept=KEPT, wait=LONGEST_WAIT)
+    finally:
+        _waiting[owner.user_id] -= 1
+        if not _waiting[owner.user_id]:
+            del _waiting[owner.user_id]
 
 
 async def forget_old_answers(session_factory: async_sessionmaker[AsyncSession]) -> int:
@@ -107,8 +146,13 @@ async def forget_old_answers(session_factory: async_sessionmaker[AsyncSession]) 
 
 
 def _hash(path: Mapping[str, object], request: BaseModel | None) -> str:
-    """Of what was asked, not of how it was written: a value left out is its default. It also
-    stays the same when a release gives the request a new field with a default."""
-    body = None if request is None else request.model_dump(mode="json", exclude_defaults=True)
-    asked = json.dumps({"path": dict(path), "body": body}, sort_keys=True, default=str)
+    """Of what was asked, not of how it was written: a value left out is its default, and 500
+    is 500.00. It also stays the same when a release gives the request a new field with a
+    default."""
+    body = None if request is None else request.model_dump(exclude_defaults=True)
+    asked = json.dumps({"path": dict(path), "body": body}, sort_keys=True, default=_written)
     return hashlib.sha256(asked.encode()).hexdigest()
+
+
+def _written(value: object) -> str:
+    return str(value.normalize()) if isinstance(value, Decimal) else str(value)
