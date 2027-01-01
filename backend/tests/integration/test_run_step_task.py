@@ -9,10 +9,13 @@ import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from minio import Minio
+from minio.error import S3Error
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from urllib3.exceptions import MaxRetryError
@@ -191,18 +194,14 @@ async def test_a_step_that_cannot_reach_the_store_is_tried_later_and_says_why(
     assert "no MinIO" in step.error
 
 
-@pytest.mark.integration
-async def test_figures_wait_for_a_taxonomy_that_cannot_be_read_just_now(
-    stub_fdi_env: None, session_factory, minio_client: Minio, postgres_url: str,
+async def _figures_step(
+    answers: list[object], session_factory, minio_client: Minio, postgres_url: str,
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """It fails once: the step is still to be done, with every attempt left, and is then
-    done with the taxonomy."""
+) -> tuple[str, Callable[[], Awaitable[None]]]:
+    """A `fog_reason` step that is due, and how to deliver it. Each time the taxonomy is
+    read, the next of `answers` comes."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.workers import tasks
-
-    answers: list[object] = [
-        MaxRetryError(None, "/test-artifacts"), {"modules": []}]  # type: ignore[arg-type]
 
     async def load_schema(**_: object) -> tuple[object, str]:
         answer = answers.pop(0)
@@ -230,6 +229,20 @@ async def test_figures_wait_for_a_taxonomy_that_cannot_be_read_just_now(
         await tasks._run_step_async(step_id, db_url=postgres_url, client=minio_client,
                                     store_bucket="test-artifacts", sender=Broker())
 
+    return step_id, deliver
+
+
+@pytest.mark.integration
+async def test_figures_wait_for_a_taxonomy_that_cannot_be_read_just_now(
+    stub_fdi_env: None, session_factory, minio_client: Minio, postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It fails once: the step is still to be done, with every attempt left, and is then
+    done with the taxonomy."""
+    answers: list[object] = [
+        MaxRetryError(None, "/test-artifacts"), {"modules": []}]  # type: ignore[arg-type]
+    step_id, deliver = await _figures_step(
+        answers, session_factory, minio_client, postgres_url, monkeypatch)
     with pytest.raises(MaxRetryError):
         await deliver()
     async with session_factory() as s:
@@ -244,6 +257,28 @@ async def test_figures_wait_for_a_taxonomy_that_cannot_be_read_just_now(
         step = await s.get(StageRun, step_id)
         assert step is not None and step.status == "done", step
     assert answers == []
+
+
+@pytest.mark.integration
+async def test_figures_stop_when_the_taxonomy_is_refused(
+    stub_fdi_env: None, session_factory, minio_client: Minio, postgres_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing would end a wait for it. It is not tried again, and no empty result of the
+    step is stored."""
+    refused = S3Error(SimpleNamespace(status=403), "AccessDenied", "", "",  # type: ignore[arg-type]
+                      "", "", object_name="schema.json")
+    step_id, deliver = await _figures_step(
+        [refused], session_factory, minio_client, postgres_url, monkeypatch)
+    await deliver()
+    async with session_factory() as s:
+        step = await s.get(StageRun, step_id)
+        assert step is not None
+        steps = list(await s.scalars(select(StageRun).where(
+            StageRun.doc_id == step.doc_id, StageRun.stage_name == "fog_reason")))
+    assert [(x.status, x.attempt, x.error_kind, x.artifact_key) for x in steps] == [
+        ("failed", 1, "refused", None)]
+    assert "AccessDenied" in (steps[0].error or "")
 
 
 @pytest.mark.integration

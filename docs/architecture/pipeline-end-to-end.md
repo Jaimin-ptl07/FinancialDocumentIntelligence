@@ -1127,9 +1127,10 @@ facts projection, `fdi-facts` and the registry's FOG eval.
 * else read the on-disk seed (`FDI_EXTRACTION_SCHEMA_PATH`, default
   `docs/architecture/field-extraction-schema.json`) — source `"seed"`.
 
-While MinIO cannot be read, `fog_mapping`, `fog_reason` and `facts` do not begin: they are
-sent again later and use no attempt (`_step_services`, `workers/tasks.py`). Without a
-document, or with one that is no JSON object, they fail as `unavailable`, which uses
+While MinIO is away, `fog_mapping`, `fog_reason` and `facts` do not begin: they are
+sent again later and use no attempt (`_step_services`, `workers/tasks.py`). If it refuses to
+give the document (`AccessDenied`) they begin and stop at once, as `refused`. Without a
+document, or with one that is damaged, they fail as `unavailable`, which uses
 attempts, and stop (`facts/stages/taxonomy.py`). The other stages do not need it.
 
 The on-disk file is an **immutable seed**: the Dockerfile COPYs it into the

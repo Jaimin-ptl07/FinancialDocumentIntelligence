@@ -70,8 +70,10 @@ from fdi.modules.documents import (
     RetryRules,
     StageStatus,
     StepDispatcher,
+    StepFailure,
 )
-from fdi.modules.documents.pipeline.failures import FailureKind, classify
+from fdi.modules.documents.pipeline.breakers import says_away
+from fdi.modules.documents.pipeline.failures import Failure, FailureKind, classify
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.dispatching import StepSender, postpone_step
@@ -97,7 +99,6 @@ log = structlog.get_logger(__name__)
 
 
 _NEED_THE_TAXONOMY: Final = frozenset({"fog_mapping", "fog_reason", "facts"})
-_NOT_AN_OUTAGE: Final = frozenset({FailureKind.CODE_ERROR, FailureKind.MISSING_INPUT})
 
 
 async def _run_step_async(
@@ -171,18 +172,30 @@ async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, 
     services["standard_schema_path"] = rt.settings.standard_schema_path  # the Concepts
     # Read for every step, and not one of them should fail for want of what it does not use.
     # Those that use it do not begin while the store is away: they are sent again later, and
-    # no attempt is used. A document that is damaged or gone is not waited for: the step
-    # begins without it, and fails for that (`needed_taxonomy`).
+    # no attempt is used. Nothing else is waited for, as nothing would end that: the step
+    # begins without it, and fails with the reason (`needed_taxonomy`).
     try:
         schema, _schema_source = await load_schema(
             store=rt.store, seed_path=rt.settings.extraction_schema_path
         )
         services["schema"] = schema
     except Exception as exc:
-        if stage in _NEED_THE_TAXONOMY and classify(exc, stage).kind not in _NOT_AN_OUTAGE:
-            raise
+        if stage in _NEED_THE_TAXONOMY:
+            failure = classify(exc, stage)
+            if says_away(failure, stage):
+                raise
+            services["schema_failure"] = _without_the_taxonomy(failure)
         log.warning("fog.schema_load_failed", doc_id=doc_id, stage=stage, error=repr(exc))
     return services
+
+
+def _without_the_taxonomy(failure: Failure) -> StepFailure:
+    """A refusal stops the step at once. The rest may pass, and is tried a few times. It is
+    never `missing_input`: that has the steps before this one make their results again."""
+    message = f"the taxonomy document could not be read: {failure.detail}"
+    if failure.kind is FailureKind.REFUSED:
+        return StepFailure(FailureKind.REFUSED, message, service=failure.service)
+    return StepFailure(FailureKind.UNAVAILABLE, message)
 
 
 # `type: ignore[untyped-decorator]` is NOT optional here, and every stage in

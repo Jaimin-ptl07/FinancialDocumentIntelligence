@@ -231,7 +231,7 @@ All optional. `.env.example` explains each. After a change: `dc up -d api worker
 | `FDI_RATE_LIMIT_RETRIES_PER_DAY` | 20 |
 | `FDI_DISPLAY_TIME_ZONE` | Asia/Kolkata |
 
-`FDI_EXTRACTION_SCHEMA_PATH` is not optional. Without it, and without an edited taxonomy in MinIO, `fog_mapping` stops as `unavailable` with `the taxonomy document could not be read`, after five attempts at no cost. Set it, `dc up -d api worker`, and retry the step.
+`FDI_EXTRACTION_SCHEMA_PATH` is not optional. Without it, and without an edited taxonomy in MinIO, `fog_mapping` stops as `unavailable` with `the taxonomy document could not be read`, after five attempts at no cost. Set it, `dc up -d api worker`, and retry the step. If the same sentence comes with `refused` and `AccessDenied`, MinIO does not let FDI read `schema/field-extraction-schema.json`.
 
 ## What is not covered
 

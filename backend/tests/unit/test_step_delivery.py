@@ -8,8 +8,10 @@ from minio.error import S3Error
 from urllib3.exceptions import MaxRetryError
 
 from fdi.core.config import Settings
-from fdi.modules.documents import BreakerRules, RetryRules
+from fdi.modules.documents import BreakerRules, FailureKind, RetryRules, StepFailure
 from fdi.modules.documents.models import StageRun
+from fdi.modules.documents.pipeline.breakers import says_away
+from fdi.modules.documents.pipeline.failures import classify, missing_object, retry_delay
 from fdi.workers import tasks
 
 
@@ -146,15 +148,16 @@ async def test_what_kept_a_step_from_starting_counts_by_the_rules_of_the_setting
     assert postponed == [("s1", repr(down), down, 7, False), ("commit",)]
 
 
-def _minio(code: str) -> S3Error:
-    return S3Error(None, code, "", "", "", "", bucket_name="b", object_name="k")  # type: ignore[arg-type]
+def _minio(code: str, status: int) -> S3Error:
+    return S3Error(SimpleNamespace(status=status), code, "", "", "", "",  # type: ignore[arg-type]
+                   bucket_name="b", object_name="k")
 
 
 DOWN = MaxRetryError(None, "/artifacts")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("stage", ["fog_mapping", "fog_reason", "facts"])
-@pytest.mark.parametrize("error", [DOWN, _minio("SlowDown"), _minio("AccessDenied")])
+@pytest.mark.parametrize("error", [DOWN, _minio("SlowDown", 503)])
 async def test_a_step_that_needs_the_taxonomy_waits_while_it_cannot_be_read(  # type: ignore[no-untyped-def]
     worker, stage: str, error: Exception
 ) -> None:
@@ -176,12 +179,28 @@ async def test_the_other_steps_do_not_wait_for_the_taxonomy(  # type: ignore[no-
     assert await w.deliver() == ["run, 2 at once", "flush, wait=True"]
 
 
-@pytest.mark.parametrize("error", [ValueError("no JSON"), _minio("NoSuchKey")])
-async def test_a_taxonomy_that_is_damaged_or_gone_is_not_waited_for(  # type: ignore[no-untyped-def]
-    worker, error: Exception
+@pytest.mark.parametrize("stage", ["fog_mapping", "fog_reason", "facts"])
+@pytest.mark.parametrize(("error", "kind"), [
+    (ValueError("no JSON"), FailureKind.UNAVAILABLE),
+    (_minio("NoSuchKey", 404), FailureKind.UNAVAILABLE),
+    (_minio("NoSuchBucket", 404), FailureKind.UNAVAILABLE),
+    (_minio("AccessDenied", 403), FailureKind.REFUSED),
+])
+async def test_only_a_store_that_is_away_is_waited_for(  # type: ignore[no-untyped-def]
+    worker, stage: str, error: Exception, kind: FailureKind
 ) -> None:
-    """The step begins, and fails for want of it: that uses an attempt, so it ends."""
-    w = worker("fog_mapping")
+    """No waiting helps against these, and no circuit breaker ends it. The step begins, and
+    fails for want of the taxonomy: that uses an attempt, so it ends."""
+    w = worker(stage)
     w.schema_errors = [error]
     assert await w.deliver() == ["run, 2 at once", "flush, wait=True"]
     assert "schema" not in w.services
+    told = w.services["schema_failure"]
+    assert isinstance(told, StepFailure)
+    failure = classify(told, stage)
+    assert failure.kind is kind
+    assert repr(error) in failure.detail
+    assert not says_away(failure, stage), "it uses an attempt"
+    assert missing_object(told) is None, "no stored result is made again for it"
+    stops_at_once = retry_delay(failure, 1, rand=lambda: 0.5) is None
+    assert stops_at_once is (kind is FailureKind.REFUSED)
