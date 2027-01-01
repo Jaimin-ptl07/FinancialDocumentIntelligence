@@ -6,8 +6,9 @@ every step by itself. Whoever finished or requested something dispatches at once
 relay does the same every few seconds, from what the database holds.
 
 Every transaction takes these locks in this order: the Report's, a step's row, the
-claims of the lane (only `run_step`). The dispatcher takes the lane's and then rows; it
-never waits for a row, and nobody waits for the lane while holding another lock."""
+claims of the lane (only `run_step`), a service's (`repositories/health.py`). The
+dispatcher takes the lane's, then rows, then services'; it never waits for a row, and
+nobody waits for the lane while holding another lock."""
 
 import asyncio
 from collections import defaultdict
@@ -21,11 +22,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings
 from fdi.infrastructure.db.bounded import BoundedTransactions
+from fdi.modules.documents.domain.health import Away, HealthView
+from fdi.modules.documents.pipeline.breakers import is_held_back, services_to_try
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
+    BreakerRules,
     Failure,
     FailureKind,
     RetryRules,
+    classify,
 )
 from fdi.modules.documents.pipeline.planning import must_wait, waits_for, with_effects
 from fdi.modules.documents.pipeline.registry import REGISTRY
@@ -34,6 +39,11 @@ from fdi.modules.documents.pipeline.step import LANE
 from fdi.modules.documents.repositories.dispatch import DispatchRepository, OpenStep
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.documents.services.outages import (
+    record_failure,
+    services_away,
+    start_tests,
+)
 from fdi.modules.documents.services.processing import (
     ReportGone,
     request_processing,
@@ -69,6 +79,7 @@ class DispatchLimits:
     time_limits: Mapping[str, int] = field(
         default_factory=lambda: {"ocr": 1800, "semantic": 14400})
     default_time_limit: int = 3600
+    breakers: BreakerRules = field(default_factory=BreakerRules)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -78,6 +89,7 @@ class DispatchLimits:
             time_limits={"ocr": settings.step_time_limit_ocr_seconds,
                          "semantic": settings.step_time_limit_semantic_seconds},
             default_time_limit=settings.step_time_limit_default_seconds,
+            breakers=RetryRules.from_settings(settings).breakers,
         )
 
     def time_limit(self, stage: str) -> int:
@@ -85,9 +97,12 @@ class DispatchLimits:
 
 
 def choose_steps(
-    open_steps: Sequence[OpenStep], resolver: DagResolver, total: int
+    open_steps: Sequence[OpenStep], resolver: DagResolver, total: int,
+    away: Away | None = None,
 ) -> list[OpenStep]:
-    """The steps to send now, given every open step in the order to send them."""
+    """The steps to send now, given every open step in the order to send them. One that
+    needs a service that is `away` is sent only to try it, one step for each service."""
+    away = dict(away or {})
     stages = set(resolver.topological_order())
     open_in_run: defaultdict[str, list[str]] = defaultdict(list)
     for step in open_steps:
@@ -98,13 +113,24 @@ def choose_steps(
         """It can only run after another open step of its run, so it takes no place."""
         return must_wait(resolver, step.stage, open_in_run[step.run_id])
 
-    free = total - sum(1 for s in open_steps if s.running or s.sent and not waiting(s))
+    def takes_place(step: OpenStep) -> bool:
+        # The worker that gets the message of one that waits, for a step or for a
+        # service, gives it back.
+        return step.running or step.sent and not waiting(step) and not is_held_back(
+            step.stage, step.id, away)
+
+    free = total - sum(map(takes_place, open_steps))
     chosen: list[OpenStep] = []
     for step in open_steps:
         if len(chosen) >= free:
             break
-        if step.due and step.stage in stages and not waiting(step):
-            chosen.append(step)
+        if not step.due or step.stage not in stages or waiting(step):
+            continue
+        tests = services_to_try(step.stage, away)
+        if tests is None:
+            continue
+        away |= dict.fromkeys(tests, HealthView(test_step_id=step.id))
+        chosen.append(step)
     return chosen
 
 
@@ -135,12 +161,13 @@ async def _send_due(
         await queue.lock_lane(STEP_QUEUE)
     elif not await queue.try_lock_lane(STEP_QUEUE):
         return 0
+    away = await services_away(s, limits.breakers)
     chosen = choose_steps(
-        await queue.open_steps(limits.resend_after_seconds), resolver, limits.total)
+        await queue.open_steps(limits.resend_after_seconds), resolver, limits.total, away)
     if not chosen:
         return 0
     unsent = await queue.lock_unsent([c.id for c in chosen], limits.resend_after_seconds)
-    sent: list[str] = []
+    sent: list[OpenStep] = []
     for step in chosen:
         if step.id not in unsent:
             continue
@@ -154,9 +181,11 @@ async def _send_due(
             log.warning("step.publish_failed", step_id=step.id, stage=step.stage,
                         error=repr(exc))
             break
-        sent.append(step.id)
+        sent.append(step)
     if sent:
-        await queue.mark_sent(sent)
+        await queue.mark_sent([step.id for step in sent])
+    for step in sent:  # only now: the workers wait for these rows while they end a step
+        await start_tests(s, step.id, services_to_try(step.stage, away) or (), limits.breakers)
     return len(sent)
 
 
@@ -218,18 +247,28 @@ class StepDispatcher:
             await transactions.close()
 
 
-async def postpone_step(s: AsyncSession, step_id: str, error: str) -> bool:
+async def postpone_step(
+    s: AsyncSession, step_id: str, error: str, *, cause: BaseException | None = None,
+    breakers: BreakerRules = DEFAULT_RULES.breakers,
+) -> bool:
     """Record that a delivery failed before it could claim its step, and have the step
-    sent again later. That is not the step's fault: it stays queued and uses no attempt,
-    so an outage loses nothing however long it takes. False if the step is not queued:
-    another delivery has it."""
+    sent again later. That is not the step's fault: it stays queued and uses no attempt.
+    False if the step is not queued: another delivery has it.
+
+    `cause` counts against the service it came from. Once that is away the step has no
+    wait of its own, and stops with the others when the outage lasts too long."""
     steps = StepRepository(s)
     step = await steps.get_step(step_id)
     if step is None:
         return False
     doc_id, stage = step.doc_id, step.stage_name
     await RegistryRepository(s).lock_document(doc_id)
-    if not await steps.postpone(step_id, error):
+    if not await steps.lock_queued(step_id):
+        return False
+    if cause is not None and await record_failure(
+            s, step_id, stage, classify(cause, stage), breakers):
+        await steps.wait_for_service(step_id, error)
+    elif not await steps.postpone(step_id, error):
         return False
     log.warning("step.not_started", step_id=step_id, doc_id=doc_id, stage=stage, error=error)
     return True

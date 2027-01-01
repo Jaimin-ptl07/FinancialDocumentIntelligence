@@ -9,6 +9,7 @@ the step with (ADR-0010): one that lost its lease matches no row and gets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Final
 
 from sqlalchemy import extract, func, or_, select, update
@@ -85,15 +86,17 @@ class StepRepository:
         attempt: int = 1,
         delay_seconds: float = 0,
         correlation_id: str = "",
+        owed_since: datetime | None = None,
     ) -> str:
         """Owe one attempt at `stage`, to start no sooner than `delay_seconds` from
-        now by the database's clock. Returns the new row's id."""
+        now by the database's clock. Returns the new row's id. `owed_since`: when the
+        attempt before it was queued, if that one does not count."""
         step_id = str(uuid.uuid4())
         now = func.clock_timestamp()
         self._s.add(StageRun(
             id=step_id, processing_run_id=run_id, doc_id=doc_id, stage_name=stage,
             status=StageStatus.QUEUED, attempt=attempt, correlation_id=correlation_id or None,
-            created_at=now, updated_at=now,
+            created_at=now, updated_at=now, owed_since=owed_since,
             available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, delay_seconds),
         ))
         await self._s.flush()
@@ -154,10 +157,25 @@ class StepRepository:
 
     async def unsend(self, step_id: str) -> None:
         """Have a queued step sent again: its message was delivered and not used."""
+        await self._update_queued(step_id, dispatched_at=None)
+
+    async def wait_for_service(self, step_id: str, error: str) -> None:
+        """`unsend` for a step that could not be started because a service is away. It is
+        due at once, and the breaker says when that is. `error` says why until then."""
+        await self._update_queued(step_id, dispatched_at=None, error=error.replace("\x00", ""))
+
+    async def stop_queued(self, step_id: str, *, kind: str, error: str) -> None:
+        """End a queued step without an attempt."""
+        await self._update_queued(
+            step_id, status=StageStatus.FAILED, error_kind=kind, error=error.replace("\x00", ""),
+            # It is given up on the inputs there are now, and not for older ones.
+            started_at=func.clock_timestamp())
+
+    async def _update_queued(self, step_id: str, **values: object) -> None:
         await self._s.execute(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
-            .values(dispatched_at=None, updated_at=func.clock_timestamp())
+            .values(updated_at=func.clock_timestamp(), **values)
             .execution_options(synchronize_session=False))
 
     async def lock_queued(self, step_id: str) -> bool:

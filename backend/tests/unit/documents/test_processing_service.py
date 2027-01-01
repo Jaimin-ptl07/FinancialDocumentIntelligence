@@ -89,11 +89,11 @@ class Report:
 
     async def queue_step(
         self, *, run_id: str, doc_id: str, stage: str, attempt: int = 1,
-        delay_seconds: float = 0, **_: object,
+        delay_seconds: float = 0, owed_since: datetime | None = None, **_: object,
     ) -> str:
         step = StageRun(id=str(len(self.steps)), processing_run_id=run_id, doc_id=doc_id,
                         stage_name=stage, status="queued", created_at=self.now(),
-                        attempt=attempt, rerun_requested=False)
+                        attempt=attempt, rerun_requested=False, owed_since=owed_since)
         self.steps.append(step)
         self.waits[step.id] = delay_seconds
         return step.id
