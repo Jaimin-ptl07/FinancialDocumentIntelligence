@@ -95,6 +95,9 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
             async def latest_runs(self, doc_id: str) -> dict[str, object]:
                 return {}
 
+            async def processing_plans(self, doc_id: str) -> list[list[str]]:
+                return []
+
             async def page_count(self, doc_id: str) -> None:
                 return None
 

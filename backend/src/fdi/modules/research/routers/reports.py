@@ -5,9 +5,11 @@ A Report the issuer stage could not file confidently waits here with its
 candidates and the reason. Any Invitee -- no roles -- may file it under a
 Company or correct its Company or Fiscal year; every change records who and
 when, and re-processing the Report never undoes it. Everything goes through
-`fdi.modules.companies.services.registry.CompanyRegistry`, never the tables."""
+`fdi.modules.companies.services.registry.CompanyRegistry`, never the tables.
 
-import structlog
+The Report's Financial facts carry its Company and Fiscal year, so either change asks for
+them to be stored again, in its own transaction. Nothing else of the Report is reprocessed."""
+
 from fastapi import APIRouter, HTTPException
 
 from fdi.core.logging import get_correlation_id
@@ -24,26 +26,12 @@ from fdi.modules.companies import (
     refused,
     report_out,
 )
-from fdi.modules.documents import StoreDep
+from fdi.modules.documents import DispatcherDep, ResolverDep, StoreDep
+from fdi.modules.facts import request_facts
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import FactProjectionDispatcher, FactsDispatcherDep
 from fdi.modules.research.schemas import CompanyLinkIn, FiscalYearIn
 
 router = APIRouter(prefix="/reports", tags=["reports"])
-log = structlog.get_logger(__name__)
-
-
-def _reproject(dispatcher: FactProjectionDispatcher | None, doc_id: str) -> None:
-    """Queue the Report's Financial fact re-projection (S5): its Observations
-    carry the Company and Fiscal year it was filed under. The change itself is
-    already committed, so a broker outage is logged, not failed -- the next
-    `fdi-facts backfill` catches the Report up."""
-    if dispatcher is None:
-        return
-    try:
-        dispatcher.dispatch(doc_id, get_correlation_id() or "")
-    except Exception as exc:  # noqa: BLE001 -- the correction stands either way
-        log.warning("facts.reproject_dispatch_failed", doc_id=doc_id, error=repr(exc))
 
 
 def _not_found(doc_id: str) -> HTTPException:
@@ -69,7 +57,7 @@ async def get_report(doc_id: str, session: SessionDep, store: StoreDep) -> Repor
 @audited("report.link_confirmed", "report.link_corrected")
 async def link_report(
     doc_id: str, body: CompanyLinkIn, session: SessionDep, store: StoreDep,
-    invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
+    invitee_id: CurrentUserDep, resolver: ResolverDep, dispatcher: DispatcherDep,
 ) -> ReportOut:
     """Confirm the Report's Company, or correct it to another. 409 when that
     Company already has a Report for its Fiscal year and `replaces` does not
@@ -94,8 +82,10 @@ async def link_report(
         details={"company_id": [previous, body.company_id] if corrected else body.company_id}
         | ({"replaces": body.replaces} if body.replaces else {}),
     )
+    await request_facts(session, resolver, doc_id=doc_id, requested_by=invitee_id,
+                        correlation_id=get_correlation_id() or "")
     await session.commit()
-    _reproject(facts, doc_id)
+    await dispatcher.flush()
     return report_out(report)
 
 
@@ -103,7 +93,7 @@ async def link_report(
 @audited("report.fiscal_year_corrected")
 async def correct_fiscal_year(
     doc_id: str, body: FiscalYearIn, session: SessionDep, store: StoreDep,
-    invitee_id: CurrentUserDep, facts: FactsDispatcherDep,
+    invitee_id: CurrentUserDep, resolver: ResolverDep, dispatcher: DispatcherDep,
 ) -> ReportOut:
     """Correct the Report's Fiscal year; its period and its place in its
     Company's history follow. 409 when another Report holds that year and
@@ -126,8 +116,10 @@ async def correct_fiscal_year(
         details={"fiscal_year": [before, report.fiscal_year]}
         | ({"replaces": body.replaces} if body.replaces else {}),
     )
+    await request_facts(session, resolver, doc_id=doc_id, requested_by=invitee_id,
+                        correlation_id=get_correlation_id() or "")
     await session.commit()
-    _reproject(facts, doc_id)
+    await dispatcher.flush()
     return report_out(report)
 
 

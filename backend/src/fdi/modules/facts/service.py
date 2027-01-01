@@ -7,8 +7,9 @@ Two jobs:
   Invitees' reviewed Extracted values, turn them into Observations and
   validation results (`fdi.modules.facts.domain.projection`, pure), store them, and
   re-derive its Company's Financial facts (`fdi.modules.facts.domain.financial_facts`, pure).
-  Called when the reasoning stage completes, after a Report's Company or
-  Fiscal year changes, and by `fdi-facts backfill`. Projecting unchanged
+  Called by the `facts` step, which follows the reasoning and the filing and is
+  asked for again when a Report's Company or Fiscal year changes, and by
+  `fdi-facts backfill`. Projecting unchanged
   inputs again is a no-op, and projecting a Report twice never duplicates a
   row: Observation ids are derived from their identity.
 * **answer** -- facts with their Observations, validation results and gaps
@@ -18,6 +19,12 @@ Two jobs:
 Only the projection writes these tables. A Company's facts are re-derived in
 the same transaction that changes its Observations, under a row lock on the
 Company, so two Reports of one Company projected at once cannot interleave.
+
+That transaction also holds the Report's lock, so what an Invitee corrects while a
+projection is being made is seen before it is written. Steps, requests and corrections
+take the Report's lock first and may then wait for a Company, so here, where the Companies
+come first, the Report's is only tried: a transaction that never waits for it cannot
+deadlock on it. Deleting a Report takes it too, once its files and search entries are gone.
 """
 
 from __future__ import annotations
@@ -32,11 +39,13 @@ from typing import Final, cast
 
 import sqlalchemy as sa
 import structlog
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies import CompanyRepository, EraseContext, ReportEraseHook, ReportEraseHooks
-from fdi.modules.documents import RegistryRepository, read_artifact
+from fdi.modules.documents import LeaseCheck, RegistryRepository
+from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.facts.domain.calculation import (
     CATALOGUE,
     Metric,
@@ -69,6 +78,7 @@ from fdi.modules.facts.domain.projection import (
     ValidationResult,
     project_report,
 )
+from fdi.modules.facts.domain.projection_inputs import PROJECTION_STAGES, projection_runs
 from fdi.modules.facts.models import (
     ConceptRow,
     FinancialFactRow,
@@ -83,9 +93,14 @@ from fdi.shared.serialization import canonical_json_bytes
 
 log = structlog.get_logger(__name__)
 
-# The artifacts a projection reads. Their output hashes are part of the
-# projection key, so a re-run stage re-projects and nothing else does.
-PROJECTION_STAGES: Final = ("fog_objects", "fog_mapping", "fog_reason", "ocr")
+# Why a Report's figures are not used until an Invitee settles it: it contradicts its
+# Company's CIN (UX2, #83), another Report holds its Fiscal year (ADR-0020), or nobody
+# could tell whose it is.
+AWAITING_CONFIRMATION: Final = "awaiting confirmation"
+
+# Before a projection that could not be written is tried again.
+WRITE_RETRY_SECONDS: Final = 0.2
+
 _ID_NAMESPACE: Final = uuid.UUID("5d0e6f43-6a3b-4c0f-9a1e-3f0b9c8e5a21")
 
 
@@ -185,6 +200,21 @@ class ProjectionOutcome:
 
 
 @dataclass(frozen=True)
+class _Inputs:
+    """What one projection of a Report is made from, read at one moment. `key` covers all
+    of it; `projected` is what the last projection left."""
+
+    report: ReportIdentity
+    runs: Mapping[str, CompletedRun | None]
+    concepts: Mapping[str, Concept]
+    extracted: Sequence[ExtractedValue]
+    skip_reason: str
+    key: str
+    projected: FinancialProjection | None
+    projected_company: str | None
+
+
+@dataclass(frozen=True)
 class Gap:
     concept: str
     fiscal_year: str
@@ -204,6 +234,10 @@ class FactsResult:
 
 class FinancialFactsError(ValueError):
     """A request the service cannot serve (unknown Metric, unknown Company)."""
+
+
+class ArtifactUnreadable(RuntimeError):
+    """A Report's stored result could not be read. Its facts stay as they are."""
 
 
 @dataclass
@@ -237,18 +271,23 @@ class FinancialFactService:
     async def seed_concepts(self, schema: Mapping[str, object]) -> int:
         """Insert every Concept of a standard schema document that is not yet
         stored. Existing Concepts are left alone: a tag's meaning is never
-        rewritten under facts that use it. Returns how many were added."""
+        rewritten under facts that use it. Returns how many were added.
+
+        The first projections of an empty database seed at once. The primary key
+        decides between them, not a read before the insert, and they insert in one
+        order, so that neither waits for a tag the other waits with."""
         concepts = concepts_from_schema(schema)
         version = str(schema.get("version", "")) if isinstance(schema, Mapping) else ""
-        existing = set((await self._s.execute(sa.select(ConceptRow.tag))).scalars())
-        added = [
-            ConceptRow(tag=c.tag, name=c.name, statement=c.statement,
-                       period_kind=c.period_kind.value, source_version=version)
-            for tag, c in sorted(concepts.items()) if tag not in existing
-        ]
-        self._s.add_all(added)
-        await self._s.flush()
-        return len(added)
+        if not concepts:
+            return 0
+        added = await self._s.execute(
+            pg_insert(ConceptRow)
+            .values([{"tag": c.tag, "name": c.name, "statement": c.statement,
+                      "period_kind": c.period_kind.value, "source_version": version}
+                     for _, c in sorted(concepts.items())])
+            .on_conflict_do_nothing(index_elements=["tag"])
+            .returning(ConceptRow.tag))
+        return len(added.scalars().all())
 
     async def concepts(self) -> dict[str, Concept]:
         rows = (await self._s.execute(sa.select(ConceptRow))).scalars()
@@ -263,38 +302,56 @@ class FinancialFactService:
 
     # -- projection ---------------------------------------------------------------
 
-    async def project(self, doc_id: str, *, force: bool = False) -> ProjectionOutcome:
+    async def project(
+        self, doc_id: str, *, force: bool = False, check_lease: LeaseCheck | None = None,
+    ) -> ProjectionOutcome:
         """Project one Report version and re-derive its Company's facts, in one
-        transaction committed here. Never raises on a missing artifact: an
-        unprocessed or unlinked Report is recorded as `skipped` with why."""
+        transaction committed here. An unprocessed or unlinked Report is recorded as
+        `skipped` with why; one whose artifacts cannot be read raises
+        `ArtifactUnreadable` and changes nothing.
+
+        `check_lease` is asked just before the first write, under the Report's lock."""
+        made: tuple[str, Projection | None] | None = None
+        while True:
+            inputs = await self._inputs(doc_id)
+            previous = inputs.projected
+            if not force and previous is not None and previous.projection_key == inputs.key:
+                return ProjectionOutcome(doc_id, "unchanged", previous.reason,
+                                         previous.observation_count)
+            if made is None or made[0] != inputs.key:
+                made = inputs.key, await self._make(inputs)
+            outcome = await self._write(inputs, made[1], check_lease)
+            if outcome is not None:
+                return outcome
+            await self._s.rollback()
+            await asyncio.sleep(WRITE_RETRY_SECONDS)
+
+    async def _inputs(self, doc_id: str) -> _Inputs:
         # documents' public repository: the same `session.get(Document, doc_id)`
         # (R10.1/R11.1 -- facts names no documents ORM class).
-        doc = await RegistryRepository(self._s).get_document(doc_id)
+        registry = RegistryRepository(self._s)
+        doc = await registry.get_document(doc_id, fresh=True)
         if doc is None:
             raise FinancialFactsError(f"no such document {doc_id}")
-        previous = await self._s.get(FinancialProjection, doc_id)
-        old_company = previous.company_id if previous is not None else None
+        previous = await self._s.get(FinancialProjection, doc_id, populate_existing=True)
+        runs = projection_runs(await registry.completed_history(doc_id))
+        concepts = await self.concepts()
 
         skip_reason = ""
-        if doc.company_id is None:
+        if doc.link_status == "awaiting_confirmation":
+            skip_reason = AWAITING_CONFIRMATION
+        elif doc.company_id is None:
             skip_reason = "not filed under a Company"
-        elif doc.link_status == "awaiting_confirmation":
-            # It contradicts its Company's CIN (UX2, #83), or another Report
-            # holds its Fiscal year (ADR-0020): its figures are not used until
-            # an Invitee confirms it.
-            skip_reason = "awaiting confirmation"
         elif not doc.fiscal_year:
             skip_reason = "no Fiscal year"
-        registry = RegistryRepository(self._s)
-        runs = {s: await registry.latest_completed_run(doc_id, s) for s in PROJECTION_STAGES}
-        if not skip_reason and any(r is None or r.artifact_key is None for r in runs.values()):
-            missing = sorted(s for s, r in runs.items() if r is None or r.artifact_key is None)
+        elif missing := sorted(stage for stage, run in runs.items() if run is None):
             skip_reason = "not processed: " + ", ".join(missing)
-        concepts = await self.concepts()
-        if not skip_reason and not concepts:
+        elif not concepts:
             skip_reason = "no Concepts seeded"
 
         extracted = await self._extracted_values(doc_id) if not skip_reason else []
+        # The artifacts' output hashes are in it, so a stage that made something else
+        # re-projects and nothing else does.
         key = sha256_hex(canonical_json_bytes({
             "v": PROJECTION_VERSION,
             "runs": {s: (r.output_hash if r is not None else None) for s, r in runs.items()},
@@ -305,35 +362,55 @@ class FinancialFactService:
             "extracted": [[e.id, e.tag, e.action, e.basis, e.value] for e in extracted],
             "skip": skip_reason,
         }))
-        if (not force and previous is not None and previous.projection_key == key):
-            return ProjectionOutcome(doc_id, "unchanged", previous.reason,
-                                     previous.observation_count)
+        report = ReportIdentity(
+            doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
+            # Either may be missing only while there is a `skip_reason`.
+            company_id=cast(str, doc.company_id), fiscal_year=cast(str, doc.fiscal_year),
+            period_end=doc.period_end)
+        return _Inputs(
+            report=report, runs=runs, concepts=concepts, extracted=extracted,
+            skip_reason=skip_reason, key=key, projected=previous,
+            projected_company=previous.company_id if previous is not None else None)
 
-        projection: Projection | None = None
-        if not skip_reason:
-            artifacts: dict[str, Mapping[str, object]] = {}
-            for stage in PROJECTION_STAGES:
-                body = await read_artifact(registry, self._store, doc_id, stage)
-                if body is None:
-                    skip_reason = f"artifact unreadable: {stage}"
-                    break
-                artifacts[stage] = body
-            if not skip_reason:
-                identity = ReportIdentity(
-                    doc_id=doc.id, doc_key=doc.doc_key, version=doc.version,
-                    company_id=cast(str, doc.company_id),
-                    fiscal_year=cast(str, doc.fiscal_year), period_end=doc.period_end,
-                )
-                # CPU-bound over a multi-megabyte OCR body: off the event loop.
-                projection = await asyncio.to_thread(
-                    project_report, identity, fog=artifacts["fog_objects"],
-                    mapping=artifacts["fog_mapping"], reasoning=artifacts["fog_reason"],
-                    ocr=artifacts["ocr"], concepts=concepts, formulas=self._formulas,
-                    extracted=extracted,
-                )
+    async def _make(self, inputs: _Inputs) -> Projection | None:
+        if inputs.skip_reason:
+            return None
+        artifacts: dict[str, Mapping[str, object]] = {}
+        for stage in PROJECTION_STAGES:
+            run = cast(CompletedRun, inputs.runs[stage])
+            try:
+                body = await self._store.get_json(run.artifact_key)
+            except Exception as exc:
+                raise ArtifactUnreadable(
+                    f"the {stage} result of {inputs.report.doc_id}: {exc!r}") from exc
+            if not isinstance(body, Mapping):
+                raise ArtifactUnreadable(
+                    f"the {stage} result of {inputs.report.doc_id} is not an object")
+            artifacts[stage] = body
+        # CPU-bound over a multi-megabyte OCR body: off the event loop.
+        return await asyncio.to_thread(
+            project_report, inputs.report, fog=artifacts["fog_objects"],
+            mapping=artifacts["fog_mapping"], reasoning=artifacts["fog_reason"],
+            ocr=artifacts["ocr"], concepts=inputs.concepts, formulas=self._formulas,
+            extracted=inputs.extracted,
+        )
 
-        companies = sorted({c for c in (old_company, doc.company_id) if c})
+    async def _write(
+        self, inputs: _Inputs, projection: Projection | None, check_lease: LeaseCheck | None,
+    ) -> ProjectionOutcome | None:
+        """Store `projection` and commit. None, with nothing written, when the Report is
+        locked just now or is no longer what `inputs` says."""
+        doc_id, company_id = inputs.report.doc_id, inputs.report.company_id
+        companies = sorted({c for c in (inputs.projected_company, company_id) if c})
         await self._lock_companies(companies)
+        if not await RegistryRepository(self._s).try_lock_document(doc_id):
+            return None
+        if check_lease is not None:
+            await check_lease(self._s)
+        now = await self._inputs(doc_id)
+        if (now.key, now.projected_company) != (inputs.key, inputs.projected_company):
+            return None
+
         await self._s.execute(
             sa.delete(FinancialObservationRow).where(FinancialObservationRow.doc_id == doc_id))
         await self._s.execute(
@@ -346,24 +423,24 @@ class FinancialFactService:
         await self._s.flush()
         status = "skipped" if projection is None else "projected"
         values: dict[str, object] = {
-            "company_id": doc.company_id, "fiscal_year": doc.fiscal_year,
-            "projection_key": key, "status": status, "reason": skip_reason,
+            "company_id": company_id, "fiscal_year": inputs.report.fiscal_year,
+            "projection_key": inputs.key, "status": status, "reason": inputs.skip_reason,
             "observation_count": count,
             "diagnostics": dict(projection.diagnostics) if projection is not None else {},
             "projected_at": sa.func.now(),
         }
-        if previous is None:
+        if now.projected is None:
             self._s.add(FinancialProjection(doc_id=doc_id, **values))
         else:
             for name, value in values.items():
-                setattr(previous, name, value)
+                setattr(now.projected, name, value)
         await self._s.flush()
-        for company_id in companies:
-            await self._rebuild_facts(company_id)
+        for touched in companies:
+            await self._rebuild_facts(touched)
         await self._s.commit()
-        log.info("facts.projected", doc_id=doc_id, status=status, reason=skip_reason,
+        log.info("facts.projected", doc_id=doc_id, status=status, reason=inputs.skip_reason,
                  observations=count, companies=companies)
-        return ProjectionOutcome(doc_id, status, skip_reason, count, tuple(companies))
+        return ProjectionOutcome(doc_id, status, inputs.skip_reason, count, tuple(companies))
 
     async def rebuild_company(self, company_id: str) -> int:
         """Re-derive one Company's facts from its stored Observations (after a
@@ -376,7 +453,9 @@ class FinancialFactService:
     async def _lock_companies(self, company_ids: Sequence[str]) -> None:
         """Serialise projections that touch the same Company: re-deriving its
         facts reads every Observation it has, so two must not interleave.
-        Locked in id order, so two transactions never deadlock."""
+        Locked in id order, so two transactions never deadlock. A process frozen while
+        it holds one would stop every other of that Company: hence the limit first."""
+        await RegistryRepository(self._s).limit_idling()
         companies = CompanyRepository(self._s)
         for company_id in sorted(company_ids):
             await companies.lock_for_update(company_id)
@@ -653,10 +732,17 @@ async def project_document(
     formulas_schema: Mapping[str, object],
     standard_schema_path: str,
     force: bool = False,
+    check_lease: LeaseCheck | None = None,
 ) -> ProjectionOutcome:
     """Project one Report version in its own session, seeding the Concepts
     from the standard schema document first if none are stored yet. The one
-    entry point the worker, the API and `fdi-facts` share."""
+    entry point the worker and `fdi-facts` share.
+
+    An empty `formulas_schema` is what `load_schema` returns for a taxonomy it could not
+    read. It raises `ArtifactUnreadable`: without the formulas, every composed sum would
+    be dropped from the stored facts, and the outcome would still say `projected`."""
+    if not formulas_schema:
+        raise ArtifactUnreadable("the taxonomy document could not be read")
     async with session_factory() as session:
         service = FinancialFactService(
             session=session, store=store, formulas_schema=formulas_schema)
@@ -665,7 +751,7 @@ async def project_document(
             added = await service.seed_concepts(standard)
             await session.commit()
             log.info("facts.concepts_seeded", added=added, path=standard_schema_path)
-        return await service.project(doc_id, force=force)
+        return await service.project(doc_id, force=force, check_lease=check_lease)
 
 
 # -- erasing a Report (R3.4) -----------------------------------------------------

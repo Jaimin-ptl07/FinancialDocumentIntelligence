@@ -82,3 +82,25 @@ async def test_a_step_cannot_finish_without_a_stored_result() -> None:
         await StepRepository(s).finish(  # type: ignore[arg-type]
             "step", "token", output_hash="h", artifact_key="")
     assert s.statements == []
+
+
+async def test_only_a_queued_step_that_waits_is_made_due() -> None:
+    """One that is due may have a message under way already, or be running."""
+    s = Recorder(None)
+    await StepRepository(s).make_due(SimpleNamespace(id="step"))  # type: ignore[arg-type]
+    (sql, params), (restart, _) = s.statements
+    assert "stage_run.available_at > clock_timestamp()" in sql.split("WHERE")[1]
+    assert "queued" in params.values() and params["attempt"] == 1
+    assert params["dispatched_at"] is None
+    assert "owed_since=clock_timestamp()" in restart, "one an outage holds up too"
+    assert "available_at" not in restart
+
+
+async def test_a_step_that_could_not_start_waits_by_how_long_it_was_due() -> None:
+    """A retry was queued before it was due: its own wait is no sign of an outage."""
+    s = Recorder("step")
+    assert await StepRepository(s).postpone("step", "no MinIO")  # type: ignore[arg-type]
+    [(sql, _)] = s.statements
+    due_since = "coalesce(stage_run.owed_since, stage_run.available_at"
+    assert f"owed_since={due_since}" in sql, "kept for the next time"
+    assert f"clock_timestamp() - {due_since}" in sql

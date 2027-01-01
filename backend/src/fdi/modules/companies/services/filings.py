@@ -75,7 +75,8 @@ async def upload_into_company(
     anything is stored, and `FiledElsewhere` when
     the bytes are already a Report outside this Company. `on_created(session,
     doc)` runs only for a new row, inside the transaction that creates it and
-    after the assertion is written -- where the Audit event goes."""
+    after the assertion is written -- where the Audit event and the request to read the
+    Report go, so neither can be missing for a stored Report."""
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
         if await registry.get_company(company_id) is None:
@@ -151,7 +152,11 @@ async def erase_report(
     CASCADE, ADR-0026), inside the caller's transaction. The caller records
     the Audit event, commits and then calls `after_erase`. The two MinIO
     prefixes go before the row, so a crash mid-way leaves an orphaned prefix
-    (harmless, re-deletable) rather than a row with no artifacts behind it."""
+    (harmless, re-deletable) rather than a row with no artifacts behind it.
+
+    The Report's lock is taken after that, by the delete of the rows: MinIO and Milvus can
+    be slow, and no step could record its end meanwhile. One that fails in between, for
+    want of a deleted input, leaves rows that go with the rest."""
     registered = _registered(hooks)
     await store.delete_prefix(f"artifacts/{doc.id}/")
     await store.delete_prefix(f"extractions/{doc.id}/")

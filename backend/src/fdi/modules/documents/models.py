@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -174,13 +175,52 @@ class StageRun(Base):
     # Not to be started before this time (a retry waits here, not in a worker).
     available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When the step was first due, if it could not be started then (`available_at` moves
+    # each time), or if an outage ended the attempt before it, which does not count.
+    owed_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When it read its inputs. None on old rows, which began when created.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Of a step that is done: what its result is missing. Of one that failed for want of a
+    # stored result: which (`services/retries.py`).
     gaps: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Asked for again while it was running: owed once more after this attempt.
     rerun_requested: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+
+    @property
+    def failure(self) -> str | None:
+        """`error`, unless the step only waits to be sent again: then it says why, and
+        nothing has failed."""
+        return None if self.status == StageStatus.QUEUED else self.error
+
+
+class ServiceHealth(Base):
+    """The circuit breaker of one outside service, shared by every worker (E2 spec §5.3).
+    There is no row until the service fails for the first time.
+
+    `open`: it is away, and the steps that need it wait. `testing`: one of them,
+    `test_step_id`, was let through to try it."""
+
+    __tablename__ = "service_health"
+    __table_args__ = (
+        CheckConstraint("state IN ('closed','open','testing')", name="ck_service_health_state"),
+    )
+
+    service: Mapped[str] = mapped_column(String(32), primary_key=True)
+    state: Mapped[str] = mapped_column(
+        String(16), default="closed", server_default="closed", nullable=False)
+    # In a row, while it is closed.
+    failures: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    # While it is open: when the next step may try it.
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cooldown_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    unavailable_since: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    # No foreign key: the step may be deleted with its Report, which ends the test.
+    test_step_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # The technical text, for admins only. It stays after the service is back.
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)

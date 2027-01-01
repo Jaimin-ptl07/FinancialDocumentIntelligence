@@ -108,5 +108,9 @@ class IndexStage:
         upserted = cast(int, store.upsert(items)["upserted"]) if items else 0
         return {"schema_version": 1, "upserted": upserted}
 
+    def gaps(self, body: object) -> Mapping[str, object] | None:
+        indexed = isinstance(body, Mapping) and body.get("upserted")
+        return None if indexed else {"nothing_to_search": True}
+
 
 REGISTRY.register(IndexStage())

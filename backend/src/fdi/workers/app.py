@@ -108,6 +108,17 @@ def _configure(app: Celery) -> None:
         "worker_prefetch_multiplier": 1,
         "worker_max_tasks_per_child": 50,
         "broker_connection_retry_on_startup": True,
+        # A worker that lost RabbitMQ keeps trying. By default it stops for good after
+        # 100 tries, and at once when only its channel failed.
+        "broker_connection_max_retries": None,
+        "broker_channel_error_retry": True,
+        # A publisher does not: it gives up within seconds, and the outbox or the
+        # step's own row is sent by the relay. Each connection attempt takes up to
+        # `broker_connection_timeout` (4 s).
+        "broker_transport_options": {
+            "max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.2},
+        "task_publish_retry_policy": {
+            "max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.2},
         "task_serializer": "json",
         "result_serializer": "json",
         "accept_content": ["json"],

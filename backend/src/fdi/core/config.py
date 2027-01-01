@@ -363,6 +363,50 @@ class Settings(BaseSettings):
     agent_extraction_approval_cells: int = Field(default=20, ge=0)
     # The outbox relay's poll interval.
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
+    # The relay ends itself, to be started again, when none of its statements or duties
+    # has ended for this long although Postgres answers.
+    relay_stuck_after_seconds: float = Field(default=600.0, ge=60)
+
+    # E2 (#216): a worker running a step of a Report renews its claim on it every quarter
+    # of this; one older than this is a lost worker's, and the relay queues the step
+    # again. Its own setting, apart from the agent's.
+    step_lease_seconds: int = Field(default=120, ge=30)
+    # How many steps may run at once, over every Report and worker.
+    step_limit_total: int = Field(default=2, ge=1)
+    # A step no worker has started this long after it was sent is sent again.
+    step_resend_after_seconds: int = Field(default=300, ge=30)
+    # After this many seconds the step's process is killed.
+    step_time_limit_ocr_seconds: int = Field(default=1_800, ge=60)
+    step_time_limit_semantic_seconds: int = Field(default=14_400, ge=60)
+    step_time_limit_default_seconds: int = Field(default=3_600, ge=60)
+    # E2 (#218): how many times a step may fail in each way before it stops. What is
+    # refused is never tried again, so it has no setting.
+    step_attempts_rate_limited: int = Field(default=5, ge=1)
+    step_attempts_unavailable: int = Field(default=5, ge=1)
+    step_attempts_worker_lost: int = Field(default=3, ge=1)
+    step_attempts_timed_out: int = Field(default=2, ge=1)
+    step_attempts_resource: int = Field(default=3, ge=1)
+    step_attempts_uncertain_charge: int = Field(default=2, ge=1)  # one repeat: it costs money
+    step_attempts_code_error: int = Field(default=2, ge=1)
+    # How many times in all, for a step that fails now in one way, now in another.
+    step_attempts_total: int = Field(default=8, ge=1)
+    # The longest wait before the second attempt. Each later one is four times as long, up
+    # to the longest.
+    step_retry_first_wait_seconds: float = Field(default=30.0, gt=0)
+    step_retry_longest_wait_seconds: float = Field(default=900.0, gt=0)
+    # E2 (#219): a service that fails this many steps in a row, or asks for a longer wait
+    # than this, counts as away. The steps that need it then wait and use no attempt,
+    # while one of them at a time tries it: first after the first cooldown, then after
+    # twice as long each time. A step that has waited for the longest outage stops.
+    circuit_breakers_enabled: bool = True
+    circuit_breaker_failures: int = Field(default=3, ge=1)
+    circuit_breaker_long_wait_seconds: float = Field(default=60.0, gt=0)
+    circuit_breaker_first_cooldown_seconds: float = Field(default=30.0, gt=0)
+    circuit_breaker_longest_cooldown_seconds: float = Field(default=600.0, gt=0)
+    circuit_breaker_longest_outage_seconds: float = Field(default=86_400.0, gt=0)
+    # The relay's check for Processing runs with nothing queued or running.
+    repair_check_enabled: bool = True
+    repair_check_interval_seconds: float = Field(default=300.0, gt=0)
 
     # S10 (#39): the one model-call policy every Azure OpenAI client uses
     # (fdi.infrastructure.llm.model_policy). The SDK's own retries are off; these are.
