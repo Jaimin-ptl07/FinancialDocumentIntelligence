@@ -28,6 +28,9 @@ if TYPE_CHECKING:
         StoreDep,
     )
 
+    # Where a Report's stored results are (the Company side erases them).
+    from fdi.modules.documents.domain.keys import artifact_prefix
+
     # The stage lifecycle states (a StrEnum, not an ORM class; R11.1): the company
     # registry reads a Report's readiness from its latest stage-run statuses.
     from fdi.modules.documents.models import StageStatus
@@ -61,7 +64,11 @@ if TYPE_CHECKING:
         repair_runs,
         sweep_lost_steps,
     )
-    from fdi.modules.documents.services.intake import document_key, intake_document
+    from fdi.modules.documents.services.intake import (
+        delete_source,
+        document_key,
+        intake_document,
+    )
     from fdi.modules.documents.services.outages import stop_waiting_steps
     from fdi.modules.documents.services.processing import (
         ReportBusy,
@@ -76,6 +83,7 @@ _EXPORTS: dict[str, str] = {
     "DispatcherDep": "fdi.modules.documents.dependencies",
     "ResolverDep": "fdi.modules.documents.dependencies",
     "StoreDep": "fdi.modules.documents.dependencies",
+    "artifact_prefix": "fdi.modules.documents.domain.keys",
     "StageStatus": "fdi.modules.documents.models",
     "LeaseCheck": "fdi.modules.documents.pipeline.effects",
     "effect_access": "fdi.modules.documents.pipeline.effects",
@@ -97,6 +105,7 @@ _EXPORTS: dict[str, str] = {
     "dispatch_due": "fdi.modules.documents.services.dispatching",
     "repair_runs": "fdi.modules.documents.services.dispatching",
     "sweep_lost_steps": "fdi.modules.documents.services.dispatching",
+    "delete_source": "fdi.modules.documents.services.intake",
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
     "stop_waiting_steps": "fdi.modules.documents.services.outages",
@@ -148,7 +157,9 @@ __all__ = [
     "ReportBusy",
     "RequestedRun",
     "StepDispatcher",
+    "artifact_prefix",
     "close_open_steps",
+    "delete_source",
     "dispatch_due",
     "document_key",
     "intake_document",

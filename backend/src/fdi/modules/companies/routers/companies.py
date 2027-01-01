@@ -441,8 +441,8 @@ async def delete_report(
         raise HTTPException(
             status_code=404, detail=f"company {company_id} has no report {doc_id}"
         )
-    filename, doc_key, version, fiscal_year = (
-        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
+    filename, doc_key, version, fiscal_year, checksum = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year, doc.checksum)
     await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
@@ -454,5 +454,5 @@ async def delete_report(
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
-                      services=erase_services)
+                      checksum=checksum, services=erase_services)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

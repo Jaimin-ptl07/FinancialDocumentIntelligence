@@ -232,7 +232,7 @@ by the worker, the relay and the API):
 | Stage registry (`REGISTRY`) | documents | each module's `stages/__init__.py` |
 | Job handlers (`JOB_HANDLERS`) | jobs | agents (ask), extraction, evaluation, research (reports), evaluation's `llm_eval` |
 | Outbox stale sweepers | jobs | agents (agent runs), jobs (API jobs), documents (the steps of Reports, by their own lease) |
-| Report erase hooks | companies | retrieval (vector delete), facts (rebuild) |
+| Report erase hooks | companies | retrieval (vector delete, again after the commit), facts (locks its Companies before the rows go, rebuild after the commit) |
 | Prompt catalogue (`ALL_PROMPTS`) | composition | every module's `PROMPTS` |
 | Eval candidates | evaluation | evaluation's built-ins |
 

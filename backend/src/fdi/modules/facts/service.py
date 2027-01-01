@@ -24,7 +24,8 @@ That transaction also holds the Report's lock, so what an Invitee corrects while
 projection is being made is seen before it is written. Steps, requests and corrections
 take the Report's lock first and may then wait for a Company, so here, where the Companies
 come first, the Report's is only tried: a transaction that never waits for it cannot
-deadlock on it. Deleting a Report takes it too, once its files and search entries are gone.
+deadlock on it. Deleting a Report takes it too, once its files and search entries are gone,
+and then the Companies whose facts go with it.
 """
 
 from __future__ import annotations
@@ -402,7 +403,7 @@ class FinancialFactService:
         locked just now or is no longer what `inputs` says."""
         doc_id, company_id = inputs.report.doc_id, inputs.report.company_id
         companies = sorted({c for c in (inputs.projected_company, company_id) if c})
-        await self._lock_companies(companies)
+        await self.lock_companies(companies)
         if not await RegistryRepository(self._s).try_lock_document(doc_id):
             return None
         if check_lease is not None:
@@ -445,12 +446,12 @@ class FinancialFactService:
     async def rebuild_company(self, company_id: str) -> int:
         """Re-derive one Company's facts from its stored Observations (after a
         Report of it was deleted, say). Commits. Returns the fact count."""
-        await self._lock_companies([company_id])
+        await self.lock_companies([company_id])
         n = await self._rebuild_facts(company_id)
         await self._s.commit()
         return n
 
-    async def _lock_companies(self, company_ids: Sequence[str]) -> None:
+    async def lock_companies(self, company_ids: Sequence[str]) -> None:
         """Serialise projections that touch the same Company: re-deriving its
         facts reads every Observation it has, so two must not interleave.
         Locked in id order, so two transactions never deadlock. A process frozen while
@@ -757,6 +758,20 @@ async def project_document(
 # -- erasing a Report (R3.4) -----------------------------------------------------
 
 
+async def lock_before_erase(ctx: EraseContext) -> None:
+    """Before an erased Report's rows are deleted, with its lock held: lock the Companies
+    whose Financial facts go with its Observations. Another Report's projection, which
+    re-derives the same facts, would else deadlock with the deletion: it has the facts and
+    waits for an Observation they name, and the deletion the other way round."""
+    companies = set(await ctx.session.scalars(
+        sa.select(FinancialObservationRow.company_id)
+        .where(FinancialObservationRow.doc_id == ctx.doc_id).distinct()))
+    if ctx.company_id is not None:
+        companies.add(ctx.company_id)
+    await FinancialFactService(session=ctx.session, store=ctx.store).lock_companies(
+        sorted(companies))
+
+
 async def rebuild_after_erase(ctx: EraseContext) -> None:
     """After an erased Report's deletion committed: its Observations went
     with it (ON DELETE CASCADE), so its Company's Financial facts are
@@ -768,4 +783,5 @@ async def rebuild_after_erase(ctx: EraseContext) -> None:
 
 
 def register_erase_hooks(hooks: ReportEraseHooks) -> None:
-    hooks.register(ReportEraseHook(name="financial_facts", after_commit=rebuild_after_erase))
+    hooks.register(ReportEraseHook(
+        name="financial_facts", lock=lock_before_erase, after_commit=rebuild_after_erase))

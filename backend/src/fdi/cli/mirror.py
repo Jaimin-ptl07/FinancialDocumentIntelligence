@@ -16,11 +16,10 @@ after anyone would think to blame the mirror. Exit 1 lists each gap.
 
 `replay` exists because a restored database plus a synced bucket is NOT a
 rebuilt vector tier. `index` is the only stage whose point is a side effect --
-the Milvus upsert -- and its artifact is a small receipt. An existing artifact is
-a cache hit and the body is skipped, so running the stage again onto
-the mirrored bucket would "succeed" in milliseconds and write nothing. Replay
-deletes each document's latest receipt first, then queues the stage, so the
-worker sees a miss and performs the write. Only that receipt is touched: every
+the Milvus upsert -- and its artifact is a small receipt. Replay deletes each
+document's latest receipt first, then queues the stage, which writes to Milvus and
+stores it again: a receipt that is missing says which Report is not rebuilt yet.
+Only that receipt is touched: every
 other artifact is the corpus itself, and deleting it would re-pay Azure for it.
 (`graph_load` used to be replayed too, for Neo4j. The structure graph now lives
 in Postgres -- ADR-0026 -- so it travels inside the database dump.)

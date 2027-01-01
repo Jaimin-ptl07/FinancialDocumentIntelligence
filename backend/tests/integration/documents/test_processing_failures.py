@@ -356,7 +356,6 @@ async def test_f14_a_lost_result_that_must_be_paid_for_again(c, azure, scenario)
 # --- something changes while a step runs --------------------------------------
 
 
-@fails_today(12)
 async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> None:
     scenario.row("F20", fault="Report deleted while `semantic` waits for Azure",
                  expected="run cancelled and its cost kept; no rows, files or search entries "
@@ -368,8 +367,9 @@ async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> Non
     await reach(c, lambda s: s.latest(doc, "semantic") == "running")
     await has_happened("semantic is in a call", lambda: bool(azure.labels.answered))
     with setting_up():
-        prove("its OCR charge is recorded",
-              await c.stores.count("ocr_usage_event", doc_id=doc) == 1)
+        charges = await c.stores.rows("SELECT id FROM ocr_usage_event WHERE doc_id = $1", doc)
+        prove("its OCR charge is recorded", len(charges) == 1)
+        [run] = await c.stores.rows("SELECT id FROM processing_run WHERE doc_id = $1", doc)
     await c.request("DELETE", f"/api/v1/companies/{c.company_id}/reports/{doc}")
     azure.release("chat")
     await settle(c, doc)
@@ -378,14 +378,21 @@ async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> Non
     left = {
         "row": await c.stores.count("document", id=doc),
         "steps": await c.stores.count("stage_run", doc_id=doc),
+        "paid answers": await c.stores.count("paid_answer", doc_id=doc),
+        "OCR operations": await c.stores.count("ocr_operation", doc_id=doc),
         "stored results": len(results := await c.stores.objects(f"artifacts/{doc}/")),
         "source PDF": len(await c.stores.objects(source)),
         "search entries": len(azure.vectors_of(doc)),
     }
-    charges = await c.stores.count("ocr_usage_event", doc_id=doc)
     scenario.note(f"results left in MinIO, of: {sorted(k.split('/')[2] for k in results)}")
-    scenario.note(f"{charges} of its usage records are left; no Processing run keeps its cost")
-    assert charges == 1, "the charge for OCR was deleted with the Report"
+    # By their ids: what is kept no longer names the Report.
+    [kept] = await c.stores.rows(
+        "SELECT outcome, filename, cost_inr FROM processing_run WHERE id = $1", run["id"])
+    scenario.note(f"its Processing run: {dict(kept)}")
+    assert await c.stores.count("ocr_usage_event", id=charges[0]["id"]) == 1, (
+        "the charge for OCR was deleted with the Report")
+    assert (kept["outcome"], kept["filename"]) == ("cancelled", "report.pdf")
+    assert kept["cost_inr"] > 0, "its Processing run does not keep its cost"
     assert not any(left.values()), f"left behind: { {k: n for k, n in left.items() if n} }"
 
 

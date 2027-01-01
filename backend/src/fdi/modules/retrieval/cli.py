@@ -16,8 +16,8 @@ everything after it: for such a Report that can reach `semantic`, which is paid 
 A Report whose inputs are not complete yet is skipped -- its own chain indexes it when
 it gets there.
 
-Idempotent: once a Report is indexed by v4, re-running queues a cache hit that
-writes nothing. Run it where the worker's broker lives:
+It can be repeated: each run writes the Report's present chunks again and removes its
+entries that are not among them. Run it where the worker's broker lives:
 
     docker compose exec api fdi-retrieval reindex
 

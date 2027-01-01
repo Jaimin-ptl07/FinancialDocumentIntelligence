@@ -14,6 +14,7 @@ import pytest
 
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.run_facts import CompletedRun
+from fdi.modules.documents.pipeline import leavings
 from fdi.modules.documents.pipeline import run as run_module
 from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.failures import (
@@ -80,6 +81,9 @@ class Store:
     async def put_json(self, key: str, body: object) -> None:
         self.objects[key] = body
 
+    async def delete_prefix(self, prefix: str) -> None:
+        self.objects = {k: v for k, v in self.objects.items() if not k.startswith(prefix)}
+
 
 class Worker(Report):
     """One Report, its steps a -> b, c -> d(b, c), and a worker that runs them."""
@@ -101,6 +105,7 @@ class Worker(Report):
         self.pages: list[int] = []
         self.failed_runs: list[str] = []
         self.running_elsewhere = 0
+        self.deleted = False  # the Report
         self.lease = Lease(self)
 
     # -- the session and the repositories ----------------------------------------
@@ -114,6 +119,9 @@ class Worker(Report):
 
     async def get(self, model: type, id: str) -> object:
         return SimpleNamespace(checksum="abc")
+
+    async def get_document(self, doc_id: str, *, fresh: bool = False) -> object:
+        return None if self.deleted else SimpleNamespace(filename="report.pdf")
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         history: dict[str, list[CompletedRun]] = {}
@@ -229,6 +237,11 @@ class Worker(Report):
         return await processing.request_processing(
             self, self.resolver, doc_id="doc", from_stage=stage)  # type: ignore[arg-type]
 
+    def delete_report(self) -> None:
+        self.deleted = True
+        self.steps.clear()
+        self.store.objects.clear()
+
     def id_of(self, stage: str) -> str:
         return [s.id for s in self.steps if s.stage_name == stage][-1]
 
@@ -309,7 +322,8 @@ class Lease:
 @pytest.fixture
 def worker(monkeypatch: pytest.MonkeyPatch) -> Worker:
     worker = Worker()
-    for module in (processing, retries, step_module, run_module, lost_results, paid_calls):
+    for module in (processing, retries, step_module, run_module, lost_results, paid_calls,
+                   leavings):
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
     for module in (processing, retries, step_module, paid_calls):
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
@@ -499,6 +513,98 @@ async def test_a_stored_result_is_reused(worker: Worker) -> None:
     await worker.drain()
     assert worker.states("a") == ["done", "done"]
     assert worker.stages["a"].calls == 1
+
+
+async def test_a_result_that_says_nothing_about_the_work_is_made_again(worker: Worker) -> None:
+    worker.stages["a"].reuses_result = False  # type: ignore[attr-defined]
+    await worker.request("a")
+    await worker.drain()
+    await worker.request("a")
+    await worker.drain()
+    assert worker.states("a") == ["done", "done"]
+    assert [worker.stages[name].calls for name in "abcd"] == [2, 1, 1, 1]
+
+
+# --- the Report is deleted while its step runs ------------------------------------------------
+
+
+async def test_what_is_stored_after_the_deletion_is_removed(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    forgotten: list[tuple[str, object]] = []
+
+    async def forget(doc_id: str, services: Mapping[str, object]) -> None:
+        forgotten.append((doc_id, services["vector_store"]))
+
+    store = worker.services["vector_store"] = object()
+    worker.stages["a"].forget = forget  # type: ignore[attr-defined]
+    worker.store.objects["artifacts/another/a/v1/x.json"] = {}
+    put, written = worker.store.put_json, []
+
+    async def put_late(key: str, body: object) -> None:
+        worker.deleted = True
+        worker.steps.clear()
+        await put(key, body)
+        written.append(key)
+
+    monkeypatch.setattr(worker.store, "put_json", put_late)
+    await worker.request("a")
+    step = worker.id_of("a")
+    assert await run_step(
+        step, session_factory=lambda: worker, store=worker.store,  # type: ignore
+        registry=worker.registry, resolver=worker.resolver, services=worker.services,
+        database_url="", lease_seconds=120) == ()
+    assert len(written) == 1 and written[0].startswith("artifacts/doc/a/")
+    assert list(worker.store.objects) == ["artifacts/another/a/v1/x.json"]
+    assert forgotten == [("doc", store)] and worker.usage == []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_a_step_of_a_deleted_report_ends_without_an_error(
+    worker: Worker, fails: bool
+) -> None:
+    def deleted() -> None:
+        worker.delete_report()
+        if fails:
+            raise KeyError("its input is gone")
+
+    worker.stages["a"].during = deleted
+    await worker.request("a")
+    assert await worker.deliver("a") == ()
+    assert worker.store.objects == {} and worker.usage == [] and worker.steps == []
+
+
+async def test_a_lost_lease_alone_removes_nothing(worker: Worker) -> None:
+    """Another worker has the step, and may be using the same files."""
+    async def forget(*_: object) -> None:
+        raise AssertionError("the Report is still there")
+
+    worker.stages["a"].forget = forget  # type: ignore[attr-defined]
+    worker.store.objects["artifacts/doc/x"] = {}
+    worker.stages["a"].during = lambda: setattr(worker.lease, "lost", True)
+    await worker.request("a")
+    assert await worker.deliver("a") == ()
+    assert list(worker.store.objects) == ["artifacts/doc/x"]
+
+
+async def test_a_clean_up_that_fails_does_not_fail_the_step(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """And the search entries are removed although the files could not be."""
+    forgotten: list[str] = []
+
+    async def forget(doc_id: str, services: Mapping[str, object]) -> None:
+        forgotten.append(doc_id)
+
+    async def down(prefix: str) -> None:
+        raise ConnectionRefusedError("no MinIO")
+
+    worker.stages["a"].forget = forget  # type: ignore[attr-defined]
+    monkeypatch.setattr(worker.store, "delete_prefix", down)
+    worker.stages["a"].during = worker.delete_report
+    await worker.request("a")
+    assert await worker.deliver("a") == ()
+    assert forgotten == ["doc"]
 
 
 async def test_a_rerun_request_during_the_run_queues_it_again(worker: Worker) -> None:

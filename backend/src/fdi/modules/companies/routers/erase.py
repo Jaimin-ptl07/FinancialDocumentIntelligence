@@ -45,8 +45,8 @@ async def delete_document(
     if doc is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     company_id = doc.company_id
-    filename, doc_key, version, fiscal_year = (
-        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
+    filename, doc_key, version, fiscal_year, checksum = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year, doc.checksum)
 
     await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
@@ -58,4 +58,4 @@ async def delete_document(
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
-                      services=erase_services)
+                      checksum=checksum, services=erase_services)

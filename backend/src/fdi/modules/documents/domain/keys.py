@@ -21,5 +21,10 @@ def derived_input_hash(upstream_output_hashes: list[str]) -> str:
     return hashlib.sha256(joined).hexdigest()
 
 
+def artifact_prefix(doc_id: str) -> str:
+    """Where every stored result of a Report is."""
+    return f"artifacts/{doc_id}/"
+
+
 def artifact_key(doc_id: str, stage: str, version: int, input_hash: str) -> str:
-    return f"artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json"
+    return f"{artifact_prefix(doc_id)}{stage}/v{version}/{input_hash}.json"

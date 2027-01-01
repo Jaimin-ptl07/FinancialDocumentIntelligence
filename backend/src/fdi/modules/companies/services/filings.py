@@ -20,14 +20,22 @@ module names neither retrieval nor facts.
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.modules.companies.services.registry import CompanyRegistry, UnknownCompany
-from fdi.modules.documents import DocumentRepository, intake_document
+from fdi.modules.documents import (
+    DocumentRepository,
+    artifact_prefix,
+    delete_source,
+    intake_document,
+)
 from fdi.modules.documents.models import Document
 from fdi.shared.hashing import sha256_hex
+
+log = structlog.get_logger(__name__)
 
 
 class FiledElsewhere(Exception):
@@ -154,18 +162,25 @@ async def erase_report(
     prefixes go before the row, so a crash mid-way leaves an orphaned prefix
     (harmless, re-deletable) rather than a row with no artifacts behind it.
 
-    The Report's lock is taken after that, by the delete of the rows: MinIO and Milvus can
-    be slow, and no step could record its end meanwhile. One that fails in between, for
-    want of a deleted input, leaves rows that go with the rest."""
+    The Report's lock is taken after that: MinIO and Milvus can be slow, and no step could
+    record its end meanwhile. One that fails in between, for want of a deleted input, leaves
+    rows that go with the rest; what one stores in between, `after_erase` removes. Then the
+    hooks' locks: the Financial facts of a Company go with the Report's Observations, and
+    whoever derives them locks the Company first."""
     registered = _registered(hooks)
-    await store.delete_prefix(f"artifacts/{doc.id}/")
+    await store.delete_prefix(artifact_prefix(doc.id))
     await store.delete_prefix(f"extractions/{doc.id}/")
     ctx = EraseContext(session=session, store=store, doc_id=doc.id,
                        company_id=doc.company_id, services=services)
     for hook in registered:
         if hook.purge is not None:
             await hook.purge(ctx)
-    await DocumentRepository(session).delete(doc.id)
+    documents = DocumentRepository(session)
+    await documents.lock_for_deletion(doc.id)
+    for hook in registered:
+        if hook.lock is not None:
+            await hook.lock(ctx)
+    await documents.delete(doc.id)
 
 
 async def after_erase(
@@ -174,14 +189,34 @@ async def after_erase(
     doc_id: str,
     store: ArtifactStore,
     company_id: str | None,
+    checksum: str | None,
     services: Mapping[str, object],
     hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """After an erased Report's deletion committed: each erase hook's
-    after-commit step, in registration order (facts re-derives its
-    Company's Financial facts from what remains)."""
+    """After an erased Report's deletion committed: remove its PDF and what its steps
+    stored meanwhile, then each erase hook's after-commit step, in registration order
+    (retrieval removes late search entries; facts re-derives the Company's Financial
+    facts from what remains)."""
+    registered = _registered(hooks)
+    await _delete_files(session, store, doc_id=doc_id, checksum=checksum)
     ctx = EraseContext(session=session, store=store, doc_id=doc_id,
                        company_id=company_id, services=services)
-    for hook in _registered(hooks):
+    for hook in registered:
         if hook.after_commit is not None:
             await hook.after_commit(ctx)
+
+
+async def _delete_files(
+    session: AsyncSession, store: ArtifactStore, *, doc_id: str, checksum: str | None
+) -> None:
+    """The Report is deleted by now, so a failure is only logged: with what to delete by
+    hand, as nothing else refers to these files any more."""
+    try:
+        await store.delete_prefix(artifact_prefix(doc_id))
+        if checksum is not None:
+            await delete_source(session, store, checksum)
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("report.files_may_be_left", doc_id=doc_id, checksum=checksum,
+                    error=repr(exc))
+        await session.rollback()

@@ -318,7 +318,8 @@ PDF is one large charge, so each submission has a row in `ocr_operation`:
   marked `uncertain`: the pages counted in the file, or 500 if that is not possible. It is
   also counted when the step stops with a reading still unfinished at Azure. If that is
   collected later it costs nothing more, and the usage row gets the real pages and is no
-  longer `uncertain`. The cost of the run that had stopped keeps the estimate.
+  longer `uncertain`. The cost of the run that had stopped keeps the estimate. Deleting
+  the Report counts a reading that is not charged yet in the same way.
 - **Two attempts cannot both send.** A Report has one `ocr` step under one lease, which is
   checked just before sending, and a unique index allows one open row.
 - The token gives access to the result together with FDI's key. It is not logged or shown,
@@ -499,7 +500,9 @@ temperature, heading and snippet. So:
   that arrives after the step was given to another worker is not saved, and neither is
   its charge: the log line `paid_call.not_saved` has its tokens and cost. The same
   happens when Postgres is away for longer than the lease.
-- Answers are deleted with their Report. They hold text of it and are never logged.
+- Answers are deleted with their Report. They hold text of it and are never logged. An
+  answer that arrives after the deletion is one that is not saved, as above: at most the
+  calls at work at that moment, whose cost is then only in the log.
 
 `fog_mapping` does not save its answers yet, and its cost is not in
 `processing_run.cost_inr`.
@@ -583,7 +586,17 @@ explicitly because Milvus refuses to output a `SPARSE_FLOAT_VECTOR` under `"*"`.
 `version` — the retrieval layer translates `doc_key/version → doc_ids` through
 Postgres before building the Milvus filter.
 
-The artifact is a small receipt (`{upserted: N}`); the write is the point. If
+**Search holds exactly the Report's present chunks** (#223). The stage writes them first and
+then deletes the Report's entries that are not among them (`VectorStore.delete_missing`), so
+search is never empty meanwhile, and no text of an earlier split stays. Both deletes look up
+the entries with "Strong" consistency, to see what was written just before. A worker whose
+lease is not safe writes and deletes nothing. Only the collection in use is cleaned.
+A Report indexed before #223 is cleaned when its `index` next runs, which
+`fdi-retrieval reindex` asks for.
+
+The artifact is a small receipt (`{upserted: N}`); the write is the point. The receipt of an
+earlier run with the same chunks says nothing about what the store holds now, so the step
+does its work each time it is asked to (`reuses_result = False`). If
 Milvus is unconfigured the stage returns `{upserted: 0, skipped: "vector_store
 not configured"}` rather than raising — **an unconfigured optional backend is a
 reportable outcome, not a KeyError.**
@@ -654,9 +667,7 @@ the step is done with the gap `awaiting_confirmation`, the Processing run ends
 claims of the lane. The projection has to lock Companies first, as it recomputes their
 facts; it therefore only *tries* the Report's lock, and lets go of everything and starts
 again when somebody else holds it. Steps, requests for them and corrections keep to this
-order. So does deleting a Report: after its files and vectors, which can take long, and
-before its rows. A step at work then finds no row to end, as if it had lost its lease, and
-writes none. The result it had just made can stay behind in MinIO (#223).
+order. So does deleting a Report (§8.1).
 
 Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
 that one fails).
@@ -792,6 +803,37 @@ Milvus    fdi_chunks_v3 (FDI_MILVUS_COLLECTION): one row per chunk,
 
 Inspect any of it: `GET /documents/{doc_id}/stages`,
 `GET /documents/{doc_id}/artifacts/{stage}`.
+
+### 8.1 What deleting a Report leaves behind (#223)
+
+Its Processing runs, without the Report's id but with the file name and the cost, an open one
+closed as `cancelled`; its audit events; and its usage rows, which name neither the Report nor
+a step any more. The admins' totals and an Invitee's daily spend therefore never shrink. In
+the cost by document a deleted Report no longer appears.
+
+Everything else goes, also while a step is at work
+([`companies/services/filings.py`](../../backend/src/fdi/modules/companies/services/filings.py)):
+
+1. The stored results and search entries, which can take long, before any lock.
+2. In one transaction: the Report's lock, its row, and the Companies whose Financial facts
+   come from it, in this order. Then a reading Azure may still charge for is counted, the run
+   is closed, the usage rows are detached, and the rows are deleted. Holding the row makes
+   whoever records usage outside the steps (an extraction) wait: it then records it without
+   the Report. The Companies are locked because another Report's projection deletes and makes
+   the same facts again, and the two would deadlock.
+3. After the commit: the results and entries once more, for what a step stored meanwhile; the
+   PDF; and the Company's facts are derived again. Files that cannot be deleted now are only
+   logged (`report.files_may_be_left`, `report.vectors_may_be_left`), as the Report is gone.
+
+A step at work finds no row to end, as if it had lost its lease. It writes no row, and if the
+Report is really gone it removes what it may have stored since (`pipeline/leavings.py`). That
+can never touch the same PDF uploaded again, which is a Report with another id. Only a worker
+killed between storing something and looking leaves it behind, where no search for an existing
+Report finds it.
+
+The PDF is stored by its checksum, and at most one Report has it. Storing it with the
+Report's row, and deleting it after looking for such a row, happen under a lock on the
+checksum: an upload of the same PDF at that moment waits, and stores it again.
 
 ---
 

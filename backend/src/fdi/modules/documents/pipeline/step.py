@@ -31,6 +31,7 @@ from fdi.modules.documents.pipeline.failures import (
     StepFailure,
     classify,
 )
+from fdi.modules.documents.pipeline.leavings import remove_leavings
 from fdi.modules.documents.pipeline.planning import must_wait
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
@@ -207,6 +208,8 @@ async def run_step(
     except LeaseLost as exc:
         log.warning("step.lease_lost", step_id=step_id, doc_id=step.doc_id, stage=step.stage,
                     reason=str(exc))
+        await remove_leavings(stage, step.doc_id, session_factory=session_factory, store=store,
+                              services=svcs)
         return ()
 
 
