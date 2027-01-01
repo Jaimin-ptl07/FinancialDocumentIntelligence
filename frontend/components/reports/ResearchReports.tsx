@@ -17,6 +17,7 @@ import {
   listResearchSessions,
 } from "@/lib/api/v1client";
 import type { EvidenceTarget } from "@/lib/evidence";
+import { useSendOnce } from "@/lib/sendOnce";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { CitationMark } from "@/components/research/CitationMark";
 import { NotVerifiedBlock } from "@/components/research/AnswerView";
@@ -157,8 +158,12 @@ function GenerateForm({ sessions, onStarted }: {
   const [title, setTitle] = useState("");
   const [instructions, setInstructions] = useState("");
   const chosen = sessionId || sessions[0]?.research_session_id || "";
+  const sendOnce = useSendOnce();
   const generate = useMutation({
-    mutationFn: () => generateResearchReport({ research_session_id: chosen, kind, title: title || null, instructions }),
+    mutationFn: () => {
+      const body = { research_session_id: chosen, kind, title: title || null, instructions };
+      return sendOnce(body, (key) => generateResearchReport(body, key));
+    },
     onSuccess: (accepted) => {
       void queryClient.invalidateQueries({ queryKey: ["research-reports"] });
       onStarted(accepted.research_report_id);

@@ -264,3 +264,21 @@ async def test_the_activity_list_narrows_to_a_company_and_says_what_each_run_spe
     assert {k: runs[0][k] for k in ("tool_calls", "input_tokens", "output_tokens",
                                     "dispatch_version")} == {
         "tool_calls": 0, "input_tokens": 0, "output_tokens": 0, "dispatch_version": 1}
+
+
+async def test_resuming_sent_again_is_answered_as_the_first_time(
+    make_client, session_factory
+) -> None:
+    """Without a key the second is refused: the run is no longer failed (#231)."""
+    opened, run_id = await _ask_run(make_client, session_factory)
+    async with session_factory() as s:
+        await s.execute(text("UPDATE agent_run SET status = 'failed' WHERE id = :id"),
+                        {"id": run_id})
+        await s.commit()
+    url, key = f"/api/v1/agent-runs/{run_id}/resume", {"Idempotency-Key": str(uuid.uuid4())}
+    async with opened as client:
+        first, again = [await client.post(url, headers=key) for _ in range(2)]
+        assert (await client.post(url)).status_code == 409
+    assert (first.status_code, again.status_code) == (202, 202), first.text
+    assert first.json() == again.json() and first.json()["status"] == "queued"
+    assert first.json()["dispatch_version"] == 2

@@ -1,5 +1,5 @@
-"""Migrations 0041, 0043 and 0047 on a database with rows in it, up and down. It runs in a database
-of its own: the shared one is already at head."""
+"""Migrations 0041, 0043, 0047 and 0048 on a database with rows in it, up and down. It runs in a
+database of its own: the shared one is already at head."""
 
 import asyncio
 import uuid
@@ -131,3 +131,25 @@ def test_the_batches_can_be_taken_back(own_database: str) -> None:
     command.upgrade(alembic, "0047")
     [run] = _execute(own_database, "SELECT batch_id, cost_inr FROM processing_run")
     assert run["batch_id"] is None and run["cost_inr"] == 5
+
+
+def test_the_saved_answers_can_be_taken_back(own_database: str) -> None:
+    """0048, up, down and up again. They go with the person they are for."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0047")
+    _execute(own_database,
+             "INSERT INTO app_user (id, email, password_hash) VALUES ('u', 'u@example.test', 'x')")
+    for _ in range(2):
+        command.upgrade(alembic, "0048")
+        _execute(
+            own_database,
+            "INSERT INTO idempotency_key (user_id, route, key, request_hash) "
+            "VALUES ('u', 'ask', 'k', 'h')")
+        command.downgrade(alembic, "0047")
+    command.upgrade(alembic, "0048")
+    _execute(
+        own_database,
+        "INSERT INTO idempotency_key (user_id, route, key, request_hash) "
+        "VALUES ('u', 'ask', 'k', 'h')",
+        "DELETE FROM app_user WHERE id = 'u'")
+    assert _execute(own_database, "SELECT key FROM idempotency_key") == []

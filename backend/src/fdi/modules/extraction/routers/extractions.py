@@ -84,7 +84,13 @@ from fdi.modules.extraction.services.views import (
     ValueView,
 )
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobDispatcherDep, RateLimitsDep, submit_job
+from fdi.modules.jobs import (
+    IdempotencyDep,
+    JobAccepted,
+    JobDispatcherDep,
+    RateLimitsDep,
+    submit_job,
+)
 from fdi.modules.llmops import LlmRegistryDep
 from fdi.observability.correlation import CorrelationIdDep
 
@@ -279,10 +285,13 @@ async def create_extraction(
     payload: ExtractionIn, request: Request, response: Response, session: SessionDep,
     extractor_client: ExtractorClientDep, dispatcher: JobDispatcherDep,
     limits: RateLimitsDep, user_id: CurrentUserDep, correlation_id: CorrelationIdDep,
-) -> RunAccepted:
+    idempotency: IdempotencyDep,
+) -> RunAccepted | Response:
     """Queue an Extraction run. Only Fields whose value is missing or out of
     date cost a model call; poll `GET /extractions/{run_id}`."""
     _require_extractor(extractor_client)
+    if (again := await idempotency.replay(session, payload)) is not None:
+        return again.response()
     service = _service(request, session, user_id)
     return await _start(
         service, session=session, dispatcher=dispatcher, limits=limits,
@@ -295,6 +304,7 @@ async def create_extraction(
         audit=_run_audit(session, user_id, schema_id=payload.schema_id,
                          version=payload.version, report_ids=list(payload.report_ids),
                          field_ids=payload.field_ids, use_draft=payload.use_draft),
+        idempotency=idempotency,
     )
 
 
@@ -309,6 +319,7 @@ async def _start(
     correlation_id: str,
     create: Callable[[], Awaitable[str]],
     audit: Callable[[str, str], Awaitable[None]],
+    idempotency: IdempotencyDep,
 ) -> RunAccepted:
     """Validate and record the run FIRST (so a refusal costs no quota), then
     admit and queue its job -- and its Audit event -- in the same
@@ -319,11 +330,15 @@ async def _start(
         await service.attach_job(run_id, job_id)
         await audit(run_id, job_id)
 
+    def answer(accepted: JobAccepted) -> RunAccepted:
+        return RunAccepted(run_id=run_id, job_id=accepted.job_id,
+                           correlation_id=accepted.correlation_id, status=accepted.status)
+
     try:
         accepted = await submit_job(
             session, dispatcher, limits, response, user_id=user_id, kind="extraction",
             params={"run_id": run_id}, correlation_id=correlation_id,
-            before_commit=attach,
+            before_commit=attach, idempotency=idempotency, answer=answer,
         )
     except Exception:
         # Refused before commit (e.g. 429): the run row rolls back with the
@@ -335,8 +350,7 @@ async def _start(
             await service.mark_unqueued(run_id, "the run could not be queued")
             await session.commit()
         raise
-    return RunAccepted(run_id=run_id, job_id=accepted.job_id,
-                       correlation_id=accepted.correlation_id, status=accepted.status)
+    return answer(accepted)
 
 
 @router.get("/extractions", response_model=RunListOut)
@@ -389,10 +403,13 @@ async def retry_extraction(
     run_id: str, request: Request, response: Response, session: SessionDep,
     extractor_client: ExtractorClientDep, dispatcher: JobDispatcherDep,
     limits: RateLimitsDep, user_id: CurrentUserDep, correlation_id: CorrelationIdDep,
-) -> RunAccepted:
+    idempotency: IdempotencyDep,
+) -> RunAccepted | Response:
     """A new run reading only the Fields this run failed to read (409 when
     nothing failed). Their failed reads are retried automatically."""
     _require_extractor(extractor_client)
+    if (again := await idempotency.replay(session, None)) is not None:
+        return again.response()
     service = _service(request, session, user_id)
     spec = await _call(lambda: service.retry_spec(run_id))
     return await _start(
@@ -406,6 +423,7 @@ async def retry_extraction(
         audit=_run_audit(session, user_id, schema_id=spec.schema_id, version=spec.version,
                          report_ids=list(spec.doc_ids), field_ids=list(spec.field_ids),
                          retry_of=run_id, use_draft=spec.draft_snapshot is not None),
+        idempotency=idempotency,
     )
 
 

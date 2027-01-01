@@ -49,6 +49,7 @@ from fdi.modules.documents.services.report_retry import AcceptedCost
 from fdi.modules.documents.services.report_statuses import ReportStatuses
 from fdi.modules.documents.services.spending import estimates_inr, missing_inr
 from fdi.modules.identity import AdminUserDep
+from fdi.modules.jobs import IdempotencyDep
 from fdi.observability.correlation import CorrelationIdDep
 
 router = APIRouter(prefix="/batches", tags=["batches"])
@@ -74,15 +75,20 @@ def _problems() -> Iterator[None]:
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=BatchDetailOut)
 @audited("batch.created")
 async def create_batch(
-    body: BatchIn, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
-) -> BatchDetailOut:
+    body: BatchIn, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep,
+    idempotency: IdempotencyDep,
+) -> BatchDetailOut | Response:
     """A draft without Reports. Nothing is processed until it is started."""
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     batch_id = await service.create_batch(
         session, name=body.name, owner_id=user_id, spending_limit_inr=body.spending_limit_inr)
     _audit(session, "batch.created", batch_id, user_id, f"created the Batch {body.name}",
            {"name": body.name, "spending_limit_inr": str(body.spending_limit_inr)})
+    created = await _detail(session, statuses, batch_id)
+    await idempotency.record(session, status_code=status.HTTP_201_CREATED, body=created)
     await session.commit()
-    return await _detail(session, statuses, batch_id)
+    return created
 
 
 @router.get("", response_model=BatchListOut)
@@ -169,8 +175,8 @@ async def remove_report(
 async def retry_report(
     batch_id: str, doc_id: str, session: SessionDep, resolver: ResolverDep,
     dispatcher: DispatcherDep, statuses: ReportStatusesDep, correlation_id: CorrelationIdDep,
-    user_id: AdminUserDep, body: RetryIn | None = None,
-) -> ProcessingOut:
+    user_id: AdminUserDep, idempotency: IdempotencyDep, body: RetryIn | None = None,
+) -> ProcessingOut | Response:
     """Ask again for what failed or is missing in a Report of the Batch, with the Batch's
     money. A finished Batch runs again; a paused one stays paused.
 
@@ -178,6 +184,8 @@ async def retry_report(
     `POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch
     at its spending limit is not opened again for what costs money: `spending_limit`."""
     agreed = body or RetryIn()
+    if (again := await idempotency.replay(session, agreed)) is not None:
+        return again.response()
     with _problems(), retry_refusals(doc_id, passing=(
             service.NoSuchBatch, service.NoSuchReport, service.LimitReached)):
         retry = await service.retry_report(
@@ -189,13 +197,14 @@ async def retry_report(
                "retried a Report of a Batch",
                {"doc_id": doc_id, "processing_run_id": retry.run_id,
                 "steps": list(retry.steps), "expected_cost_inr": retry.cost.inr})
-        await session.commit()
-        await dispatcher.flush()
-    else:
-        await session.rollback()  # nothing was written: let go of the Report's lock
-    shown = (await statuses.of(session, [doc_id], for_batch=batch_id)).get(doc_id)
-    if shown is None:  # deleted since
+    shown = (await statuses.of(
+        session, [doc_id], for_batch=batch_id, outside=retry.outside)).get(doc_id)
+    if shown is None:
         raise no_report(doc_id)
+    await idempotency.record(session, status_code=status.HTTP_202_ACCEPTED, body=shown)
+    await session.commit()
+    if retry.steps:
+        await dispatcher.flush()
     return shown
 
 
@@ -203,14 +212,19 @@ async def retry_report(
 @audited("batch.started")
 async def start_batch(
     batch_id: str, session: SessionDep, statuses: ReportStatusesDep, dispatcher: DispatcherDep,
-    user_id: AdminUserDep,
-) -> BatchDetailOut:
+    user_id: AdminUserDep, idempotency: IdempotencyDep,
+) -> BatchDetailOut | Response:
+    if (again := await idempotency.replay(session, None)) is not None:
+        return again.response()
     with _problems():
         await service.start_batch(session, batch_id)
     _audit(session, "batch.started", batch_id, user_id, "started a Batch")
+    # While the Batch is locked. Nobody waits for it: none of its steps has run yet.
+    started = await _detail(session, statuses, batch_id)
+    await idempotency.record(session, status_code=status.HTTP_200_OK, body=started)
     await session.commit()
     await dispatcher.flush()
-    return await _detail(session, statuses, batch_id)
+    return started
 
 
 @router.post("/{batch_id}/pause", response_model=BatchDetailOut)

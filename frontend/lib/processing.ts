@@ -9,6 +9,7 @@ import { useRef, useState } from "react";
 import type { Processing } from "./api/schema";
 import { getProcessing, retryProcessing } from "./api/v1client";
 import { ApiError } from "./auth";
+import { useSendOnce } from "./sendOnce";
 
 const WHILE_RUNNING = 2_000;
 const WHILE_WAITING = 15_000;
@@ -72,7 +73,7 @@ export interface RetryOffer {
 
 export const offerOf = (p: Processing): RetryOffer => ({ inr: p.retry_cost_inr, basis: p.retry_cost_basis });
 
-export type RetryProblem = "used_up" | "gone" | "failed" | "unknown";
+export type RetryProblem = "used_up" | "gone" | "starting" | "failed" | "unknown";
 
 type RetryOutcome =
   | { kind: "status"; processing: Processing }
@@ -80,16 +81,21 @@ type RetryOutcome =
   | { kind: "problem"; problem: RetryProblem };
 
 /** One press of Retry, having accepted `offer`, and what came of it. */
-async function sendRetry(docId: string, offer: RetryOffer): Promise<RetryOutcome> {
+async function sendRetry(
+  sendOnce: ReturnType<typeof useSendOnce>, docId: string, offer: RetryOffer, before: Processing,
+): Promise<RetryOutcome> {
+  const agreed = offer.inr === null ? { accept_unknown_cost: true } : { accepted_cost_inr: offer.inr };
+  // What the Report's last attempt left behind tells this press from one after the next.
+  const action = [docId, agreed, before.state, before.cost_inr, before.steps, before.gaps];
   try {
-    const agreed = offer.inr === null ? { accept_unknown_cost: true } : { accepted_cost_inr: offer.inr };
-    return { kind: "status", processing: await retryProcessing(docId, agreed) };
+    return { kind: "status", processing: await sendOnce(action, (key) => retryProcessing(docId, agreed, key)) };
   } catch (error) {
     if (isGone(error)) return { kind: "problem", problem: "gone" };
     const status = error instanceof ApiError ? error.status : null;
     if (status === 429) return { kind: "problem", problem: "used_up" };
     if (status !== 409) return howItWent(docId);
     const conflict = (error as ApiError).problem as { reason?: string; processing?: Processing } | undefined;
+    if (conflict?.reason === "request_in_progress") return { kind: "problem", problem: "starting" };
     if (conflict?.reason === "cost_not_accepted" && conflict.processing) {
       return { kind: "cost_changed", processing: conflict.processing };
     }
@@ -113,7 +119,10 @@ async function howItWent(docId: string): Promise<RetryOutcome> {
 }
 
 /** Sends a Retry, one at a time however often it is pressed. Null: one was under way. */
-export function useRetry(docId: string) {
+export function useRetry(docId: string, processing: Processing) {
+  // Goes with the Retry button, which is not there while the Report is processed: so a
+  // Report that stops again is retried with a new key.
+  const sendOnce = useSendOnce();
   const [pending, setPending] = useState(false);
   const underWay = useRef(false);
   const retry = async (offer: RetryOffer): Promise<RetryOutcome | null> => {
@@ -121,7 +130,7 @@ export function useRetry(docId: string) {
     underWay.current = true;
     setPending(true);
     try {
-      return await sendRetry(docId, offer);
+      return await sendRetry(sendOnce, docId, offer, processing);
     } finally {
       underWay.current = false;
       setPending(false);

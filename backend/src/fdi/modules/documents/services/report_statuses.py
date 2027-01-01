@@ -82,14 +82,15 @@ class ReportStatuses:
         return (await self.of(s, [doc_id])).get(doc_id)
 
     async def of(
-        self, s: AsyncSession, doc_ids: Collection[str], *, for_batch: str | None = None
+        self, s: AsyncSession, doc_ids: Collection[str], *, for_batch: str | None = None,
+        outside: Outside | None = None,
     ) -> dict[str, ProcessingOut]:
         """By Report, without those that do not exist. The number of queries does not depend
         on how many there are. `for_batch`: as the admin of that Batch sees them, whose Retry
         is the Batch's."""
         if not doc_ids:
             return {}
-        facts = await self.facts(s, doc_ids, for_batch=for_batch)
+        facts = await self.facts(s, doc_ids, outside, for_batch=for_batch)
         now = await self._now(s)
         return {doc_id: report_status(f, now) for doc_id, f in facts.items()}
 

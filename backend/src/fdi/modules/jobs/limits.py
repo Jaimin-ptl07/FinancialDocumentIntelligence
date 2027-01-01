@@ -32,6 +32,7 @@ import structlog
 from fastapi import HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.jobs.idempotency import REPLAYED_HEADER
 from fdi.modules.jobs.repository import JobRepository
 from fdi.modules.llmops.domain.gate import LLM_EVAL_JOB
 from fdi.modules.usage import DailyQuota, QuotaState, SpendCap
@@ -47,7 +48,7 @@ RETRIES = "retries"
 # Headers a cross-origin browser may read: CORSMiddleware's expose_headers.
 # `X-Audit-Truncated` tells the Audit log's CSV export (#89) it was cut short.
 EXPOSED_HEADERS = ["RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset", "Retry-After",
-                   "X-Audit-Truncated"]
+                   "X-Audit-Truncated", REPLAYED_HEADER]
 
 
 @dataclass(frozen=True)

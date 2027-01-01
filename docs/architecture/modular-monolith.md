@@ -155,7 +155,7 @@ below.
 | **audit** | The append-only audit log | event types: `audit/domain/events.py`; the `audited` route dependency and route→event table: `audit/dependencies.py`; writes: `audit/repositories/events.py`; subject summaries and backfill (Option-1 reads of every module): `audit/repositories/log.py`; `/api/v1/audit-events`: `audit/router.py` |
 | **llmops** | Prompt and model registry, eval gate, run quality | registry services (seed, resolver, rules, gate, promotion): `llmops/services/`; eval runs (`LlmEvalRunRepository`): `llmops/repository.py`; gate constants and model config: `llmops/domain/`; `UsageLedger` port: `llmops/ports.py`; `/api/v1/admin/llm-registry`: `llmops/router.py` |
 | **usage** | Spend caps, daily quotas, cost attribution | spend and cost: `usage/service.py`; ledger reads/writes and quota counters: `usage/repository.py`; `/api/v1/usage`: `usage/router.py` |
-| **jobs** | API jobs, transactional outbox, dispatch, leases, per-Invitee limits | admission (`submit_job`): `jobs/submission.py`; job runner and handler registry: `jobs/service.py`; outbox and relay publishing: `jobs/outbox.py`; the facts task's sender: `jobs/dispatch.py`; limits: `jobs/limits.py`; `GET /jobs`: `jobs/router.py` |
+| **jobs** | API jobs, transactional outbox, dispatch, leases, per-Invitee limits, requests that are sent again | admission (`submit_job`): `jobs/submission.py`; `Idempotency-Key` (`IdempotencyDep`): `jobs/idempotency.py`; job runner and handler registry: `jobs/service.py`; outbox and relay publishing: `jobs/outbox.py`; the facts task's sender: `jobs/dispatch.py`; limits: `jobs/limits.py`; `GET /jobs`: `jobs/router.py` |
 | **documents** | Report intake, artifact keys, the stage framework, document-level stages | stage framework (`Stage`, `REGISTRY`, `DagResolver`, `run`): `documents/pipeline/`; intake: `documents/services/intake.py`; artifact keys: `documents/domain/keys.py`; OCR/structure/AST/semantic/... rules: `documents/domain/`; stages: `documents/stages/`; OCR and semantic seams: `documents/ports/`; routes (intake, stage triggers, artifacts, costing, /ping-job): `documents/router.py` |
 | **companies** | Company registry (CIN), name resolution, filings, Report erase, workspaces | registry: `companies/services/registry.py`; resolution: `companies/services/resolution.py`; filings and erase: `companies/services/filings.py`, erase hook types `companies/erase.py`; issuer stage: `companies/stages/issuer.py`; routes: `companies/routers/` |
 | **facts** | Financial Object Graph (FOG), taxonomy and mapping, financial facts, calculation | FOG building/mapping/reasoning: `facts/domain/fog/`; facts, validation, coverage, Metrics: `facts/domain/`; `FinancialFactService`: `facts/service.py`; FOG stages: `facts/stages/`; `/api/v1/companies/{id}/financial-facts`, `/financial-history`, `/analytics/metrics`: `facts/router.py` |
@@ -267,11 +267,15 @@ or user message. Paths are relative to `backend/src/fdi/`.
    `post_message` reads its dependencies: the session (`infrastructure/db/engine.py`),
    the caller (`modules/identity/dependencies.py`), the graph catalogue and run
    budget (`modules/agents/dependencies.py`, built in `lifespan.py` from
-   `modules/research/graphs.py::default_graphs`), the dispatcher and limits
-   (`modules/jobs/dependencies.py`).
+   `modules/research/graphs.py::default_graphs`), the dispatcher, limits and
+   `Idempotency-Key` (`modules/jobs/dependencies.py`). If the key was answered
+   before, that answer is sent again and nothing below happens
+   (`modules/jobs/idempotency.py`; which routes, and how:
+   [pipeline-end-to-end.md](pipeline-end-to-end.md) §7.10).
 2. **Admission.** The route calls `modules/jobs/submission.py::submit_job`:
    one rate limit and quota for every expensive request, an `api_job` row, and
-   an `enqueue` callback that creates the actual work.
+   an `enqueue` callback that creates the actual work. It records the answer
+   under the key in the same transaction.
 3. **The question and its run.** `enqueue` calls
    `modules/research/services/conversations.py::ConversationService.post`. It
    submits an Agent run of the `supervisor` graph through

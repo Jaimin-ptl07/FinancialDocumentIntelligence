@@ -946,7 +946,39 @@ Each alert is sent once. It is sent again if another step stops, another service
 cause of the backlog is added, or it had cleared. An alert names no Report and has no technical
 text.
 
-### 7.10 The test stage
+### 7.10 A request that is sent again (#231)
+
+A request that starts work can carry an `Idempotency-Key` header (1 to 128 of `A-Z a-z 0-9 . _ : -`,
+else 422). The same person, route and key within 24 hours get the first answer again, with the
+header `Idempotency-Replayed: true`, and nothing is started, charged to a quota, audited or
+queued. The same key with another path or body is refused with 409
+(`reason: "idempotency_key_reused"`). Without the header nothing differs from before, and the
+table is not read. `modules/jobs/idempotency.py` says how a route takes part.
+
+- **Routes:** `/ask`, `/eval`, creating a Conversation, a message in one or in a Research
+  session, `/research-reports`, starting and retrying an extraction, the eval of a draft in the
+  registry, resuming an Agent run, the Retry of a Report (from its page or a Batch), creating
+  and starting a Batch. Uploads need no key: the checksum does it. The Retry of many stopped
+  steps (§7.9) takes none: each Report has a transaction of its own, which one key cannot cover,
+  and sent again it joins what is open.
+- **At the same moment:** the row in `idempotency_key` is the first thing the request writes, in
+  the transaction of the work. The second waits for whoever has the key and then has the stored
+  answer. If that takes more than 5 seconds it gets 409 with `reason: "request_in_progress"` and
+  `Retry-After`. If the first fails or its process dies, nothing was stored, and the second does
+  the work; a third waits for that one, for up to 5 seconds again. Who waits holds a database
+  connection, so at most 4 requests of a person wait in one API process, and a further one gets
+  the 409 at once.
+- **What is stored:** only the answer to what was accepted, also by a press that joined a Retry
+  that is open. After a refusal (`cost_not_accepted`, a quota, a validation error) the key is free.
+  The answer is from then: a replayed status is that of the first press.
+- **Locks:** the key comes before every lock of §7.7, and a request takes one, so nobody who holds
+  one of those waits for a key. The relay deletes old keys every hour and skips any that is held.
+- **The screens** use `useSendOnce` (`frontend/lib/sendOnce.ts`): one key per press, the same again
+  while its answer is missing (no reply, a 5xx, 401, 408, `request_in_progress`), until 5 minutes after it last failed.
+  After an answer or a refusal, or for other content, such as a cost that is accepted anew, it is
+  another one.
+
+### 7.11 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It

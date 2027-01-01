@@ -15,6 +15,7 @@ import { type RetryOffer, type RetryProblem, offerOf, useRetry } from "@/lib/pro
 const PROBLEMS: Record<RetryProblem, string> = {
   used_up: "You have used up today's Retries.",
   gone: "This Report no longer exists.",
+  starting: "This Retry is still being started. Try again in a moment.",
   failed: "The Retry could not be started. Try again in a moment.",
   unknown: "No answer came, so the Retry may have started. Look again in a moment.",
 };
@@ -43,7 +44,7 @@ export function RetryProcessing({
   /** This goes away, or has no button left, while the keyboard is in it. */
   onLeave: () => void;
 }) {
-  const { retry, pending } = useRetry(docId);
+  const { retry, pending } = useRetry(docId, processing);
   const [question, setQuestion] = useState<Question | null>(null);
   const [problem, setProblem] = useState<RetryProblem | null>(null);
   const root = useRef<HTMLDivElement>(null);

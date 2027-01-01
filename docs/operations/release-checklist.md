@@ -65,6 +65,8 @@ No migration. A Report that already stopped is not started again by the deploy: 
 
 **Admins see every stopped step, and are alerted (#226).** No migration. It adds the page Processing for admins and three alerts, and goes live with #224 or after it: `api`, `outbox-relay` and the frontend from the same release. Optional settings: `FDI_ALERT_STOPPED_STEPS_HOURS` (24), `FDI_ALERT_SERVICE_UNAVAILABLE_SECONDS` (300) and `FDI_ALERT_PROCESSING_WAIT_SECONDS` (3600). Afterwards open Processing: what stopped before the release and never succeeded is listed, and nothing of it is retried by the deploy. `fdi-agent health` exits 1 while one of the new alerts holds. Rolling back needs nothing.
 
+**A request that is sent again starts nothing twice (#231).** Migration 0048 adds the table `idempotency_key`; it is quick and changes no row. Nothing to set. `outbox-relay` deletes its rows after 24 hours. API and frontend can go live in either order: the older API ignores the header, and the older frontend sends none. While old and new `api` instances run side by side, a request that is repeated at an old one starts its work again, as today. A rollback to a release without 0048 needs `dc run --rm --no-deps api alembic downgrade 0047` with the new image, after `api` and `outbox-relay` are stopped, as the old `migrate` does not start on a schema it does not know. The saved answers are dropped: a request that is sent again across the rollback starts its work a second time.
+
 **Roll back.** The old release does not know queued steps, or not `company_link` and `facts`. It would leave them, and their Reports would stay "being processed" for ever, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`

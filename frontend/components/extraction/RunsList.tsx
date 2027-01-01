@@ -27,6 +27,7 @@ import {
   serverMessage,
 } from "@/lib/extraction";
 import { formatDateTime, formatRelative } from "@/lib/format";
+import { useSendOnce } from "@/lib/sendOnce";
 import { Button, type DataColumn, DataTable, EmptyState, StatusPill, useToast } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 
@@ -148,8 +149,9 @@ export function RunsList({
       return next;
     });
 
+  const sendOnce = useSendOnce();
   const retry = useMutation({
-    mutationFn: (runId: string) => retryExtraction(runId),
+    mutationFn: (runId: string) => sendOnce(runId, (key) => retryExtraction(runId, key)),
     onSuccess: (accepted, runId) => {
       void queryClient.invalidateQueries({ queryKey: runsKey(schemaId) });
       void queryClient.invalidateQueries({ queryKey: ["extraction-schema", schemaId] });
