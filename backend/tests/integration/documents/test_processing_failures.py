@@ -389,6 +389,7 @@ async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> Non
     charges = await c.stores.count("ocr_usage_event", doc_id=doc)
     scenario.note(f"results left in MinIO, of: {sorted(k.split('/')[2] for k in results)}")
     scenario.note(f"{charges} of its usage records are left; no Processing run keeps its cost")
+    assert charges == 1, "the charge for OCR was deleted with the Report"
     assert not any(left.values()), f"left behind: { {k: n for k, n in left.items() if n} }"
 
 
