@@ -90,6 +90,9 @@ async def seed_acme(session_factory, store, *, name: str = "ACME") -> Acme:  # t
     async with session_factory() as s:
         await put_artifact(s, store, doc, "ocr", ocr)
         await put_artifact(s, store, doc, "fog_objects", fog)
+        # A projection reads what the latest reasoning was made from.
+        await put_artifact(s, store, doc, "fog_mapping", arts["fog_mapping"])
+        await put_artifact(s, store, doc, "fog_reason", arts["fog_reason"])
         await s.commit()
     for d in seeded.docs.values():
         async with session_factory() as s:
