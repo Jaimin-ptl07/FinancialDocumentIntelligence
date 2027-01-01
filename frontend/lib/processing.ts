@@ -1,0 +1,119 @@
+"use client";
+
+/** What happens to a Report (E2 spec §9): how often its status is worth asking
+ *  for, and its Retry. The words are the API's; nothing here knows a screen. */
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+
+import type { Processing } from "./api/schema";
+import { getProcessing, retryProcessing } from "./api/v1client";
+import { ApiError } from "./auth";
+
+const WHILE_RUNNING = 2_000;
+const WHILE_WAITING = 15_000;
+
+/** Nobody has asked for this Report to be processed: it waits for no one. */
+export const neverStarted = (p: Processing) => p.state === "waiting" && p.step === null;
+
+const SETTLED: readonly Processing["state"][] = ["finished", "with_gaps", "stopped"];
+
+/** Whether the status changes by itself. */
+export const isMoving = (p: Processing) => !SETTLED.includes(p.state) && !neverStarted(p);
+
+/** How long to wait before asking again, in ms; false: nothing will change. */
+export function pollInterval(p: Processing): number | false {
+  if (!isMoving(p)) return false;
+  return p.state === "processing" || (p.state === "waiting" && !p.ahead) ? WHILE_RUNNING : WHILE_WAITING;
+}
+
+/** The same for a list that one request brings, at most once per `fastest` ms. */
+export function listPollInterval(list: readonly Processing[], fastest: number): number | false {
+  const wanted = list.map(pollInterval).filter((ms) => ms !== false);
+  return wanted.length > 0 ? Math.max(fastest, Math.min(...wanted)) : false;
+}
+
+const processingKey = (docId: string) => ["processing", docId] as const;
+
+const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
+
+/** One Report's status, followed for as long as it moves. For a list, use the
+ *  `processing` that each of its Reports carries. A hidden tab asks nothing. */
+export function useProcessing(docId: string, { enabled = true }: { enabled?: boolean } = {}) {
+  const query = useQuery({
+    queryKey: processingKey(docId),
+    queryFn: () => getProcessing(docId),
+    enabled,
+    refetchInterval: ({ state }) => {
+      const interval = state.data && !isGone(state.error) ? pollInterval(state.data) : false;
+      return interval && state.status === "error" ? WHILE_WAITING : interval;
+    },
+  });
+  return { ...query, gone: isGone(query.error) };
+}
+
+/** Puts a status the API has just given in place of the one `useProcessing` holds. */
+export function useSetProcessing(docId: string) {
+  const client = useQueryClient();
+  return async (processing: Processing) => {
+    // An older answer may still be on its way, and would undo this one.
+    await client.cancelQueries({ queryKey: processingKey(docId) });
+    client.setQueryData(processingKey(docId), processing);
+  };
+}
+
+/** What a Retry costs, as a person is shown it. `inr` null: it cannot be told. */
+export interface RetryOffer {
+  inr: number | null;
+  basis: string | null;
+}
+
+export const offerOf = (p: Processing): RetryOffer => ({ inr: p.retry_cost_inr, basis: p.retry_cost_basis });
+
+export type RetryProblem = "used_up" | "gone" | "failed";
+
+type RetryOutcome =
+  | { kind: "status"; processing: Processing }
+  | { kind: "cost_changed"; processing: Processing }
+  | { kind: "problem"; problem: RetryProblem };
+
+/** One press of Retry, having accepted `offer`, and what came of it. */
+async function sendRetry(docId: string, offer: RetryOffer): Promise<RetryOutcome> {
+  try {
+    const agreed = offer.inr === null ? { accept_unknown_cost: true } : { accepted_cost_inr: offer.inr };
+    return { kind: "status", processing: await retryProcessing(docId, agreed) };
+  } catch (error) {
+    if (isGone(error)) return { kind: "problem", problem: "gone" };
+    if (!(error instanceof ApiError)) return { kind: "problem", problem: "failed" };
+    if (error.status === 429) return { kind: "problem", problem: "used_up" };
+    if (error.status !== 409) return { kind: "problem", problem: "failed" };
+    const conflict = error.problem as { reason?: string; processing?: Processing } | undefined;
+    if (conflict?.reason === "cost_not_accepted" && conflict.processing) {
+      return { kind: "cost_changed", processing: conflict.processing };
+    }
+  }
+  // It is being processed, or has nothing to retry any more: show how things are.
+  try {
+    return { kind: "status", processing: await getProcessing(docId) };
+  } catch (error) {
+    return { kind: "problem", problem: isGone(error) ? "gone" : "failed" };
+  }
+}
+
+/** Sends a Retry, one at a time however often it is pressed. Null: one was under way. */
+export function useRetry(docId: string) {
+  const [pending, setPending] = useState(false);
+  const underWay = useRef(false);
+  const retry = async (offer: RetryOffer): Promise<RetryOutcome | null> => {
+    if (underWay.current) return null;
+    underWay.current = true;
+    setPending(true);
+    try {
+      return await sendRetry(docId, offer);
+    } finally {
+      underWay.current = false;
+      setPending(false);
+    }
+  };
+  return { retry, pending };
+}

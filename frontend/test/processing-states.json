@@ -1,0 +1,83 @@
+{
+  "base": {
+    "state": "finished", "message": "Search ready. Figures ready", "search": "ready", "figures": "ready",
+    "updating": false, "steps_done": 4, "steps_total": 4, "ahead": null, "step": null, "progress": null,
+    "attempt": null, "max_attempts": null, "next_attempt_at": null, "gaps": [], "can_retry": false,
+    "retry_cost_inr": null, "retry_cost_basis": null, "cost_inr": 412.5,
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "done", "problem": null },
+      { "name": "semantic", "title": "Reading sections", "status": "done", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "done", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "done", "problem": null }
+    ]
+  },
+  "waiting": {
+    "state": "waiting", "message": "Waiting to start. 3 Reports ahead", "search": "not_ready", "figures": "not_ready",
+    "steps_done": 0, "ahead": 3, "step": "ocr", "cost_inr": 0,
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "queued", "problem": null },
+      { "name": "semantic", "title": "Reading sections", "status": "queued", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "queued", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "queued", "problem": null }
+    ]
+  },
+  "processing": {
+    "state": "processing", "message": "Reading sections: 412 of 1,040", "search": "not_ready", "figures": "not_ready",
+    "steps_done": 1, "step": "semantic", "progress": { "done": 412, "total": 1040 }, "attempt": 1,
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "done", "problem": null },
+      { "name": "semantic", "title": "Reading sections", "status": "running", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "queued", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "queued", "problem": null }
+    ]
+  },
+  "retrying": {
+    "state": "retrying", "message": "Azure is busy. Trying again at 14:05 (attempt 2 of 5)", "search": "not_ready",
+    "figures": "not_ready", "steps_done": 1, "step": "semantic", "attempt": 2, "max_attempts": 5,
+    "next_attempt_at": "2026-12-31T08:35:00Z",
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "done", "problem": null },
+      { "name": "semantic", "title": "Reading sections", "status": "queued", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "queued", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "queued", "problem": null }
+    ]
+  },
+  "waiting_for_service": {
+    "state": "waiting_for_service", "message": "Azure has been unavailable since 13:40. Continues by itself",
+    "search": "not_ready", "figures": "not_ready", "steps_done": 1, "step": "semantic",
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "done", "problem": null },
+      { "name": "semantic", "title": "Reading sections", "status": "queued", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "queued", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "queued", "problem": null }
+    ]
+  },
+  "finished": {},
+  "with_gaps": {
+    "state": "with_gaps", "message": "Search ready. Figures incomplete: 3 groups of lines could not be read",
+    "figures": "incomplete",
+    "gaps": ["3 groups of lines could not be read: Balance Sheet (standalone), Other expenses (standalone), Borrowings (consolidated)"],
+    "can_retry": true, "retry_cost_inr": 4.2, "retry_cost_basis": "About. reading the lines: 3 missing answers at their average price"
+  },
+  "stopped": {
+    "state": "stopped", "message": "This PDF could not be read. Upload another copy", "search": "not_ready",
+    "figures": "not_ready", "steps_done": 0, "step": "ocr", "attempt": 1, "can_retry": true, "retry_cost_inr": 336,
+    "retry_cost_basis": "At most. reading the PDF: 168 pages, sent up to 2 times as Azure may charge without giving a result",
+    "cost_inr": 0,
+    "steps": [
+      { "name": "ocr", "title": "Reading the PDF", "status": "failed", "problem": "This PDF could not be read. Upload another copy. If that fails too, tell an admin." },
+      { "name": "semantic", "title": "Reading sections", "status": "not_done", "problem": null },
+      { "name": "index", "title": "Making the Report searchable", "status": "not_done", "problem": null },
+      { "name": "facts", "title": "Storing the figures", "status": "not_done", "problem": null }
+    ]
+  },
+  "updating": {
+    "state": "processing", "message": "Reading sections: 412 of 1,040", "updating": true, "steps_done": 1,
+    "step": "semantic", "progress": { "done": 412, "total": 1040 }
+  },
+  "update_failed": {
+    "state": "with_gaps", "message": "Update failed. Earlier results are still in use", "step": "semantic",
+    "steps_done": 3, "gaps": ["Reading sections stopped"], "can_retry": true, "retry_cost_inr": null,
+    "retry_cost_basis": "Not known yet: the cost of reading the sections"
+  }
+}
