@@ -16,6 +16,38 @@ These checks are required before a deploy that changes anything under `backend/s
 6. **Before migration 0041** (Processing runs): stop all workers before running migration 0041. It marks every `running` step as failed with kind `interrupted`; a step a live worker finishes afterwards would be `done` and still carry that kind.
 7. **After deploy**: `dc exec api fdi-agent health` exits 0, and a Sentry trace of one `/ask` shows the run's spans under the request.
 
+## Steps of Reports sent from Postgres (#216)
+
+From this release a Report's work is rows in `stage_run` (`queued`), not messages in RabbitMQ. It needs `outbox-relay` running: without it, lost steps are not recovered. Nothing is reprocessed by the deploy itself.
+
+**Deploy.**
+
+1. Let running Reports finish if you can: a step that is stopped starts again from its beginning, at its own cost.
+2. Stop everything that processes Reports, old workers above all. One that stays up takes `fdi.run_step` messages it does not know and throws them away; the step is then sent again five minutes later.
+   `dc stop api worker agent-worker outbox-relay`
+3. `dc pull && dc up -d` (locally `dc up -d --build`). `migrate` runs first. Messages of the old release that are still in RabbitMQ become requests.
+4. Check: upload one Report. `dc logs --since 5m outbox-relay worker` shows no repeated `outbox.relay_tick_failed`, `step.dispatch_failed` or `step.publish_failed`, and
+   ```sh
+   dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+     "select status, count(*), min(created_at) from stage_run where processing_run_id is not null group by 1"'
+   ```
+   shows at most `FDI_STEP_LIMIT_TOTAL` (2) `running`.
+5. A step that was running at step 2 was marked `interrupted` by migration 0041. Its message normally goes back to RabbitMQ when the old worker stops, and then becomes a request. Check that none was left behind:
+   ```sql
+   select old.doc_id, old.stage_name from stage_run old
+   where old.error_kind = 'interrupted' and old.processing_run_id is null
+     and not exists (select 1 from processing_run r where r.doc_id = old.doc_id);
+   ```
+   For each row, once the workers are idle: `POST /docs/<doc_id>/reprocess?from=<stage_name>`.
+
+**Roll back.** The old release does not know queued steps and would leave them, so end them first, with the NEW image:
+
+1. `dc stop api worker agent-worker outbox-relay`
+2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints the id of every Report that was not finished.
+3. Only if the older release comes before migration 0041: `dc run --rm --no-deps api alembic downgrade 0040`. This drops the Processing runs, and the daily quota counters with them. The old `migrate` does not start on a schema it does not know.
+4. Check out the previous SHA, set its `IMAGE_TAG`, `dc pull && dc up -d`. Its workers log `Received unregistered task` for each `fdi.run_step` message left in RabbitMQ and drop it: expected.
+5. For each id in the file: `POST /docs/<doc_id>/reprocess?from=ocr`. Results that were stored are found and reused, not paid for again.
+
 ## One-time notes
 
 - **Daily quotas move from Redis to Postgres (#230).** Counters start again once at this deploy, so an Invitee who had used up a daily limit gets a full one. The old `fdi:quota:*` keys in Redis expire by themselves. `FDI_RATE_LIMIT_REDIS_URL` is no longer a setting: a line left in `.env` is ignored and can be deleted at leisure.

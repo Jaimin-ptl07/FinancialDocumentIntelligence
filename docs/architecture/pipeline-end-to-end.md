@@ -151,6 +151,13 @@ services (`ctx.services["ocr"]`). It owns no persistence, no hashing, no
 scheduling — all of that is
 [`modules/documents/pipeline/run.py::run_stage`](../../backend/src/fdi/modules/documents/pipeline/run.py).
 
+The live pipeline runs each stage through
+[`pipeline/step.py::run_step`](../../backend/src/fdi/modules/documents/pipeline/step.py)
+(#215, #216), which shares steps 1, 2, 5 and 6 below with `run_stage`. What differs: the
+`stage_run` row exists before the work (`queued`, and sent from Postgres), a worker
+claims it under a lease, and the steps it makes due are queued in the transaction that
+ends it. `run_stage` itself is now called only by tests.
+
 ### 2.1 What `run_stage` does, in order
 
 1. **Compute `input_hash`.**
@@ -176,7 +183,7 @@ scheduling — all of that is
    any LLM calls the stage reported to `ctx.services["usage"]` become
    `llm_usage_event` rows. Flushed on **both** the success and failure paths —
    a stage that made 3 calls before erroring on the 4th still billed for 3.
-7. **Return `resolver.successors(name)`**; the Celery task enqueues each.
+7. **Return `resolver.successors(name)`**, for the caller to run.
 
 ### 2.2 Versioning is the re-run mechanism
 
@@ -190,9 +197,9 @@ anything, because `embedding` artifacts stayed cached.
 
 * `GET /docs/{doc_id}/stale` — `DagResolver.stale()` compares recorded run facts
   against current stage versions and expected input hashes. Pure; reads no blobs.
-* `POST /docs/{doc_id}/reprocess?from=<stage>` — dispatches that stage;
-  successors chain themselves. If a stage it depends on is not current (its last
-  re-run failed, say), that one is dispatched too, else the chain would wait for
+* `POST /docs/{doc_id}/reprocess?from=<stage>` — queues that stage in the Report's
+  Processing run (422 for a stage that does not exist); what depends on it follows. If a stage it depends on is not current (its last
+  re-run failed, say), that one is queued too, else the chain would wait for
   it forever (`DagResolver.repairs`). An upstream *version bump* alone is not
   such a case: the older artifact is used until that stage is reprocessed.
 
@@ -222,7 +229,7 @@ Five rules, each closing a measured failure:
 The UI uploads through `POST /api/v1/companies/{company_id}/reports`
 ([`modules/companies/routers/companies.py`](../../backend/src/fdi/modules/companies/routers/companies.py)),
 which wraps the same intake, files the Report under the Company (ADR-0020) and
-dispatches `ocr` itself. The legacy `POST /documents` below does not.
+queues `ocr` in the same transaction. The legacy `POST /documents` below does not.
 
 ```
 multipart file + optional doc_key
@@ -246,7 +253,7 @@ re-reads, and returns the winner's row rather than failing the request.
 
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
-from there. (The Company upload dispatches `ocr` for you.)
+from there. (The Company upload queues `ocr` for you.)
 
 ---
 

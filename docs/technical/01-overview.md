@@ -51,7 +51,7 @@ jobs), an `agent-worker` on queue `fdi.agent` (Agent runs), and an `outbox-relay
 ```
   PDF ──POST /api/v1/companies/{id}/reports──▶ intake (checksum, doc_key, version) ──▶ dispatch "ocr"
                                                                                           │
-  ╔══════════ INGESTION DAG (Celery fdi.run_stage, 23 stages incl. test stage `ping`) ═════▼═══════╗
+  ╔══════════ INGESTION DAG (Celery fdi.run_step,  23 stages incl. test stage `ping`) ═════▼═══════╗
   ║ d0 ocr (Azure DI)                                                                             ║
   ║ d1 normalize · structure (chrome, cross-page tables) · linking (figures/captions/footnotes)  ║
   ║ d2 ast                                                                                        ║
@@ -87,7 +87,7 @@ jobs), an `agent-worker` on queue `fdi.agent` (Agent runs), and an `outbox-relay
 A content-addressed, cached Celery DAG. Each stage declares `name`, `version` and `deps`
 and registers itself in the stage `REGISTRY` (`backend/src/fdi/modules/documents/pipeline/`).
 When a stage finishes, the worker dispatches its ready successors as further
-`fdi.run_stage` tasks. Every artifact is stored in MinIO at
+`fdi.run_step` tasks. Every artifact is stored in MinIO at
 `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json`
 (`modules/documents/domain/keys.py`), where the input hash folds in the upstream output
 hashes. Re-running a stage on the same input is a cache hit; bumping a stage's `version`

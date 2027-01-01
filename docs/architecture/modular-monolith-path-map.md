@@ -335,8 +335,8 @@ from the spec's map, with its reason).
 | `fdi.cli.audit` | console-script root (fdi-audit); body -> fdi.modules.audit.cli (Task 19, R19.1) |
 | `fdi.cli.companies` | console-script root (fdi-companies); body -> fdi.modules.companies.cli (Task 19, R19.1) |
 | `fdi.cli.schemas` | console-script root (fdi-schemas); body -> fdi.modules.extraction.cli (Task 19, R19.1) |
-| `fdi.cli.retrieval` | console-script root (fdi-retrieval); body -> fdi.modules.retrieval.cli main_retrieval; the root passes the fdi.run_stage task loader (a module may not import fdi.workers) (Task 19, R19.1) |
-| `fdi.cli.retrieval_graph` | console-script root (fdi-graph); body -> fdi.modules.retrieval.cli main_graph; the root passes the fdi.run_stage task loader (Task 19, R19.1) |
+| `fdi.cli.retrieval` | console-script root (fdi-retrieval); body -> fdi.modules.retrieval.cli main_retrieval; the root passes the fdi.run_step task loader (a module may not import fdi.workers) (Task 19, R19.1) |
+| `fdi.cli.retrieval_graph` | console-script root (fdi-graph); body -> fdi.modules.retrieval.cli main_graph; the root passes the fdi.run_step task loader (Task 19, R19.1) |
 | `fdi.core.exceptions` | not created (Task 19): the problem+json handlers (fdi.api.errors) key on Starlette's HTTPException, FastAPI's RequestValidationError, usage's DailySpendExceeded and Exception -- there is no app-owned base error type to move, and a new one would be a new hierarchy |
 | `fdi.lifespan` | new in Task 19, cut out of fdi.api.app (fdi.main): the lifespan, body verbatim |
 | `fdi.workers.composition` | stays: fdi.workers.composition (collects every module's stages, job handlers, outbox sweepers, erase hooks and prompts: R3.2-R3.4) |

@@ -274,13 +274,14 @@ its checksum key. This verifies every one of those objects made it across:
 ### 5d. Rebuild the vector tier
 
 The restored rows say `index` is done, and its receipts are in the bucket — so simply
-re-dispatching it would be a cache hit that writes nothing into the new, empty Milvus.
-`fdi-mirror replay` deletes just those receipts and re-dispatches `index`, reusing the mirrored
+running it again would be a cache hit that writes nothing into the new, empty Milvus.
+`fdi-mirror replay` deletes just those receipts and queues `index` again, reusing the mirrored
 embeddings (no Azure cost). It is the only stage that writes outside the bucket and Postgres, and
 nothing in the DAG runs after it, so re-running `embedding` itself is unnecessary. (The
-structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway (e.g. the broker
-is unreachable), `check` reports the receipts it already deleted as `MISSING` — run `replay`
-again and it re-dispatches every one of them.
+structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway, `check`
+reports the receipts it already deleted as `MISSING` — run `replay` again and it queues every
+one of them. It returns once all are queued in Postgres, broker or no broker; the workers and
+`outbox-relay` then run `FDI_STEP_LIMIT_TOTAL` (2) at a time.
 
 - [ ] Preview, then run:
       ```bash
@@ -442,7 +443,9 @@ When every box is ticked, send the invitations.
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
 | Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; `--force` re-runs Reports that already have a v3 receipt) |
-| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
+| A Report does not move on | Its steps: `select stage_name, status, attempt, error_kind, dispatched_at, heartbeat_at from stage_run where doc_id = '<id>' order by created_at`. `queued` and never sent: two others are running, or RabbitMQ is down (`step.publish_failed` in `dc logs outbox-relay`). `running` with a `heartbeat_at` older than `FDI_STEP_LEASE_SECONDS` (120): its worker was lost, and the relay queues it again, three attempts in all. Nothing open: the relay's repair check settles the run within 5 minutes, if it has one. Otherwise `POST /docs/<id>/reprocess?from=<stage>` |
+| Run more steps at once | Set `FDI_STEP_LIMIT_TOTAL` in `.env` for more than 2, with enough `FDI_WORKER_CONCURRENCY`, then `dc up -d api worker outbox-relay`: all three send steps, so all must know it |
+| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG`. To a release before #216, first run the steps under "Roll back" in [release-checklist.md](release-checklist.md): steps that are queued in Postgres would otherwise stay there |
 
 ## Upgrading a host that ran Neo4j (ADR-0026, #133)
 
@@ -464,7 +467,7 @@ On a host deployed before that change:
 
 **Services.** The agent system adds two:
 - `agent-worker` runs Agent runs from queue `fdi.agent`; size it with `FDI_AGENT_WORKER_CONCURRENCY`.
-- `outbox-relay` (`fdi-agent relay`) publishes queued work, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
+- `outbox-relay` (`fdi-agent relay`) publishes queued work, sends the steps of Reports and recovers the lost ones, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
 
 **Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`. All are idempotent. `seed-registry` seeds the prompt/model registry from code; prod seeds no code drafts. Changing a prompt or model, promoting it from local and rolling it back: [LLM observability, Changing prompts and models](llm-observability.md#changing-prompts-and-models) (ADR-0025).
 
