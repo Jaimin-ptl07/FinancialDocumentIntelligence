@@ -136,6 +136,7 @@ async def test_a_request_creates_one_run_and_one_queued_step(report: Report) -> 
     assert requested.created
     [run] = await report.runs()
     assert (run.id, run.from_stage, run.plan) == (requested.run_id, "a", ["a", "b", "c", "d"])
+    assert run.requested_steps == []
     assert (run.filename, run.correlation_id) == ("report.pdf", "corr-1")
     assert (run.finished_at, run.outcome, run.cost_inr) == (None, None, 0)
     [step] = await report.steps()
@@ -208,6 +209,39 @@ async def test_a_request_for_a_running_step_runs_it_once_more(report: Report) ->
     await report.settle(run_id)
     assert await report.statuses() == [
         ("a", "done"), ("a", "done"), ("b", "queued"), ("c", "queued")]
+
+
+async def test_a_step_that_failed_after_being_asked_for_again_runs_again(
+    report: Report,
+) -> None:
+    run_id = (await report.request("a")).run_id
+    await report.start("a")
+    await report.request("a")
+    await report.fail("a")
+    assert len(await report.settle(run_id)) == 1
+    assert await report.statuses() == [("a", "failed"), ("a", "queued")]
+    await report.start("a")
+    await report.fail("a")
+    assert await report.settle(run_id) == (), "one request, one more attempt"
+    assert (await report.runs())[0].outcome == "stopped"
+
+
+async def test_a_waiting_request_survives_the_failure_of_what_it_waited_for(
+    report: Report,
+) -> None:
+    await report.process()
+    run_id = (await report.request("c")).run_id
+    await report.start("c")
+    assert await report.request("d") == RequestedRun(run_id, created=False, step_ids=())
+    assert (await report.runs())[-1].requested_steps == ["d"]
+
+    await report.fail("c")
+    assert len(await report.settle(run_id)) == 1
+    run = (await report.runs())[-1]
+    assert (run.outcome, run.requested_steps) == (None, [])
+    await report.do("d", "v2")
+    await report.settle(run_id)
+    assert (await report.runs())[-1].outcome == "stopped", "c did fail"
 
 
 async def test_settling_queues_a_fan_in_once(report: Report) -> None:

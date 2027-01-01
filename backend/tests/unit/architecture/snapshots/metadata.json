@@ -7118,6 +7118,15 @@
           null
         ],
         [
+          "requested_steps",
+          "JSON",
+          false,
+          false,
+          "[]",
+          "callable:list",
+          null
+        ],
+        [
           "retry_of",
           "VARCHAR(36)",
           true,

@@ -117,6 +117,11 @@ class ProcessingRun(Base):
     from_stage: Mapped[str] = mapped_column(String(64), nullable=False)
     # The steps it covers, widened when a request joins it while it is open.
     plan: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    # Asked for by name but not queued yet, because a step before them is pending.
+    # Any left when the run closes could not run: an input could not be made.
+    requested_steps: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default="[]", nullable=False
+    )
     retry_of: Mapped[str | None] = mapped_column(ForeignKey("processing_run.id"), nullable=True)
     correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(

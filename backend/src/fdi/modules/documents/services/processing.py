@@ -69,11 +69,13 @@ async def request_processing(
     if from_stage in open_steps and attempts[from_stage].status == StageStatus.RUNNING:
         await steps.request_rerun(attempts[from_stage])
 
-    # A step behind another pending one is not queued here: that one's finish
-    # puts it out of date, and `settle_run` queues it then.
-    pending = open_steps | repairs
-    due = [name for name in _ordered(resolver, repairs | {from_stage})
-           if name not in open_steps and not waits_for(resolver, name, pending)]
+    # A step behind another pending one would run twice if queued now. It is kept
+    # in `requested_steps` until `settle_run` queues it: should the other one fail,
+    # nothing else would show that it is owed.
+    asked = (repairs | {from_stage}) - open_steps
+    due = [name for name in _ordered(resolver, asked)
+           if not waits_for(resolver, name, open_steps | asked)]
+    run.requested_steps = _ordered(resolver, asked.union(run.requested_steps) - set(due))
     step_ids = [
         await steps.queue_step(run_id=run.id, doc_id=doc_id, stage=name,
                                correlation_id=correlation_id)
@@ -102,23 +104,28 @@ async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tup
     unsettled = resolver.unsettled(history)
     plan, open_steps = frozenset(run.plan), _open(attempts)
     stopped = _stopped(resolver, history, attempts)
-    # Steps asked for again while they ran come first: what follows them waits.
-    asked_again = {name for name, step in attempts.items() if step.rerun_requested} - open_steps
-    reruns = {name for name in asked_again
-              if unsettled.isdisjoint(resolver.dependencies(name))
-              and not waits_for(resolver, name, open_steps | asked_again)}
-    ready = ready_steps(resolver, history, plan=plan, open_steps=open_steps | reruns,
-                        stopped=stopped)
+    # Asked for by name, so they run even when their result is current.
+    asked = {name for name, step in attempts.items() if step.rerun_requested}
+    asked = asked.union(run.requested_steps) - open_steps
+    can_run = {name for name in asked if unsettled.isdisjoint(resolver.dependencies(name))}
+    can_run.update(ready_steps(resolver, history, plan=plan, open_steps=open_steps,
+                               stopped=stopped))
+    due = [name for name in _ordered(resolver, can_run)
+           if not waits_for(resolver, name, open_steps | can_run)]
     step_ids = [
         await steps.queue_step(run_id=run_id, doc_id=run.doc_id, stage=name,
                                correlation_id=run.correlation_id or "")
-        for name in _ordered(resolver, reruns.union(ready))
+        for name in due
     ]
+    run.requested_steps = [name for name in run.requested_steps if name not in due]
     if not step_ids and not open_steps:
         gaps = {name: step.gaps for name, step in attempts.items() if step.gaps}
-        unfinished = stopped or plan & unsettled
+        # A step still asked for here needs an input that could not be made. It
+        # stays in `requested_steps`, and the run never counts as complete.
+        unfinished = stopped or asked or plan & unsettled
         await steps.close_run(
             run, "stopped" if unfinished else "with_gaps" if gaps else "complete", gaps)
+    await s.flush()
     return tuple(step_ids)
 
 

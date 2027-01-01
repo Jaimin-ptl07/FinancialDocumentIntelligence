@@ -14,9 +14,11 @@ Existing `running` rows were left by lost workers and are closed as `interrupted
 Stop the workers first: a step running during the upgrade would be marked too. No
 Report gets a Processing run, so nothing is processed again.
 
-Additive: the earlier version runs on this schema. Downgrade closes the steps
-still open, and gives steps that were never claimed an empty hash and version 0
-to satisfy the restored NOT NULL.
+Additive: the earlier version runs on this schema. Downgrade drops
+`processing_run`, and with it the history of every Processing run and its recorded
+cost. It keeps the `stage_run` rows: steps still open become `failed`, and steps
+that were never claimed get an empty hash and version 0 to satisfy the restored
+NOT NULL.
 
 Revision ID: 0041
 Revises: 0040
@@ -42,6 +44,7 @@ def upgrade() -> None:
         sa.Column("requested_by", sa.String(36), sa.ForeignKey("app_user.id"), nullable=True),
         sa.Column("from_stage", sa.String(64), nullable=False),
         sa.Column("plan", sa.JSON(), nullable=False),
+        sa.Column("requested_steps", sa.JSON(), nullable=False, server_default="[]"),
         sa.Column("retry_of", sa.String(36), sa.ForeignKey("processing_run.id"), nullable=True),
         sa.Column("correlation_id", sa.String(36), nullable=True),
         sa.Column("requested_at", sa.DateTime(timezone=True), server_default=sa.func.now(),

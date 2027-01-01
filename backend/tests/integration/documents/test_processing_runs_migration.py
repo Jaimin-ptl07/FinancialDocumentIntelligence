@@ -74,6 +74,8 @@ def test_old_rows_survive_the_migration_both_ways(own_database: str) -> None:
         "INSERT INTO stage_run (id, doc_id, stage_name, status, processing_run_id) "
         "VALUES ('owed', 'd', 'ocr', 'queued', 'r')",
     )
+    [run] = _execute(own_database, "SELECT requested_steps::text AS owed FROM processing_run")
+    assert run["owed"] == "[]"
     command.downgrade(alembic, "0040")
     rows = _execute(own_database, "SELECT * FROM stage_run ORDER BY id")
     assert [(r["id"], r["status"], r["stage_version"], r["input_hash"]) for r in rows] == [
