@@ -244,11 +244,14 @@ A Batch is a named set of Processing runs with an owner and a required spending 
 - **A Report FDI already holds** continues from what it is missing: steps never finished, stopped or with gaps, and whatever depends on them. Finished steps are not repeated because a prompt, model or step version changed. *Clarified in #227:* nor is a step with gaps, as its saved answers no longer match and all of it would be paid for again. Its result and its gaps stay, and the Report ends `with_gaps`. If its inputs changed too, its result belongs to another reading of the Report, and it is made again. A Report with nothing missing, or with an open run, is refused with the reason. Reprocessing on purpose stays a separate action.
 - **Pause:** no new step starts. A model step stops after its current call and returns to the queue; other running steps finish.
 - **Spending limit:** no new paid call starts once recorded spending reaches it, and OCR does not start if its estimate would pass it. Free steps continue. Raising the limit allows Resume.
-- **Possible overspend:** the model calls already in progress, one per `azure` slot. OCR estimates in progress count as spent.
-- **OCR estimate:** page count × the configured price. The page count is read from the PDF with a small new library (`pypdf`); if unreadable, 500 pages are assumed.
+  - *Clarified in #228:* what counts is the cost recorded in the Batch's Processing runs and the estimate of each PDF that Azure has or may have. A PDF is paid for by the run that sent it: a Batch that only collects the result of an earlier run pays nothing. If Azure reads a different number of pages than was estimated, the cost is corrected, also when the estimate was counted already.
+  - A step whose answers are all saved costs nothing. So at the limit each model step is tried once; the first question without a saved answer sends it back to wait for Resume. A pause by a person holds everything back.
+  - Resume is refused while the limit is not above what counts, whoever paused the Batch. So is a Retry that costs money if it would open a finished Batch again. A Retry whose estimate is above what is left is not refused: the Batch stops when it gets there. Lowering the limit stops a running Batch at its next paid call.
+- **Possible overspend:** the model calls already in progress, one per `azure` slot. OCR estimates in progress count as spent. (#228) A PDF costs more than its estimate only if Azure reads more pages than were counted.
+- **OCR estimate:** page count × the configured price. The page count is read from the PDF with a small new library (`pypdf`); if unreadable, 500 pages are assumed. *Clarified in #228:* the pages are counted when the PDF is sent, and no PDF is opened in a request. Until then the estimate shown for a Batch takes 500 for each Report that was never sent, which is more than most have. A Report that was read costs nothing.
 - **Retry from the Batch** (clarified in #227) is paid for by the Batch, which runs again if it had finished. A cost has to be accepted as on the Report's page, and then it also pays for a gap whose prompt, model or version has changed. A Retry from the Report's page is not the Batch's. While one of the two is open, the other is refused.
 - A Report counts once in its Batch, as its last run there ended; its cost there is that of all of them.
-- "Reports ahead" counts those that go first: for an everyday Report the earlier everyday ones, for one in a running Batch all everyday ones and the earlier ones of running Batches.
+- "Reports ahead" counts those that go first: for an everyday Report the earlier everyday ones, for one in a running Batch all everyday ones and the earlier ones of running Batches, and of Batches at their limit that still have a free step to do.
 - **One stopped Report never stops the Batch.** A Batch finishes when every Processing run has an outcome.
 
 E2 proves Batches with fake Azure responses. E3 uses them to load real companies.
@@ -270,6 +273,7 @@ E2 proves Batches with fake Azure responses. E3 uses them to load real companies
 |---|---|
 | Waiting | "Waiting to start. 3 Reports ahead" |
 | Waiting, in a Batch that holds it back (added with #227) | "Waiting for the Batch "Ten banks" to start" or "Waiting: the Batch "Ten banks" is paused". Nothing else is given as the reason: not the Reports ahead, a service that is away, or the time of the next attempt |
+| Waiting, in a Batch at its spending limit (added with #228) | "Waiting: the Batch "Ten banks" has reached its spending limit". Only once every step that is left has to pay; a free one that waits is described as usual |
 | Processing | "Reading sections: 412 of 1,040" |
 | Retrying | "Azure is busy. Trying again at 14:05 (attempt 2 of 5)" |
 | Waiting for a service | "Azure has been unavailable since 13:40. Continues by itself" |

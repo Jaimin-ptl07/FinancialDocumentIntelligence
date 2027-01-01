@@ -423,9 +423,11 @@ path from step 5.
   `batch_router.py`). Its first steps are queued from the start and stay there while the
   Batch is a draft or paused: `held_back` in `repositories/batches.py` is the one definition
   of that, used by the dispatcher, the claim and the check for steps that waited a day. A
-  step also asks before each paid call and each PDF it sends (`ask_batch` in
-  `services/paid_calls.py`), and gives its place back as if the attempt had not begun
-  (`StepYield`). Everyday steps are sent first, and Batches leave one place free
+  step also asks before each question to a model (`ask_batch` in `services/paid_calls.py`)
+  and each PDF it sends (`_begin` in `services/ocr_operations.py`), and gives its place back
+  as if the attempt had not begun (`StepYield`). Both ask `why_stop` in
+  `services/spending.py`, which also pauses a Batch that has reached its spending limit. Such
+  a Batch holds back only the steps that have to pay. Everyday steps are sent first, and Batches leave one place free
   (`batch_share`) and go Report by Report (`open_steps` in `repositories/dispatch.py`). A
   request from outside the Batch joins its run only if that costs the Batch nothing more
   (`_refuse_to_spend` in `services/processing.py`). The Batch finishes in the transaction

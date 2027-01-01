@@ -32,6 +32,7 @@ from tests.harness.processing.environment import STEP_LEASE_SECONDS
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
     FROM_MAPPING,
+    SECTIONS,
     STEPS,
     assert_clean,
     attempts,
@@ -153,6 +154,69 @@ async def test_f18_a_worker_killed_during_a_batch(c, azure, scenario) -> None:
     seen = (await c.request("GET", f"/api/v1/batches/{batch}")).json()
     assert seen["status"] == "finished" and seen["outcomes"]["complete"] == 10, seen
     assert seen["finished_at"] and all(r["minutes"] is not None for r in seen["reports"])
+
+
+ONE_CALL_INR = 0.034  # at most: the fake answers with 100 + 10 tokens
+
+
+async def test_f19_a_batch_at_its_limit_paused_and_resumed(c, azure, scenario) -> None:
+    scenario.row("F19", fault="a Batch of 3 reaches its spending limit; raised and resumed, "
+                              "then paused by a person and resumed",
+                 expected="stops within one call; continues from there", epic="E2")
+    azure.delay("chat", 1, only=asks_for_a_label)
+    # Enough to read one PDF of 6 pages, and for a few of the questions about it.
+    limit = 6.1
+    with setting_up():
+        batch, docs = await c.start_batch([new_report() for _ in range(3)], limit_inr=limit)
+    one = f"/api/v1/batches/{batch}"
+
+    async def steps() -> list[tuple[str, str, str, str | None]]:
+        return [(doc, s["stage_name"], s["status"], s["error_kind"])
+                for doc in docs for s in await c.stores.steps(doc)]
+
+    def waits_for_the_limit(seen: list[tuple[str, str, str, str | None]]) -> bool:
+        """Every step that is free has been made, and each that is not was tried."""
+        return all(status == "done" or (status, kind) == ("queued", "spending_limit")
+                   for _, _, status, kind in seen)
+
+    await c.until(lambda s: any(x["error_kind"] == "spending_limit" for x in s.steps), 2 * REPORT)
+    held = await hold_still(steps, waits_for_the_limit, seconds=15, timeout_s=REPORT)
+    waiting = [name for _, name, status, _ in held if status == "queued"]
+    assert waiting.count("ocr") == 2 and "semantic" in waiting, waiting
+    assert set(waiting) <= {"ocr", "semantic", "fog_mapping"}, "what is free was not made"
+    seen = (await c.request("GET", one)).json()
+    assert (seen["status"], seen["pause_reason"]) == ("paused", "spending_limit"), seen
+    assert limit <= seen["spent_inr"] < limit + ONE_CALL_INR
+    assert azure.ocr_submits == 1, "a PDF was sent without the money for it"
+    with pytest.raises(Refused) as refused:
+        await c.request("POST", f"{one}/resume")
+    assert refused.value.status == 409
+    scenario.measure(overspent_inr=round(seen["spent_inr"] - limit, 4))
+
+    await c.request("PATCH", one, {"spending_limit_inr": 10000})
+    answered = len(azure.labels.answered)
+    await c.request("POST", f"{one}/resume")
+    await has_happened("`semantic` asks again", lambda: len(azure.labels.answered) > answered)
+    await c.request("POST", f"{one}/pause")
+    answered = len(azure.chat_calls)
+
+    def nothing_runs(seen: list[tuple[str, str, str, str | None]]) -> bool:
+        return all(status != "running" for _, _, status, _ in seen)
+
+    await hold_still(steps, nothing_runs, seconds=10, timeout_s=REPORT)
+    assert len(azure.chat_calls) <= answered + 1, "it went on after the pause"
+    assert (await c.request("GET", one)).json()["pause_reason"] == "person"
+
+    await c.request("POST", f"{one}/resume")
+    with scenario.recovering():
+        await finish(c, azure, *docs, within=3 * REPORT)
+    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure, reports=len(docs)))
+    assert repeated_paid_calls(azure, reports=len(docs)) == 0 and azure.ocr_submits == 3
+    assert len(azure.labels.answered) == 3 * SECTIONS
+    for doc in docs:
+        await assert_clean(c, azure, doc)
+    seen = (await c.request("GET", one)).json()
+    assert seen["status"] == "finished" and seen["outcomes"]["complete"] == 3, seen
 
 
 # --- a message is lost, or comes more than once -------------------------------

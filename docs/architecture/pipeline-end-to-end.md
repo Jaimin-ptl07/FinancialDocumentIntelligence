@@ -265,6 +265,16 @@ While the Batch is a draft or paused, any other request to process one of its Re
 409 that names it, also the free one that follows a corrected Company or Fiscal year. While
 it runs, only a request that would add a step that costs money does.
 
+**The spending limit of a Batch** (#228, `services/spending.py`). Before each question to a
+model and each PDF, the step asks whether the Batch has room: the limit, without the
+`cost_inr` of its runs and the estimates of the PDFs Azure has or may have. Without room the
+Batch becomes `paused` with the reason `spending_limit`, once, and the step goes back to the
+queue as if it had not begun. What is free goes on. A step that turned out to have to pay is
+marked (`error_kind` `spending_limit` on the queued row) and held until an admin has raised
+the limit and pressed Resume; that is refused (409, `reason: "spending_limit"`) until the
+limit is above what was spent. `estimated_ocr_inr` in the routes' replies is what the PDFs
+still to be read will cost; one that was never sent counts as 500 pages.
+
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
 from there. (The Company upload queues `ocr` for you.)
@@ -331,9 +341,14 @@ PDF is one large charge, so each submission has a row in `ocr_operation`:
   `processing_run.cost_inr`, in one transaction. Without a result it is an estimate and
   marked `uncertain`: the pages counted in the file, or 500 if that is not possible. It is
   also counted when the step stops with a reading still unfinished at Azure. If that is
-  collected later it costs nothing more, and the usage row gets the real pages and is no
-  longer `uncertain`. The cost of the run that had stopped keeps the estimate. Deleting
-  the Report counts a reading that is not charged yet in the same way.
+  collected later, the usage row gets the real pages and is no longer `uncertain`, and the
+  cost is corrected to match. Deleting the Report counts a reading that is not charged yet
+  in the same way. The cost is always that of the run that sent the PDF, whichever run
+  collects the result.
+- **In a Batch the PDF must fit under the spending limit.** The row that says it is being
+  sent sets its estimate aside, and under the lock of the Batch's row it is checked that the
+  limit is not passed (`_begin` in `services/ocr_operations.py`). Otherwise the row is taken
+  back, nothing is sent, and the step waits. A PDF sent a second time is checked too.
 - **Two attempts cannot both send.** A Report has one `ocr` step under one lease, which is
   checked just before sending, and a unique index allows one open row.
 - The token gives access to the result together with FDI's key. It is not logged or shown,
@@ -845,7 +860,8 @@ starts. The cost is worked out again under the Report's lock, and if it is not c
 answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
 reasons are `nothing_to_retry`, `being_processed` and `in_batch` (a run of the Batch that is
 named is open). `POST /api/v1/batches/{id}/reports/{doc_id}/retry` is the same for an admin,
-with the Batch's money (`retry_report` in `services/batches.py`). What the cost needs from outside the
+with the Batch's money (`retry_report` in `services/batches.py`); there `spending_limit` is
+one more reason, if a finished Batch has no room and the Retry costs money. What the cost needs from outside the
 database (the number of sections, the taxonomy, prompts and models; `services/outside.py`) is
 read before the lock, as a worker may be waiting for it. If the Report changed in between so
 that this does not fit, the answer is `cost_not_accepted` too, with an unknown cost. One thing stays open: a prompt or model
