@@ -193,7 +193,8 @@ anything, because `embedding` artifacts stayed cached.
 
 * `GET /docs/{doc_id}/stale` — `DagResolver.stale()` compares recorded run facts
   against current stage versions and expected input hashes. Pure; reads no blobs.
-* `POST /docs/{doc_id}/reprocess?from=<stage>` — queues that stage in the Report's
+* `POST /docs/{doc_id}/reprocess?from=<stage>` (admins only, as the triggers
+  `POST /documents/{doc_id}/<stage>` are: no quota, and no question about the cost) — queues that stage in the Report's
   Processing run (422 for a stage that does not exist); what depends on it follows. If a stage it depends on is not current (its last
   re-run failed, say), that one is queued too, else the chain would wait for
   it forever (`DagResolver.repairs`). An upstream *version bump* alone is not
@@ -287,7 +288,7 @@ order they were added: the cost a Retry would have is worked out from each Repor
 answers, a file per Report. The counts, the money and the state are those of the whole Batch.
 The screen is `/processing/{id}` in the web app (#229).
 
-**`POST /documents` does not start the pipeline.** After it you must
+**`POST /documents` does not start the pipeline.** After it an admin must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
 from there. (The Company upload queues `ocr` for you.)
 
@@ -774,7 +775,9 @@ what follows (`documents/services/retries.py`), in the same transaction:
   needs is current, and each of those steps has a limited number of attempts.
 - **A stopped step holds up only what needs it.** When nothing is left to do the run ends
   `stopped` if the Report can neither be searched nor has figures (the last `index` and
-  `facts` stored nothing, or never ran), otherwise `with_gaps`. `processing_run.gaps` names
+  `facts` stored nothing, or never ran), otherwise `with_gaps`. It is `with_gaps` too while
+  its Company waits to be confirmed and `facts` has run, as that may still give figures. The
+  Report's own status follows the same rule (`domain/usefulness.py`). `processing_run.gaps` names
   the steps: `{"stopped": kind}`, `{"not_made": true}`, or what the step itself reported.
 
 Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued,
@@ -1123,6 +1126,11 @@ facts projection, `fdi-facts` and the registry's FOG eval.
   `"store"`);
 * else read the on-disk seed (`FDI_EXTRACTION_SCHEMA_PATH`, default
   `docs/architecture/field-extraction-schema.json`) — source `"seed"`.
+
+While MinIO cannot be read, `fog_mapping`, `fog_reason` and `facts` do not begin: they are
+sent again later and use no attempt (`_step_services`, `workers/tasks.py`). Without a
+document, or with one that is no JSON object, they fail as `unavailable`, which uses
+attempts, and stop (`facts/stages/taxonomy.py`). The other stages do not need it.
 
 The on-disk file is an **immutable seed**: the Dockerfile COPYs it into the
 image, so an in-container write vanishes on the next `up` or leaves each replica

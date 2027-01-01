@@ -234,11 +234,11 @@ input hash, the key and the usage below are
 
 Bumping a stage's `version` is the re-run mechanism: every document misses on the new
 key. Staleness (`DagResolver.stale`, `GET /docs/{id}/stale`) is computed from recorded
-run facts only. `POST /docs/{id}/reprocess?from=<stage>` queues one stage, plus
+run facts only. `POST /docs/{id}/reprocess?from=<stage>` (admins only) queues one stage, plus
 any stage it needs whose own re-run failed or was lost, and the successors follow.
 
 Ingestion starts with `POST /api/v1/companies/{id}/reports` (which dispatches `ocr`) or
-the legacy `POST /documents` + `POST /documents/{id}/ocr`. Progress:
+the legacy `POST /documents` + `POST /documents/{id}/ocr` (admins only). Progress:
 `GET /documents/{id}/stages`.
 
 ## 5. Stage catalogue
@@ -555,7 +555,9 @@ Research chat streams only text that passed the policy (ADR-0019).
   model configs (`llm_model_config`, with per-model prices). `LlmRegistry.pin()`
   (`services/resolver.py`) returns the live versions, cached and invalidated by a Postgres
   `NOTIFY`, and falls back to the in-code prompts and the settings model, never to a
-  draft. Runs and model-calling stages pin versions at start.
+  draft. Runs and model-calling stages pin versions at start. A step that is paid for does
+  not begin with that fallback, as its saved answers would not match: it waits, and uses no
+  attempt (`body_services`, `pipeline/run.py`).
 - **Lifecycle**: draft → eval → admin approval → live; rollback. The gate
   (`domain/gate.py::EVAL_FOR`) maps each Operation to an eval: an S1 benchmark subset
   for the agent operations, a FOG eval over TCS/RIL/REMC for `fog.mapping`, review-only

@@ -42,7 +42,7 @@ where r.outcome in ('stopped', 'with_gaps') and s.status = 'failed'
 order by r.finished_at;
 ```
 
-`POST /docs/<doc_id>/reprocess?from=<stage_name>` starts one again. What follows runs by itself, and what is stored is not paid for again.
+`POST /docs/<doc_id>/reprocess?from=<stage_name>`, as an admin, starts one again. What follows runs by itself, and what is stored is not paid for again.
 
 **`ocr` stopped with `uncertain_charge`.** Azure was sent the PDF twice and gave no result; each may have been charged. Compare with the Azure portal:
 
@@ -67,7 +67,7 @@ from stage_run where doc_id = '<doc_id>' order by created_at;
 |---|---|
 | `queued`, never sent | Other steps have all the places, a service it needs is away, its Batch is not running, or RabbitMQ is down (`step.publish_failed` in `dc logs outbox-relay`) |
 | `queued`, `attempt` above 1 | The row before it failed; it is tried again at `available_at` |
-| `queued` with an `error` | It could not be started, and `error` says why. It uses no attempt and is sent again, at most 15 minutes apart |
+| `queued` with an `error` | It could not be started, and `error` says why: MinIO is away, or for a step that asks a model `the prompt registry could not be read`. It uses no attempt and is sent again, at most 15 minutes apart |
 | `queued`, `error_kind` `spending_limit` | See "Batches" |
 | `running`, `heartbeat_at` older than `FDI_STEP_LEASE_SECONDS` | Its worker was lost. The relay queues it again, three attempts in all. For `semantic` and `fog_mapping` the count starts again when new answers were saved |
 | Nothing open | The repair check settles the run within 5 minutes, if it has one. Otherwise reprocess |
@@ -231,7 +231,7 @@ All optional. `.env.example` explains each. After a change: `dc up -d api worker
 | `FDI_RATE_LIMIT_RETRIES_PER_DAY` | 20 |
 | `FDI_DISPLAY_TIME_ZONE` | Asia/Kolkata |
 
-`FDI_EXTRACTION_SCHEMA_PATH` is not optional: without it no figures are made.
+`FDI_EXTRACTION_SCHEMA_PATH` is not optional. Without it, and without an edited taxonomy in MinIO, `fog_mapping` stops as `unavailable` with `the taxonomy document could not be read`, after five attempts at no cost. Set it, `dc up -d api worker`, and retry the step.
 
 ## What is not covered
 

@@ -437,7 +437,7 @@ When every box is ticked, send the invitations.
 | Status | `dc ps` |
 | Logs (host journal, retention per §1) | Recent: `dc logs -f --since 1h api worker` (Docker's local cache — small, and lost on recreate). Anything older: `journalctl CONTAINER_NAME=fdi-worker-1 --since -7d` |
 | Log retention depth | `journalctl --disk-usage`; oldest kept line: `journalctl -o short-iso \| head -1` — should reach ≥ 14 days back once the box is that old |
-| Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d` |
+| Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d`. To the release with migrations 0041 to 0048: by [its own list](release-checklist.md#steps-of-reports-sent-from-postgres-216), everything stopped first |
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
 | Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; it can be repeated, and `--force` is not needed) |
