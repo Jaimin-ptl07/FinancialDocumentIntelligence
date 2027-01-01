@@ -177,6 +177,7 @@ class StageRun(Base):
     # When it read its inputs. None on old rows, which began when created.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # While the row is queued: when it was first due, if it could not be started then.
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Of a step that is done: what its result is missing. Of one that failed for want of a

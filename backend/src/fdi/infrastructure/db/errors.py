@@ -23,12 +23,6 @@ def connection_failed(exc: BaseException) -> bool:
     return str(getattr(exc, "sqlstate", None) or "").startswith(_CONNECTION_STATES)
 
 
-# Serialization failures and deadlocks (class 40), no memory, disk or connection left
-# (class 53), a lock that did not come free in time, and a row that another transaction
-# added first. The same work, started again, finds what was in its way gone.
-_PASSING_STATES = ("40", "53", "55P03", "23505")
-
-
 _NO_ROUTE = (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ENETDOWN)
 
 
@@ -41,6 +35,12 @@ def unreachable(exc: BaseException) -> bool:
         exc.errno in _NO_ROUTE
         # asyncio, when a name has several addresses and none of them answered.
         or str(exc).startswith("Multiple exceptions: "))
+
+
+# Serialization failures and deadlocks (class 40), no memory, disk or connection left
+# (class 53), a lock that did not come free in time, and a row that another transaction
+# added first. The same work, started again, finds what was in its way gone.
+_PASSING_STATES = ("40", "53", "55P03", "23505")
 
 
 def may_pass(exc: BaseException) -> bool:

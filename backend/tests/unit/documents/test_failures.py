@@ -114,7 +114,7 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (minio.error.ServerError("x", 502), K.UNAVAILABLE, STORE),
     (minio.error.InvalidResponseError(502, "text/html", "x"), K.UNAVAILABLE, STORE),
     (REFUSED_CONNECTION, K.UNAVAILABLE, STORE),
-    (MilvusException(message="x"), K.CODE_ERROR, None),  # it answered
+    (MilvusException(message="x"), K.UNAVAILABLE, None),  # it answered: not an outage
     (VectorStoreUnreachable("x"), K.UNAVAILABLE, VECTORS),
     (MemoryError(), K.RESOURCE, None),
     (OnnxError("Failed to allocate memory for requested buffer"), K.RESOURCE, None),

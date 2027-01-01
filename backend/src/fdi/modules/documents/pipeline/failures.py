@@ -188,8 +188,10 @@ def _recognise(exc: BaseException, stage: str) -> _Cause | None:
         return _Cause(FailureKind.UNAVAILABLE, Service.OBJECT_STORE)
     if _is_a(exc, "VectorStoreUnreachable"):
         return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE)
-    if _comes_from(exc, "pymilvus"):  # Milvus answered, or it would be the one above
-        return _Cause(FailureKind.CODE_ERROR)
+    if _comes_from(exc, "pymilvus"):
+        # Milvus answered, or it would be the one above: too busy, say, or still starting.
+        # So it may pass, but it is no outage of the service.
+        return _Cause(FailureKind.UNAVAILABLE)
     if may_pass(exc) or unreachable(exc) or (
             _comes_from(exc, "httpx") and _is_a(exc, "TransportError")) or (
             # The embedding model could not be fetched, which happens once per machine.

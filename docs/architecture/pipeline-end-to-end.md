@@ -585,12 +585,12 @@ what follows (`documents/services/retries.py`), in the same transaction:
 | `error_kind` | For example | Attempts |
 |---|---|---|
 | `rate_limited` | 429 | 5 |
-| `unavailable` | a timeout, a dropped connection, a host that is not found, 5xx, MinIO or the vector store down, a deadlock | 5 |
+| `unavailable` | a timeout, no connection, 5xx, MinIO or Milvus down, any error of Milvus, a deadlock | 5 |
 | `worker_lost` | no heartbeat for a lease | 3 |
 | `timed_out` | over the step's time limit | 2 |
 | `resource` | no memory | 3 |
 | `uncertain_charge` | Azure took the PDF and its reply was lost | 2 |
-| `code_error` | anything else, also an error Milvus answered with | 2 |
+| `code_error` | anything else | 2 |
 | `refused` | 400, 401, 403, 404 | 1 |
 | `missing_input` | a stored result has gone, or was never made | 1, after making it again |
 | `outdated_input` | a result it needs must first be made again | does not count |
@@ -608,7 +608,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
 - **A result that has gone is made again once in a Processing run**, if that is free: not
   `ocr`, `semantic` or `fog_mapping`. What was made again is kept in `gaps` of the failed
   row. The steps after it run again and find their stored results. A paid one among them
-  that was not due anyway (the step that noticed the loss was) stops if it finds none, and is paid for only when asked for.
+  that was not due anyway (the step that noticed the loss was) stops if it finds none, and
+  is paid for only when asked for.
 - **`outdated_input` cannot go round**: the step is queued again only when everything it
   needs is current, and each of those steps has a limited number of attempts.
 - **A stopped step holds up only what needs it.** When nothing is left to do the run ends
