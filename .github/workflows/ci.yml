@@ -144,7 +144,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Failure scenarios
-        run: uv run --directory backend pytest tests/integration/documents/${{ matrix.file }} -v
+        run: >-
+          uv run --directory backend pytest tests/integration/documents/${{ matrix.file }} -v
+          --harness-report=${{ runner.temp }}/scenarios.json
+
+      - name: What was measured
+        if: always()
+        run: cat ${{ runner.temp }}/scenarios.json
 
   frontend:
     runs-on: ubuntu-latest
