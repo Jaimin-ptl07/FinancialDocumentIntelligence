@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from fdi.modules.companies import CompanyRegistry
 from fdi.modules.companies.services.resolution import ISSUER_QUEUED, backfill_companies
-from fdi.modules.documents.models import StageRun
+from fdi.modules.documents.models import ProcessingRun, StageRun
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
 pytestmark = pytest.mark.integration
@@ -65,7 +65,9 @@ def backfill(session_factory, store):
             raise ConnectionRefusedError("no broker")
 
     dispatcher = StepDispatcher(session_factory, NoBroker(), DispatchLimits(),
-                                DagResolver(REGISTRY.all()))
+                                DagResolver(REGISTRY.all()),
+                                database_url=session_factory.kw["bind"].url.render_as_string(
+                                    hide_password=False))
 
     async def run():
         links = await backfill_companies(
@@ -118,6 +120,12 @@ async def test_backfill_files_every_corpus_report_under_its_company(
         assert (queued[doc_id].reason, queued[doc_id].company_id) == (ISSUER_QUEUED, None)
         assert await steps_queued(session_factory, doc_id) == ["issuer"]
         await work_off_the_issuer_stage(session_factory, store, doc_id)
+        # What follows the issuer stage can call Azure, which a backfill must not do.
+        assert await steps_queued(session_factory, doc_id) == []
+        async with session_factory() as s:
+            run = await s.scalar(
+                select(ProcessingRun).where(ProcessingRun.doc_id == doc_id))
+        assert run is not None and (run.plan, run.outcome) == (["issuer"], "complete")
 
     filed = await backfill()
     async with session_factory() as s:
@@ -157,6 +165,26 @@ async def test_backfill_skips_a_report_with_no_text_yet(
     )
 
     assert doc_id not in await backfill()
+
+
+async def test_backfill_skips_a_report_whose_text_is_out_of_date(
+    session_factory, store, backfill
+) -> None:
+    from fdi.modules.documents import RegistryRepository
+
+    doc_id = await ingest(session_factory, store, doc_key=f"outdated-{uuid.uuid4()}",
+                          lines=acme_report(fresh_cin()), through="basis")
+    run_id = str(uuid.uuid4())
+    async with session_factory() as s:  # its text was read again, and nothing after it
+        repo = RegistryRepository(s)
+        ast = await repo.latest_completed_run(doc_id, "ast")
+        await repo.start_run(run_id, doc_id, "ast", ast.stage_version, ast.input_hash, None)
+        await repo.finish_run(run_id, "another", ast.artifact_key)
+        await s.commit()
+    link = (await backfill())[doc_id]
+    assert (link.company_id, link.reason) == (
+        None, "skipped: provenance must be made again first")
+    assert await steps_queued(session_factory, doc_id) == []
 
 
 async def test_one_report_failing_does_not_stop_the_others(

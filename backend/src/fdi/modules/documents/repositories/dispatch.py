@@ -12,8 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.jobs import stale_heartbeat
 
-# How long to wait for another dispatcher, and how long one may hold the lane: it
-# publishes meanwhile, and one that froze must not stop every other.
+# How long to wait for a lock every Report shares, and how long one may be held: a
+# dispatcher publishes meanwhile, and a process that froze must not stop every other.
 LANE_WAIT: Final = "10s"
 LANE_HOLD: Final = "60s"
 
@@ -62,6 +62,25 @@ def _unsent(resend_after_seconds: int) -> ColumnElement[bool]:
     )
 
 
+async def lock_for_all(s: AsyncSession, name: str) -> None:
+    """Take a lock all Reports share, until the transaction ends."""
+    await _limit_waits(s)
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(name, 0))))
+
+
+async def _limit_waits(s: AsyncSession) -> None:
+    await s.execute(select(
+        func.set_config("lock_timeout", LANE_WAIT, True),
+        func.set_config("idle_in_transaction_session_timeout", LANE_HOLD, True)))
+
+
+@dataclass(frozen=True)
+class OpenRun:
+    doc_id: str
+    plan: Sequence[str]
+    requested_steps: Sequence[str]
+
+
 class DispatchRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -70,11 +89,13 @@ class DispatchRepository:
 
     async def lock_lane(self, lane: str) -> None:
         """One dispatcher at a time per lane, until the transaction ends."""
-        await self._s.execute(select(
-            func.set_config("lock_timeout", LANE_WAIT, True),
-            func.set_config("idle_in_transaction_session_timeout", LANE_HOLD, True)))
-        await self._s.execute(select(
-            func.pg_advisory_xact_lock(func.hashtextextended(f"dispatch:{lane}", 0))))
+        await lock_for_all(self._s, f"dispatch:{lane}")
+
+    async def try_lock_lane(self, lane: str) -> bool:
+        """The same without waiting: False if another dispatcher has it."""
+        await _limit_waits(self._s)
+        return bool(await self._s.scalar(select(
+            func.pg_try_advisory_xact_lock(func.hashtextextended(f"dispatch:{lane}", 0)))))
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
         """In the order they are to be sent: by when each became due. One whose message
@@ -159,19 +180,33 @@ class DispatchRepository:
                    ).exists())
             .order_by(ProcessingRun.requested_at, ProcessingRun.id)))
 
-    async def close_everything(self, error: str) -> list[str]:
-        """End every open step and every open Processing run. Returns the ids of the
-        Reports they belonged to."""
+    async def open_stages(self) -> dict[str, set[str]]:
+        """What is queued or running, by Report; also what an older release left."""
+        found: dict[str, set[str]] = {}
+        for doc_id, stage in await self._s.execute(
+                select(StageRun.doc_id, StageRun.stage_name)
+                .where(StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))):
+            found.setdefault(doc_id, set()).add(stage)
+        return found
+
+    async def open_runs(self) -> Sequence[OpenRun]:
+        """The open Processing runs whose Report still exists."""
+        return [
+            OpenRun(doc_id or "", plan, requested)
+            for doc_id, plan, requested in await self._s.execute(
+                select(ProcessingRun.doc_id, ProcessingRun.plan, ProcessingRun.requested_steps)
+                .where(ProcessingRun.finished_at.is_(None), ProcessingRun.doc_id.is_not(None)))]
+
+    async def close_everything(self, error: str) -> None:
+        """End every open step and every open Processing run."""
         now = func.clock_timestamp()
-        steps = await self._s.scalars(
+        await self._s.execute(
             update(StageRun)
             .where(StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
             .values(status=StageStatus.FAILED, error_kind=INTERRUPTED, error=error,
                     lease_token=None, updated_at=now)
-            .returning(StageRun.doc_id).execution_options(synchronize_session=False))
-        reports = set(steps)
-        runs = await self._s.scalars(
+            .execution_options(synchronize_session=False))
+        await self._s.execute(
             update(ProcessingRun).where(ProcessingRun.finished_at.is_(None))
             .values(finished_at=now, outcome="stopped")
-            .returning(ProcessingRun.doc_id).execution_options(synchronize_session=False))
-        return sorted(reports | {doc_id for doc_id in runs if doc_id is not None})
+            .execution_options(synchronize_session=False))

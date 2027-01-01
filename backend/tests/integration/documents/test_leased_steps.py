@@ -103,12 +103,14 @@ class Report:
         return [(s.stage_name, s.status) for s in await self.steps()]
 
     async def deliver(self, stage: str, *, lease_seconds: int = 120, session_factory=None,
-                      database_url: str | None = None) -> tuple[str, ...]:
+                      database_url: str | None = None, running_limit: int | None = None
+                      ) -> tuple[str, ...]:
         step = (await self.steps(stage))[-1]
         return await asyncio.wait_for(run_step(
             step.id, session_factory=session_factory or self.sf, store=self.store,
             registry=self.registry, resolver=self.resolver, services={},
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
+            running_limit=running_limit,
         ), timeout=90)
 
     async def drain(self) -> None:

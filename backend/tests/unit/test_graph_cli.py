@@ -18,8 +18,9 @@ class _Task:
     def __init__(self) -> None:
         self.calls: list[tuple[list[str], dict[str, Any]]] = []
 
-    async def request(self, *, doc_id: str, from_stage: str, correlation_id: str) -> None:
+    async def request(self, *, doc_id: str, from_stage: str, correlation_id: str) -> bool:
         self.calls.append(([doc_id, from_stage], {"correlation_id": correlation_id}))
+        return True
 
 
 class _Artifacts:

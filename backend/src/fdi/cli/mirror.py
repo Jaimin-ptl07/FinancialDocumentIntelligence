@@ -129,8 +129,9 @@ async def _replay(settings: Settings, *, dry_run: bool) -> list[tuple[str, str, 
             make_session_factory(engine), run_step_task, settings)
         for doc_id, stage, key in plan:
             await store.delete(key)
-            await dispatcher.request(doc_id=doc_id, from_stage=stage,
-                                     correlation_id=correlation_id)
+            if not await dispatcher.request(doc_id=doc_id, from_stage=stage,
+                                            correlation_id=correlation_id):
+                print(f"{doc_id}\tskipped: deleted meanwhile")
         await dispatcher.flush()
     finally:
         await engine.dispose()

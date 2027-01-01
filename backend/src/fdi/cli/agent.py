@@ -62,9 +62,9 @@
 * `fail-run` (S10, runbook) marks a stuck run failed with a reason, so its
   Invitee sees it ended and can resume it from its checkpoint.
 * `close-open-steps` (E2) ends every queued or running step and every open
-  Processing run, and prints the ids of the Reports that were not finished. For
-  a rollback to a release without queued steps: stop the workers, the relay and
-  the API first, and reprocess the printed Reports afterwards.
+  Processing run, and prints a line `<report id> <stage>` for each stage an
+  unfinished Report has to be reprocessed from. For a rollback to a release
+  without queued steps: stop the workers, the relay and the API first.
 * `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
   reachable with the project keys, makes it price every model as the usage
   ledger does -- one model definition per distinct model of the live model
@@ -495,9 +495,10 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
             async with factory() as s:
                 reports = await close_open_steps(s)
                 await s.commit()
-            for doc_id in reports:
-                print(doc_id)
-            # Apart from the ids, which the rollback saves to a file.
+            for doc_id, stages in reports.items():
+                for stage in stages:
+                    print(f"{doc_id}\t{stage}")
+            # Apart from the list, which the rollback saves to a file.
             print(f"{len(reports)} unfinished report(s)", file=sys.stderr)
             return 0
     finally:

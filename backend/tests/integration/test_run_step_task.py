@@ -13,11 +13,13 @@ from pathlib import Path
 
 import pytest
 from minio import Minio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.documents import RegistryRepository, close_open_steps, request_processing
 from fdi.modules.documents.domain.keys import artifact_key, root_input_hash
+from fdi.modules.documents.models import StageRun
 
 # Registry R2: these reach fdi.workers.tasks' per-process registry resolver.
 pytestmark = pytest.mark.usefixtures("reset_llm_registry")
@@ -108,15 +110,19 @@ class Broker:
 
 
 async def _request(session_factory, doc_id: str, stage: str) -> str:
-    """Queue `stage`; the id of its step."""
+    """Queue `stage`; the id of its step. Steps that repair what the later stages need
+    may be queued beside it."""
     from fdi.workers.tasks import REGISTRY, DagResolver
 
     async with session_factory() as s:
         run = await request_processing(s, DagResolver(REGISTRY.all()), doc_id=doc_id,
                                        from_stage=stage, correlation_id="c1")
         await s.commit()
-    (step_id,) = run.step_ids
-    return step_id
+        for step_id in run.step_ids:
+            step = await s.get(StageRun, step_id)
+            if step is not None and step.stage_name == stage:
+                return step_id
+    raise AssertionError(f"{stage} was not queued")
 
 
 @pytest.mark.integration
@@ -161,18 +167,47 @@ async def test_run_step_async_round_trip(
 
 
 @pytest.mark.integration
+async def test_a_step_that_cannot_reach_the_store_is_tried_later_and_says_why(
+    stub_fdi_env: None, session_factory, postgres_url: str
+) -> None:
+    from fdi.workers.tasks import _run_step_async
+
+    class NoMinio:
+        def bucket_exists(self, bucket: str) -> bool:
+            raise ConnectionRefusedError("no MinIO")
+
+    doc_id = str(uuid.uuid4())
+    async with session_factory() as s:
+        await RegistryRepository(s).create_document(doc_id)
+        await s.commit()
+    with pytest.raises(ConnectionRefusedError):
+        await _run_step_async(await _request(session_factory, doc_id, "ping"),
+                              db_url=postgres_url, client=NoMinio(), sender=Broker())
+    async with session_factory() as s:
+        first, second = await s.scalars(select(StageRun).where(StageRun.doc_id == doc_id)
+                                        .order_by(StageRun.created_at))
+    assert (first.status, first.error_kind) == ("failed", "unavailable")
+    assert "no MinIO" in first.error
+    assert (second.status, second.attempt) == ("queued", 2)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("killed", [False, True])
 async def test_completing_the_issuer_stage_files_the_report_under_its_company(
     stub_fdi_env: None,
+    killed: bool,
+    monkeypatch: pytest.MonkeyPatch,
     session_factory: async_sessionmaker[AsyncSession],
     minio_client: Minio,
     postgres_url: str,
 ) -> None:
     """The worker resolves the Report against the company registry as soon as
     the issuer stage completes -- stages have no Postgres access, so the
-    linking is the task's job, not the stage's."""
+    linking is the task's job, not the stage's. If it was `killed` in between, its
+    message comes again and the Report is filed then."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.modules.companies import CompanyRegistry
-    from fdi.workers.tasks import _run_step_async
+    from fdi.workers import tasks
 
     store = ArtifactStore(minio_client, bucket="test-artifacts")
     await store.ensure_bucket()
@@ -198,10 +233,22 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
             await repo.finish_run(run_id, stage, key)
         await s.commit()
 
-    await _run_step_async(
-        await _request(session_factory, doc_id, "issuer"), db_url=postgres_url,
-        client=minio_client, store_bucket="test-artifacts", sender=Broker(),
-    )
+    step_id = await _request(session_factory, doc_id, "issuer")
+
+    async def deliver() -> None:
+        await tasks._run_step_async(step_id, db_url=postgres_url, client=minio_client,
+                                    store_bucket="test-artifacts", sender=Broker())
+
+    async def nothing(*_: object) -> None: ...
+
+    if killed:
+        with monkeypatch.context() as m:
+            m.setattr(tasks, "_after_step", nothing)
+            await deliver()
+        async with session_factory() as s:
+            companies = await CompanyRegistry(s, store).list_companies()
+        assert cin not in [c.cin for c in companies]
+    await deliver()
 
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)

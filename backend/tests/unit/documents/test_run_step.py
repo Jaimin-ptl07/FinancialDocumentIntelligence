@@ -83,6 +83,7 @@ class Worker(Report):
         self.usage: list[str] = []
         self.pages: list[int] = []
         self.failed_runs: list[str] = []
+        self.running_elsewhere = 0
         self.lease = Lease(self)
 
     # -- the session and the repositories ----------------------------------------
@@ -118,6 +119,15 @@ class Worker(Report):
         step = await self.get_step(step_id)
         assert step is not None
         step.dispatched_at = None
+
+    async def lock_queued(self, step_id: str) -> bool:
+        step = await self.get_step(step_id)
+        return step is not None and step.status == "queued"
+
+    async def lock_claims(self, lane: str) -> None: ...
+
+    async def count_running(self) -> int:
+        return self.running_elsewhere + sum(s.status == "running" for s in self.steps)
 
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         step = await self.get_step(step_id)
@@ -165,11 +175,12 @@ class Worker(Report):
     def id_of(self, stage: str) -> str:
         return [s.id for s in self.steps if s.stage_name == stage][-1]
 
-    async def deliver(self, stage: str) -> tuple[str, ...]:
+    async def deliver(self, stage: str, *, running_limit: int | None = None
+                      ) -> tuple[str, ...]:
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
             registry=self.registry, resolver=self.resolver, services={}, database_url="",
-            lease_seconds=120)
+            lease_seconds=120, running_limit=running_limit)
 
     async def drain(self) -> None:
         while names := self.queued():
@@ -472,3 +483,17 @@ async def test_an_error_in_the_finish_is_raised_and_leaves_nothing(worker: Worke
     with pytest.raises(RuntimeError, match="a bug"):
         await worker.deliver("a")
     assert worker.states("a") == ["running"] and worker.queued() == [] and worker.usage == []
+
+
+async def test_a_step_beyond_the_limit_is_given_back(worker: Worker) -> None:
+    """After an outage more messages wait than may run. The step is sent again once a
+    place is free, so it must not count as sent."""
+    await worker.request("a")
+    step = worker.steps[-1]
+    step.dispatched_at = worker.now()
+    worker.running_elsewhere = 2
+    assert await worker.deliver("a", running_limit=2) == ()
+    assert (step.status, step.dispatched_at) == ("queued", None)
+    assert worker.stages["a"].calls == 0
+    worker.running_elsewhere = 1
+    assert len(await worker.deliver("a", running_limit=2)) == 2

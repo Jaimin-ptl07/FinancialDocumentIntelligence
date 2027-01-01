@@ -14,6 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
+from fdi.modules.documents.repositories.dispatch import lock_for_all
 from fdi.modules.jobs import LeaseLost
 
 
@@ -120,6 +121,25 @@ class StepRepository:
             .values(dispatched_at=None, updated_at=func.clock_timestamp())
             .execution_options(synchronize_session=False))
 
+    async def lock_queued(self, step_id: str) -> bool:
+        """Lock the step's row, waiting for a dispatcher that is sending it. False if it
+        is no longer queued."""
+        return await self._s.scalar(
+            select(StageRun.id)
+            .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
+            .with_for_update()) is not None
+
+    async def lock_claims(self, lane: str) -> None:
+        """One claim at a time per lane, until the transaction ends."""
+        await lock_for_all(self._s, f"claim:{lane}")
+
+    async def count_running(self) -> int:
+        """Over every Report, and as committed now: call it after `lock_claims`."""
+        return await self._s.scalar(
+            select(func.count()).select_from(StageRun)
+            .where(StageRun.processing_run_id.is_not(None),
+                   StageRun.status == StageStatus.RUNNING)) or 0
+
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         """Start a queued step that is due, under the lease `token`. None if there is
         no such step: another delivery took it, or it is gone.
@@ -192,6 +212,15 @@ class StepRepository:
                 return False
             raise
         return True
+
+    async def fail_queued(self, step_id: str, *, kind: str, error: str) -> bool:
+        """End a step that could not be started. False if it is no longer queued."""
+        return await self._s.scalar(
+            update(StageRun)
+            .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
+            .values(status=StageStatus.FAILED, error_kind=kind, error=error.replace("\x00", ""),
+                    updated_at=func.clock_timestamp())
+            .returning(StageRun.id).execution_options(synchronize_session=False)) is not None
 
     async def _update_running(self, step_id: str, token: str | None, **values: object) -> None:
         query = update(StageRun).where(

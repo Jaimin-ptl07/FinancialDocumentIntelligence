@@ -95,7 +95,8 @@ def mirror_env(mirror_db_url, minio_endpoint, bucket, monkeypatch):
 
 @pytest.fixture
 async def seed(mirror_db_url, minio_client, bucket):
-    """Seed one document: its source object plus one `done` run per stage.
+    """Seed one document: its source object plus one `done` run per stage, in the order
+    given. A stage named before one it reads is out of date.
 
     `present=False` records the row but leaves its object out of the bucket --
     exactly the state a half-finished object-store sync leaves behind.
@@ -220,7 +221,7 @@ async def test_replay_clears_side_effect_receipts_and_queues_them(
     from fdi.cli.mirror import amain
 
     doc_id = await seed(
-        {"embedding": True, "chunks": True, "index": True, "graph": True, "graph_load": True}
+        {"chunks": True, "embedding": True, "index": True, "graph": True, "graph_load": True}
     )
 
     await amain(["replay"])
@@ -240,7 +241,7 @@ async def test_replay_only_queues_stages_the_document_had_reached(
 ) -> None:
     from fdi.cli.mirror import amain
 
-    indexed_only = await seed({"embedding": True, "chunks": True, "index": True})
+    indexed_only = await seed({"chunks": True, "embedding": True, "index": True})
     untouched = await seed({"ocr": True})
 
     await amain(["replay"])
@@ -249,12 +250,25 @@ async def test_replay_only_queues_stages_the_document_had_reached(
     assert all(doc != untouched for doc, _ in await queued())
 
 
+async def test_replay_repairs_an_input_that_is_out_of_date_first(
+    mirror_env, seed, queued
+) -> None:
+    """`index` cannot read an embedding older than its chunks. It follows the repair."""
+    from fdi.cli.mirror import amain
+
+    doc_id = await seed({"embedding": True, "chunks": True, "index": True})
+
+    await amain(["replay"])
+
+    assert await queued() == [(doc_id, "embedding")]
+
+
 async def test_replay_dry_run_changes_nothing(
     mirror_env, seed, minio_client, bucket, queued, capsys
 ) -> None:
     from fdi.cli.mirror import amain
 
-    doc_id = await seed({"embedding": True, "chunks": True, "index": True})
+    doc_id = await seed({"chunks": True, "embedding": True, "index": True})
     before = _objects(minio_client, bucket)
 
     await amain(["replay", "--dry-run"])

@@ -124,8 +124,9 @@ async def reindex(
     correlation_id = new_correlation_id()
     async with _dispatcher(settings, step_task) as dispatcher:
         for doc_id in ready:
-            await dispatcher.request(doc_id=doc_id, from_stage=IndexStage.name,
-                                     correlation_id=correlation_id)
+            if not await dispatcher.request(doc_id=doc_id, from_stage=IndexStage.name,
+                                            correlation_id=correlation_id):
+                print(f"{doc_id}\tskipped: deleted meanwhile")
     print(f"collection {settings.milvus_collection}\tcorrelation_id {correlation_id}")
     return ready
 
@@ -193,8 +194,9 @@ async def _backfill(
         for doc_id, receipt in plan:
             if force and receipt is not None:  # else a v3 receipt is a cache hit
                 await artifacts.delete(receipt)
-            await dispatcher.request(doc_id=doc_id, from_stage=GRAPH_LOAD,
-                                     correlation_id=correlation_id)
+            if not await dispatcher.request(doc_id=doc_id, from_stage=GRAPH_LOAD,
+                                            correlation_id=correlation_id):
+                print(f"{doc_id}\tskipped: deleted meanwhile")
     print(f"correlation_id {correlation_id}")
     return len(plan)
 

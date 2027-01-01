@@ -51,6 +51,7 @@ from fdi.core.logging import (
     clear_correlation_id,
     new_correlation_id,
 )
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents.infrastructure.checkpointer import (
     checkpoints_ready,
@@ -71,7 +72,7 @@ from fdi.modules.documents import (
 )
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import StepRepository
-from fdi.modules.documents.services.dispatching import StepSender
+from fdi.modules.documents.services.dispatching import StepSender, end_unstarted_step
 from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FogReasonStage, project_document
@@ -101,25 +102,65 @@ async def _run_step_async(
 ) -> None:
     """One delivery of one step, on one event loop. Keyword args let tests inject
     containers and a broker; production passes none and reads Settings."""
-    async with task_runtime(db_url=db_url, client=client, store_bucket=store_bucket) as rt:
-        resolver = DagResolver(REGISTRY.all())
-        dispatcher = StepDispatcher.from_settings(
-            rt.session_factory, sender or run_step_task, rt.settings)
-        try:
-            await _deliver_step(step_id, rt, resolver)
-        finally:
-            # However this ended, a place may be free now, and steps may be due.
-            await dispatcher.flush()
+    try:
+        async with task_runtime(db_url=db_url, client=client, store_bucket=store_bucket) as rt:
+            resolver = DagResolver(REGISTRY.all())
+            dispatcher = StepDispatcher.from_settings(
+                rt.session_factory, sender or run_step_task, rt.settings,
+                database_url=rt.database_url)
+            try:
+                await _deliver_step(step_id, rt, resolver)
+            finally:
+                # However this ended, a place may be free now, and steps may be due.
+                await dispatcher.flush(wait=True)
+    except Exception as exc:
+        await _record_unstarted(step_id, exc, db_url)
+        raise
+
+
+async def _record_unstarted(step_id: str, error: Exception, db_url: str | None) -> None:
+    """If the step is still queued, this delivery failed before it could start it: MinIO
+    is down, say. On an engine of its own, as the failure may be the runtime's."""
+    engine = make_engine(db_url or get_settings().database_url)
+    try:
+        async with make_session_factory(engine)() as s:
+            await end_unstarted_step(s, DagResolver(REGISTRY.all()), step_id, repr(error))
+            await s.commit()
+    except Exception as exc:  # noqa: BLE001 -- Postgres is away too: it is sent again
+        log.warning("step.not_recorded", step_id=step_id, error=repr(exc))
+    finally:
+        await engine.dispose()
 
 
 async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) -> None:
     async with rt.session_factory() as s:
         step = await StepRepository(s).get_step(step_id)
-    if step is None or step.status != StageStatus.QUEUED:
-        # A second message for it, or its Report was deleted.
-        log.info("step.not_queued", step_id=step_id)
+    status = step.status if step is not None else None
+    if step is None or not (
+            status == StageStatus.QUEUED
+            or status == StageStatus.DONE and step.stage_name in FOLLOWED_UP):
+        # A second message for it, or its Report was deleted. A step found `running` is
+        # not touched: if its worker was lost the sweep queues the next attempt.
+        log.info("step.not_queued", step_id=step_id, status=status)
         return
     doc_id, stage = step.doc_id, step.stage_name
+    services = await _step_services(rt, doc_id, stage)
+    if status == StageStatus.QUEUED:
+        await run_step(
+            step_id, session_factory=rt.session_factory, store=rt.store, registry=REGISTRY,
+            resolver=resolver, services=services, database_url=rt.database_url,
+            lease_seconds=rt.settings.step_lease_seconds,
+            azure_model=rt.settings.azure_di_model,
+            running_limit=rt.settings.step_limit_total,
+        )
+        async with rt.session_factory() as s:
+            ended = await StepRepository(s).get_step(step_id)
+        status = ended.status if ended is not None else None
+    if status == StageStatus.DONE:
+        await _after_step(stage, doc_id, rt, services, resolver)
+
+
+async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, object]:
     services = rt.clients.stage_services()
     # Registry R2: the model-calling stages pin their versions from it
     # (`body_services`); it reads through THIS task's sessions.
@@ -138,24 +179,16 @@ async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) ->
         services["schema"] = schema
     except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the DAG
         log.warning("fog.schema_load_failed", doc_id=doc_id, stage=stage, error=repr(exc))
-
-    await run_step(
-        step_id, session_factory=rt.session_factory, store=rt.store, registry=REGISTRY,
-        resolver=resolver, services=services, database_url=rt.database_url,
-        lease_seconds=rt.settings.step_lease_seconds, azure_model=rt.settings.azure_di_model,
-    )
-    async with rt.session_factory() as s:
-        ended = await StepRepository(s).get_step(step_id)
-    if ended is not None and ended.status == StageStatus.DONE:
-        await _after_step(stage, doc_id, rt, services, resolver)
+    return services
 
 
 async def _after_step(
     stage: str, doc_id: str, rt: TaskRuntime, services: Mapping[str, object],
     resolver: DagResolver,
 ) -> None:
-    """What the registry and the facts take from a finished step. Not recorded with it:
-    a worker lost between the two skips this (until Task 6, #217)."""
+    """What the registry and the facts take from a finished step. Not recorded with it
+    (until Task 6, #217): a worker killed between the two has its message delivered
+    again, which then does only this. Safe to repeat: both read what is current."""
     if stage == ISSUER_STAGE:
         # Stages have no Postgres access, so filing the Report under its
         # Company happens here, once the issuer artifact exists. A failure
@@ -182,6 +215,8 @@ async def _after_step(
 
 # The stages whose completion can make a Report's facts projectable.
 FACT_PROJECTION_TRIGGERS = frozenset({ISSUER_STAGE, FogReasonStage.name})
+# The stages `_after_step` does something for.
+FOLLOWED_UP = FACT_PROJECTION_TRIGGERS | {ISSUER_STAGE}
 
 
 async def _project_facts(
@@ -229,11 +264,11 @@ async def _project_facts(
 # later. `--strict` also implies `warn_unused_ignores`, so if `celery-types` is
 # ever added this comment fails the gate rather than rotting silently.
 #
-# A worker that dies with a step leaves it to `sweep_lost_steps`, which counts attempts.
-# A broker that returned the message instead would not, and could take down one worker
-# after another.
+# The message of a killed worker is delivered again. If the step was at work that does
+# nothing: `sweep_lost_steps` counts the attempt and queues the next, so a step that kills
+# its worker does not go round. If it had finished, its follow-up is made up for.
 @app.task(name="fdi.run_step", bind=False, ignore_result=True,  # type: ignore[untyped-decorator]
-          reject_on_worker_lost=False)
+          reject_on_worker_lost=True)
 def run_step_task(step_id: str, correlation_id: str = "") -> None:
     """Sync wrapper. Binds correlation BEFORE asyncio.run, clears in finally
     (unconditional bind -- a prefork process reuses across jobs). Its time limit comes
@@ -251,15 +286,17 @@ async def _request_stage_async(
 ) -> None:
     async with task_runtime(db_url=db_url, ensure_bucket=False) as rt:
         dispatcher = StepDispatcher.from_settings(
-            rt.session_factory, sender or run_step_task, rt.settings)
+            rt.session_factory, sender or run_step_task, rt.settings,
+            database_url=rt.database_url)
         try:
-            await dispatcher.request(doc_id=doc_id, from_stage=stage_name,
-                                     correlation_id=correlation_id)
-        except ValueError as exc:  # the Report or the stage is gone
-            log.warning("step.legacy_message_dropped", doc_id=doc_id, stage=stage_name,
-                        error=str(exc))
+            known = await dispatcher.request(doc_id=doc_id, from_stage=stage_name,
+                                             correlation_id=correlation_id)
+        except ValueError:  # the stage is gone
+            known = False
+        if not known:
+            log.warning("step.legacy_message_dropped", doc_id=doc_id, stage=stage_name)
             return
-        await dispatcher.flush()
+        await dispatcher.flush(wait=True)
 
 
 @app.task(name="fdi.run_stage", bind=False,  # type: ignore[untyped-decorator]

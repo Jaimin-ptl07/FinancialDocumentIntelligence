@@ -24,6 +24,7 @@ from fdi.modules.documents import (
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from fdi.modules.documents.repositories.dispatch import DispatchRepository
 from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.documents.services.dispatching import end_unstarted_step
 from fdi.modules.jobs import LeaseLost
 from tests.integration.documents.test_leased_steps import Report
 
@@ -280,11 +281,74 @@ async def test_a_dispatcher_waiting_for_a_frozen_one_gives_up(
     monkeypatch.setattr(dispatch, "LANE_WAIT", "200ms")
     async with report.sf() as frozen:
         await DispatchRepository(frozen).lock_lane("celery")
-        flush = StepDispatcher(report.sf, broker, DispatchLimits(), report.resolver).flush
+        flush = StepDispatcher(report.sf, broker, DispatchLimits(), report.resolver,
+                               database_url=report.database_url).flush
         await asyncio.wait_for(flush(), 5)
+        await asyncio.wait_for(flush(wait=True), 5)
         assert broker.messages == []
     await flush()
     assert len(broker.messages) == 1
+
+
+async def test_messages_left_by_an_outage_do_not_run_more_steps_than_the_limit(
+    new_report, broker: Broker
+) -> None:
+    """While the workers are away two more steps are sent every five minutes, and every
+    message stays good. Two workers that came back ran four steps at once."""
+    reports = [await new_report() for _ in range(6)]
+    for n in range(3):
+        assert await send(reports[0], broker) == 2
+        for r in reports[:2 * (n + 1)]:
+            await r.set_step("a", dispatched_at=ago(301))
+    assert len(set(broker.messages)) == 6
+
+    running = peak = 0
+
+    async def work() -> None:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        await asyncio.sleep(2)
+        running -= 1
+
+    for r in reports:
+        r.stages["a"].during = work
+    results = await asyncio.gather(*(r.deliver("a", running_limit=2) for r in reports))
+    assert peak == 2
+    assert sorted(map(len, results)) == [0, 0, 0, 0, 2, 2]
+    refused = [r for r in reports if (await r.steps("a"))[0].status == "queued"]
+    assert [(await r.steps("a"))[0].dispatched_at for r in refused] == [None] * 4
+
+    broker.messages.clear()
+    assert await send(reports[0], broker) == 2, "at once, not after the resend time"
+    assert set(broker.messages) <= {(await r.steps("a"))[0].id for r in refused}
+
+
+async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
+    new_report, broker: Broker
+) -> None:
+    """The two use different locks: an upload that publishes must not stop the workers."""
+    claimed, sent = await new_report(), await new_report()
+    async with sent.sf() as publishing:
+        queue = DispatchRepository(publishing)
+        await queue.lock_lane("celery")
+        assert await queue.lock_unsent([(await sent.steps("a"))[0].id], 300)
+        assert len(await asyncio.wait_for(claimed.deliver("a", running_limit=2), 20)) == 2
+
+
+async def test_a_step_that_could_not_start_waits_and_says_why(
+    report: Report, broker: Broker
+) -> None:
+    async with report.sf() as s:
+        assert await end_unstarted_step(
+            s, report.resolver, (await report.steps("a"))[0].id, "no MinIO")
+        await s.commit()
+    first, second = await report.steps("a")
+    assert (first.status, first.error_kind, first.error) == ("failed", "unavailable", "no MinIO")
+    assert (second.status, second.attempt) == ("queued", 2)
+    assert second.available_at - second.created_at >= timedelta(seconds=29)
+    assert await send(report, broker) == 0
+    assert await report.outcome() is None
 
 
 async def test_deliveries_of_steps_that_are_gone_or_over_do_nothing(
@@ -429,6 +493,22 @@ async def test_repair_closes_the_run_of_a_deleted_report(
     assert open_runs == 0
 
 
+async def test_closing_everything_names_where_to_start_again(
+    report: Report, new_report, session_factory
+) -> None:
+    """Not the first stage: a result that exists would be made and paid for again if the
+    older release has another version, prompt or model for it."""
+    await report.deliver("a")
+    lost = await new_report()
+    await lost.deliver("a")
+    async with session_factory() as s:
+        await s.execute(delete(StageRun).where(
+            StageRun.doc_id == lost.id, StageRun.status == "queued"))
+        reports = await close_open_steps(s, report.resolver)
+        await s.commit()
+    assert reports == {report.id: ["b", "c"], lost.id: ["b", "c"]}
+
+
 # --- old messages, and the way back ---------------------------------------------
 
 
@@ -458,9 +538,9 @@ async def test_closing_everything_for_a_rollback_names_the_unfinished_reports(
     await start(running)
     await finished.drain()
     async with session_factory() as s:
-        reports = await close_open_steps(s)
+        reports = await close_open_steps(s, queued.resolver)
         await s.commit()
-    assert reports == sorted([queued.id, running.id])
+    assert reports == {queued.id: ["a"], running.id: ["a"]}
     for r in (queued, running):
         assert await attempts(r) == [(1, "failed", "interrupted")]
         assert await r.outcome() == "stopped"

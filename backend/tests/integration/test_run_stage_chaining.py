@@ -18,10 +18,9 @@ def worker(stub_fdi_env: None, monkeypatch: pytest.MonkeyPatch):
 
     async def request(self, *, doc_id, from_stage, correlation_id):
         done.append(("request", doc_id, from_stage, correlation_id))
-        if doc_id == "deleted":
-            raise ValueError("no document deleted")
+        return doc_id != "deleted"
 
-    async def flush(self):
+    async def flush(self, *, wait=False):
         done.append(("flush",))
 
     async def no_bucket(self):

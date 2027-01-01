@@ -129,9 +129,8 @@ def test_the_step_task_takes_what_the_dispatcher_sends(monkeypatch: pytest.Monke
     assert message["timelimit"] == [7, None]
     assert getattr(message["queue"], "name", message["queue"]) == "celery"
     assert run_step_task.ignore_result is True
-    # Postgres finds a step whose worker died. A message returned to the queue instead
-    # could take down one worker after another before the step is ever claimed.
-    assert run_step_task.reject_on_worker_lost is False
+    # A worker killed right after its step was recorded has not filed the Report yet.
+    assert run_step_task.reject_on_worker_lost is True
 
 
 def test_agent_runs_have_their_own_queue_and_time_limits() -> None:

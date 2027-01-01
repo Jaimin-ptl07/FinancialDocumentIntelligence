@@ -4,7 +4,7 @@ in tests/integration/documents/test_dispatching.py."""
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import Any
@@ -12,17 +12,20 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
-from fdi.modules.documents.repositories.dispatch import LostStep, OpenStep
+from fdi.modules.documents.repositories.dispatch import DispatchRepository, LostStep, OpenStep
 from fdi.modules.documents.services import dispatching, processing
 from fdi.modules.documents.services.dispatching import (
     DispatchLimits,
     StepDispatcher,
     choose_steps,
     dispatch_due,
+    end_unstarted_step,
     repair_runs,
+    restart_points,
     sweep_lost_steps,
 )
 from tests.unit.documents.test_processing_service import Report
+from tests.unit.jobs.silent_postgres import SilentPostgres
 
 
 class _S:
@@ -90,6 +93,7 @@ class Queue:
         self.sent: list[str] = []
         self.taken: set[str] = set()  # claimed since they were read
         self.fail_commit = False
+        self.lane_taken = False
         self._marked: list[str] = []
 
     def __call__(self) -> "Queue":
@@ -108,6 +112,9 @@ class Queue:
         self.sent += self._marked
 
     async def lock_lane(self, lane: str) -> None: ...
+
+    async def try_lock_lane(self, lane: str) -> bool:
+        return not self.lane_taken
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
         return [step(s.id, run=s.run_id, state="sent") if s.id in self.sent else s
@@ -199,13 +206,71 @@ async def test_publishing_does_not_block_the_event_loop() -> None:
     assert threading.get_ident() not in broker.threads
 
 
-async def test_flush_never_raises() -> None:
+class Transactions:
+    """`BoundedTransactions` over a `Queue`, without its clock."""
+
+    def __init__(self, queue: Queue) -> None:
+        self.queue = queue
+
+    async def run(self, fn: Callable[[Queue], Awaitable[int]], *, seconds: float) -> int:
+        async with self.queue as s:
+            result = await fn(s)
+            await s.commit()
+            return result
+
+    async def close(self) -> None: ...
+
+
+def dispatcher(queue: Queue, broker: Broker, monkeypatch: pytest.MonkeyPatch) -> StepDispatcher:
+    monkeypatch.setattr(dispatching, "BoundedTransactions", lambda url: Transactions(queue))
+    return StepDispatcher(queue, broker, DispatchLimits(), RESOLVER,  # type: ignore[arg-type]
+                          database_url="")
+
+
+async def test_flush_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     queue = Queue(step("a"))
     queue.fail_commit = True
-    await StepDispatcher(queue, Broker(), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+    await dispatcher(queue, Broker(), monkeypatch).flush()
     queue.fail_commit = False
-    await StepDispatcher(queue, Broker(accepts=0), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+    await dispatcher(queue, Broker(accepts=0), monkeypatch).flush()
     assert queue.sent == []
+
+
+async def test_an_upload_does_not_queue_for_the_lane_and_a_worker_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """While RabbitMQ is unreachable whoever holds the lane holds it for seconds."""
+    queue, broker = Queue(step("a")), Broker()
+    queue.lane_taken = True
+    await dispatcher(queue, broker, monkeypatch).flush()
+    assert broker.ids == []
+    await dispatcher(queue, broker, monkeypatch).flush(wait=True)
+    assert broker.ids == ["a"]
+
+
+async def test_a_flush_ends_when_postgres_stops_answering(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dispatching, "DispatchRepository", DispatchRepository)
+    monkeypatch.setattr(dispatching, "FLUSH_SECONDS", 1)
+    with SilentPostgres() as server:
+        server.go_silent_at("BEGIN")
+        flush = StepDispatcher(
+            None, Broker(), DispatchLimits(), RESOLVER,  # type: ignore[arg-type]
+            database_url=server.url).flush(wait=True)
+        await asyncio.wait_for(flush, 10)
+        assert server.connections[-1].silent
+
+
+async def test_a_report_deleted_meanwhile_does_not_end_a_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def gone(*_: object, **__: object) -> None:
+        raise processing.ReportGone("doc")
+
+    monkeypatch.setattr(dispatching, "request_processing", gone)
+    sender = dispatcher(Queue(), Broker(), monkeypatch)
+    assert await sender.request(doc_id="doc", from_stage="a") is False
 
 
 def test_the_brief_limits_are_the_defaults() -> None:
@@ -220,13 +285,13 @@ def test_steps_go_to_the_queue_the_pipeline_worker_reads() -> None:
     assert dispatching.STEP_QUEUE == DEFAULT_QUEUE
 
 
-def test_cancelling_a_flush_is_not_swallowed() -> None:
+def test_cancelling_a_flush_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     class Slow(Queue):
         async def lock_lane(self, lane: str) -> None:
             await asyncio.sleep(60)
 
     async def scenario() -> None:
-        flush = StepDispatcher(Slow(), Broker(), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+        flush = dispatcher(Slow(), Broker(), monkeypatch).flush(wait=True)
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(flush, 0.05)
 
@@ -243,6 +308,15 @@ class Recovery(Report):
         super().__init__()
         self.lost: dict[str, bool] = {}  # the lost steps' ids: whether timed out
         self.busy = False
+        self.delays: list[float] = []
+
+    async def get_step(self, step_id: str) -> Any:
+        return self.steps[int(step_id)]
+
+    async def fail_queued(self, step_id: str, *, kind: str, error: str) -> bool:
+        if self.steps[int(step_id)].status != "queued":
+            return False
+        return await self.fail(step_id, None, kind=kind, error=error)
 
     @asynccontextmanager
     async def begin_nested(self) -> AsyncIterator[None]:
@@ -264,9 +338,11 @@ class Recovery(Report):
                 for s in self.steps if s.id in self.lost and s.status == "running"
                 and step_id in (None, s.id)]
 
-    async def queue_step(self, *, attempt: int = 1, **values: Any) -> str:
+    async def queue_step(self, *, attempt: int = 1, delay_seconds: float = 0, **values: Any
+                         ) -> str:
         id_ = await super().queue_step(**values)
         self.steps[-1].attempt = attempt
+        self.delays.append(delay_seconds)
         return id_
 
     async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
@@ -336,3 +412,28 @@ async def test_repair_queues_what_a_run_owes_or_closes_it(report: Recovery) -> N
     report.runs[-1].doc_id = None  # its Report was deleted
     assert await repair_runs(lambda: report, RESOLVER) == 1  # type: ignore[arg-type,return-value]
     assert report.runs[-1].outcome == "cancelled"
+
+
+async def test_a_step_that_can_never_start_stops_with_a_reason(report: Recovery) -> None:
+    await report.request("a")
+    for _ in range(5):
+        assert await end_unstarted_step(
+            report, RESOLVER, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
+    assert report.attempts("a") == [(n, "failed", "unavailable") for n in range(1, 6)]
+    assert report.delays[1:] == [30, 120, 480, 900]
+    assert report.runs[-1].outcome == "stopped"
+
+
+async def test_a_step_another_delivery_started_is_left_to_it(report: Recovery) -> None:
+    await report.request("a")
+    report.start("a")
+    assert not await end_unstarted_step(
+        report, RESOLVER, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
+    assert report.attempts("a") == [(1, "running", None)]
+
+
+def test_a_rollback_reprocesses_from_the_topmost_open_steps() -> None:
+    assert restart_points(RESOLVER, {"d", "b", "c"}) == ["b", "c"]
+    assert restart_points(RESOLVER, {"a", "d"}) == ["a"]
+    assert restart_points(RESOLVER, {"gone"}) == ["gone"]
+    assert restart_points(RESOLVER, set()) == []

@@ -36,9 +36,11 @@ async def backfill_companies(
 ) -> list[ReportLink]:
     """File every already-ingested Report by the same path a new upload takes:
     resolve it against the registry if its issuer stage is current, else queue that
-    stage, and the worker files the Report once it has run. A Report whose text
+    stage alone, and the worker files the Report once it has run. Nothing else is
+    queued: what follows the issuer stage can call a paid service. A Report whose text
     stages have not completed is skipped -- it will be filed when its own chain
-    reaches the issuer stage. Each Report commits on its own: one that fails is
+    reaches the issuer stage -- and so is one whose text is out of date, with the
+    reason. Each Report commits on its own: one that fails is
     reported as unfiled with the error, and the rest are still filed."""
     async with session_factory() as s:
         repo = RegistryRepository(s)
@@ -55,12 +57,20 @@ async def backfill_companies(
                 repo = RegistryRepository(s)
                 history = await repo.completed_history(doc_id)
                 facts = await repo.runs_for_document(doc_id)
-            if (ISSUER_STAGE in resolver.unsettled(history)
+            unsettled = resolver.unsettled(history)
+            if (ISSUER_STAGE in unsettled
                     or facts[ISSUER_STAGE].version != IssuerStage.version):
-                await dispatcher.request(doc_id=doc_id, from_stage=ISSUER_STAGE)
+                outdated = [dep for dep in IssuerStage.deps if dep in unsettled]
+                if outdated:
+                    reason = f"skipped: {', '.join(outdated)} must be made again first"
+                elif await dispatcher.request(doc_id=doc_id, from_stage=ISSUER_STAGE,
+                                              only={ISSUER_STAGE}):
+                    reason = ISSUER_QUEUED
+                else:
+                    reason = "skipped: the Report was deleted"
                 links.append(ReportLink(
                     doc_id=doc_id, company_id=None, cin=None, created_company=False,
-                    reason=ISSUER_QUEUED))
+                    reason=reason))
                 continue
             links.append(
                 await resolve_and_commit(

@@ -8,8 +8,9 @@ stage for every other: the worker then files the Report, as it does a new upload
 there is one way a Report gets its Company (ADR-0003). Idempotent; run it again to
 see how the queued ones were filed.
 
-The stages that read the issuer's result follow it in the same Processing run. For a
-Report that never had its facts read, those include `fog_mapping`, which calls Azure.
+Only the issuer stage is queued, never the ones after it: some call Azure. A Report
+whose text is out of date is skipped with the reason; reprocess it. For figures filed
+under a Company that changed, run `fdi-facts backfill` afterwards.
 
 The console script `fdi-companies` (`fdi.cli.companies`) is a thin root that delegates
 here and supplies the one thing a module may not import, the worker's `fdi.run_step`

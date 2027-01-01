@@ -129,7 +129,7 @@ async def test_services_carry_schema_and_extractor_when_available(
         async def get_step(self, step_id: str) -> object:
             return SimpleNamespace(doc_id="doc1", stage_name="fog_mapping", status="queued")
 
-    async def nothing_to_send(self: object) -> None: ...
+    async def nothing_to_send(self: object, *, wait: bool) -> None: ...
 
     monkeypatch.setattr(tasks_mod, "run_step", fake_run_step)
     monkeypatch.setattr(tasks_mod, "StepRepository", _Steps)
