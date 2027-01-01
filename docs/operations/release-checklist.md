@@ -45,6 +45,8 @@ From this release a Report's work is rows in `stage_run` (`queued`), not message
 
 **Failures are retried by kind (#218).** No migration. A Report that already stopped is not started again by the deploy: find and restart those as the [runbook](deploy-day-runbook.md) says. `FDI_STEP_MAX_ATTEMPTS` now limits the attempts of all kinds together (8; it was 3, and counted lost workers only): delete the line from `.env` if it is set. Rolling back to #216 or #217 needs nothing more than below: they wait for `available_at` too.
 
+**Steps wait while a service is away (#219).** Migration 0043 adds the table `service_health` and the empty column `stage_run.owed_since`; both are quick, and no step is changed. Nothing to set: the breakers are on. After the deploy `select * from service_health` is empty or all `closed`; otherwise see the [runbook](deploy-day-runbook.md). To turn them off without a rollback: `FDI_CIRCUIT_BREAKERS_ENABLED=false` for `api`, `worker` and `outbox-relay`. A rollback to a release from before this one needs `dc run --rm --no-deps api alembic downgrade 0042` with the NEW image, after step 1 below; steps that were waiting are then sent at once, and use attempts.
+
 **Roll back.** The old release does not know queued steps, or not `company_link` and `facts`. It would leave them, and their Reports would stay "being processed" for ever, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`

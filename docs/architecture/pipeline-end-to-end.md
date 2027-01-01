@@ -614,6 +614,40 @@ what follows (`documents/services/retries.py`), in the same transaction:
 
 Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued.
 
+**A service that is away** (#219). Azure OCR, Azure OpenAI, MinIO and Milvus each have a
+circuit breaker: one row in `service_health` that all workers share
+(`documents/repositories/health.py`; the rules are in `documents/domain/health.py`,
+what steps do with them in `documents/services/outages.py`).
+
+```
+closed --3 failures in a row, or asked to wait over 60 s--> open
+open --after 30 s, or as long as it asked--> testing (one step is sent)
+testing --the service answered--> closed
+testing --it failed--> open, for twice as long as before (at most 10 min)
+testing --its worker or its message was lost--> another step is sent
+```
+
+- **Which steps wait.** Every step needs MinIO. `ocr` also needs Azure OCR, `semantic` and
+  `fog_mapping` Azure OpenAI, `index` Milvus (`STEP_SERVICE`). While one of them is away
+  its steps stay `queued`, are not sent, and take no place of `FDI_STEP_LIMIT_TOTAL`. A
+  claim checks the same, for messages sent before. All other steps go on.
+- **What counts.** `rate_limited` and `unavailable` from a service the step needs, also of
+  a step that could not start. An answer never counts, however bad: a refusal, a bug, or
+  an insert that Milvus turns down. One Report's own fault does not hold up the others.
+- **Attempts.** The failures that lead to the opening use one each, at most 3 for one step.
+  The one that opens it, a failed test, and a step that was at work when it opened use
+  none: the new row has the same `attempt`. `owed_since` keeps how long the step is due.
+- **When it closes.** As soon as the test has an answer of the service, which the worker
+  reports with its next heartbeat. It does not have to finish: `semantic` can take hours.
+- **After 24 hours** without the service, a step that was due all that time stops as
+  `unavailable`, and its run ends. The relay sees to it.
+
+`FDI_CIRCUIT_BREAKERS_ENABLED=false` turns all of this off: every failure then uses an
+attempt, and no step is stopped for waiting.
+
+Locks: the Report, the step, the claims of the lane, and last the services' rows, in the
+order of their names. Nobody who holds one of those waits for anything but the next.
+
 ### 7.8 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root

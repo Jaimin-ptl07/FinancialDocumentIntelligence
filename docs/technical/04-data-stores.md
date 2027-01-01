@@ -76,7 +76,8 @@ Modules are listed low to high, matching the import-linter layering.
 | Table | Key columns / notes |
 |---|---|
 | `document` | One uploaded PDF (a Report). `checksum` (sha256, unique, dedup key), `filename`, `byte_size`, `content_type`, `doc_key` + `version` (filing family and re-upload number), `company_id` → `company`, `fiscal_year`, `period_start`/`period_end`, `report_type`, `link_status` ∈ `linked/awaiting_confirmation/unidentified`, `link_method`, `fiscal_year_method`. |
-| `stage_run` | One stage execution: `doc_id`, `stage_name`, `stage_version`, `input_hash`, `output_hash`, `artifact_key` (MinIO), `status` ∈ `queued/running/done/failed`, `error`, `error_kind` and `attempt`, `available_at` (a retry is a `queued` row that is due later), `correlation_id`. |
+| `stage_run` | One stage execution: `doc_id`, `stage_name`, `stage_version`, `input_hash`, `output_hash`, `artifact_key` (MinIO), `status` ∈ `queued/running/done/failed`, `error`, `error_kind` and `attempt`, `available_at` (a retry is a `queued` row that is due later), `owed_since` (since when it is due, if an outage had it queued again), `correlation_id`. |
+| `service_health` | The circuit breaker of each outside service (migration 0043): `service` (`azure_ocr`, `azure_openai`, `object_store`, `vector_store`), `state` ∈ `closed/open/testing`, `failures` in a row, `retry_at`, `cooldown_seconds`, `unavailable_since`, `test_step_id`, `last_error`. No row means closed. |
 
 **companies** — Company identity (ADR-0003: one CIN, one Company)
 

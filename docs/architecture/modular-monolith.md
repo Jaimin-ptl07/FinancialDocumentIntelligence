@@ -410,7 +410,9 @@ path from step 5.
   A step that fails is classified (`pipeline/failures.py`) and, in the transaction that
   records it, queued again with a later `available_at`, or left stopped
   (`services/retries.py`); a free result that has gone is made again once
-  (`services/lost_results.py`). The run then ends `complete`, `with_gaps` or `stopped`
+  (`services/lost_results.py`). While Azure, MinIO or Milvus is away, the steps that need
+  it wait without using attempts (`domain/health.py`, `services/outages.py`, and the
+  table `service_health` that all workers share). The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.
