@@ -1461,6 +1461,7 @@ call returns 401.
 dc() { docker compose -f docker/compose.yml --env-file .env "$@"; }
 dc up -d                       # add --profile ui for the frontend on :3000
 dc exec api fdi-admin create-user --email you@example.com   # prints the password once
+dc exec api fdi-admin grant-admin --email you@example.com   # only an admin may start a paid step by name (403 otherwise)
 
 # 1. log in
 T=$(curl -s -X POST localhost:8000/auth/login -H 'content-type: application/json' \

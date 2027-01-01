@@ -322,6 +322,11 @@ The dump carried over the dev box's accounts.
       dc exec api fdi-admin create-user --email you@example.com
       dc exec api fdi-admin create-user --email invitee@example.org
       ```
+- [ ] Make **your own** account an admin, and no Invitee's. Starting a step by its name, retrying
+      stopped steps and the page Processing are for admins; without this they answer 403:
+      ```bash
+      dc exec api fdi-admin grant-admin --email you@example.com
+      ```
 
 ---
 
