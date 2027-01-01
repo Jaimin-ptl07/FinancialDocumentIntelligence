@@ -450,7 +450,7 @@ async def delete_report(
         actor_kind=ActorKind.USER,
         summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
         details={"filename": filename, "doc_key": doc_key, "version": version,
-                 "fiscal_year": fiscal_year},
+                 "fiscal_year": fiscal_year, "checksum": checksum},
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,

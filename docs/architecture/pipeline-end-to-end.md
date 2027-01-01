@@ -601,11 +601,14 @@ explicitly because Milvus refuses to output a `SPARSE_FLOAT_VECTOR` under `"*"`.
 `version` — the retrieval layer translates `doc_key/version → doc_ids` through
 Postgres before building the Milvus filter.
 
-**Search holds exactly the Report's present chunks** (#223). The stage writes them first and
+**Search holds the Report's present chunks and no others** (#223). The stage writes them first and
 then deletes the Report's entries that are not among them (`VectorStore.delete_missing`), so
 search is never empty meanwhile, and no text of an earlier split stays. Both deletes look up
 the entries with "Strong" consistency, to see what was written just before. A worker whose
-lease is not safe writes and deletes nothing. Only the collection in use is cleaned.
+lease is not safe writes and deletes nothing. One exception: if a worker loses its lease
+while its write is on the way, the entries of its older chunks can arrive after the newer
+worker has cleaned up. They stay until `index` runs again. Only the collection in use is
+cleaned.
 A Report indexed before #223 is cleaned when its `index` next runs, which
 `fdi-retrieval reindex` asks for.
 
@@ -830,22 +833,30 @@ the cost by document a deleted Report no longer appears.
 Everything else goes, also while a step is at work
 ([`companies/services/filings.py`](../../backend/src/fdi/modules/companies/services/filings.py)):
 
-1. The stored results and search entries, which can take long, before any lock.
+1. Before any lock, as both can take long: MinIO is asked whether it answers, and the search
+   entries are deleted. If either is away the deletion is refused. Nothing that costs money to
+   make again is deleted before the commit: if the deletion fails, the Report stays with all
+   its stored results. At worst its search entries are gone, which
+   `POST /docs/{doc_id}/reprocess?from=index` writes again for free.
 2. In one transaction: the Report's lock, its row, and the Companies whose Financial facts
    come from it, in this order. Then a reading Azure may still charge for is counted, the run
    is closed, the usage rows are detached, and the rows are deleted. Holding the row makes
    whoever records usage outside the steps (an extraction) wait: it then records it without
    the Report. The Companies are locked because another Report's projection deletes and makes
    the same facts again, and the two would deadlock.
-3. After the commit: the results and entries once more, for what a step stored meanwhile; the
-   PDF; and the Company's facts are derived again. Files that cannot be deleted now are only
+3. After the commit: the files under `artifacts/{doc_id}/` and `extractions/{doc_id}/`, with
+   what a step stored until then; the PDF; the search entries once more; and the Company's
+   facts are derived again. Files that cannot be deleted now are only
    logged (`report.files_may_be_left`, `report.vectors_may_be_left`), as the Report is gone.
 
 A step at work finds no row to end, as if it had lost its lease. It writes no row, and if the
 Report is really gone it removes what it may have stored since (`pipeline/leavings.py`). That
-can never touch the same PDF uploaded again, which is a Report with another id. Only a worker
-killed between storing something and looking leaves it behind, where no search for an existing
-Report finds it.
+can never touch the same PDF uploaded again, which is a Report with another id. 
+Something stays behind without a log line in two cases: the API is killed between the commit
+and the deletion of the files, which leaves all of them, and a worker is killed between storing
+something and looking. Nothing of an existing Report refers to it. The audit event
+`report.deleted` has the id and the `checksum` of each deleted Report, from which the
+[runbook](../operations/deploy-day-runbook.md) finds such files.
 
 The PDF is stored by its checksum, and at most one Report has it. Storing it with the
 Report's row, and deleting it after looking for such a row, happen under a lock on the

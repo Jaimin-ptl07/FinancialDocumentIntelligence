@@ -261,6 +261,47 @@ async def test_what_is_stored_before_the_deletion_commits_is_removed(
     await assert_only_the_run_is_left(report, run)
 
 
+async def test_a_deletion_that_cannot_be_done_loses_nothing_paid_for(
+    report: Searchable
+) -> None:
+    """Milvus is away, MinIO is away, or the commit fails: the Report stays, with every
+    stored result and its PDF."""
+    run = await report.up_to("index")
+    stored = await report.stored()
+    assert len(stored) == 3
+
+    async def still_there() -> None:
+        assert await report.stored() == stored and await report.has_pdf()
+        async with report.sf() as s:
+            assert await DocumentRepository(s).get(report.id) is not None
+        assert (await report.run()).finished_at is None
+
+    def down(*_: object) -> Any:
+        raise ConnectionRefusedError("away")
+
+    async def fails() -> None:
+        raise RuntimeError("the commit fails")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(report.vectors, "delete_document", down)
+        with pytest.raises(ConnectionRefusedError):
+            await erase(report)
+    await still_there()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(report.store._client, "list_objects", down)
+        with pytest.raises(ConnectionRefusedError):
+            await erase(report)
+    await still_there()
+    with pytest.raises(RuntimeError, match="the commit fails"):
+        await erase(report, before_commit=fails)
+    await still_there()
+
+    await report.store.put_json(f"extractions/{report.id}/v2/x.json", {})
+    await erase(report)
+    await assert_only_the_run_is_left(report, run)
+    assert not await report.store.has_any(f"extractions/{report.id}/")
+
+
 async def test_a_lost_lease_alone_removes_nothing(report: Searchable) -> None:
     """The step is another worker's. The Report, its files and its entries stay."""
     await report.up_to("index")
@@ -382,7 +423,7 @@ async def test_the_totals_do_not_shrink(report: Searchable) -> None:
     assert ocr is not None and llm is not None
     assert (ocr.doc_id, ocr.stage_run_id, llm.doc_id) == (None, None, None)
     assert (ocr.page_count, ocr.correlation_id, llm.input_tokens) == (5, "corr", 7)
-    assert {report.id, None}.isdisjoint(r["doc_id"] for r in by_document)
+    assert {report.id, None, "None"}.isdisjoint(r["doc_id"] for r in by_document)
 
 
 async def test_what_the_stages_cost_stays_theirs(report: Searchable) -> None:

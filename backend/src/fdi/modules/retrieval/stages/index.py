@@ -4,7 +4,7 @@ off EmbeddingStage AND (v2, RT-1) ChunksStage via `deps=("embedding","chunks")`.
 The artifact is a small deterministic receipt (upserted count) -- the
 vector-store write is the side effect and the actual point.
 
-The store then holds exactly the Report's present chunks (E2 spec sec 6.3): new
+The store then holds the Report's present chunks and no others (E2 spec sec 6.3): new
 ones are written first and entries that are no longer among them removed after, so
 search is never empty meanwhile. What another split left behind is gone, and so a
 stored receipt says nothing about the store: the step always does its work

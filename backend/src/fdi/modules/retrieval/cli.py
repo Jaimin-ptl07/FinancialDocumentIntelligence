@@ -35,10 +35,10 @@ that artifact is out of date: it is then made again first, with what it needs, a
 `reindex`. It REPLACES that Report's rows in `graph_node`/`graph_edge`.
 
 It exists for the move from Neo4j: GraphLoadStage v3 is a cache miss for every
-Report loaded by v2, so each queued run really writes. Once a Report has a
-v3 receipt, a plain re-run is a cache hit that writes nothing; `--force`
-deletes that receipt first, for a Report whose rows were lost (a restore that
-skipped the graph tables, say).
+Report loaded by v2, so each queued run really writes. It can be
+repeated: each run loads the graph again, also for a Report whose rows were lost
+(a restore that skipped the graph tables, say). `--force` deletes the receipt
+first, and is not needed for that any more.
 
 Run it where the FDI_ environment and broker live:
 
@@ -195,7 +195,7 @@ async def _backfill(
     correlation_id = new_correlation_id()
     async with _dispatcher(settings, step_task) as dispatcher:
         for doc_id, receipt in plan:
-            if force and receipt is not None:  # else a v3 receipt is a cache hit
+            if force and receipt is not None:
                 await artifacts.delete(receipt)
             if not await dispatcher.request(doc_id=doc_id, from_stage=GRAPH_LOAD,
                                             correlation_id=correlation_id):
@@ -215,7 +215,7 @@ async def amain_graph(argv: list[str], *, step_task: StepTaskLoader) -> None:
     backfill.add_argument("--dry-run", action="store_true", help="List them; change nothing.")
     backfill.add_argument(
         "--force", action="store_true",
-        help="Delete each Report's graph_load receipt first, so the load re-runs.",
+        help="Delete each Report's graph_load receipt first. Not needed: it loads again anyway.",
     )
     args = parser.parse_args(argv)
     count = await _backfill(

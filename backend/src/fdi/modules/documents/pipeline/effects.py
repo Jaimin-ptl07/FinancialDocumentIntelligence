@@ -58,7 +58,7 @@ def is_effect(stage: object) -> bool:
 
 def reuses_result(stage: object) -> bool:
     """Whether a stored result of the same inputs stands for the work. Not if that is a
-    change outside Postgres, which a later run with other inputs has overwritten."""
+    change in another store or table, which a run with other inputs may have replaced."""
     return bool(getattr(stage, "reuses_result", True))
 
 

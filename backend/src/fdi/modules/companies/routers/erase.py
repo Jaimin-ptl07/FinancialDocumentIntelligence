@@ -36,9 +36,9 @@ async def delete_document(
     row + its stage_run history), the artifact store (both the DAG-stage
     artifacts and any persisted extraction records), and Milvus; the
     structure graph goes with the row (ON DELETE CASCADE, ADR-0026). The
-    two doc-scoped MinIO prefixes are deleted before the Postgres row, so a
-    crash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)
-    rather than a Postgres row with no artifacts behind it.
+    files are deleted once the row's deletion has committed, so a deletion
+    that fails loses nothing that was paid for; a crash between the two
+    leaves files that the Audit event names.
     """
     repo = DocumentRepository(session)
     doc = await repo.get(doc_id)
@@ -54,7 +54,7 @@ async def delete_document(
         subject_id=doc_id, company_id=company_id, user_id=user_id, actor_kind=ActorKind.USER,
         summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
         details={"filename": filename, "doc_key": doc_key, "version": version,
-                 "fiscal_year": fiscal_year},
+                 "fiscal_year": fiscal_year, "checksum": checksum},
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,

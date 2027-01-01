@@ -362,6 +362,11 @@ async def test_a_report_is_deleted_from_within_its_company_only(
     assert listed[0]["report_count"] == 0
     assert [a for a, _, _ in await audit_actions(session_factory, doc_id)] == [
         "report.uploaded", "report.deleted"]
+    async with session_factory() as s:
+        recorded = set(await s.scalars(text(
+            "SELECT details->>'checksum' FROM audit_event "
+            "WHERE subject_type = 'report' AND subject_id = :d"), {"d": doc_id}))
+    assert len(recorded) == 1 and None not in recorded, "it names the PDF, as the upload does"
 
 
 async def test_a_company_is_created_with_its_sector_and_aliases_or_not_at_all(
