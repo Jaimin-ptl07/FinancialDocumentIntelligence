@@ -51,7 +51,6 @@ An application service over companies' repositories and pure domain, like
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -112,9 +111,6 @@ from fdi.modules.documents import (
 )
 from fdi.modules.documents.domain.basis import bases_present
 from fdi.modules.documents.models import Document
-
-# Where an upload's Processing run starts.
-FIRST_STAGE: Final = "ocr"
 
 # --- hand curation and finding a Company (S2.4) ------------------------------
 
