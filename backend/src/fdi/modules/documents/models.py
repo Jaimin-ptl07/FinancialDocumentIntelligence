@@ -1,20 +1,28 @@
-"""Documents' ORM models: the Report (`document`) and its stage-run history
-(`stage_run`), with the stage lifecycle states. Timestamps are server-side: the
+"""Documents' ORM models: the Report (`document`), the requests to process it
+(`processing_run`) and the attempts at each step (`stage_run`), with the stage
+lifecycle states. Timestamps are server-side: the
 DB clock is the single source of truth, and this keeps wall-clock out of
 artifact bodies (Global Constraint 6)."""
 
 import enum
 from datetime import date, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
+    Index,
+    Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -80,19 +88,69 @@ class Document(Base):
     )
 
 
+class ProcessingRun(Base):
+    """One request to process a Report (E2 spec §4.1), open until `finished_at`.
+
+    It outlives its Report: erasing one clears `doc_id` and keeps the file name
+    and the cost, so money already spent stays recorded."""
+
+    __tablename__ = "processing_run"
+    __table_args__ = (
+        CheckConstraint(
+            "outcome IN ('complete','with_gaps','stopped','cancelled')",
+            name="ck_processing_run_outcome",
+        ),
+        CheckConstraint(
+            "(finished_at IS NULL) = (outcome IS NULL)", name="ck_processing_run_finished"
+        ),
+        Index("uq_processing_run_open", "doc_id", unique=True,
+              postgresql_where=text("finished_at IS NULL")),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    doc_id: Mapped[str | None] = mapped_column(
+        ForeignKey("document.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    filename: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # None when no Invitee asked: a command, or the system itself.
+    requested_by: Mapped[str | None] = mapped_column(ForeignKey("app_user.id"), nullable=True)
+    from_stage: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The steps it covers, widened when a request joins it while it is open.
+    plan: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    retry_of: Mapped[str | None] = mapped_column(ForeignKey("processing_run.id"), nullable=True)
+    correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # What is missing, by step name.
+    gaps: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    cost_inr: Mapped[Decimal] = mapped_column(
+        Numeric(12, 4), default=Decimal(0), server_default="0", nullable=False
+    )
+
+
 class StageRun(Base):
+    """One attempt at one step. A `queued` row is owed work: it is what a worker
+    claims. Rows from before Processing runs have no `processing_run_id`."""
+
     __tablename__ = "stage_run"
     __table_args__ = (
         CheckConstraint(
             "status IN ('queued','running','done','failed')", name="ck_stage_run_status"
         ),
+        Index("uq_stage_run_open", "doc_id", "stage_name", unique=True,
+              postgresql_where=text(
+                  "status IN ('queued','running') AND processing_run_id IS NOT NULL")),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     doc_id: Mapped[str] = mapped_column(ForeignKey("document.id"), index=True, nullable=False)
     stage_name: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
-    stage_version: Mapped[int] = mapped_column(nullable=False)
-    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # Both None until a worker claims the row: only then are they known.
+    stage_version: Mapped[int | None] = mapped_column(nullable=True)
+    input_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     output_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     artifact_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False)
@@ -103,4 +161,21 @@ class StageRun(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+    processing_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("processing_run.id"), index=True, nullable=True
+    )
+    attempt: Mapped[int] = mapped_column(Integer, default=1, server_default="1", nullable=False)
+    # Not to be started before this time (a retry waits here, not in a worker).
+    available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When it read its inputs. None on old rows, which began when created.
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    gaps: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
+    # Asked for again while it was running: owed once more after this attempt.
+    rerun_requested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
     )
