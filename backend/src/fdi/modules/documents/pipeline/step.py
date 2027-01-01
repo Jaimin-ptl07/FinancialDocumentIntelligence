@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.models import StageStatus
-from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect
+from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
     Failure,
@@ -164,6 +164,7 @@ async def run_step(
             cast(OcrClient, client), lease, step, token=token, azure_model=azure_model,
             rules=rules, settings=ocr_settings)
         usage.counts_ocr = False
+    svcs["still_ours"] = lease.check
     ending = _Ending(step, token, lease, resolver, usage, azure_model, rules, use)
     try:
         with lease:
@@ -172,6 +173,8 @@ async def run_step(
                 made = None
                 output = await stored_output(store, stage, source.key)
                 use.store_answered = True
+                if not reuses_result(stage):
+                    output = None
                 if output is None and stage.name in SAVED_ANSWER_STAGES:
                     paid = PaidCalls(lease, step, token=token, last_attempt_for=last_for,
                                      may_pay=not only_stored,

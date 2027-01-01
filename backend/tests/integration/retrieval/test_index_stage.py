@@ -126,7 +126,8 @@ async def test_index_stage_chains_off_embedding_and_chunks_and_caches(
     )
     index_services = {"vector_store": fake_store}
     await run_stage(stage_name="index", run_id=str(uuid.uuid4()), services=index_services, **common)
-    # Second run: content-addressed cache hit -- must NOT call the fake store twice.
+    # Second run: `run_stage` takes the stored receipt. A step (`run_step`) does not: see
+    # `IndexStage.reuses_result`.
     await run_stage(stage_name="index", run_id=str(uuid.uuid4()), services=index_services, **common)
     assert fake_store.calls == 1
 

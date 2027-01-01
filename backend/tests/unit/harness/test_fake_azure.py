@@ -103,6 +103,8 @@ def test_vectors_are_stored_counted_and_deleted_by_report(azure: FakeAzure) -> N
     assert store.upsert([_item("s0"), _item("s1"), _item("s0", "d2")]) == {"upserted": 3}
     assert store.upsert([_item("s0")]) == {"upserted": 1}
     assert store.count() == 3
+    assert store.delete_missing("d1", ["d1:s1"]) == 1
+    assert set(azure.vectors) == {"d1:s1", "d2:s0"}
     store.delete_document("d1")
     assert set(azure.vectors) == {"d2:s0"}
 

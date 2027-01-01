@@ -47,6 +47,8 @@ class Stage(Protocol):
         the hole without making services a dependency edge."""
         return ""
 
-    # Two optional members, read by `pipeline/effects.py`:
-    #   effect: bool       -- the stage's work is a change in Postgres
-    #   gaps(body) -> dict -- what a finished result is missing
+    # Optional members, read by `pipeline/effects.py` and `pipeline/leavings.py`:
+    #   effect: bool          -- the stage's work is a change in Postgres
+    #   reuses_result: bool   -- False: a step runs it although its result is stored
+    #   gaps(body) -> dict    -- what a finished result is missing
+    #   async forget(doc_id, services) -- remove what it wrote outside Postgres and MinIO

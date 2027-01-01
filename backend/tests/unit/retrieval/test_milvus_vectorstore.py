@@ -355,3 +355,74 @@ def test_every_read_carries_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     assert timeouts == dict.fromkeys(
         ["has_collection", "describe_collection", "search:vector", "search:sparse",
          "get_collection_stats"], vs.READ_TIMEOUT_S)
+
+
+class _Entries:
+    """A client that holds these entries of one Report."""
+
+    def __init__(self, ids: list[str]) -> None:
+        self.ids = ids
+        self.queries: list[dict[str, object]] = []
+        self.deletes: list[dict[str, object]] = []
+
+    def has_collection(self, collection_name: str, **kw: object) -> bool:
+        return True
+
+    def query(self, **kw: object) -> list[dict[str, object]]:
+        self.queries.append(kw)
+        return [{"id": i} for i in self.ids]
+
+    def delete(self, **kw: object) -> None:
+        self.deletes.append(kw)
+
+
+def _store_over(monkeypatch: pytest.MonkeyPatch, client: object) -> vs.MilvusVectorStore:
+    monkeypatch.setattr(vs, "MilvusClient", lambda uri, **kw: client)
+    return vs.MilvusVectorStore(uri="http://x", collection="c", dim=4)
+
+
+def test_delete_missing_deletes_by_id_what_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Entries(["d:s2", "d:s0", "d:s1"])
+    assert _store_over(monkeypatch, client).delete_missing("d", {"d:s1", "d:s7"}) == 2
+    [query] = client.queries
+    assert query == {"collection_name": "c", "filter": 'doc_id == "d"', "output_fields": ["id"],
+                     "consistency_level": "Strong", "timeout": vs.READ_TIMEOUT_S}
+    assert client.deletes == [{"collection_name": "c", "ids": ["d:s0", "d:s2"]}]
+
+
+def test_delete_missing_sends_no_delete_when_nothing_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = _Entries(["d:s0"])
+    assert _store_over(monkeypatch, client).delete_missing("d", ["d:s0"]) == 0
+    assert client.deletes == []
+
+
+def test_delete_missing_names_a_limited_number_of_entries_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(vs, "DELETE_BATCH", 2)
+    client = _Entries([f"d:s{i}" for i in range(5)])
+    assert _store_over(monkeypatch, client).delete_missing("d", []) == 5
+    assert [d["ids"] for d in client.deletes] == [["d:s0", "d:s1"], ["d:s2", "d:s3"], ["d:s4"]]
+
+
+def test_delete_missing_without_a_collection(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Entries(["d:s0"])
+    monkeypatch.setattr(client, "has_collection", lambda *a, **kw: False)
+    assert _store_over(monkeypatch, client).delete_missing("d", []) == 0
+    assert client.queries == client.deletes == []
+
+
+def test_delete_missing_refuses_a_non_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Entries(["d:s0"])
+    with pytest.raises(ValueError, match="not a document id"):
+        _store_over(monkeypatch, client).delete_missing('x" or doc_id != "', [])
+    assert client.queries == client.deletes == []
+
+
+def test_delete_document_sees_what_was_just_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = _Entries([])
+    _store_over(monkeypatch, client).delete_document("d")
+    assert client.deletes == [{"collection_name": "c", "filter": 'doc_id == "d"',
+                               "consistency_level": "Strong"}]

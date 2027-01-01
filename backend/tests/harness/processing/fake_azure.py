@@ -382,7 +382,9 @@ class FakeAzure:
             return _Answer({"upserted": len(items)})
         if method == "DELETE":
             doc_id = parse_qs(query)["doc_id"][0]
-            kept = {k: v for k, v in self.vectors.items() if not k.startswith(f"{doc_id}:")}
+            keep = json.loads(body or b"[]")
+            kept = {k: v for k, v in self.vectors.items()
+                    if k in keep or not k.startswith(f"{doc_id}:")}
             deleted, self.vectors = len(self.vectors) - len(kept), kept
             return _Answer({"deleted": deleted})
         return _Answer({"count": len(self.vectors)})

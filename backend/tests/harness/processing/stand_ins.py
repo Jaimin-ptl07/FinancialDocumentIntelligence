@@ -3,7 +3,7 @@
 import hashlib
 import os
 import signal
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 import httpx
 
@@ -59,3 +59,6 @@ class HttpVectorStore:
 
     def delete_document(self, doc_id: str) -> None:
         self._call("DELETE", params={"doc_id": doc_id})
+
+    def delete_missing(self, doc_id: str, keep: Collection[str]) -> int:
+        return self._call("DELETE", params={"doc_id": doc_id}, json=sorted(keep))["deleted"]

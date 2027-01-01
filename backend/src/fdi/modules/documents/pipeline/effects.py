@@ -56,6 +56,12 @@ def is_effect(stage: object) -> bool:
     return bool(getattr(stage, "effect", False))
 
 
+def reuses_result(stage: object) -> bool:
+    """Whether a stored result of the same inputs stands for the work. Not if that is a
+    change outside Postgres, which a later run with other inputs has overwritten."""
+    return bool(getattr(stage, "reuses_result", True))
+
+
 def stage_gaps(stage: object, body: object) -> Mapping[str, object] | None:
     """What `body` says is missing although the step is done, for a stage that can tell."""
     find = getattr(stage, "gaps", None)
