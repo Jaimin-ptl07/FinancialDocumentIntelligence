@@ -1,0 +1,361 @@
+"""Sending queued steps to workers, and finding the ones that were lost (E2 spec §4.4).
+
+Postgres is the queue. A message only says "look at this step": it may be lost, late or
+delivered twice, and the step is run once all the same. So nothing here has to reach
+every step by itself. Whoever finished or requested something dispatches at once, and the
+relay does the same every few seconds, from what the database holds.
+
+Every transaction takes these locks in this order: the Report's, a step's row, the
+claims of the lane (only `run_step`). The dispatcher takes the lane's and then rows; it
+never waits for a row, and nobody waits for the lane while holding another lock."""
+
+import asyncio
+from collections import defaultdict
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Final, Protocol, Self
+
+import structlog
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from fdi.core.config import Settings
+from fdi.infrastructure.db.bounded import BoundedTransactions
+from fdi.modules.documents.pipeline.failures import (
+    DEFAULT_RULES,
+    Failure,
+    FailureKind,
+    RetryRules,
+)
+from fdi.modules.documents.pipeline.planning import must_wait, waits_for, with_effects
+from fdi.modules.documents.pipeline.registry import REGISTRY
+from fdi.modules.documents.pipeline.resolver import DagResolver
+from fdi.modules.documents.pipeline.step import LANE
+from fdi.modules.documents.repositories.dispatch import DispatchRepository, OpenStep
+from fdi.modules.documents.repositories.registry import RegistryRepository
+from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.documents.services.processing import (
+    ReportGone,
+    request_processing,
+    settle_run,
+)
+from fdi.modules.documents.services.retries import fail_step
+
+log = structlog.get_logger(__name__)
+
+# The queue every step goes to (`fdi.workers.app.DEFAULT_QUEUE`), named as its lane.
+STEP_QUEUE: Final = LANE
+
+# Longer than waiting for the lane and giving up on a broker take together.
+FLUSH_SECONDS: Final = 30
+
+
+class StepSender(Protocol):
+    """The slice of the `fdi.run_step` Celery task this needs. Celery is untyped, so
+    mypy does not check the real one; tests/unit/test_celery_app.py does."""
+
+    def apply_async(self, args: list[object], kwargs: dict[str, object], *, queue: str,
+                    time_limit: int) -> object: ...
+
+
+@dataclass(frozen=True)
+class DispatchLimits:
+    """`total`: how many steps may be running or on their way to a worker. A message no
+    worker took within `resend_after_seconds` is taken for lost. The time limits are in
+    seconds, by stage."""
+
+    total: int = 2
+    resend_after_seconds: int = 300
+    time_limits: Mapping[str, int] = field(
+        default_factory=lambda: {"ocr": 1800, "semantic": 14400})
+    default_time_limit: int = 3600
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        return cls(
+            total=settings.step_limit_total,
+            resend_after_seconds=settings.step_resend_after_seconds,
+            time_limits={"ocr": settings.step_time_limit_ocr_seconds,
+                         "semantic": settings.step_time_limit_semantic_seconds},
+            default_time_limit=settings.step_time_limit_default_seconds,
+        )
+
+    def time_limit(self, stage: str) -> int:
+        return self.time_limits.get(stage, self.default_time_limit)
+
+
+def choose_steps(
+    open_steps: Sequence[OpenStep], resolver: DagResolver, total: int
+) -> list[OpenStep]:
+    """The steps to send now, given every open step in the order to send them."""
+    stages = set(resolver.topological_order())
+    open_in_run: defaultdict[str, list[str]] = defaultdict(list)
+    for step in open_steps:
+        if step.stage in stages:
+            open_in_run[step.run_id].append(step.stage)
+
+    def waiting(step: OpenStep) -> bool:
+        """It can only run after another open step of its run, so it takes no place."""
+        return must_wait(resolver, step.stage, open_in_run[step.run_id])
+
+    free = total - sum(1 for s in open_steps if s.running or s.sent and not waiting(s))
+    chosen: list[OpenStep] = []
+    for step in open_steps:
+        if len(chosen) >= free:
+            break
+        if step.due and step.stage in stages and not waiting(step):
+            chosen.append(step)
+    return chosen
+
+
+async def dispatch_due(
+    session_factory: async_sessionmaker[AsyncSession], sender: StepSender,
+    limits: DispatchLimits, *, resolver: DagResolver | None = None,
+) -> int:
+    """Send the steps that are due and that `limits` allows. Returns how many.
+
+    A step is stamped as sent in the transaction that sent it. If that is lost the step
+    gets a second message, and whoever is late finds it claimed. A broker that refuses
+    one message is not tried again in this call; what it took stays sent."""
+    async with session_factory() as s:
+        sent = await _send_due(s, sender=sender, limits=limits,
+                               resolver=resolver or DagResolver(REGISTRY.all()))
+        await s.commit()
+    return sent
+
+
+async def _send_due(
+    s: AsyncSession, *, sender: StepSender, limits: DispatchLimits, resolver: DagResolver,
+    wait: bool = True,
+) -> int:
+    """`dispatch_due` in the caller's transaction. Without `wait` it does nothing while
+    another dispatcher is at work."""
+    queue = DispatchRepository(s)
+    if wait:
+        await queue.lock_lane(STEP_QUEUE)
+    elif not await queue.try_lock_lane(STEP_QUEUE):
+        return 0
+    chosen = choose_steps(
+        await queue.open_steps(limits.resend_after_seconds), resolver, limits.total)
+    if not chosen:
+        return 0
+    unsent = await queue.lock_unsent([c.id for c in chosen], limits.resend_after_seconds)
+    sent: list[str] = []
+    for step in chosen:
+        if step.id not in unsent:
+            continue
+        try:
+            # In another thread: connecting to a broker that is down takes seconds.
+            await asyncio.to_thread(partial(
+                sender.apply_async, args=[step.id],
+                kwargs={"correlation_id": step.correlation_id},
+                queue=STEP_QUEUE, time_limit=limits.time_limit(step.stage)))
+        except Exception as exc:  # noqa: BLE001 -- the relay sends it
+            log.warning("step.publish_failed", step_id=step.id, stage=step.stage,
+                        error=repr(exc))
+            break
+        sent.append(step.id)
+    if sent:
+        await queue.mark_sent(sent)
+    return len(sent)
+
+
+class StepDispatcher:
+    """How a route, a command or a worker sends what it has just committed."""
+
+    def __init__(
+        self, session_factory: async_sessionmaker[AsyncSession], sender: StepSender,
+        limits: DispatchLimits, resolver: DagResolver, *, database_url: str,
+    ) -> None:
+        self._session_factory, self._sender = session_factory, sender
+        self._limits, self._resolver = limits, resolver
+        self._database_url = database_url
+
+    @classmethod
+    def from_settings(
+        cls, session_factory: async_sessionmaker[AsyncSession], sender: StepSender,
+        settings: Settings, *, database_url: str | None = None,
+    ) -> Self:
+        """For every registered stage, so call it once `fdi.workers.tasks` is imported."""
+        return cls(session_factory, sender, DispatchLimits.from_settings(settings),
+                   DagResolver(REGISTRY.all()),
+                   database_url=database_url or settings.database_url)
+
+    async def request(
+        self, *, doc_id: str, from_stage: str, correlation_id: str = "",
+        only: Collection[str] | None = None,
+    ) -> bool:
+        """Queue a stage in a transaction of its own, for a command that goes through
+        many Reports: it calls `flush` once, at the end. False if the Report was deleted
+        since the command listed it."""
+        try:
+            async with self._session_factory() as s:
+                await request_processing(
+                    s, self._resolver, doc_id=doc_id, from_stage=from_stage,
+                    correlation_id=correlation_id, only=only)
+                await s.commit()
+        except ReportGone:
+            log.warning("step.report_gone", doc_id=doc_id, stage=from_stage)
+            return False
+        return True
+
+    async def flush(self, *, wait: bool = False) -> None:
+        """Send what is due. Never raises, and ends in time even when Postgres stops
+        answering: the steps are committed, and the relay sends what this does not.
+
+        Nothing is sent while another dispatcher is at work, which can be for seconds
+        when RabbitMQ is away. A worker passes `wait`: the other one may have read the
+        queue just before this worker's step ended, and its successor would then wait
+        for the relay."""
+        transactions = BoundedTransactions(self._database_url)
+        try:
+            await transactions.run(
+                partial(_send_due, sender=self._sender, limits=self._limits,
+                        resolver=self._resolver, wait=wait), seconds=FLUSH_SECONDS)
+        except Exception as exc:  # noqa: BLE001 -- see above
+            log.warning("step.dispatch_failed", error=repr(exc))
+        finally:
+            await transactions.close()
+
+
+async def postpone_step(s: AsyncSession, step_id: str, error: str) -> bool:
+    """Record that a delivery failed before it could claim its step, and have the step
+    sent again later. That is not the step's fault: it stays queued and uses no attempt,
+    so an outage loses nothing however long it takes. False if the step is not queued:
+    another delivery has it."""
+    steps = StepRepository(s)
+    step = await steps.get_step(step_id)
+    if step is None:
+        return False
+    doc_id, stage = step.doc_id, step.stage_name
+    await RegistryRepository(s).lock_document(doc_id)
+    if not await steps.postpone(step_id, error):
+        return False
+    log.warning("step.not_started", step_id=step_id, doc_id=doc_id, stage=stage, error=error)
+    return True
+
+
+async def sweep_lost_steps(
+    s: AsyncSession, lease_seconds: int, *, limits: DispatchLimits | None = None,
+    rules: RetryRules = DEFAULT_RULES, resolver: DagResolver | None = None,
+) -> int:
+    """End every step whose worker is gone and queue its next attempt, if `rules` allow
+    one. A `StaleSweeper`: it never commits, and shares its transaction with others."""
+    limits, resolver = limits or DispatchLimits(), resolver or DagResolver(REGISTRY.all())
+    find = partial(DispatchRepository(s).lost_steps, lease_seconds=lease_seconds,
+                   time_limits=limits.time_limits, default_time_limit=limits.default_time_limit)
+    swept = 0
+    for found in await find():
+        try:
+            async with s.begin_nested():  # one Report's trouble is not the others'
+                # Never waited for: this transaction keeps every Report it has locked,
+                # and a worker may hold one of them while it waits for another.
+                if not await RegistryRepository(s).try_lock_document(found.doc_id):
+                    continue
+                for step in await find(step_id=found.id):
+                    kind = (FailureKind.TIMED_OUT if step.timed_out
+                            else FailureKind.WORKER_LOST)
+                    await fail_step(
+                        s, resolver, step, token=None, rules=rules,
+                        failure=Failure(kind, None, None, _lost_error(
+                            step.timed_out, limits.time_limit(step.stage), lease_seconds)))
+                    await settle_run(s, resolver, step.run_id)
+                    swept += 1
+        except Exception as exc:  # noqa: BLE001 -- the next sweep finds it again
+            log.error("step.sweep_failed", step_id=found.id, doc_id=found.doc_id,
+                      error=repr(exc))
+    return swept
+
+
+def _lost_error(timed_out: bool, time_limit: int, lease_seconds: int) -> str:
+    if timed_out:
+        return f"stopped after its time limit of {time_limit} s"
+    return f"its worker sent no sign of life for {lease_seconds} s"
+
+
+async def repair_runs(
+    session_factory: async_sessionmaker[AsyncSession], resolver: DagResolver
+) -> int:
+    """Settle every open Processing run that has no open step: queue what it still owes,
+    or close it. Returns how many it settled. Reports without an open run are not looked
+    at, however old their results are."""
+    async with session_factory() as s:
+        idle = await DispatchRepository(s).idle_runs()
+    repaired = 0
+    for run_id in idle:
+        try:
+            async with session_factory() as s:
+                queued = await settle_run(s, resolver, run_id)
+                await s.commit()
+        except Exception as exc:  # noqa: BLE001 -- the next check finds it again
+            log.error("processing.repair_failed", run_id=run_id, error=repr(exc))
+            continue
+        log.warning("processing.run_repaired", run_id=run_id, queued=len(queued))
+        repaired += 1
+    return repaired
+
+
+def restart_points(resolver: DagResolver, stages: Collection[str]) -> list[str]:
+    """Those of `stages` that none of the others comes before: run again, they bring all
+    the rest with them."""
+    return sorted(s for s in stages if not waits_for(resolver, s, stages))
+
+
+def steps_alone(resolver: DagResolver, plan: Collection[str]) -> set[str]:
+    """The steps of a Processing run's `plan` that were asked for without what follows
+    them (`request_processing` with `only`): none of their results goes on to a step that
+    the plan holds to its end.
+
+    A plan keeps only names, so this is told from its shape. One stored before a new step
+    was added lacks that step, and is still whole if it holds another that follows. An
+    effect does not count: every plan that lacks one gets it (`with_effects`)."""
+    alone: set[str] = set()
+    for step in reversed([s for s in resolver.topological_order() if s in plan]):
+        following = {n for n in resolver.successors(step) if not resolver.is_effect(n)}
+        if following and following & set(plan) <= alone:
+            alone.add(step)
+    return alone
+
+
+@dataclass(frozen=True)
+class ClosedSteps:
+    """`restart`: the stages to reprocess each unfinished Report from; from any earlier
+    one, results it has would be made, and perhaps paid for, again. `backfill`: the
+    Reports with an unfinished step that reprocessing is wrong for. That is one asked for
+    alone, as reprocessing starts what follows a stage too, and an effect, which the
+    release before does not know as a step."""
+
+    restart: Mapping[str, Sequence[str]]
+    backfill: Sequence[str]
+
+
+async def close_open_steps(
+    s: AsyncSession, resolver: DagResolver | None = None
+) -> ClosedSteps:
+    """End everything that is queued or running, for a rollback to a release that does
+    not know queued steps, or not all of these."""
+    resolver = resolver or DagResolver(REGISTRY.all())
+    queue = DispatchRepository(s)
+    owed = await queue.open_stages()
+    restart = {doc_id: restart_points(resolver, stages) for doc_id, stages in owed.items()}
+    backfill: list[str] = []
+    for run in await queue.open_runs():
+        stages = owed.get(run.doc_id, set())
+        alone = steps_alone(resolver, run.plan)
+        history = await RegistryRepository(s).completed_history(run.doc_id)
+        unfinished = with_effects(resolver, run.plan) & resolver.unsettled(history)
+        # Without an open step a row was lost, and the repair check has not run yet.
+        # Beside a step that is left out, what waits for it must still be listed.
+        if not stages or alone:
+            stages = stages.union(unfinished, run.requested_steps)
+        # Also one that failed, or is not due yet: nothing of it is open.
+        effects = {stage for stage in stages | unfinished if resolver.is_effect(stage)}
+        restart[run.doc_id] = restart_points(resolver, stages - alone - effects)
+        # Reprocessing files and projects the Report when it passes what an effect needs.
+        if stages & alone or any(
+                not waits_for(resolver, effect, restart[run.doc_id]) for effect in effects):
+            backfill.append(run.doc_id)
+    await queue.close_everything("ended by fdi-agent close-open-steps")
+    return ClosedSteps(
+        restart={doc_id: stages for doc_id, stages in sorted(restart.items()) if stages},
+        backfill=sorted(backfill))

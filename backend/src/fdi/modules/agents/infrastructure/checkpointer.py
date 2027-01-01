@@ -15,7 +15,7 @@ caller's event loop and closed with it -- the worker's one-loop-per-task rule
 
 import asyncio
 import sys
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Final
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -93,13 +93,18 @@ async def checkpoints_ready(database_url: str) -> bool:
         await conn.close()
 
 
-async def delete_threads(database_url: str, thread_ids: list[str]) -> None:
-    """Delete every checkpoint of these threads (retention purge)."""
+async def delete_threads(
+    database_url: str, thread_ids: list[str], *, on_deleted: Callable[[], None] | None = None,
+) -> None:
+    """Delete every checkpoint of these threads (retention purge). `on_deleted` is
+    called after each thread."""
     if not thread_ids:
         return
     async with open_checkpointer(database_url) as saver:
         for thread_id in thread_ids:
             await saver.adelete_thread(thread_id)
+            if on_deleted is not None:
+                on_deleted()
 
 
 def _base_conninfo(database_url: str) -> str:

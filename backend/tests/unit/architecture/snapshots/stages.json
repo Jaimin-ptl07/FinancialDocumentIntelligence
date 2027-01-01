@@ -14,8 +14,15 @@
     "semantic",
     "structure"
   ],
+  "company_link": [
+    "issuer"
+  ],
   "embedding": [
     "chunks"
+  ],
+  "facts": [
+    "company_link",
+    "fog_reason"
   ],
   "fog_mapping": [
     "fog_objects"

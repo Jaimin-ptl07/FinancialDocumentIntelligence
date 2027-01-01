@@ -177,10 +177,19 @@ class StageRun(Base):
     # When it read its inputs. None on old rows, which began when created.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     lease_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    # While the row is queued: when it was first due, if it could not be started then.
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Of a step that is done: what its result is missing. Of one that failed for want of a
+    # stored result: which (`services/retries.py`).
     gaps: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Asked for again while it was running: owed once more after this attempt.
     rerun_requested: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+
+    @property
+    def failure(self) -> str | None:
+        """`error`, unless the step only waits to be sent again: then it says why, and
+        nothing has failed."""
+        return None if self.status == StageStatus.QUEUED else self.error

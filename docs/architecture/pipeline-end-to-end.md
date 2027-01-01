@@ -151,6 +151,13 @@ services (`ctx.services["ocr"]`). It owns no persistence, no hashing, no
 scheduling — all of that is
 [`modules/documents/pipeline/run.py::run_stage`](../../backend/src/fdi/modules/documents/pipeline/run.py).
 
+The live pipeline runs each stage through
+[`pipeline/step.py::run_step`](../../backend/src/fdi/modules/documents/pipeline/step.py)
+(#215, #216), which shares steps 1, 2, 5 and 6 below with `run_stage`. What differs: the
+`stage_run` row exists before the work (`queued`, and sent from Postgres), a worker
+claims it under a lease, and the steps it makes due are queued in the transaction that
+ends it. `run_stage` itself is now called only by tests.
+
 ### 2.1 What `run_stage` does, in order
 
 1. **Compute `input_hash`.**
@@ -176,7 +183,7 @@ scheduling — all of that is
    any LLM calls the stage reported to `ctx.services["usage"]` become
    `llm_usage_event` rows. Flushed on **both** the success and failure paths —
    a stage that made 3 calls before erroring on the 4th still billed for 3.
-7. **Return `resolver.successors(name)`**; the Celery task enqueues each.
+7. **Return `resolver.successors(name)`**, for the caller to run.
 
 ### 2.2 Versioning is the re-run mechanism
 
@@ -190,9 +197,9 @@ anything, because `embedding` artifacts stayed cached.
 
 * `GET /docs/{doc_id}/stale` — `DagResolver.stale()` compares recorded run facts
   against current stage versions and expected input hashes. Pure; reads no blobs.
-* `POST /docs/{doc_id}/reprocess?from=<stage>` — dispatches that stage;
-  successors chain themselves. If a stage it depends on is not current (its last
-  re-run failed, say), that one is dispatched too, else the chain would wait for
+* `POST /docs/{doc_id}/reprocess?from=<stage>` — queues that stage in the Report's
+  Processing run (422 for a stage that does not exist); what depends on it follows. If a stage it depends on is not current (its last
+  re-run failed, say), that one is queued too, else the chain would wait for
   it forever (`DagResolver.repairs`). An upstream *version bump* alone is not
   such a case: the older artifact is used until that stage is reprocessed.
 
@@ -222,7 +229,7 @@ Five rules, each closing a measured failure:
 The UI uploads through `POST /api/v1/companies/{company_id}/reports`
 ([`modules/companies/routers/companies.py`](../../backend/src/fdi/modules/companies/routers/companies.py)),
 which wraps the same intake, files the Report under the Company (ADR-0020) and
-dispatches `ocr` itself. The legacy `POST /documents` below does not.
+queues `ocr` in the same transaction. The legacy `POST /documents` below does not.
 
 ```
 multipart file + optional doc_key
@@ -246,7 +253,7 @@ re-reads, and returns the winner's row rather than failing the request.
 
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
-from there. (The Company upload dispatches `ocr` for you.)
+from there. (The Company upload queues `ocr` for you.)
 
 ---
 
@@ -510,7 +517,8 @@ reportable outcome, not a KeyError.**
 | `quality` | 3 | `ast, structure, ontology` | AST defects, table shape defects, BS/PL/CF reconciliation checks | `knowledge` |
 | `knowledge` | 2 | `semantic, ontology, quality` | one consolidated per-document record | cross-document entity routes (`modules/retrieval/services/entities.py`, `modules/companies/services/crossdoc.py`) |
 | `graph_load` | 3 | `graph` | Replaces the Report's rows in Postgres `graph_node`/`graph_edge` (ADR-0026; v3 moved it off Neo4j); ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) | `/documents/{id}/graph/*`, `POST /graph/neighbors` and the agents' structure tools, through the `GraphStore` port (`modules/retrieval/infrastructure/postgres_graph.py`) |
-| `issuer` | 3 | `ast, provenance` | the CIN the Report prints, used to file it under its Company (ADR-0003, ADR-0020) | the Company registry; a trigger for the facts projection |
+| `issuer` | 3 | `ast, provenance` | the CIN the Report prints, used to file it under its Company (ADR-0003, ADR-0020) | `statement_index`; `company_link`, which files the Report |
+| `company_link` | 1 | `issuer` | files the Report under its Company (an effect, §7.6); a receipt: `company_id`, `link_status`, `reason` | `facts` |
 
 The design doc §6.3 proposed removing `linking`, `graph_load`, and the
 `ontology → quality → knowledge` loop from the default DAG. **This has not been
@@ -530,14 +538,91 @@ Financial facts projection reads (ADR-0006/0007). They live in
 | `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage) |
 | `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
-When `issuer` or `fog_reason` finishes, the stage task
-(`workers/tasks.py`, `FACT_PROJECTION_TRIGGERS`) projects the Report's
-Observations and Financial facts into Postgres; the projection needs both, so
-the first to finish records why it could not project yet and the second
-projects. Re-projection outside the DAG: the `fdi.project_facts` task or the
-`fdi-facts` CLI.
+| `facts` | 1 | `fog_reason, company_link` | stores the Report's Observations and Financial facts (an effect); a receipt: `status`, `reason`, `observations` |
 
-### 7.7 The test stage
+`company_link` and `facts` are **effects** (`documents/pipeline/effects.py`): steps
+whose work is a change in Postgres (#217). Like any step they are queued, leased, tried
+again and shown as failed. They differ in this:
+
+- They always run. Their stored artifact is a receipt, kept under a key of its own for
+  each step, and is never taken for the work.
+- One that is asked for by name starts at once, even while the steps before it are being
+  made again, and runs again when those finish. It uses an input that is out of date; it
+  only fails with `missing_input` when an input was never made, or has gone (§7.7).
+- A request for one never makes a step before it run. So correcting a Report read years
+  ago costs nothing.
+- A Report processed before they existed is not incomplete for want of them, and no other
+  request adds them to it, unless it runs `issuer` or `fog_reason` again.
+
+What they write and their `done` are two transactions. A worker lost in between has the
+step done again, which changes nothing: filing is idempotent, and a projection of the same
+inputs is `unchanged`. The write itself first takes the Report's lock and checks that the
+step is still this worker's, so a worker that was given up for lost cannot write over the
+result of the next attempt.
+
+`facts` reads the Report's Company and Fiscal year again under that lock. If an Invitee
+corrected them while it worked, it starts over with the new ones. The correction
+(`PUT /api/v1/reports/{id}/company` or `/fiscal-year`) asks for `facts` in its own
+transaction (`facts/requests.py`). While the Report awaits confirmation nothing is stored:
+the step is done with the gap `awaiting_confirmation`, the Processing run ends
+`with_gaps`, and confirming asks for `facts` again.
+
+**Lock order.** The Report's lock, then its rows, then Companies in id order, then the
+claims of the lane. The projection has to lock Companies first, as it recomputes their
+facts; it therefore only *tries* the Report's lock, and lets go of everything and starts
+again when somebody else holds it. Steps, requests for them and corrections keep to this
+order. So does deleting a Report: after its files and vectors, which can take long, and
+before its rows. A step at work then finds no row to end, as if it had lost its lease, and
+writes none. The result it had just made can stay behind in MinIO (#223).
+
+Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
+that one fails).
+
+### 7.7 When a step fails
+
+A failed step is recorded with the kind of failure (`stage_run.error_kind`), told from the
+exception and those it was raised from (`documents/pipeline/failures.py`). The kind decides
+what follows (`documents/services/retries.py`), in the same transaction:
+
+| `error_kind` | For example | Attempts |
+|---|---|---|
+| `rate_limited` | 429 | 5 |
+| `unavailable` | a timeout, no connection, 5xx, MinIO or Milvus down, any error of Milvus, a deadlock | 5 |
+| `worker_lost` | no heartbeat for a lease | 3 |
+| `timed_out` | over the step's time limit | 2 |
+| `resource` | no memory | 3 |
+| `uncertain_charge` | Azure took the PDF and its reply was lost | 2 |
+| `code_error` | anything else | 2 |
+| `refused` | 400, 401, 403, 404 | 1 |
+| `missing_input` | a stored result has gone, or was never made | 1, after making it again |
+| `outdated_input` | a result it needs must first be made again | does not count |
+
+- **The next attempt is a new row**, `queued` with a later `available_at`. No worker waits
+  with it. The longest waits are 30 s, 2 min, 8 min and 15 min; each is between half of
+  that and all of it, and never shorter than the service asked for (`Retry-After`).
+- **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
+  failures of any kinds stop the step too.
+- **Each attempt starts the step from its beginning, and pays again.** `semantic` may so be
+  paid for up to eight times (until #220). For `ocr` it is not only `uncertain_charge`: a
+  429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
+  Azure has accepted, and the next attempt submits it again (until #222).
+- **An explicit request** makes a step that waits due at once, and counts from one again.
+- **A result that has gone is made again once in a Processing run**, if that is free: not
+  `ocr`, `semantic` or `fog_mapping`. What was made again is kept in `gaps` of the failed
+  row. The steps after it run again and find their stored results. A paid one among them
+  that was not due anyway (the step that noticed the loss was) stops if it finds none, and
+  is paid for only when asked for.
+- **`outdated_input` cannot go round**: the step is queued again only when everything it
+  needs is current, and each of those steps has a limited number of attempts.
+- **A stopped step holds up only what needs it.** When nothing is left to do the run ends
+  `stopped` if the Report can neither be searched nor has figures (the last `index` and
+  `facts` stored nothing, or never ran), otherwise `with_gaps`. `processing_run.gaps` names
+  the steps: `{"stopped": kind}`, `{"not_made": true}`, or what the step itself reported.
+
+Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued,
+and is sent again after as long as it has been due by then, between 30 s and 15 min.
+
+### 7.8 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It

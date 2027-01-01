@@ -46,3 +46,7 @@ class Stage(Protocol):
         artifact is served forever. Returning a digest of that input closes
         the hole without making services a dependency edge."""
         return ""
+
+    # Two optional members, read by `pipeline/effects.py`:
+    #   effect: bool       -- the stage's work is a change in Postgres
+    #   gaps(body) -> dict -- what a finished result is missing

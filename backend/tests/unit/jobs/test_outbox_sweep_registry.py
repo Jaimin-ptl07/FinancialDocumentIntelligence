@@ -16,6 +16,14 @@ class _Session:
     async def commit(self) -> None:
         self.log.append("commit")
 
+    @asynccontextmanager
+    async def begin_nested(self):  # type: ignore[no-untyped-def]
+        try:
+            yield
+        except Exception:
+            self.log.append("undo")
+            raise
+
 
 def _factory(log: list[str]):  # type: ignore[no-untyped-def]
     @asynccontextmanager
@@ -43,6 +51,23 @@ async def test_stale_sweep_runs_registered_sweepers_in_registration_order() -> N
     assert log == ["open", "b:120", "a:120", "commit"]
 
 
+async def test_a_sweeper_that_fails_undoes_only_its_own_work() -> None:
+    log: list[str] = []
+
+    async def fails(session: _Session, lease_seconds: int) -> int:
+        raise ValueError("this topic only")
+
+    async def works(session: _Session, lease_seconds: int) -> int:
+        session.log.append("swept")
+        return 1
+
+    registry = StaleSweeperRegistry()
+    registry.register("a", fails)
+    registry.register("b", works)
+    assert await sweep_stale(_factory(log), lease_seconds=120, sweepers=registry) == 1
+    assert log == ["open", "undo", "swept", "commit"]
+
+
 def test_registry_rejects_duplicate_topic() -> None:
     async def sweep(session: object, lease_seconds: int) -> int:
         return 0
@@ -61,9 +86,33 @@ def test_boot_registers_agent_run_sweeper() -> None:
     from fdi.modules.agents.runtime.runs import sweep_stale_runs
     from fdi.modules.jobs import STALE_SWEEPERS, TOPIC_AGENT_RUN, TOPIC_API_JOB, sweep_stale_jobs
 
-    assert STALE_SWEEPERS.topics() == (TOPIC_AGENT_RUN, TOPIC_API_JOB)
+    assert STALE_SWEEPERS.topics() == (TOPIC_AGENT_RUN, TOPIC_API_JOB, "step")
     assert STALE_SWEEPERS.get(TOPIC_AGENT_RUN) is sweep_stale_runs
     assert STALE_SWEEPERS.get(TOPIC_API_JOB) is sweep_stale_jobs
+
+
+async def test_steps_are_swept_by_their_own_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from fdi.core.config import Settings
+    from fdi.modules.jobs import STALE_SWEEPERS
+    from fdi.workers import composition
+
+    defaults = {name: f.default for name, f in Settings.model_fields.items()
+                if name.startswith("step_")}
+    settings = SimpleNamespace(**defaults | {
+        "step_lease_seconds": 77, "step_attempts_total": 5, "step_time_limit_ocr_seconds": 1})
+    swept_with: list[object] = []
+
+    async def sweep(_s: object, lease: int, *, limits: object, rules: object) -> int:
+        swept_with.extend([lease, rules.total,  # type: ignore[attr-defined]
+                           limits.time_limit("ocr")])  # type: ignore[attr-defined]
+        return 0
+
+    monkeypatch.setattr(composition, "get_settings", lambda: settings)
+    monkeypatch.setattr(composition, "sweep_lost_steps", sweep)
+    await STALE_SWEEPERS.get("step")(None, 10)  # type: ignore[arg-type]
+    assert swept_with == [77, 5, 1]
 
 
 def test_outbox_imports_no_agent_module() -> None:

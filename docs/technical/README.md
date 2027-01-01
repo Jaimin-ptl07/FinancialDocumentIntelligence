@@ -30,7 +30,7 @@ Domain terms (Company, Report, Observation, Financial fact, Claim, Evidence, Age
 
 1. **Upload** an annual-report PDF into a Company (`POST /api/v1/companies/{id}/reports`)
    → checksum-deduped, versioned under a `doc_key`, OCR dispatched automatically.
-2. A **content-addressed Celery DAG** of 23 stages runs: Azure DI OCR → structure repair →
+2. A **content-addressed Celery DAG** of 25 stages runs: Azure DI OCR → structure repair →
    AST → structure graph (Postgres) / semantic classification (Azure OpenAI) / provenance /
    basis / issuer (CIN → Company) → chunks → local BGE embeddings → Milvus (dense + BM25).
 3. The **FOG** stages turn every statement and note row into a provenance-carrying

@@ -87,8 +87,13 @@ jobs:
 
       # Integration tests need Docker. ubuntu-latest has it; testcontainers
       # manages lifecycles itself, so no service containers are declared.
+      # The failure scenarios run in their own job, `failure-scenarios`.
       - name: Integration tests
-        run: uv run --directory backend pytest tests/integration -q
+        run: >-
+          uv run --directory backend pytest tests/integration -q
+          --ignore=tests/integration/documents/test_processing_failures.py
+          --ignore=tests/integration/documents/test_processing_outages.py
+          --ignore=tests/integration/documents/test_processing_load.py
 
       # NOTE: tests/e2e is deliberately NOT run here. Those tests drive a running
       # compose stack (localhost:8000 + a real Celery worker) and skip themselves
@@ -101,6 +106,43 @@ jobs:
       # build bakes the BGE weights and runs a warmup embed, so a broken image
       # fails there -- but nothing here boots the composed stack; that is the
       # deploy-day runbook's smoke test (T10).
+
+  # What becomes of a Report when a worker, a message or a service is lost: real
+  # worker, API and relay containers against a fake Azure (tests/harness/processing).
+  # One file a runner, because together they take over an hour.
+  failure-scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read  # the MinIO mirror, as in `backend`
+    strategy:
+      fail-fast: false
+      matrix:
+        file:
+          - test_processing_failures.py
+          - test_processing_outages.py
+          - test_processing_load.py
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "0.11.28"
+          enable-cache: true
+
+      - name: Sync
+        run: uv sync --project backend --locked
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Failure scenarios
+        run: uv run --directory backend pytest tests/integration/documents/${{ matrix.file }} -v
 
   frontend:
     runs-on: ubuntu-latest

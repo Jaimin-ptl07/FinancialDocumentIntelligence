@@ -102,6 +102,7 @@ class SemanticStage:
         )
         tolerance = failure_tolerance(len(sections))
         failed = 0
+        cause: Exception | None = None
         for section in sections:
             heading_raw = section.get("heading")
             heading = heading_raw if isinstance(heading_raw, str) else ""
@@ -124,11 +125,14 @@ class SemanticStage:
                     heading=heading, error=repr(exc),
                 )
                 failed += 1
+                # What may pass decides over a refusal: the step is then tried again.
+                if isinstance(exc, ModelCallFailed) or not isinstance(cause, ModelCallFailed):
+                    cause = exc
                 if failed > tolerance:
                     raise SemanticClassificationError(
                         f"{failed} of {len(sections)} sections failed to "
                         f"classify (tolerance {tolerance}); last error: {exc!r}"
-                    ) from exc
+                    ) from cause
                 result = ClassifyResult(label=SectionType.OTHER.value)
             if result.usage is not None:
                 usage.record_llm("semantic_classify", result.usage, meta=meta)
@@ -144,7 +148,7 @@ class SemanticStage:
         if sections and failed == len(sections):
             raise SemanticClassificationError(
                 f"all {failed} sections failed to classify"
-            )
+            ) from cause
         return {
             "schema_version": 2,
             "sections": sections_out,

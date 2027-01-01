@@ -46,7 +46,12 @@ describe("AddFilingDrawer", () => {
           stages:
             params.docId === "doc-ar-2023-24.pdf"
               ? [{ name: "ocr", status: "failed", error: "Azure returned 429" }]
-              : [{ name: "ocr", status: "done", error: null }, { name: "normalize", status: "running", error: null }],
+              : [
+                  { name: "ocr", status: "done", error: null },
+                  { name: "normalize", status: "running", error: null },
+                  // Not in STAGES, so not counted.
+                  { name: "company_link", status: "done", error: null },
+                ],
         }),
       ),
     );
