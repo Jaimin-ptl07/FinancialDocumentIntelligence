@@ -105,9 +105,9 @@ async def body_services(
     if stage_name in LLM_STAGES and llm_registry is not None:
         pinned = await llm_registry.pin()
         if pinned.source == "code_fallback":
-            # It could not be read, and this process never had. The key and the saved
-            # answers go by what it says, so with the prompts in the code a step that is
-            # paid for would be paid for again.
+            # It could not be read, and what this process read last, if anything, is much
+            # too old. The key and the saved answers go by what it says, so with the prompts
+            # in the code a step that is paid for would be paid for again.
             raise StepFailure(FailureKind.UNAVAILABLE, "the prompt registry could not be read")
         svcs["llm_pinned"] = pinned
     return svcs
