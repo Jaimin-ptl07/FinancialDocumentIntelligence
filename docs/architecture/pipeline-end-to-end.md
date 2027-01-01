@@ -634,7 +634,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
   has saved, and pays only for the rest. `fog_mapping` may be paid for up to eight times
   (until #221), and so may `ocr` (until #222). For `ocr` it is not only `uncertain_charge`: a
   429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
-  Azure has accepted, and the next attempt submits it again.
+  Azure has accepted, and the next attempt submits it again. Each test of a service that
+  is away (below) is such a start too, beyond the eight.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
 - **New answers start the count of a lost worker again.** If a step that lost its worker
   had a request answered for the first time in that attempt, the next attempt is number 1.
@@ -645,8 +646,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
   as many saved answers as calls were paid for to make it. It then cannot pay: a request
   without a saved answer ends the step with `missing_input`. What was made again is kept in
   `gaps` of the failed row. The steps after it run again and find their stored results. A
-  paid one among them that was not due anyway (the step that noticed the loss was) uses its saved answers, if it has any, or
-  stops, and is paid for only when asked for.
+  paid one among them that was not due anyway (the step that noticed the loss was) uses its
+  saved answers, if it has any, or stops, and is paid for only when asked for.
 - **`outdated_input` cannot go round**: the step is queued again only when everything it
   needs is current, and each of those steps has a limited number of attempts.
 - **A stopped step holds up only what needs it.** When nothing is left to do the run ends
@@ -656,6 +657,46 @@ what follows (`documents/services/retries.py`), in the same transaction:
 
 Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued,
 and is sent again after as long as it has been due by then, between 30 s and 15 min.
+
+**A service that is away** (#219). Azure OCR, Azure OpenAI, MinIO and Milvus each have a
+circuit breaker: one row in `service_health` that all workers share
+(`documents/repositories/health.py`; the rules are in `documents/domain/health.py`,
+what steps do with them in `documents/services/outages.py`).
+
+```
+closed --3 failures in a row, or asked to wait over 60 s--> open
+open --after 30 s, or as long as it asked--> testing (one step is sent)
+testing --the service answered--> closed
+testing --it failed--> open, for twice as long as before (at most 10 min)
+testing --nobody asked the service--> open, for as long as before
+testing --its worker or its message was lost--> another step is sent
+```
+
+- **Which steps wait.** Every step needs MinIO. `ocr` also needs Azure OCR, `semantic` and
+  `fog_mapping` Azure OpenAI, `index` Milvus (`STEP_SERVICE`). While one of them is away
+  its steps stay `queued`, are not sent, and take no place of `FDI_STEP_LIMIT_TOTAL`. A
+  claim checks the same, for messages sent before. All other steps go on.
+- **What counts.** `rate_limited` and `unavailable` from a service the step needs, also of
+  a step that could not start. An answer never counts, however bad: a refusal, a bug, or
+  an insert that Milvus turns down. One Report's own fault does not hold up the others.
+- **Attempts.** The failures that lead to the opening use one each, at most 3 for one step.
+  The one that opens it, a failed test, and a step that was at work when it opened use
+  none: the new row has the same `attempt`. But a step that the service had answered before
+  it failed always uses one: it may have been paid for, and has to come to an end. `owed_since` keeps since when the
+  step is due, as it does for a step that could not start.
+- **When it closes.** As soon as the test has an answer of the service, which the worker
+  reports with its next heartbeat. It does not have to finish: `semantic` can take hours.
+  The failures of a closed breaker are counted from zero only when a step is done.
+- **After 24 hours** without the service, a step that was due all that time stops as
+  `unavailable`, and its run ends. The relay sees to it, and only between two tests: after
+  a pause of its own the service is tried first. An explicit request starts the 24 hours
+  again.
+
+`FDI_CIRCUIT_BREAKERS_ENABLED=false` turns all of this off: every failure then uses an
+attempt, and no step is stopped for waiting.
+
+Locks: the Report, the step, the claims of the lane, and last the services' rows, in the
+order of their names. Nobody who holds one of those waits for anything but the next.
 
 ### 7.8 The test stage
 

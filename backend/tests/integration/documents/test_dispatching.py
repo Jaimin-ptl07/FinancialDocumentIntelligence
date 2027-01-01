@@ -357,7 +357,7 @@ async def test_a_step_that_could_not_start_waits_longer_each_time_and_keeps_its_
     assert await send(report, broker) == 0
     assert await report.deliver("a") == (), "an old message does not start it early"
 
-    await report.set_step("a", available_at=ago(0), heartbeat_at=ago(due_for + wait))
+    await report.set_step("a", available_at=ago(0), owed_since=ago(due_for + wait))
     assert await send(report, broker) == 1
     async with report.sf() as s:
         assert await postpone_step(s, step.id, "no MinIO")

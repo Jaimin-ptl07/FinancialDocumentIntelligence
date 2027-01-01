@@ -101,7 +101,7 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (from_azure(408), K.UNAVAILABLE, OCR),
     (from_azure(429), K.RATE_LIMITED, OCR),
     (from_azure(503), K.UNAVAILABLE, OCR),
-    (from_azure(200, "InternalServerError"), K.UNAVAILABLE, OCR),
+    (from_azure(200, "InternalServerError"), K.UNAVAILABLE, None),  # it gave this PDF up
     (from_azure(200, "InvalidContent"), K.REFUSED, OCR),
     (azure.ServiceRequestError("x"), K.UNAVAILABLE, OCR),
     (azure.ServiceResponseError("x"), K.UNCERTAIN_CHARGE, OCR),
@@ -239,7 +239,7 @@ def test_a_service_is_never_asked_sooner_than_it_said() -> None:
 
 def test_the_settings_hold_the_same_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     values = {name: f.default for name, f in Settings.model_fields.items()
-              if name.startswith("step_")}
+              if name.startswith(("step_", "circuit_breaker"))}
     assert RetryRules.from_settings(SimpleNamespace(**values)) == RetryRules()  # type: ignore[arg-type]
     values["step_attempts_timed_out"] = 4
     rules = RetryRules.from_settings(SimpleNamespace(**values))  # type: ignore[arg-type]

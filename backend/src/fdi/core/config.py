@@ -394,6 +394,16 @@ class Settings(BaseSettings):
     # to the longest.
     step_retry_first_wait_seconds: float = Field(default=30.0, gt=0)
     step_retry_longest_wait_seconds: float = Field(default=900.0, gt=0)
+    # E2 (#219): a service that fails this many steps in a row, or asks for a longer wait
+    # than this, counts as away. The steps that need it then wait and use no attempt,
+    # while one of them at a time tries it: first after the first cooldown, then after
+    # twice as long each time. A step that has waited for the longest outage stops.
+    circuit_breakers_enabled: bool = True
+    circuit_breaker_failures: int = Field(default=3, ge=1)
+    circuit_breaker_long_wait_seconds: float = Field(default=60.0, gt=0)
+    circuit_breaker_first_cooldown_seconds: float = Field(default=30.0, gt=0)
+    circuit_breaker_longest_cooldown_seconds: float = Field(default=600.0, gt=0)
+    circuit_breaker_longest_outage_seconds: float = Field(default=86_400.0, gt=0)
     # The relay's check for Processing runs with nothing queued or running.
     repair_check_enabled: bool = True
     repair_check_interval_seconds: float = Field(default=300.0, gt=0)

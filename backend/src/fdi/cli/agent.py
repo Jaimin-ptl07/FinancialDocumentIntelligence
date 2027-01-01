@@ -41,7 +41,9 @@
   drops daily-quota windows older than a week.
   It also keeps Reports moving (E2): each tick it sends the steps that are due,
   every few ticks it ends the steps whose worker was lost and queues them again,
-  and every `FDI_REPAIR_CHECK_INTERVAL_SECONDS` it looks for Processing runs
+  and stops those that waited a day for a service that is away
+  (`FDI_CIRCUIT_BREAKER_LONGEST_OUTAGE_SECONDS`), and every
+  `FDI_REPAIR_CHECK_INTERVAL_SECONDS` it looks for Processing runs
   with nothing queued or running (`FDI_REPAIR_CHECK_ENABLED`). Each of these
   duties fails on its own: RabbitMQ being down does not stop the sweeps. If one
   never ends, because its connection went silent, the relay exits after
@@ -125,6 +127,7 @@ from fdi.modules.documents import (
     close_open_steps,
     dispatch_due,
     repair_runs,
+    stop_waiting_steps,
 )
 from fdi.modules.extraction.services.corrections import (
     atlas_from_settings,
@@ -281,6 +284,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                 if once or tick % SWEEP_EVERY_TICKS == 0:
                     await _duty("sweep", sweep_stale(
                         factory, lease_seconds=settings.agent_lease_seconds))
+                    await _duty("outages", stop_waiting_steps(
+                        factory, resolver, limits.breakers))
                 if settings.repair_check_enabled and (once or time.monotonic() >= next_repair):
                     await _duty("repair", repair_runs(factory, resolver))
                     next_repair = time.monotonic() + settings.repair_check_interval_seconds

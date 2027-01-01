@@ -411,7 +411,10 @@ path from step 5.
   records it, queued again with a later `available_at`, or left stopped
   (`services/retries.py`); a result that has gone is made again once if that is free
   (`services/lost_results.py`). A step's model calls go through `services/paid_calls.py`,
-  which saves each answer with its usage and cost as it arrives (only `semantic` so far). The run then ends `complete`, `with_gaps` or `stopped`
+  which saves each answer with its usage and cost as it arrives (only `semantic` so far).
+  While Azure, MinIO or Milvus is away, the steps that need it wait without using attempts
+  (`domain/health.py`, `services/outages.py`, and the table `service_health` that all
+  workers share). The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.

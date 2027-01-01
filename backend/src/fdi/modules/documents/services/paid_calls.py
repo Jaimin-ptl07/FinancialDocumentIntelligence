@@ -96,6 +96,8 @@ class PaidCalls:
         self._lease, self._step, self._token = lease, step, token
         self._may_pay, self._settings = may_pay, settings
         self._saved: dict[str, SavedAnswer] = {}
+        # The service answered this attempt. A saved answer says nothing about it today.
+        self.answered = False
 
     def is_last_attempt(self, kind: str) -> bool:
         return kind in self._last_attempt_for
@@ -130,6 +132,7 @@ class PaidCalls:
         self._lease.check()
         with before_each_send(self._lease.check):  # one call may be several requests
             result = attempt_call(fn, passing=(LeaseLost,))
+        self.answered = True
         usage = usage_of(result)
         mine = SavedAnswer(str(uuid.uuid4()), dump(result))
         kept = self._save(request_hash, mine, usage, source=source, meta=meta, unreadable=saved)

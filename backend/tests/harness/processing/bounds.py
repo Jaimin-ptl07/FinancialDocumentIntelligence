@@ -27,3 +27,7 @@ TAKEN_OVER = NEXT_ATTEMPT + 60.0
 LOST_MESSAGE = RESEND + REPORT
 RETRIED = sum(BACKOFF) + REPORT
 KEEPS_KILLING = LOST_ATTEMPTS * NEXT_ATTEMPT + sum(BACKOFF)
+
+# However long a service is away, a step that needs it has no more attempts than it takes
+# to find that out.
+OUTAGE_ATTEMPTS = 3

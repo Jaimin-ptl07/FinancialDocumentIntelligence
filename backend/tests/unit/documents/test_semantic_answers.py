@@ -7,11 +7,16 @@ import pytest
 
 from fdi.modules.documents import DagResolver
 from fdi.modules.documents.domain.semantic import ClassifyResult
+from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_failures import given_up
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
+
+NO_BREAKERS = RetryRules(breakers=BreakerRules(enabled=False))
+LLM = Service.AZURE_OPENAI
 
 
 class Killed(BaseException):
@@ -91,7 +96,32 @@ async def test_an_attempt_is_the_last_only_for_the_kind_that_is_used_up(
 
     report.client.reply = failing(earlier)
     for _ in range(4):
-        await report.deliver("semantic")
+        await report.deliver("semantic", rules=NO_BREAKERS)
     report.client.reply = failing(reason)
-    await report.deliver("semantic")
+    await report.deliver("semantic", rules=NO_BREAKERS)
     assert report.ended_as()[4:] == ends
+
+
+async def test_only_an_answer_of_this_attempt_shows_that_azure_is_there(
+    report: Labelled, health: Health
+) -> None:
+    """The others were answered in the first attempt, which also counts as one."""
+    def busy(heading: str) -> str:
+        if heading == "S3":
+            raise given_up("timeout")
+        return "NOTES"
+
+    report.client.reply = busy
+    await report.deliver("semantic")
+    assert [s.attempt for s in report.steps if s.stage_name == "semantic"] == [1, 2]
+    health.open(LLM, test_in=0)
+    await health.take_test(LLM, report.id_of("semantic"))
+    await report.deliver("semantic")
+    assert health.state(LLM) == "open", "saved answers close nothing"
+    assert [s.attempt for s in report.steps if s.stage_name == "semantic"] == [1, 2, 2]
+
+    report.client.reply = lambda heading: "NOTES"
+    health.rows[LLM].retry_at = 0
+    await health.take_test(LLM, report.id_of("semantic"))
+    await report.deliver("semantic")
+    assert health.state(LLM) == "closed" and report.ended_as()[-1] == "done"

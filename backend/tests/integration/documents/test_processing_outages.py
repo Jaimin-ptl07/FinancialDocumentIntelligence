@@ -1,5 +1,7 @@
 """What becomes of a Report when a service it needs is down, busy or refuses (E2 spec
-§10: F6 to F9, F16). See test_processing_failures.py for how scenarios are written.
+§10: F6 to F9, F16). A long outage is in
+test_processing_long_outage.py. See test_processing_failures.py for how scenarios are
+written.
 """
 
 from __future__ import annotations
@@ -10,14 +12,15 @@ from collections import Counter
 import httpx
 import pytest
 
-from tests.harness.processing.bounds import LOST_STEP, REPORT, RETRIED
+from tests.harness.processing.bounds import LOST_STEP, OUTAGE_ATTEMPTS, REPORT, RETRIED
 from tests.harness.processing.cluster import Refused
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
     SECTIONS,
     assert_clean,
-    attempts,
     finish,
+    most_attempts,
+    needing_retry,
     repeated_paid_calls,
     stop,
     unreported_losses,
@@ -41,6 +44,12 @@ async def _postgres_answers(c) -> bool:
     except Exception:
         return False
     return True
+
+
+async def _uses_few_attempts(c, scenario, *docs: str) -> None:
+    most = await most_attempts(c, *docs)
+    scenario.measure(most_attempts=most, reports_needing_retry=await needing_retry(c, *docs))
+    assert most <= OUTAGE_ATTEMPTS, f"a step was at its attempt {most}"
 
 
 # --- Postgres -----------------------------------------------------------------
@@ -97,17 +106,9 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 # --- MinIO and the vector store -----------------------------------------------
 
 
-async def measure_attempts(c, scenario, doc: str, stage: str) -> None:
-    """How many attempts the outage used. None should be: Task 8 (#219) makes it one
-    attempt in all and asserts that. Until then it only has to stay within the limit."""
-    tried = attempts([s for s in await c.stores.steps(doc) if s["stage_name"] == stage])
-    scenario.measure(attempts=tried)
-    assert tried <= 5, f"{tried} attempts at `{stage}`"
-
-
 async def test_f7a_minio_down(c, azure, scenario) -> None:
     scenario.row("F7a", fault="MinIO down when `ocr` stores its result, back 60 s later",
-                 expected="recovered (that it uses no attempt is Task 8's)", epic="E2")
+                 expected="recovered without using up attempts", epic="E2")
     azure.delay("ocr", 45)  # longer than MinIO may take to stop
     doc = await upload(c)
     await has_happened("the OCR is at Azure", lambda: azure.ocr_polls > 0)
@@ -122,13 +123,13 @@ async def test_f7a_minio_down(c, azure, scenario) -> None:
 
     with scenario.recovering():
         await finish(c, azure, doc, within=RETRIED)
-    await measure_attempts(c, scenario, doc, "ocr")
+    await _uses_few_attempts(c, scenario, doc)
     await assert_clean(c, azure, doc)
 
 
 async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
     scenario.row("F7b", fault="vector store down when `index` writes to it, back 20 s later",
-                 expected="recovered (that it uses no attempt is Task 8's)", epic="E2")
+                 expected="recovered without using up attempts", epic="E2")
     azure.down("vectors")
     doc = await upload(c)
     await has_happened("an upsert failed", lambda: azure.faulted["vectors"] > 0)
@@ -137,7 +138,7 @@ async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
 
     with scenario.recovering():
         await finish(c, azure, doc, within=RETRIED)
-    await measure_attempts(c, scenario, doc, "index")
+    await _uses_few_attempts(c, scenario, doc)
     await assert_clean(c, azure, doc)
 
 
@@ -190,7 +191,7 @@ async def test_f8b_azure_times_out(clusters, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(8, 10)
+@fails_today(10)  # `fog_mapping` stores calls that failed as answers
 async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scenario) -> None:
     scenario.row("F8c", fault="Azure OpenAI answers 503 for 60 s",
                  expected="recovered; the breaker opens and closes", epic="E2")
@@ -207,6 +208,7 @@ async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scena
             await finish(c, azure, doc, within=RETRIED)
     finally:
         scenario.note(f"missing in steps recorded as done: {await unreported_losses(c, doc)}")
+    await _uses_few_attempts(c, scenario, doc)
     await assert_clean(c, azure, doc)
 
 

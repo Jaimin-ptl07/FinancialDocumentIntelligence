@@ -6,7 +6,7 @@ test_lost_results.py and test_semantic_stage_failures.py."""
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any
@@ -19,7 +19,8 @@ from fdi.infrastructure.db.bounded import BoundedTransactions
 from fdi.infrastructure.db.engine import make_engine
 from fdi.modules.documents import DocumentRepository, StageContext, sweep_lost_steps
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
-from fdi.modules.documents.models import PaidAnswer, ProcessingRun, StageRun
+from fdi.modules.documents.models import PaidAnswer, ProcessingRun, ServiceHealth, StageRun
+from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
@@ -40,6 +41,7 @@ from tests.unit.documents.test_failures import from_openai, given_up
 
 pytestmark = pytest.mark.integration
 
+NO_BREAKERS = RetryRules(breakers=BreakerRules(enabled=False))
 COST = Decimal("0.3325")  # of one call: (1000 * 2.5 + 100 * 10) / 1e6 USD, at 95 INR
 
 
@@ -85,12 +87,14 @@ class Labelled(Processed):
         self.services: dict[str, object] = {"semantic": self.client}
 
     async def deliver(self, stage: str, *, lease_seconds: int = 120,  # type: ignore[override]
-                      database_url: str | None = None) -> tuple[str, ...]:
+                      database_url: str | None = None,
+                      rules: RetryRules = NO_BREAKERS) -> tuple[str, ...]:
         step = (await self.steps(stage))[-1]
         return await asyncio.wait_for(run_step(
             step.id, session_factory=self.sf, store=self.store, registry=self.registry,
             resolver=self.resolver, services=self.services,
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
+            rules=rules,
         ), timeout=90)
 
     async def label(self, **options: Any) -> StageRun:
@@ -151,6 +155,19 @@ async def report(
     await report.request("ast")
     await report.deliver("ast")
     return report
+
+
+@pytest.fixture(autouse=True)
+async def _every_service_is_there(session_factory: Any) -> AsyncIterator[None]:
+    """Every test of the database shares these rows."""
+    async def clean() -> None:
+        async with session_factory() as s:
+            await s.execute(sqlalchemy.delete(ServiceHealth))
+            await s.commit()
+
+    await clean()
+    yield
+    await clean()
 
 
 def at(heading: str, do: Callable[[], None]) -> Callable[[str], None]:

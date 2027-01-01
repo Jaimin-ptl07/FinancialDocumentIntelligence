@@ -102,8 +102,9 @@ class Stores:
 
     async def forget_reports(self) -> None:
         """Delete every Report and all that refers to one, so no work is left for the
-        workers, wherever it is recorded. Not the product's way, which a scenario tests."""
-        await self.rows("TRUNCATE document CASCADE")
+        workers, wherever it is recorded, and what the last scenario taught them about the
+        services. Not the product's way, which a scenario tests."""
+        await self.rows("TRUNCATE document, service_health CASCADE")
 
     # --- MinIO ----------------------------------------------------------------
 

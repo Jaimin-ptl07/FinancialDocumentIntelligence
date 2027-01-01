@@ -16,6 +16,7 @@ from fdi.modules.documents.pipeline.failures import (
     Failure,
     FailureKind,
     RetryRules,
+    Service,
     retry_delay,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
@@ -24,6 +25,7 @@ from fdi.modules.documents.repositories.paid import PaidAnswerRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.lost_results import free_from_answers, make_again
+from fdi.modules.documents.services.outages import record_failure
 from fdi.modules.documents.services.processing import steps_due
 
 log = structlog.get_logger(__name__)
@@ -43,11 +45,14 @@ class RunningStep(Protocol):
 async def fail_step(
     s: AsyncSession, resolver: DagResolver, step: RunningStep, failure: Failure, *,
     token: str | None, rules: RetryRules, lost: Collection[str] = (),
+    served: Collection[Service] | None = None,
     rand: Callable[[], float] = random.random,
 ) -> bool:
     """Record how the step failed and what follows. Call it under the Report's lock, and
     `settle_run` after it: that would find a step without its next attempt stopped, and
     could close the run. `lost`: the results it needed that are not stored any more.
+    `served`: the services that answered it before it failed; None if its worker is gone
+    and nobody can tell.
 
     False, as for `StepRepository.fail`, when this was recorded before: then all that
     belongs to it was too."""
@@ -57,6 +62,8 @@ async def fail_step(
     row, run = await steps.get_step(step.id), await steps.get_run(step.run_id)
     if row is None or run is None or run.doc_id is None:
         return True  # the Report was deleted
+    away = served is not None and await record_failure(
+        s, row.id, row.stage_name, failure, rules.breakers, served=served)
     wait: float | None = None
     if row.rerun_requested:
         pass  # `settle_run` queues it afresh, due at once
@@ -68,6 +75,12 @@ async def fail_step(
     elif failure.kind is FailureKind.OUTDATED_INPUT:
         _bring_up_to_date(resolver, run, row.stage_name,
                           await registry.completed_history(step.doc_id))
+    elif away:
+        wait = 0  # the breaker holds it back, and the attempt is not used up
+        await steps.queue_step(
+            run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
+            attempt=row.attempt, correlation_id=step.correlation_id,
+            owed_since=row.owed_since or row.available_at or row.created_at)
     else:
         got_further = await _got_further(s, row, failure)
         wait = (retry_delay(failure, 1, rand=rand, rules=rules) if got_further
@@ -81,7 +94,7 @@ async def fail_step(
     log.warning("step.attempt_failed", step_id=step.id, doc_id=step.doc_id,
                 stage=row.stage_name, attempt=row.attempt, kind=failure.kind.value,
                 service=failure.service.value if failure.service else None,
-                next_attempt_in=wait)
+                next_attempt_in=wait, service_away=away)
     return True
 
 
@@ -100,7 +113,7 @@ async def last_attempt_for(
 ) -> frozenset[FailureKind]:
     """The kinds of failure after which the attempt at `stage` that is running would have no
     other: as `_next_wait` decides once it has failed."""
-    series = await steps.retry_series(run_id, stage)
+    series = await _counted(steps, run_id, stage)
     if len(series) >= rules.total:
         return frozenset(FailureKind)
     return frozenset(
@@ -115,11 +128,18 @@ async def _next_wait(
 ) -> float | None:
     """Each kind has attempts of its own: a step that waited for a service several times
     may still lose its worker. Together they have a limit too."""
-    series = await steps.retry_series(row.processing_run_id or "", row.stage_name)
+    series = await _counted(steps, row.processing_run_id or "", row.stage_name)
     if len(series) >= rules.total:
         return None
     of_this_kind = sum(attempt.error_kind == failure.kind for attempt in series)
     return retry_delay(failure, of_this_kind, rand=rand, rules=rules)
+
+
+async def _counted(steps: StepRepository, run_id: str, stage: str) -> list[StageRun]:
+    """The attempts that count. One that an outage ended was made again under its own
+    number, and only the last of each number counts."""
+    newest_first = await steps.retry_series(run_id, stage)
+    return list({attempt.attempt: attempt for attempt in reversed(newest_first)}.values())
 
 
 def _bring_up_to_date(
