@@ -89,7 +89,7 @@ from fdi.modules.documents.services.report_retry import (
     retry_processing,
 )
 from fdi.modules.documents.services.status import public_failure
-from fdi.modules.identity import CurrentUserDep, is_admin
+from fdi.modules.identity import AdminUserDep, CurrentUserDep, is_admin
 from fdi.modules.jobs import (
     RETRIES,
     UPLOADS,
@@ -177,11 +177,12 @@ async def reprocess(
     resolver: ResolverDep,
     correlation_id: CorrelationIdDep,
     dispatcher: DispatcherDep,
-    user_id: CurrentUserDep,
+    user_id: AdminUserDep,
     from_: str = Query(alias="from"),
 ) -> ReprocessView:
     """Run `from` again and then everything after it, in the Report's open Processing
-    run or a new one. 422 for a stage that does not exist."""
+    run or a new one. 422 for a stage that does not exist. For admins only: it
+    may cost money, and there is no quota and no question about the cost."""
     if from_ not in resolver.topological_order():
         raise HTTPException(status_code=422, detail=f"unknown stage {from_!r}")
     await _start(session, resolver, dispatcher, doc_id=doc_id, stage=from_, user_id=user_id,
@@ -316,7 +317,7 @@ async def list_documents(
 )
 async def trigger_ocr(
     doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
-    dispatcher: DispatcherDep, user_id: CurrentUserDep,
+    dispatcher: DispatcherDep, user_id: AdminUserDep,
 ) -> OcrTriggerView:
     await _start(session, resolver, dispatcher, doc_id=doc_id, stage="ocr", user_id=user_id,
                  correlation_id=correlation_id)
@@ -330,7 +331,7 @@ async def trigger_ocr(
 )
 async def trigger_semantic(
     doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
-    dispatcher: DispatcherDep, user_id: CurrentUserDep,
+    dispatcher: DispatcherDep, user_id: AdminUserDep,
 ) -> SemanticTriggerView:
     await _start(session, resolver, dispatcher, doc_id=doc_id, stage="semantic", user_id=user_id,
                  correlation_id=correlation_id)
@@ -344,7 +345,7 @@ async def trigger_semantic(
 )
 async def trigger_embedding(
     doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
-    dispatcher: DispatcherDep, user_id: CurrentUserDep,
+    dispatcher: DispatcherDep, user_id: AdminUserDep,
 ) -> EmbeddingTriggerView:
     await _start(session, resolver, dispatcher, doc_id=doc_id, stage="embedding", user_id=user_id,
                  correlation_id=correlation_id)
@@ -358,7 +359,7 @@ async def trigger_embedding(
 )
 async def trigger_graph_load(
     doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
-    dispatcher: DispatcherDep, user_id: CurrentUserDep,
+    dispatcher: DispatcherDep, user_id: AdminUserDep,
 ) -> GraphLoadTriggerView:
     await _start(session, resolver, dispatcher, doc_id=doc_id, stage="graph_load", user_id=user_id,
                  correlation_id=correlation_id)

@@ -58,7 +58,10 @@ ADMIN_ONLY = {
         "tests/integration/test_llm_registry_api.py::test_non_admin_gets_403_everywhere",
     "/api/v1/batches/":
         "tests/integration/documents/test_batches.py::test_batches_are_for_admins",
-}
+} | dict.fromkeys(
+    ("/docs/{doc_id}/reprocess", "/documents/{doc_id}/ocr", "/documents/{doc_id}/semantic",
+     "/documents/{doc_id}/embedding", "/documents/{doc_id}/graph_load"),
+    "tests/integration/test_api.py::test_only_an_admin_starts_a_step_by_its_name")
 # A body each mutating route accepts, so the ownership check -- not request
 # validation -- is what answers.
 BODIES: dict[tuple[str, str], object] = {

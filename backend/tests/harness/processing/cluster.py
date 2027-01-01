@@ -236,11 +236,14 @@ class Cluster:
             return list(await asyncio.gather(
                 *(self._upload(api, pdf, year) for pdf, year in reports)))
 
+    async def become_admin(self) -> None:
+        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self.email)
+
     async def start_batch(self, reports: Sequence[tuple[bytes, str]], *,
                           limit_inr: float = 10000) -> tuple[str, list[str]]:
         """Upload every (pdf, year) into a Batch and start it, as an admin does; returns its
         id and theirs in order."""
-        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self.email)
+        await self.become_admin()
         created = await self.request(
             "POST", "/api/v1/batches", {"name": "A Batch", "spending_limit_inr": limit_inr})
         batch_id = str(created.json()["id"])

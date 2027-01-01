@@ -210,7 +210,7 @@ results exported as CSV or XLSX. The older routes `POST /extract/document` and
    Intake stores the PDF content-addressed by sha256, dedups on checksum, and gives the
    upload a `doc_id` (UUID) under a `doc_key` + `version` business identity. The route
    dispatches `ocr` immediately. (The legacy `POST /documents` does **not** dispatch;
-   call `POST /documents/{doc_id}/ocr` after it.)
+   an admin calls `POST /documents/{doc_id}/ocr` after it.)
 2. **OCR** — Azure Document Intelligence `prebuilt-layout` (API `2024-11-30`). The
    artifact keeps a stable subset: pages, paragraphs with roles/spans/bounding regions,
    tables with cells, sections, figures.

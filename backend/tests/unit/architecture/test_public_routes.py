@@ -15,6 +15,7 @@ from fastapi.routing import iter_route_contexts
 
 from fdi.core.config import get_settings
 from fdi.modules.identity import require_access_token
+from fdi.modules.identity.dependencies import require_admin
 from tests.conftest import TEST_SIGNING_SECRET
 
 PUBLIC = {
@@ -23,6 +24,16 @@ PUBLIC = {
     ("POST", "/auth/logout"),
     ("GET", "/health"),
     ("GET", "/ready"),
+}
+
+# They start a step by its name, which may cost money: no quota, and nobody is asked
+# whether the cost is accepted.
+STARTS_A_STEP = {
+    ("POST", "/docs/{doc_id}/reprocess"),
+    ("POST", "/documents/{doc_id}/ocr"),
+    ("POST", "/documents/{doc_id}/semantic"),
+    ("POST", "/documents/{doc_id}/embedding"),
+    ("POST", "/documents/{doc_id}/graph_load"),
 }
 
 
@@ -67,3 +78,13 @@ def test_only_the_five_public_routes_skip_the_access_token_gate(app_env: None) -
             public |= keys
     assert len(gated) > 100  # guards against a vacuous walk
     assert public == PUBLIC
+
+
+def test_only_an_admin_starts_a_step_by_its_name(app_env: None) -> None:
+    from fdi.main import app
+
+    for_admins = {
+        (method, str(ctx.path)) for ctx in iter_route_contexts(app.routes)
+        if (dependant := getattr(ctx, "dependant", None)) is not None
+        and require_admin in set(_calls(dependant)) for method in ctx.methods or ()}
+    assert for_admins >= STARTS_A_STEP

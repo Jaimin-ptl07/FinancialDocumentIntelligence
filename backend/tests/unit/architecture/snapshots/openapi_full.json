@@ -20493,7 +20493,7 @@
     },
     "/docs/{doc_id}/reprocess": {
       "post": {
-        "description": "Run `from` again and then everything after it, in the Report's open Processing\nrun or a new one. 422 for a stage that does not exist.",
+        "description": "Run `from` again and then everything after it, in the Report's open Processing\nrun or a new one. 422 for a stage that does not exist. For admins only: it\nmay cost money, and there is no quota and no question about the cost.",
         "operationId": "reprocess_docs__doc_id__reprocess_post",
         "parameters": [
           {

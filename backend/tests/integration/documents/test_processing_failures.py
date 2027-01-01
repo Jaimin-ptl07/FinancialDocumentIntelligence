@@ -375,6 +375,7 @@ def _paid_calls(azure) -> tuple[int, int]:
 async def _process_again(c, doc: str, step: str) -> None:
     """Ask for `step` once more and wait until it has begun: until then, everything
     still looks finished."""
+    await c.become_admin()
     asked_at = await c.stores.now()
     await c.request("POST", f"/docs/{doc}/reprocess?from={step}")
     await reach(c, lambda s: any(run["doc_id"] == doc and run["stage_name"] == step

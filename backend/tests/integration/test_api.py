@@ -98,6 +98,19 @@ async def client(make_client):
 
 
 @pytest.fixture
+async def admin(invitee, session_factory) -> None:
+    """Makes the Invitee that `client` is logged in as an admin."""
+    from fdi.modules.identity.repository import UserRepository
+
+    async with session_factory() as s:
+        users = UserRepository(s)
+        user = await users.get_by_email(invitee[0])
+        assert user is not None
+        await users.set_admin(user.id, admin=True)
+        await s.commit()
+
+
+@pytest.fixture
 def session_factory(migrated_engine):
     from fdi.infrastructure.db.engine import make_session_factory
 
@@ -496,7 +509,9 @@ async def test_stale_reflects_recorded_runs(
     assert "ping" not in (await client.get(f"/docs/{doc_id}/stale")).json()["stale"]
 
 
-async def test_reprocess_dispatches_from_stage(client: AsyncClient, _alembic_applied) -> None:
+async def test_reprocess_dispatches_from_stage(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     doc_id = (await client.post("/ping-job")).json()["job_id"]
     r = await client.post(f"/docs/{doc_id}/reprocess?from=ping")
     assert r.status_code == 202
@@ -504,7 +519,7 @@ async def test_reprocess_dispatches_from_stage(client: AsyncClient, _alembic_app
 
 
 async def test_reprocess_refuses_a_stage_that_does_not_exist(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     """It was accepted, and its message then failed in the worker."""
     doc_id = (await client.post("/ping-job")).json()["job_id"]
@@ -527,8 +542,26 @@ async def test_a_step_that_waits_to_be_tried_again_is_not_shown_as_failed(
     assert stages == [{"name": "ping", "status": "queued", "error": None}]
 
 
+async def test_only_an_admin_starts_a_step_by_its_name(
+    client: AsyncClient, _alembic_applied, session_factory
+) -> None:
+    """It may cost money, and asks for no quota and no consent to the cost."""
+    from fdi.modules.documents.repositories.steps import StepRepository
+
+    pdf = f"PDF-NOT-AN-ADMIN-{uuid.uuid4()}".encode()
+    up = await client.post("/documents", files={"file": ("a.pdf", pdf, "application/pdf")})
+    doc_id = up.json()["id"]
+    for path in (f"/docs/{doc_id}/reprocess?from=ocr", f"/documents/{doc_id}/ocr",
+                 f"/documents/{doc_id}/semantic", f"/documents/{doc_id}/embedding",
+                 f"/documents/{doc_id}/graph_load"):
+        r = await client.post(path)
+        assert r.status_code == 403, (path, r.text)
+    async with session_factory() as s:
+        assert await StepRepository(s).open_run(doc_id) is None
+
+
 async def test_reprocess_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post(
         "/docs/00000000-0000-0000-0000-000000000000/reprocess?from=ping"
@@ -651,7 +684,7 @@ async def test_non_pdf_is_415(client: AsyncClient, _alembic_applied) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied, admin) -> None:
     pdf = f"PDF-OCR-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -663,7 +696,7 @@ async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied) 
 
 
 async def test_trigger_ocr_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/ocr")
     assert r.status_code == 404
@@ -674,7 +707,7 @@ async def test_trigger_ocr_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_applied, admin) -> None:
     pdf = f"PDF-SEMANTIC-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -686,7 +719,7 @@ async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_appl
 
 
 async def test_trigger_semantic_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/semantic")
     assert r.status_code == 404
@@ -697,7 +730,9 @@ async def test_trigger_semantic_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_embedding_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_embedding_on_a_document(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     pdf = f"PDF-EMBEDDING-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -709,7 +744,7 @@ async def test_trigger_embedding_on_a_document(client: AsyncClient, _alembic_app
 
 
 async def test_trigger_embedding_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/embedding")
     assert r.status_code == 404
@@ -720,7 +755,9 @@ async def test_trigger_embedding_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_graph_load_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_graph_load_on_a_document(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     pdf = f"PDF-GRAPHLOAD-{uuid.uuid4()}".encode()
     up = await client.post("/documents", files={"file": ("a.pdf", pdf, "application/pdf")})
     doc_id = up.json()["id"]
@@ -730,7 +767,7 @@ async def test_trigger_graph_load_on_a_document(client: AsyncClient, _alembic_ap
 
 
 async def test_trigger_graph_load_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/graph_load")
     assert r.status_code == 404
