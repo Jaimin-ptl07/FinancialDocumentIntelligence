@@ -5,6 +5,7 @@ loop that started the fake is stopped while they run: the fake must still answer
 """
 
 import asyncio
+import json
 import time
 from collections.abc import AsyncIterator
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +21,7 @@ from fdi.modules.documents.domain.ocr_schema import normalize_ocr
 from fdi.modules.documents.domain.semantic import CHECK_HEADING, CLASSIFY_PROMPT, SectionType
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
-from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
+from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION, MAP_PROMPT
 from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
 from fdi.shared.llm.call import Operation
 from tests.harness.processing import stand_ins
@@ -495,6 +496,14 @@ def test_a_check_is_no_section(azure: FakeAzure) -> None:
     assert azure.chat_requests == azure.chat_calls == azure.labels.answered
     azure.reset()
     assert azure.checks.asked == []
+
+
+def test_a_check_is_no_line_mapping(azure: FakeAzure) -> None:
+    for user in (CHECK_QUESTION, "TITLE: Revenue\n" + CHECK_QUESTION):
+        _ask(azure, json.dumps({
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": user}]}).encode())
+    assert (len(azure.checks.answered), len(azure.mappings.answered)) == (1, 1)
 
 
 def test_only_one_kind_of_question_can_be_down(azure: FakeAzure) -> None:

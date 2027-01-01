@@ -135,19 +135,20 @@ async def test_only_an_answer_of_this_attempt_shows_that_azure_is_there(
 # --- an outage never becomes a gap (spec §6.1) ----------------------------------------------
 
 
-async def try_on(report: Labelled, health: Health, *, deliveries: int = 20) -> None:
-    """Deliver `semantic`, as the test of Azure while that is away, until it has ended."""
-    for _ in range(deliveries):
-        if "semantic" not in report.queued():
+async def try_on(report: Worker, health: Health, stage: str = "semantic") -> None:
+    """Deliver `stage`, as the test of Azure while that is away, until it has ended, at
+    most 20 times."""
+    for _ in range(20):
+        if stage not in report.queued():
             return
         if health.state(LLM) != "closed":
             health.now = health.rows[LLM].retry_at
-            assert await health.take_test(LLM, report.id_of("semantic"))
-        await report.deliver("semantic")
+            assert await health.take_test(LLM, report.id_of(stage))
+        await report.deliver(stage)
 
 
-def attempts(report: Labelled) -> list[int]:
-    return [s.attempt for s in report.steps if s.stage_name == "semantic"]
+def attempts(report: Worker, stage: str = "semantic") -> list[int]:
+    return [s.attempt for s in report.steps if s.stage_name == stage]
 
 
 async def test_one_stubborn_section_does_not_stop_a_report(
@@ -176,14 +177,15 @@ async def test_two_stubborn_sections_stop_their_own_report_only(
 
 
 @pytest.mark.parametrize("report", [60], indirect=True)  # which bear 3 failures
-async def test_three_stubborn_sections_apart_are_no_outage(
+async def test_three_stubborn_sections_apart_become_gaps(
     report: Labelled, health: Health
 ) -> None:
     """From the second attempt on only saved answers lie between them, so they fail in a
-    row. Azure answers the check, so each attempt counts."""
+    row. But Azure answers the check, so it is no outage."""
     report.client.reply = failing("timeout", "S5", "S30", "S55")
     await try_on(report, health)
-    assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "unavailable"
+    assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "done"
+    assert report.steps[-1].gaps == {"sections": ["S5", "S30", "S55"]}
     assert report.client.asked[60:] == ["S5", "S30", "S55", CHECK_HEADING] * 4
 
 
@@ -246,3 +248,23 @@ async def test_without_breakers_no_sign_is_asked_for(report: Labelled) -> None:
         await report.deliver("semantic", rules=NO_BREAKERS)
     assert report.steps[-1].gaps == {"sections": ["S1"]}
     assert CHECK_HEADING not in report.client.asked
+
+
+async def test_a_retry_asks_only_for_the_sections_that_are_missing(report: Labelled) -> None:
+    def refuse(heading: str) -> str:
+        if heading == "S2":
+            raise from_openai(400)
+        return "NOTES"
+
+    report.client.reply = refuse
+    await report.deliver("semantic")
+    report.client.reply = lambda heading: "NOTES"
+    report.client.asked.clear()
+    await report.request("semantic")
+    await report.deliver("semantic")
+    assert report.client.asked == [], "asking for the step again leaves the gap"
+    await report.request("semantic", retry=True)
+    await report.deliver("semantic")
+    assert report.client.asked == ["S2"]
+    gaps = [s.gaps for s in report.steps if s.stage_name == "semantic"]
+    assert gaps == [{"sections": ["S2"]}, {"sections": ["S2"]}, None]

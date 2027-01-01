@@ -463,15 +463,15 @@ step is then done with `gaps: {"sections": [headings]}`, and its Processing run 
 
 A call that fails only for now (429, timeout, 5xx) is asked again in the step's next
 attempt, and becomes a gap only if it still fails in the last. Three such failures in
-a row are an outage (`shared/llm/paid.py::CallTally`): the attempt ends, the last one
-too, and no gap is made of it.
+a row end the attempt, the last one too, and no gap is made of them, unless the service
+then answers the question below (`documents/pipeline/failed_calls.py`).
 
 Saved answers are not calls, so sections that always fail may have no answer between or
 after them, wherever they stand in the Report. Before the attempt fails, or ends with a
 failure that nothing was answered after, the step therefore asks one short question more
 (`CHECK_HEADING`). Answered, if only by a refusal, the sections are at fault: the attempt
-counts. The last one ends with the gaps, or stops the step if three failed in a row or
-more than the limit below. Not answered, Azure is away: the step fails and its breaker
+goes on and counts, and the count of three starts anew. The last one ends with the gaps, or
+stops the step if more failed than the limit below. Not answered, Azure is away: the step fails and its breaker
 (§7.7, "A service that is away") decides. The question is paid for and its answer is not
 saved. It is not asked with the breakers switched off, or when the worker lacked memory.
 
@@ -505,8 +505,22 @@ temperature, heading and snippet. So:
   answer that arrives after the deletion is one that is not saved, as above: at most the
   calls at work at that moment, whose cost is then only in the log.
 
-`fog_mapping` does not save its answers yet, and its cost is not in
-`processing_run.cost_inr`.
+`fog_mapping` saves its answers in the same way (#221), and tells an outage from a gap in the
+same way (`documents/pipeline/failed_calls.py`); its short question is `CHECK_QUESTION`.
+
+**A Retry fills gaps** (#221, `documents/pipeline/filling.py`). A Processing run with
+`retry_of` set is a Retry. If it covers `semantic` or `fog_mapping`, and the latest result made
+from the same inputs has gaps, the step runs again: what has a saved answer is not asked, what
+is missing is, once in that run.
+
+- The new result is stored under a key with `fill:<number of completed runs so far>` in it. The
+  one with the gaps stays. `stage_run.input_hash` is the same for both, as the inputs are.
+- From then on the newer result is the one for these inputs: reprocessing uses it.
+- Without `retry_of` a result with gaps is used as it is. Nothing fills gaps by itself.
+- A prompt, model, taxonomy or stage version that changed since makes other inputs: the step
+  then runs as for a new result, and asks whatever has no saved answer.
+- A result from before answers were saved says how many gaps it has (`unnamed`), and a Retry
+  leaves it: filling it would cost as much as all of it.
 
 ### 7.2 `chunks` (v4) — deps `(ast, semantic, provenance, structure, basis)`
 
@@ -632,7 +646,7 @@ Financial facts projection reads (ADR-0006/0007). They live in
 | `statement_index` | 4 | `basis, ocr, structure` | the statement face pages per basis, found by table content |
 | `note_index` | 3 | `basis, ocr, structure` | per basis: each note ref → its character-offset window, title and the tables inside it (`build_note_index`; the extraction engine still builds its own note map in memory, §9.6) |
 | `fog_objects` | 6 | `note_index, ocr, statement_index, structure` | deterministic FOG objects (lines, values, note links) |
-| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage) |
+| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage). A group of lines (a statement or a note) whose call was refused, or failed to the last attempt, is a gap `{"line_groups": [{"basis", "title"}]}`; a failure that may pass is tried again by the step, and an outage is waited for (§7.1). There is no limit to the gaps, but if every call failed by a fault of our own the step fails |
 | `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
 | `facts` | 1 | `fog_reason, company_link` | stores the Report's Observations and Financial facts (an effect); a receipt: `status`, `reason`, `observations` |
@@ -698,16 +712,16 @@ what follows (`documents/services/retries.py`), in the same transaction:
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
 - **Each attempt starts the step from its beginning.** `semantic` then finds the answers it
-  has saved, and pays only for the rest. `fog_mapping` may be paid for up to eight times
-  (until #221); each test of a service that is away (below) is such a start too, beyond the
-  eight. `ocr` collects what Azure has accepted, and is paid for twice at most (§4).
+  has saved, and pays only for the rest. So does `fog_mapping`. `ocr` collects what Azure has
+  accepted, and is paid for twice at most without a person (§4). Each test of a service that
+  is away (below) is such a start too, beyond the eight.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
 - **New answers start the count of a lost worker again.** If a step that lost its worker
   had a request answered for the first time in that attempt, the next attempt is number 1.
   So many deploys in a row cannot stop a long `semantic`, and a step that kills its worker
   without getting further still stops.
 - **A result that has gone is made again once in a Processing run**, if that is free: not
-  `ocr` or `fog_mapping`, and `semantic` only if it had no gaps and the Report has at least
+  `ocr`, and `semantic` or `fog_mapping` only if it had no gaps and the Report has at least
   as many saved answers as calls were paid for to make it. It then cannot pay: a request
   without a saved answer ends the step with `missing_input`. What was made again is kept in
   `gaps` of the failed row. The steps after it run again and find their stored results. A
@@ -748,7 +762,8 @@ testing --its worker or its message was lost--> another step is sent
   The one that opens it, a failed test, and a step that was at work when it opened use
   none: the new row has the same `attempt`. But a step that the service had answered before
   it failed always uses one: it may have been paid for, and has to come to an end. Only
-  answers of this attempt count, not the saved ones of `semantic`. A step that has been due
+  answers of this attempt count, not the saved ones of `semantic` and
+  `fog_mapping`. A step that has been due
   for 24 hours uses attempts again: other Reports may close the breaker each time, and the
   rule below then never stops it. `owed_since` keeps since when the
   step is due, as it does for a step that could not start.

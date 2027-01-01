@@ -128,7 +128,8 @@ class Worker(Report):
         for s in self.steps:
             if s.status == "done" and s.artifact_key:
                 history.setdefault(s.stage_name, []).append(CompletedRun(
-                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at, s.gaps))
+                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at, s.gaps,
+                    s.input_hash or "", s.stage_version or 0, s.processing_run_id))
         return history
 
     async def record_ocr_usage(self, id: str, *, page_count: int, **_: object) -> None:
@@ -194,7 +195,10 @@ class Worker(Report):
         return ClaimedStep(step.id, step.processing_run_id or "", step.doc_id,
                            step.stage_name, step.attempt, "")
 
-    async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
+    async def record_input(self, step_id: str, token: str, **values: object) -> None:
+        step = await self.get_step(step_id)
+        for name, value in values.items():
+            setattr(step, name, value)
 
     async def renew(self, step_id: str, token: str) -> None:
         await self.check_lease(step_id, token)
@@ -233,9 +237,12 @@ class Worker(Report):
 
     # -- what a test does --------------------------------------------------------
 
-    async def request(self, stage: str) -> processing.RequestedRun:
+    async def request(  # type: ignore[override]
+        self, stage: str, *, retry: bool = False
+    ) -> processing.RequestedRun:
         return await processing.request_processing(
-            self, self.resolver, doc_id="doc", from_stage=stage)  # type: ignore[arg-type]
+            self, self.resolver, doc_id="doc", from_stage=stage,  # type: ignore[arg-type]
+            retry_of=self.runs[-1].id if retry else None)
 
     def delete_report(self) -> None:
         self.deleted = True
@@ -254,13 +261,13 @@ class Worker(Report):
             registry=self.registry, resolver=self.resolver, services=self.services, database_url="",
             lease_seconds=120, running_limit=running_limit, rules=rules)
 
-    async def drain(self) -> None:
+    async def drain(self, *, rules: RetryRules = DEFAULT_RULES) -> None:
         """Deliver every step, one that waits for a retry without its wait."""
         for _ in range(100):
             if not (names := self.queued()):
                 return
             for name in dict.fromkeys(names):
-                await self.deliver(name)
+                await self.deliver(name, rules=rules)
         raise AssertionError(f"it goes on for ever: {self.queued()}")
 
     def states(self, stage: str) -> list[str]:

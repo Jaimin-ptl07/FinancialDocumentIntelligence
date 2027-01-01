@@ -77,7 +77,8 @@ class AzureOpenAIExtractorClient:
         )
         usage = call_usage(resp, model=model, deployment=deployment, start=start, info=info,
                            choice=meta.model)
-        content = resp.choices[0].message.content
+        # Also of a reply that holds no message: it is paid for, so its usage must be told.
+        content = chat_reply(resp).content
         if not content:
             return ExtractResult(data={}, usage=usage)
         try:

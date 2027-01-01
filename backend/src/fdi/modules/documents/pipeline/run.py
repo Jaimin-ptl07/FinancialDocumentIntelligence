@@ -45,6 +45,7 @@ from fdi.modules.documents.domain.keys import (
 from fdi.modules.documents.domain.schema import validate_finite
 from fdi.modules.documents.models import Document
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, stage_gaps
+from fdi.modules.documents.pipeline.filling import result_key
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.stage import Stage, StageContext
@@ -70,7 +71,7 @@ PAID_STAGES: Final = LLM_STAGES | {"ocr"}
 # Those that save every answer as it arrives (`services/paid_calls.py`), so their result
 # can be made again from these at no cost. A stage belongs here only if each of its paid
 # calls goes through `services["paid_calls"]`.
-SAVED_ANSWER_STAGES: Final = frozenset({"semantic"})
+SAVED_ANSWER_STAGES: Final = frozenset({"semantic", "fog_mapping"})
 
 # How often a delivery looks again at a claim that is about to be released.
 CLAIM_POLL_SECONDS: Final = 0.05
@@ -137,10 +138,11 @@ async def body_services(
 
 async def stage_input(
     s: AsyncSession, stage: Stage, doc_id: str, history: RunHistory,
-    services: Mapping[str, object], *, run_id: str,
+    services: Mapping[str, object], *, run_id: str, retry_run: str | None = None,
 ) -> StageInput:
     """Every dependency must have a completed run in `history`. Only an effect may lack
-    one, of another effect, and the result of each of its runs is stored apart."""
+    one, of another effect, and the result of each of its runs is stored apart.
+    `retry_run`: see `result_key`."""
     artifacts: dict[str, str] = {}
     effect = is_effect(stage)
     if stage.deps:
@@ -160,6 +162,10 @@ async def stage_input(
                     error=repr(exc))
     if material:
         input_hash = derived_input_hash([input_hash, material])
+    if stage.name in SAVED_ANSWER_STAGES:
+        return StageInput(input_hash, result_key(
+            doc_id, stage.name, stage.version, input_hash, history.get(stage.name, ()),
+            retry_run=retry_run), artifacts)
     stored_as = derived_input_hash([input_hash, run_id]) if effect else input_hash
     return StageInput(
         input_hash, artifact_key(doc_id, stage.name, stage.version, stored_as), artifacts)

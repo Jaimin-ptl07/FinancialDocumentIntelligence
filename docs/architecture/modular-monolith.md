@@ -411,7 +411,7 @@ path from step 5.
   records it, queued again with a later `available_at`, or left stopped
   (`services/retries.py`); a result that has gone is made again once if that is free
   (`services/lost_results.py`). A step's model calls go through `services/paid_calls.py`,
-  which saves each answer with its usage and cost as it arrives (only `semantic` so far),
+  which saves each answer with its usage and cost as it arrives (`semantic` and `fog_mapping`),
   and the submission of `ocr` through `services/ocr_operations.py`, which records it before
   it is sent.
   While Azure, MinIO or Milvus is away, the steps that need it wait without using attempts

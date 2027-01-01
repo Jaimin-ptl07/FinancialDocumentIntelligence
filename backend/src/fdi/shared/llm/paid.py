@@ -10,7 +10,7 @@ from fdi.shared.llm.call import CallMeta
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import UsageAccumulator
 
-# So many temporary failures in a row are an outage, not trouble with single items.
+# So many temporary failures in a row look like an outage, not trouble with single items.
 OUTAGE_AFTER: Final = 3
 
 
@@ -115,7 +115,7 @@ def attempt_call[T](fn: Callable[[], T], *, passing: tuple[type[Exception], ...]
         raise CallFailed(exc) from exc
 
 
-class CallTally:
+class CallTally[Item]:
     """Which items of a step failed, and whether it can end without them.
 
     What the service refuses stays refused: it is a gap. What fails for now is tried again
@@ -123,16 +123,16 @@ class CallTally:
     settles it if the tally is `in_doubt`."""
 
     def __init__(self) -> None:
-        self._failed: list[str] = []
+        self._failed: list[Item] = []
         self._in_a_row = 0
         self._in_doubt = False
         self._try_again = False
         self._error: BaseException | None = None
         self._temporary_error: BaseException | None = None
 
-    def failed(self, item: str, *, temporary: bool, refused: bool, last: bool = False,
+    def failed(self, item: Item, *, temporary: bool, refused: bool, last: bool = False,
                of_service: bool = True, error: BaseException | None = None) -> None:
-        """Raises `CallsFailed` after `OUTAGE_AFTER` temporary failures with
+        """Raises `CallsFailed` from `error` after `OUTAGE_AFTER` temporary failures with
         no reply in between. Neither `temporary` nor `refused`: it is not known why.
         `of_service`: a temporary failure may be the service's, and not only the worker's.
         `last`: no other attempt follows a temporary failure of this kind."""
@@ -169,7 +169,7 @@ class CallTally:
         """The error that says how the step failed: one that can pass, if there was any."""
         return self._temporary_error or self._error
 
-    def gaps(self) -> list[str]:
+    def gaps(self) -> list[Item]:
         """The items the result is missing. Raises `CallsFailed` if some are to be tried
         again."""
         if self._try_again:

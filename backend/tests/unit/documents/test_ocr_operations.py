@@ -151,7 +151,7 @@ class Reading:
         w = self.worker
         await processing.request_processing(
             w, w.resolver, doc_id="doc", from_stage=stage,  # type: ignore[arg-type]
-            retry_of="an earlier run")
+            retry_of=w.runs[-1].id)
 
     def states(self) -> list[str]:
         return [o.state for o in self.rows]

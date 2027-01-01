@@ -64,8 +64,8 @@ class Report:
                     s.gaps))
         return history
 
-    async def get_run(self, run_id: str) -> ProcessingRun:
-        return self.runs[int(run_id)]
+    async def get_run(self, run_id: str) -> ProcessingRun | None:
+        return next((r for r in self.runs if r.id == run_id), None)
 
     async def open_run(self, doc_id: str) -> ProcessingRun | None:
         return next((r for r in self.runs if r.finished_at is None), None)
@@ -130,10 +130,11 @@ class Report:
     # -- what a test does --------------------------------------------------------
 
     async def request(
-        self, stage: str, *, only: set[str] | None = None
+        self, stage: str, *, only: set[str] | None = None, retry_of: str | None = None
     ) -> processing.RequestedRun:
         return await processing.request_processing(
-            self, self.resolver, doc_id="doc", from_stage=stage, only=only)  # type: ignore[arg-type]
+            self, self.resolver, doc_id="doc", from_stage=stage,  # type: ignore[arg-type]
+            only=only, retry_of=retry_of)
 
     async def settle(self) -> None:
         await processing.settle_run(self, self.resolver, self.runs[-1].id)  # type: ignore[arg-type]
@@ -265,6 +266,17 @@ async def test_a_limited_request_runs_nothing_else(report: Report) -> None:
     await report.end("b")
     assert report.queued() == []
     assert report.runs[-1].outcome == "complete"
+
+
+async def test_only_a_run_of_the_same_report_can_be_retried(report: Report) -> None:
+    await report.process()
+    report.runs.append(ProcessingRun(id="foreign", doc_id="other", finished_at=report.now()))
+    for run_id in ("foreign", "unknown"):
+        with pytest.raises(processing.NoSuchRun, match=run_id):
+            await report.request("b", retry_of=run_id)
+    assert report.queued() == [] and len(report.runs) == 2
+    requested = await report.request("b", retry_of=report.runs[0].id)
+    assert requested.created and report.runs[-1].retry_of == report.runs[0].id
 
 
 async def test_a_limited_request_does_not_join_an_open_run(report: Report) -> None:
