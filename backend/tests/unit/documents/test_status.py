@@ -380,3 +380,20 @@ def test_an_open_retry_is_asked_only_for_what_it_does_not_cover() -> None:
     report.step("semantic", at=-1, gaps=gap)
     assert retried(report) == ()
     assert retried(report.step("ocr", "failed", -0.5, kind="uncertain_charge")) == ("ocr",)
+
+
+# --- while a Retry is open ----------------------------------------------------
+
+
+def test_a_step_that_failed_again_in_an_open_retry_can_be_retried() -> None:
+    report = finished().run(-5, ended=False, retry_of="run-1", requested=("quality",))
+    report.step("quality", "queued", -4)
+    assert not shown(report).can_retry, "it has asked for all there is"
+    report.step("index", "failed", -3, kind="code_error")
+    assert shown(report).can_retry
+
+
+def test_while_a_run_that_is_no_retry_is_open_nothing_can_be_retried() -> None:
+    report = finished().run(-5, ended=False).step("index", "failed", -3, kind="code_error")
+    report.step("quality", "queued", -2)
+    assert not shown(report).can_retry

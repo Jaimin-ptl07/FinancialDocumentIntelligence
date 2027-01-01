@@ -4,7 +4,7 @@ caller owns the transaction — commit is theirs, not ours."""
 
 from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import sqlalchemy
 from sqlalchemy import ColumnElement, Float, case, distinct, func, select
@@ -106,22 +106,29 @@ class DocumentCostSummary(TypedDict):
     llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
-class StepCallCost(TypedDict):
-    """What the model calls for one step of a Report cost, on one input. `in_run`: made in
-    a Processing run, whose `cost_inr` has them too."""
+class CallCost(TypedDict):
+    """The model calls for one step of a Report, on one input, and what they cost when they
+    were made."""
+
+    calls: int
+    cost_usd: float
+    input_tokens: int
+    output_tokens: int
+
+
+class StepCallCost(CallCost):
+    """`in_run`: made in a Processing run, whose `cost_inr` has them too."""
 
     stage: str
     in_run: bool
-    calls: int
-    cost_usd: float
 
 
-class UsualCost(TypedDict):
-    """`highest_usd`: the most that one result of the step has cost. `call_usd`: what one of
-    its calls costs on average."""
-
-    highest_usd: float
-    call_usd: float
+def _call_cost(prices: UsagePrices) -> tuple[ColumnElement[Any], ...]:
+    """The columns of a `CallCost`, in its order."""
+    e = LlmUsageEvent
+    return (func.count(), func.coalesce(func.sum(usage_cost_usd(e, prices)), 0),
+            func.coalesce(func.sum(e.input_tokens), 0),
+            func.coalesce(func.sum(e.output_tokens), 0))
 
 
 # What the steps' model calls are recorded as. Nothing else uses these sources.
@@ -766,33 +773,31 @@ class RegistryRepository:
             return {}
         in_run = StageRun.processing_run_id.is_not(None)
         rows = await self._s.execute(
-            select(LlmUsageEvent.doc_id, StageRun.stage_name, in_run, func.count(),
-                   func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0))
+            select(LlmUsageEvent.doc_id, StageRun.stage_name, in_run, *_call_cost(prices))
             .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
             .where(LlmUsageEvent.doc_id.in_(list(doc_ids)), LlmUsageEvent.status == CALL_OK)
             .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, in_run, StageRun.input_hash))
         costs: dict[str, list[StepCallCost]] = {}
-        for doc_id, stage, owned, calls, usd in rows:
+        for doc_id, stage, owned, calls, usd, tokens_in, tokens_out in rows:
             costs.setdefault(str(doc_id), []).append(StepCallCost(
-                stage=stage, in_run=bool(owned), calls=int(calls), cost_usd=float(usd)))
+                stage=stage, in_run=bool(owned), calls=int(calls), cost_usd=float(usd),
+                input_tokens=int(tokens_in), output_tokens=int(tokens_out)))
         return costs
 
-    async def usual_step_costs(self, *, prices: UsagePrices) -> dict[str, UsualCost]:
-        """By step, over every Report there is. Reads the whole ledger."""
-        of_result = (
-            select(StageRun.stage_name.label("stage"), func.count().label("calls"),
-                   func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0)
-                   .label("usd"))
+    async def usual_step_costs(self, *, prices: UsagePrices) -> dict[str, list[CallCost]]:
+        """By step, an entry for each result of every Report there is. Reads the whole
+        ledger."""
+        rows = await self._s.execute(
+            select(StageRun.stage_name, *_call_cost(prices))
             .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
             .where(LlmUsageEvent.doc_id.is_not(None), LlmUsageEvent.status == CALL_OK)
-            .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, StageRun.input_hash)
-            .subquery())
-        rows = await self._s.execute(
-            select(of_result.c.stage, func.max(of_result.c.usd), func.sum(of_result.c.usd),
-                   func.sum(of_result.c.calls))
-            .group_by(of_result.c.stage))
-        return {stage: UsualCost(highest_usd=float(highest), call_usd=float(usd) / int(calls))
-                for stage, highest, usd, calls in rows}
+            .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, StageRun.input_hash))
+        costs: dict[str, list[CallCost]] = {}
+        for stage, calls, usd, tokens_in, tokens_out in rows:
+            costs.setdefault(stage, []).append(CallCost(
+                calls=int(calls), cost_usd=float(usd),
+                input_tokens=int(tokens_in), output_tokens=int(tokens_out)))
+        return costs
 
     async def ocr_pages(
         self, doc_ids: Collection[str]

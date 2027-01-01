@@ -23,7 +23,7 @@ from fdi.modules.documents.services.report_facts import (
     SEARCH,
     StatusFacts,
     StepFacts,
-    steps_to_retry,
+    would_retry,
 )
 
 State = Literal["waiting", "processing", "retrying", "waiting_for_service", "finished",
@@ -73,7 +73,7 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
         ahead=facts.report.ahead if at.state == "waiting" else None,
         progress=facts.progress if at.state == "processing" else None,
         gaps=[gap.in_full for gap in gaps],
-        can_retry=facts.open_run is None and bool(steps_to_retry(facts)),
+        can_retry=bool(would_retry(facts)),
         retry_cost_inr=retry.inr if retry else None,
         retry_cost_basis=retry.basis if retry else None,
         cost_inr=round(facts.cost_inr, 2),
