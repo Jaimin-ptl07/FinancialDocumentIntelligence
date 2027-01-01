@@ -10,6 +10,8 @@ from fdi.modules.documents.schemas import ProcessingOut
 
 # So many Reports are locked at once while they are added.
 MAX_REPORTS_AT_ONCE: Final = 100
+# So many Reports of a Batch are shown at once, unless the request asks for another number.
+REPORTS_PER_PAGE: Final = 50
 
 BatchName = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -94,6 +96,9 @@ class BatchReportOut(BaseModel):
 
 
 class BatchDetailOut(BatchOut):
+    """`reports`: one page of them, in the order they were added. How many there are in all
+    is the sum of `outcomes`."""
+
     reports: list[BatchReportOut]
 
 

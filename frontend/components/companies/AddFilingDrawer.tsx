@@ -14,25 +14,23 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
 import { companyReportsKey, companyReportsQuery, useListState, useReportChanged } from "@/components/companies/companyReports";
+import {
+  type PendingFile,
+  PendingFileRow,
+  ReplaceQuestion,
+  hasBadYear,
+  pendingFile,
+} from "@/components/companies/uploadParts";
 import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { ErrorState } from "@/components/ui/Feedback";
 import { FileDrop } from "@/components/ui/FileDrop";
-import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusPill } from "@/components/ui/StatusPill";
 import type { CompanyReport, ExistingReport } from "@/lib/api/schema";
 import { uploadCompanyReport } from "@/lib/api/v1client";
-import {
-  REPORT_TYPES,
-  existingReportName,
-  existingReportOf,
-  fiscalYearLabel,
-  guessFiscalYear,
-} from "@/lib/filings";
-import { formatBytes, formatDateTime } from "@/lib/format";
+import { existingReportOf, fiscalYearLabel } from "@/lib/filings";
 
 export interface UploadItem {
   key: string;
@@ -47,16 +45,6 @@ export interface UploadItem {
    *  replaced until the Invitee says so (#183). `pending` is what to send again. */
   existing?: { report: ExistingReport; pending: PendingFile };
 }
-
-export interface PendingFile {
-  key: string;
-  file: File;
-  fiscalYear: string;
-  reportType: string;
-}
-
-let sequence = 0;
-const nextKey = () => `f${++sequence}`;
 
 /** The uploads started from a Company page, kept for as long as the page is
  *  open. Each finished upload refreshes the Company's filings, so the new
@@ -166,20 +154,14 @@ function AddFilingForm({
   const add = (files: File[]) =>
     setPending((now) => [
       ...(replaces ? [] : now),
-      ...files.map((file) => ({
-        key: nextKey(),
-        file,
-        fiscalYear: replaces?.fiscal_year ?? guessFiscalYear(file.name) ?? "",
-        reportType: replaces?.report_type ?? REPORT_TYPES[0].value,
-      })),
+      ...files.map((file) => pendingFile(file, replaces)),
     ]);
   const change = (key: string, next: Partial<PendingFile>) =>
     setPending((now) => now.map((p) => (p.key === key ? { ...p, ...next } : p)));
-  const invalid = (p: PendingFile) => p.fiscalYear.trim() !== "" && fiscalYearLabel(p.fiscalYear) === null;
 
   const submit = () => {
     setTried(true);
-    if (pending.length === 0 || pending.some(invalid)) return;
+    if (pending.length === 0 || pending.some(hasBadYear)) return;
     void uploads.start(pending, replaces?.doc_id);
     setPending([]);
     setTried(false);
@@ -207,43 +189,13 @@ function AddFilingForm({
       {pending.length > 0 ? (
         <ul aria-label="Files to upload" className="flex flex-col gap-3">
           {pending.map((p) => (
-            <li key={p.key} className="rounded-md border border-line bg-surface-1 p-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 break-words text-sm font-medium text-fg">{p.file.name}</span>
-                <span className="tabular shrink-0 text-xs text-fg-muted">{formatBytes(p.file.size)}</span>
-              </div>
-              <div className="mt-2 flex flex-wrap items-end gap-3">
-                <div className="min-w-36 flex-1">
-                  <Input
-                    label={`Fiscal year of ${p.file.name}`}
-                    className="tabular"
-                    value={p.fiscalYear}
-                    placeholder="FY2024-25"
-                    onChange={(e) => change(p.key, { fiscalYear: e.target.value })}
-                    hint={p.fiscalYear ? undefined : "Read from the Report when left empty"}
-                    error={tried && invalid(p) ? "Write it as FY2024-25" : undefined}
-                  />
-                </div>
-                <div className="min-w-36 flex-1">
-                  <Select
-                    label={`Report type of ${p.file.name}`}
-                    value={p.reportType}
-                    onChange={(e) => change(p.key, { reportType: e.target.value })}
-                    options={REPORT_TYPES.map((t) => ({ value: t.value, label: t.label }))}
-                  />
-                </div>
-                {replaces ? null : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove ${p.file.name}`}
-                    onClick={() => setPending((now) => now.filter((q) => q.key !== p.key))}
-                  >
-                    Remove
-                  </Button>
-                )}
-              </div>
-            </li>
+            <PendingFileRow
+              key={p.key}
+              pending={p}
+              tried={tried}
+              onChange={(next) => change(p.key, next)}
+              onRemove={replaces ? undefined : () => setPending((now) => now.filter((q) => q.key !== p.key))}
+            />
           ))}
         </ul>
       ) : null}
@@ -295,25 +247,11 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
             <div className="mt-2">
               {item.status === "uploading" ? <StatusPill tone="running">Uploading</StatusPill> : null}
               {item.status === "failed" && item.existing ? (
-                <div role="alert" className="flex flex-col items-start gap-2 text-xs text-fg">
-                  <StatusPill tone="warning">Not uploaded yet</StatusPill>
-                  <p>
-                    {item.existing.report.fiscal_year} already has a report here:{" "}
-                    <span className="font-medium">{existingReportName(item.existing.report)}</span>
-                    {item.existing.report.uploaded_at
-                      ? `, uploaded ${formatDateTime(item.existing.report.uploaded_at)}`
-                      : ""}
-                    . If you replace it, this file becomes its new version and its figures are used from then on.
-                    Otherwise leave it, or upload this file under another fiscal year.
-                  </p>
-                  <Button
-                    size="sm"
-                    aria-label={`Replace ${existingReportName(item.existing.report)} with ${item.filename}`}
-                    onClick={() => void uploads.start([item.existing!.pending], item.existing!.report.doc_id)}
-                  >
-                    Replace the existing report
-                  </Button>
-                </div>
+                <ReplaceQuestion
+                  existing={item.existing.report}
+                  filename={item.filename}
+                  onReplace={() => void uploads.start([item.existing!.pending], item.existing!.report.doc_id)}
+                />
               ) : item.status === "failed" ? (
                 <p role="alert" className="flex flex-wrap items-center gap-2 text-xs text-fg">
                   <StatusPill tone="negative">Not uploaded</StatusPill> {item.error}

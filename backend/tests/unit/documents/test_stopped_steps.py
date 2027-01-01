@@ -360,11 +360,14 @@ async def test_an_unknown_cost_is_accepted_for_as_many_as_were_shown(
 def test_the_budget_is_for_all_of_them_together() -> None:
     budget = Budget(inr=10.0, unknown=1)
 
+    def asked(cost: RetryCost) -> Retry:
+        return Retry("run", True, ("ocr",), cost, outside=None)  # type: ignore[arg-type]
+
     def takes(inr: float | None) -> bool:
         cost = RetryCost(inr, None, frozenset({"ocr"}))
         if not budget.accepted().covers(cost):
             return False
-        budget.spend(Retry("run", True, ("ocr",), cost))
+        budget.spend(asked(cost))
         return True
 
     assert takes(6.0) and not takes(4.5) and takes(4.0)
@@ -373,7 +376,7 @@ def test_the_budget_is_for_all_of_them_together() -> None:
     cents = Budget(inr=0.0, unknown=0)
     started = 0
     while cents.accepted().covers(RetryCost(0.01, None)) and started < 5:
-        cents.spend(Retry("run", True, ("ocr",), RetryCost(0.01, None)))
+        cents.spend(asked(RetryCost(0.01, None)))
         started += 1
     assert started == 1, "rounding is forgiven once, and not for every Report"
     assert cents.accepted().covers(RetryCost(0.0, None))

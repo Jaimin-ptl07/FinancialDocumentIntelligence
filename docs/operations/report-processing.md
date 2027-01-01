@@ -11,11 +11,11 @@ dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 - A Report's work is rows in Postgres (`stage_run`). RabbitMQ only carries their ids; losing its messages loses no work.
 - `outbox-relay` must run. It sends what is due, takes back the steps of lost workers and sends the alerts.
 - A step that fails for now is tried again by itself. One that cannot succeed stops and says why. An open Processing run always ends as finished, finished with gaps, or stopped.
-- Nothing that stopped is paid for again unless a person asks. An admin does that on the page **Processing**.
+- Nothing that stopped is paid for again unless a person asks. An admin does that on the page **Processing**, tab Stopped steps.
 
 ## Stopped steps
 
-Open **Processing**. It lists every step that stopped, with the technical error, and retries the chosen ones, or all of one kind, after showing the cost. Remove the cause first:
+Open **Processing**, tab Stopped steps (`/processing?tab=stopped`). It lists every step that stopped, with the technical error, and retries the chosen ones, or all of one kind, after showing the cost. Remove the cause first:
 
 | Kind | Cause |
 |---|---|
@@ -49,7 +49,7 @@ select state, pages, submitted_at, updated_at, token is not null as has_token
 from ocr_operation where doc_id = '<doc_id>' order by submitted_at;
 ```
 
-Do not print `token`: it gives access to the result. Only a Retry by a person sends the PDF again, from the Report's page or Processing; reprocessing does not. Each Retry may be charged twice. By hand it is `POST /api/v1/reports/<doc_id>/processing/retry` with `accepted_cost_inr`, the `retry_cost_inr` that `GET /api/v1/reports/<doc_id>/processing` shows.
+Do not print `token`: it gives access to the result. Only a Retry by a person sends the PDF again, from the Report's page or the stopped steps; reprocessing does not. Each Retry may be charged twice. By hand it is `POST /api/v1/reports/<doc_id>/processing/retry` with `accepted_cost_inr`, the `retry_cost_inr` that `GET /api/v1/reports/<doc_id>/processing` shows.
 
 **`semantic` stopped with `sections failed to classify`** (`code_error`). More than 5% of the sections, at least 2, got a reply that is no label. The replies are saved, so a restart reads the same ones and stops again, at no cost. Make another prompt version or model live for `semantic.classify`, then reprocess from `semantic`: every section is asked again and paid for.
 
@@ -74,7 +74,7 @@ from stage_run where doc_id = '<doc_id>' order by created_at;
 
 ## Azure, MinIO or Milvus is away
 
-The steps that need it wait, use no attempt, and go on by themselves, as a rule within 10 minutes of its return. The page Processing shows it, and so does `select * from service_health where state <> 'closed'`: since when (`unavailable_since`), the last error, and when one step tries it next (`retry_at`). In `dc logs worker outbox-relay` there is one `service.breaker_opened`, `service.still_unavailable` for each try, and one `service.breaker_closed`.
+The steps that need it wait, use no attempt, and go on by themselves, as a rule within 10 minutes of its return. The tab Stopped steps shows it, and so does `select * from service_health where state <> 'closed'`: since when (`unavailable_since`), the last error, and when one step tries it next (`retry_at`). In `dc logs worker outbox-relay` there is one `service.breaker_opened`, `service.still_unavailable` for each try, and one `service.breaker_closed`.
 
 - To try it now: `update service_health set retry_at = now() where state = 'open'`.
 - A step that waited 24 hours stops as `unavailable`. Retry it once the service is back.
@@ -84,7 +84,7 @@ The steps that need it wait, use no attempt, and go on by themselves, as a rule 
 
 ## Batches and the spending limit
 
-Only admins make, start, pause and resume Batches (`/api/v1/batches`). Everyday uploads go first: all Batches together get one place fewer than the limit, at least one. A Batch goes Report by Report.
+Only admins make, start, pause and resume Batches: on **Processing**, tab Batches, or through `/api/v1/batches`. Everyday uploads go first: all Batches together get one place fewer than the limit, at least one. A Batch goes Report by Report.
 
 ```sql
 select b.id, b.name, b.status, b.pause_reason, r.doc_id
@@ -92,15 +92,15 @@ from processing_batch b join processing_run r on r.batch_id = b.id
 where r.finished_at is null order by b.created_at, r.requested_at;
 ```
 
-- **`draft` or `paused`:** its steps stay `queued` until an admin starts or resumes it. Another request for one of its Reports gets 409 with the Batch's name. Only an `ocr` whose PDF Azure has accepted still runs: its result is paid for and is gone after a day.
+- **`draft` or `paused`:** its steps stay `queued` until an admin starts or resumes it, on its page or with `POST /api/v1/batches/<id>/start` or `/resume`. Another request for one of its Reports gets 409 with the Batch's name. Only an `ocr` whose PDF Azure has accepted still runs: its result is paid for and is gone after a day.
 - **An everyday request that joined a running Batch's Report** waits with it once the Batch is paused.
 - **A Batch keeps a result whose prompt, model or version has changed**, without looking whether its file is still in MinIO. If it is gone, what reads it stops with `missing_input`; an everyday reprocess repairs it, and pays.
 
 ### It stopped at its limit
 
-It is `paused` with the reason `spending_limit`. Nothing failed: free steps are finished, and each step that has to pay waits with its saved answers. To go on:
+It is `paused` with the reason `spending_limit`. Nothing failed: free steps are finished, and each step that has to pay waits with its saved answers. To go on, use the Batch's page under Processing: "Raise the limit", then "Resume". Without the page:
 
-1. `GET /api/v1/batches/<id>` shows `spent_inr`, `spending_limit_inr`, `estimated_ocr_inr` (the PDFs still to be read, with 500 pages for each that was never sent) and `more_needed_inr`, about what the **next** step in line lacks.
+1. `GET /api/v1/batches/<id>` shows `spent_inr`, `spending_limit_inr`, `estimated_ocr_inr` (the PDFs still to be read, with 500 pages for each that was never sent) and `more_needed_inr`, about what the **next** step in line lacks. That is also the amount the page proposes.
 2. Raise the limit: `PATCH /api/v1/batches/<id>` with `{"spending_limit_inr": <more>}`. This alone starts nothing.
 3. `POST /api/v1/batches/<id>/resume`. It answers 409 and names the amount while the limit is too low. A Batch a person had paused is resumed but stays at its limit, with only its free steps going on.
 
@@ -127,7 +127,7 @@ If `more_needed_inr` is null and nothing is larger, just resume: it had stopped 
 
 | Alert | Holds while | What to do |
 |---|---|---|
-| `stopped_steps` | A step stopped in the last 24 hours and was not retried | Open Processing, remove the cause, retry |
+| `stopped_steps` | A step stopped in the last 24 hours and was not retried | See "Stopped steps": remove the cause, retry. It clears then, or after the 24 hours |
 | `service_unavailable` | A service is away for over 5 minutes | See above. It clears by itself |
 | `processing_backlog` | Something has not moved for an hour. A long queue alone does not alert | The text names the cause, next table |
 

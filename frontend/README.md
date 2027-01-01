@@ -16,6 +16,7 @@ The sidebar groups the screens by what the analyst is doing (ADR-0028, `lib/navi
 | Data | **Schemas & Extraction** | `/schemas`, `/schemas/[id]` | The FDI system schema (read-only) and user schemas, with Fork. Each schema has three tabs (`?tab=`):<br>• *Editor*: change the draft.<br>• *Versions*: history with change notes.<br>• *Extraction*: run it across Reports, including draft dry runs; retry failed filings; review values; compare runs; export CSV or XLSX. |
 | | **Audit log** | `/audit`, `/audit?run=<id>` | Who did what, and when, grouped by day. Filters and the open event live in the URL; the event or Agent run opens in a side sheet. |
 | Configure (admins only) | **Prompts & models** | `/prompts` | The LLM registry: the live prompt and model for each Operation (`?op=`), with tabs for Prompt, Model, Test (the eval and approval gate) and History (with rollback). |
+| | **Processing** | `/processing`, `/processing/[batchId]` | Batches: many Reports processed together under one spending limit. Make a draft, fill it with PDFs and Reports FDI holds, start, pause and resume it, raise its limit, and see what became of each Report. The tab Stopped steps (`?tab=stopped`) lists what stopped with its technical reason and Retry, and the services Reports need. |
 
 - `/login` is the only public page. There is no sign-up: accounts are created with `fdi-admin` (see the root README).
 - `/design-system` shows every token and primitive in both themes. It exists in development only; a production build answers 404.
@@ -73,7 +74,7 @@ The Monochrome Ledger token names (`--ink`, `--leaf`, `--tether`, `--state-*`, �
 
 - `ui/`: the primitives (`Button`, `Input`, `Search`, `Select`, `Combobox`, `Tabs`, `Menu`, `Popover`, `Tooltip`, `Dialog`, `Sheet`, `Drawer`, `Toast`, `DataTable`, `StatCard`, `Sparkline`, `StatusPill`, `Skeleton`, `EmptyState`, `Kbd`, `CopyButton` and others), exported from `components/ui/index.ts` and shown at `/design-system`. Build screens on these. `DataTable` is the base for lists: sorting, remembered column visibility, row actions and keyboard row navigation.
 - `shell/`: `AppShell`, `Sidebar`, `TopBar`, `Breadcrumbs`, `CommandPalette`, `ShortcutsDialog`, `AuthGate`.
-- One folder per area: `companies/` (with `companies/list/` for the Companies list), `processing/` (what happens to a Report, and Retry), `research/` (with `research/chat/`), `evidence/`, `fog/` (the report viewer), `viewer/`, `schemas/`, `extraction/`, `audit/`, `activity/`, `prompts/`, `reports/`, `data/`, `design-system/`.
+- One folder per area: `companies/` (with `companies/list/` for the Companies list), `processing/` (what happens to a Report, Retry, Batches and stopped steps), `research/` (with `research/chat/`), `evidence/`, `fog/` (the report viewer), `viewer/`, `schemas/`, `extraction/`, `audit/`, `activity/`, `prompts/`, `reports/`, `data/`, `design-system/`.
 
 ## Develop
 
@@ -103,7 +104,7 @@ Or run the frontend inside the stack with `--profile ui` (see the root README).
 | `pnpm test` | Vitest (jsdom, Testing Library, msw). Tests sit next to the code as `*.test.ts(x)`; guard tests are in `test/`. In CI: `pnpm exec vitest run`. |
 | `pnpm gen:api` | regenerate `lib/api/v1.d.ts` from the snapshot |
 | `pnpm check:api` | fail if `v1.d.ts` is out of date with the snapshot |
-| `pnpm e2e` | Playwright workflows in `e2e/` (extraction, investigation, comparison, report processing) |
+| `pnpm e2e` | Playwright workflows in `e2e/` (extraction, investigation, comparison, report processing, Batches) |
 
 CI runs lint, typecheck, `check:api`, vitest and build.
 
@@ -112,7 +113,7 @@ The Playwright e2e suite is opt-in and not run in CI:
 - It needs the full stack running.
 - It makes real Azure calls, so it spends money.
 
-`report-processing` is the exception: it runs against the backend's processing harness, whose Azure is a fake. Start that first (needs Docker), then the web app with the address it prints:
+`report-processing` and `batch` are the exceptions: they run against the backend's processing harness, whose Azure is a fake. Start that first (needs Docker), then the web app with the address it prints:
 
 ```powershell
 cd backend; uv run python -m tests.harness.processing.serve           # prints the three values below
@@ -121,9 +122,11 @@ $env:E2E_BASE_URL="http://localhost:3100"; $env:E2E_EMAIL="..."; $env:E2E_PASSWO
 pnpm e2e report-processing                                            # a fresh harness for each run
 ```
 
+`batch` is run the same way, with `serve --admin` and `pnpm e2e batch`: only an admin has Batches.
+
 It is for short tests only: its password is fixed, and the fake Azure listens on every interface.
 
-With `E2E_MOCK_API=1` and only `E2E_BASE_URL` it runs against made-up answers, without a backend. `PW_CHANNEL=msedge` uses the installed Edge.
+With `E2E_MOCK_API=1` and only `E2E_BASE_URL` both run against made-up answers, without a backend. `PW_CHANNEL=msedge` uses the installed Edge.
 
 ### Screenshots and accessibility checks
 

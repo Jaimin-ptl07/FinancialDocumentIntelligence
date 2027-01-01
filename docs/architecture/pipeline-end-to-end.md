@@ -282,6 +282,11 @@ and a request that timed out may be charged for and are not in the cost. With
 more than 2 steps at a time the estimate of one PDF can stop a Batch whose real cost would
 have left room; Resume then goes on once that PDF is read.
 
+`GET /api/v1/batches/{id}` shows the Reports 50 at a time (`limit` up to 100, `offset`), in the
+order they were added: the cost a Retry would have is worked out from each Report's saved
+answers, a file per Report. The counts, the money and the state are those of the whole Batch.
+The screen is `/processing/{id}` in the web app (#229).
+
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
 from there. (The Company upload queues `ocr` for you.)

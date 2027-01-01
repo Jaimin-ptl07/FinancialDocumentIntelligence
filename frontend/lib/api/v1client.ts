@@ -75,13 +75,20 @@ export const listCompanyReports = (companyId: string) =>
 export function uploadCompanyReport(
   companyId: string,
   file: File,
-  options: { fiscalYear?: string | null; reportType?: string; replaces?: string | null } = {},
+  options: {
+    fiscalYear?: string | null;
+    reportType?: string;
+    replaces?: string | null;
+    /** Admins only: it is read when that Batch runs, and paid for by it. */
+    batchId?: string;
+  } = {},
 ) {
   const form = new FormData();
   form.append("file", file);
   if (options.fiscalYear) form.append("fiscal_year", options.fiscalYear);
   if (options.reportType) form.append("report_type", options.reportType);
   if (options.replaces) form.append("replaces", options.replaces);
+  if (options.batchId) form.append("batch_id", options.batchId);
   return request<S.CompanyUpload>(`${V1}/companies/${enc(companyId)}/reports`, {
     method: "POST",
     body: form,
@@ -627,6 +634,48 @@ export async function rollbackRegistryVersion(kind: RegistryKind, name: string, 
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryChange;
 }
+
+// ----------------------------------------------------------- Batches (admin)
+
+const batchPath = (batchId: string) => `${V1}/batches/${enc(batchId)}`;
+
+/** Newest first. */
+export const listBatches = (limit: number, offset: number) =>
+  request<{ batches: S.Batch[]; total: number }>(`${V1}/batches${qs({ limit, offset })}`);
+
+export const createBatch = (body: In["BatchIn"], key: string) =>
+  request<S.BatchDetail>(`${V1}/batches`, keyed(key, json("POST", body)));
+
+/** With `limit` of its Reports from `offset` on. The answer to every change of
+ *  a Batch has the first of them. */
+export const getBatch = (batchId: string, limit: number, offset: number) =>
+  request<S.BatchDetail>(`${batchPath(batchId)}${qs({ limit, offset })}`);
+
+/** Raising the limit resumes nothing. */
+export const changeBatch = (batchId: string, changes: In["BatchPatchIn"]) =>
+  request<S.BatchDetail>(batchPath(batchId), json("PATCH", changes));
+
+/** Reports FDI holds already. 409, also with `refused`, when none was added. */
+export const addBatchReports = (batchId: string, docIds: string[]) =>
+  request<In["BatchReportsOut"]>(
+    `${batchPath(batchId)}/reports`, json("POST", { doc_ids: docIds } satisfies In["BatchReportsIn"]));
+
+export const removeBatchReport = (batchId: string, docId: string) =>
+  remove(`${batchPath(batchId)}/reports/${enc(docId)}`);
+
+/** As `retryProcessing`, but paid for by the Batch. */
+export const retryBatchReport = (batchId: string, docId: string, agreed: S.RetryRequest, key: string) =>
+  request<S.Processing>(`${batchPath(batchId)}/reports/${enc(docId)}/retry`, keyed(key, json("POST", agreed)));
+
+export const startBatch = (batchId: string, key: string) =>
+  request<S.BatchDetail>(`${batchPath(batchId)}/start`, keyed(key, { method: "POST" }));
+
+export const pauseBatch = (batchId: string) =>
+  request<S.BatchDetail>(`${batchPath(batchId)}/pause`, { method: "POST" });
+
+/** May answer with the Batch still paused, at its spending limit. */
+export const resumeBatch = (batchId: string) =>
+  request<S.BatchDetail>(`${batchPath(batchId)}/resume`, { method: "POST" });
 
 // ------------------------------------------------- Report processing (admin)
 

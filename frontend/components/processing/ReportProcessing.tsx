@@ -18,7 +18,7 @@ import { type PillTone, StatusPill } from "@/components/ui/StatusPill";
 import type { Processing } from "@/lib/api/schema";
 import { isMoving, useProcessing, useSetProcessing } from "@/lib/processing";
 import { announce } from "./Announcements";
-import { RetryProcessing } from "./RetryProcessing";
+import { type BatchRetry, RetryProcessing } from "./RetryProcessing";
 
 interface Props {
   docId: string;
@@ -27,11 +27,13 @@ interface Props {
   /** Without the steps, for a short row. */
   compact?: boolean;
   processing?: Processing;
+  /** Its Retry is this Batch's. */
+  batch?: BatchRetry;
   /** A Retry brought a newer status; null: the Report is gone. */
   onChange?: (processing: Processing | null) => void;
 }
 
-export function ReportProcessing({ docId, name, compact = false, processing, onChange }: Props) {
+export function ReportProcessing({ docId, name, compact = false, processing, batch, onChange }: Props) {
   const own = useProcessing(docId, { enabled: processing === undefined });
   const setOwn = useSetProcessing(docId);
   const shown = processing ?? own.data;
@@ -58,6 +60,7 @@ export function ReportProcessing({ docId, name, compact = false, processing, onC
       name={name}
       compact={compact}
       processing={shown}
+      batch={batch}
       outdated={!processing && own.isError}
       onChange={(next) => {
         if (next && !processing) void setOwn(next);
@@ -95,9 +98,10 @@ function Status({
   name,
   compact,
   processing: p,
+  batch,
   outdated,
   onChange,
-}: Required<Props> & {
+}: Required<Omit<Props, "batch">> & Pick<Props, "batch"> & {
   /** The last time it was asked for, no answer came. */
   outdated: boolean;
 }) {
@@ -144,6 +148,7 @@ function Status({
           docId={docId}
           name={name}
           processing={p}
+          batch={batch}
           onStatus={retried}
           onGone={() => onChange(null)}
           onLeave={() => group.current?.focus()}

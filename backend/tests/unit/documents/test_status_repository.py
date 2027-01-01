@@ -3,6 +3,8 @@ Postgres' locks are for `tests/integration/documents/test_processing_api.py`."""
 
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from fdi.infrastructure.db.base import Base
 from fdi.modules.companies.models import Company
-from fdi.modules.documents import REGISTRY
+from fdi.modules.documents import REGISTRY, batch_router
+from fdi.modules.documents.batch_schemas import REPORTS_PER_PAGE
 from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import (
@@ -24,7 +27,7 @@ from fdi.modules.documents.models import (
     StageRun,
 )
 from fdi.modules.documents.pipeline.failures import DEFAULT_RULES
-from fdi.modules.documents.repositories.batches import BatchRepository
+from fdi.modules.documents.repositories.batches import BatchReport, BatchRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.status import StatusRepository
 from fdi.modules.documents.services import batches
@@ -887,6 +890,52 @@ async def test_a_report_counts_once_in_its_batch(db: Database) -> None:
     totals = (await BatchRepository(db).totals(["b"]))["b"]  # type: ignore[arg-type]
     assert totals.outcomes == {"stopped": 1, "with_gaps": 1, "complete": 1}
     assert totals.spent_inr == 12
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_batch_s_page_costs_the_same_however_large_it_is(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Of each Report whose Retry would read all its sections again, a file says how many
+    there are. The page is asked for every few seconds, so their number has an end."""
+    db.batch("b")
+    names = [f"r{n:03}" for n in range(100)]
+    for name in names:
+        db.report(name)
+        db.run(name, f"run-{name}", batch_id="b", batch_doc_id=name, outcome="stopped")
+        db.step(name, "ocr", "done", 0, run=f"run-{name}")
+        db.step(name, "ast", "done", 1, run=f"run-{name}")
+        db.step(name, "semantic", run=f"run-{name}", at=2, **FAILED)
+
+    size = 1
+
+    async def reports(self: BatchRepository, batch_id: str) -> list[BatchReport]:
+        """Its own SQL is Postgres' only: two queries for all of them."""
+        return [BatchReport(f"run-{name}", name, name, "stopped", 1.0, Decimal(0), ())
+                for name in names[:size]]
+
+    monkeypatch.setattr(BatchRepository, "reports", reports)
+    monkeypatch.setattr(batch_router, "get_settings", lambda: None)
+    monkeypatch.setattr(batch_router.OcrSettings, "from_settings",
+                        lambda _: SimpleNamespace(page_price_inr=Decimal(1)))
+    sent: list[str] = []
+    event.listen(db.sync.get_bind(), "before_cursor_execute",
+                 lambda *args: sent.append(args[2]))
+
+    async def shown(**page: int) -> tuple[list[str | None], int, int]:
+        sent.clear()
+        files = Files()
+        detail = await batch_router.batch_detail(
+            db, statuses(using(None), files), "b", **page)  # type: ignore[arg-type]
+        assert all(r.processing and r.processing.can_retry for r in detail.reports)
+        return [r.doc_id for r in detail.reports], len(sent), len(files.read)
+
+    _, for_one, _ = await shown()
+    size = 100
+    first, queries, files = await shown()
+    assert (first, files) == (names[:REPORTS_PER_PAGE], REPORTS_PER_PAGE)
+    assert queries == for_one
+    assert await shown(limit=3, offset=98) == (names[98:], for_one, 2)
 
 
 async def test_an_old_report_is_retried_without_a_run_to_name(db: Database) -> None:

@@ -1178,6 +1178,7 @@
         "type": "string"
       },
       "BatchDetailOut": {
+        "description": "`reports`: one page of them, in the order they were added. How many there are in all\nis the sum of `outcomes`.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -13001,6 +13002,7 @@
     },
     "/api/v1/batches/{batch_id}": {
       "get": {
+        "description": "The Batch, and `limit` of its Reports from `offset` on, in the order they were added.\nThe answer to every change of it has the first of them.",
         "operationId": "get_batch_api_v1_batches__batch_id__get",
         "parameters": [
           {
@@ -13010,6 +13012,29 @@
             "schema": {
               "title": "Batch Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
             }
           }
         ],

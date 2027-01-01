@@ -868,6 +868,29 @@ async def test_reports_are_added_to_and_taken_from_a_draft(
         assert (await client.get(one)).json()["reports"] == []
 
 
+async def test_a_batch_s_reports_come_in_pages(
+    make_client, admin, started, session_factory
+) -> None:
+    """In the order they were added. `outcomes` counts them all."""
+    doc_ids = [str(uuid.uuid4()) for _ in range(3)]
+    async with session_factory() as s:
+        for doc_id in doc_ids:
+            await RegistryRepository(s).create_document(doc_id)
+        await s.commit()
+    async with make_client(admin) as client:
+        one = f"{BATCHES}/{(await create_batch(client))['id']}"
+        for doc_id in doc_ids:
+            r = await client.post(f"{one}/reports", json={"doc_ids": [doc_id]})
+            assert r.status_code == 200, r.text
+        for page, shown in (({}, doc_ids), ({"limit": 2}, doc_ids[:2]),
+                            ({"limit": 2, "offset": 2}, doc_ids[2:]), ({"offset": 3}, [])):
+            batch = (await client.get(one, params=page)).json()
+            assert [r["doc_id"] for r in batch["reports"]] == shown
+            assert batch["outcomes"]["unfinished"] == 3
+        for page in ({"limit": 0}, {"limit": 101}, {"offset": -1}):
+            assert (await client.get(one, params=page)).status_code == 422
+
+
 async def test_batches_are_for_admins(make_client, invitee) -> None:
     async with make_client(invitee) as client:
         one = f"{BATCHES}/some"

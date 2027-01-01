@@ -627,7 +627,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Batch */
+        /**
+         * Get Batch
+         * @description The Batch, and `limit` of its Reports from `offset` on, in the order they were added.
+         *     The answer to every change of it has the first of them.
+         */
         get: operations["get_batch_api_v1_batches__batch_id__get"];
         put?: never;
         post?: never;
@@ -2591,7 +2595,11 @@ export interface components {
          * @enum {string}
          */
         BasisIn: "consolidated" | "standalone" | "unknown";
-        /** BatchDetailOut */
+        /**
+         * BatchDetailOut
+         * @description `reports`: one page of them, in the order they were added. How many there are in all
+         *     is the sum of `outcomes`.
+         */
         BatchDetailOut: {
             /**
              * Created At
@@ -6846,7 +6854,10 @@ export interface operations {
     };
     get_batch_api_v1_batches__batch_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
             header?: never;
             path: {
                 batch_id: string;

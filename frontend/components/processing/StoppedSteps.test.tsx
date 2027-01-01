@@ -1,11 +1,11 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import type { ServiceState, StoppedRetryCost, StoppedStep } from "@/lib/api/schema";
 import { V1, renderWithQuery } from "@/test/render";
-import { server } from "@/test/setup";
+import { router, server, setPathname, setSearchParams } from "@/test/setup";
 
 import { ProcessingAdmin } from "./ProcessingAdmin";
 
@@ -44,7 +44,23 @@ function serve(steps: StoppedStep[], services: ServiceState[] = [service()]) {
 
 const table = () => screen.findByRole("table", { name: "Stopped steps" });
 
+beforeEach(() => {
+  setPathname("/processing");
+  setSearchParams("tab=stopped");
+});
+
 describe("the Processing page", () => {
+  it("opens on Batches, and the address says which tab", async () => {
+    serve([]);
+    setSearchParams("");
+    server.use(http.get(`${V1}/batches`, () => HttpResponse.json({ batches: [], total: 0 })));
+    renderWithQuery(<ProcessingAdmin />);
+    expect(await screen.findByText("No Batches yet")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Batches" })).toHaveAttribute("aria-selected", "true");
+    await userEvent.click(screen.getByRole("tab", { name: "Stopped steps" }));
+    expect(router.replace).toHaveBeenCalledWith("/processing?tab=stopped", { scroll: false });
+  });
+
   it("tells anyone but an admin that it is not for them, and asks for nothing", async () => {
     let asked = 0;
     const count = () => { asked += 1; return HttpResponse.json({}); };

@@ -55,6 +55,11 @@ export type ComparedCell = Schemas["CompareCellOut"];
 export type RegistryContext = Schemas["ContextOut"];
 
 // Report processing, for admins (#226)
+export type Batch = Schemas["BatchOut"];
+/** A Batch with one page of its Reports. */
+export type BatchDetail = Schemas["BatchDetailOut"];
+export type BatchReport = Schemas["BatchReportOut"];
+export type RefusedReport = Schemas["RefusedReportOut"];
 export type StoppedStep = Schemas["StoppedStepOut"];
 export type StoppedKind = Schemas["StoppedKindOut"];
 export type StoppedSteps = Schemas["StoppedStepsOut"];

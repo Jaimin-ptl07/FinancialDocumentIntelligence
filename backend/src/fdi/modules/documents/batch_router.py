@@ -17,6 +17,8 @@ from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
 from fdi.modules.documents.batch_schemas import (
+    MAX_REPORTS_AT_ONCE,
+    REPORTS_PER_PAGE,
     BatchDetailOut,
     BatchFailureOut,
     BatchIn,
@@ -85,7 +87,7 @@ async def create_batch(
         session, name=body.name, owner_id=user_id, spending_limit_inr=body.spending_limit_inr)
     _audit(session, "batch.created", batch_id, user_id, f"created the Batch {body.name}",
            {"name": body.name, "spending_limit_inr": str(body.spending_limit_inr)})
-    created = await _detail(session, statuses, batch_id)
+    created = await batch_detail(session, statuses, batch_id)
     await idempotency.record(session, status_code=status.HTTP_201_CREATED, body=created)
     await session.commit()
     return created
@@ -107,9 +109,13 @@ async def list_batches(
 
 @router.get("/{batch_id}", response_model=BatchDetailOut)
 async def get_batch(
-    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
+    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep,
+    limit: Annotated[int, Query(ge=1, le=MAX_REPORTS_AT_ONCE)] = REPORTS_PER_PAGE,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> BatchDetailOut:
-    return await _detail(session, statuses, batch_id)
+    """The Batch, and `limit` of its Reports from `offset` on, in the order they were added.
+    The answer to every change of it has the first of them."""
+    return await batch_detail(session, statuses, batch_id, limit=limit, offset=offset)
 
 
 @router.patch("/{batch_id}", response_model=BatchDetailOut)
@@ -125,7 +131,7 @@ async def change_batch(
     _audit(session, "batch.changed", batch_id, user_id,
            f"changed {' and '.join(sorted(changed))} of a Batch", changed)
     await session.commit()
-    return await _detail(session, statuses, batch_id)
+    return await batch_detail(session, statuses, batch_id)
 
 
 @router.post("/{batch_id}/reports", response_model=BatchReportsOut)
@@ -220,7 +226,7 @@ async def start_batch(
         await service.start_batch(session, batch_id)
     _audit(session, "batch.started", batch_id, user_id, "started a Batch")
     # While the Batch is locked. Nobody waits for it: none of its steps has run yet.
-    started = await _detail(session, statuses, batch_id)
+    started = await batch_detail(session, statuses, batch_id)
     await idempotency.record(session, status_code=status.HTTP_200_OK, body=started)
     await session.commit()
     await dispatcher.flush()
@@ -242,7 +248,7 @@ async def pause_batch(
            else "paused a Batch",
            {"reason": PauseReason.PERSON.value, "was_at_limit": at_limit})
     await session.commit()
-    return await _detail(session, statuses, batch_id)
+    return await batch_detail(session, statuses, batch_id)
 
 
 @router.post("/{batch_id}/resume", response_model=BatchDetailOut)
@@ -266,7 +272,7 @@ async def resume_batch(
                 "more_needed_inr": str(missing)})
     await session.commit()
     await dispatcher.flush()
-    return await _detail(session, statuses, batch_id)
+    return await batch_detail(session, statuses, batch_id)
 
 
 def _audit(
@@ -279,16 +285,18 @@ def _audit(
         details=dict(details or {}))
 
 
-async def _detail(
-    session: AsyncSession, statuses: ReportStatuses, batch_id: str
+async def batch_detail(
+    session: AsyncSession, statuses: ReportStatuses, batch_id: str, *,
+    limit: int = REPORTS_PER_PAGE, offset: int = 0,
 ) -> BatchDetailOut:
+    """Of its Reports one page: what a Retry of each would cost may take a file to tell."""
     batches = BatchRepository(session)
     batch = await batches.get(batch_id)
     if batch is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no Batch {batch_id}")
     totals = (await batches.totals([batch_id]))[batch_id]
     money = (await _money(session, [batch]))[batch_id]
-    reports = await batches.reports(batch_id)
+    reports = (await batches.reports(batch_id))[offset:offset + limit]
     shown = await statuses.of(
         session, [r.doc_id for r in reports if r.doc_id is not None], for_batch=batch_id)
     return BatchDetailOut(**_fields(batch, totals, money), reports=[
