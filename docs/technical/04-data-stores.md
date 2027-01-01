@@ -70,6 +70,7 @@ Modules are listed low to high, matching the import-linter layering.
 |---|---|
 | `api_job` | Async API work. `kind` ∈ `ask/extract/factsheet/eval/extraction/research_report/llm_eval` (`extract` and `factsheet` only on rows from before #62), `status` ∈ `queued/running/succeeded/failed`, `params`/`result` (JSONB), `lease_token`, `heartbeat_at`. |
 | `outbox_event` | Transactional outbox (ADR-0010). `topic` ∈ `agent_run/api_job`, `payload` (JSONB), `published_at`, `attempts`, `last_error`, `available_at`. Drained by `fdi-agent relay` (the `outbox-relay` service). |
+| `idempotency_key` | The answer to a request sent with an `Idempotency-Key` (#231): PK `(user_id, route, key)`, `request_hash`, `status_code`, `body` (JSON), `created_at`. Kept for 24 hours. |
 
 **documents** — Reports and the stage DAG
 

@@ -38,7 +38,8 @@
   `outbox_event` row; every few ticks it re-owes work whose worker was lost
   (a run or job `running` under a stale lease) and purges the checkpoints of
   runs finished longer ago than `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`, and
-  drops daily-quota windows older than a week.
+  drops daily-quota windows older than a week and the answers kept for 24
+  hours for requests that are sent again.
   It also keeps Reports moving (E2): each tick it sends the steps that are due,
   every few ticks it ends the steps whose worker was lost and queues them again,
   and stops those that waited a day for a service that is away
@@ -134,7 +135,13 @@ from fdi.modules.extraction.services.corrections import (
     settle_corrections,
 )
 from fdi.modules.identity.repository import UserRepository
-from fdi.modules.jobs import OutboxPublisher, OutboxRepository, publish_pending, sweep_stale
+from fdi.modules.jobs import (
+    OutboxPublisher,
+    OutboxRepository,
+    forget_old_answers,
+    publish_pending,
+    sweep_stale,
+)
 from fdi.modules.llmops import (
     GateRefused,
     LlmRegistryRepository,
@@ -244,6 +251,7 @@ async def _housekeeping(
     await summarise_activity(
         factory, retention_days=settings.agent_activity_retention_days)
     await DailyQuota(factory, window_seconds=settings.rate_limit_window_seconds).purge()
+    await forget_old_answers(factory)
 
 
 async def _relay(settings: Settings, *, once: bool) -> None:

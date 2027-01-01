@@ -84,7 +84,7 @@ ignore_imports =
 # specialist registry); agents runtime <-> prompts; documents pipeline ->
 # services (run -> intake.document_key) while stages -> pipeline and companies
 # services -> stages, so the application tier is one `:` layer (jobs' top-level
-# submission, limits, outbox, leases and dispatch files belong to it);
+# submission, idempotency, limits, outbox, leases and dispatch files belong to it);
 # agents infrastructure -> repositories (notify -> EVENT_CHANNEL); repositories
 # -> models; ports/models/schemas -> domain. Every module is listed in
 # `containers`; a new module is added there. A layer name no module has yet is
@@ -114,7 +114,7 @@ layers =
     (dependencies) : (presenters)
     (graphs)
     (supervisor)
-    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (limits) : (outbox) : (leases) : (dispatch)
+    (services) : (service) : (pipeline) : (stages) : (runtime) : (tools) : (prompts) : (submission) : (idempotency) : (limits) : (outbox) : (leases) : (dispatch)
     (repository) : (repositories) : (infrastructure)
 # evaluation's built-in eval candidates are pure (they import only its
 # domain types), below the runner that registers them.
@@ -192,7 +192,7 @@ unmatched_ignore_imports_alerting = none
 # protected: service/services, repository/repositories, models, schemas,
 # dependencies, presenters, ports, stages, infrastructure, router/routers, cli,
 # and the module-specific sub-packages and files (pipeline, runtime, tools,
-# prompts, supervisor, graphs, submission, limits, outbox, leases, dispatch,
+# prompts, supervisor, graphs, submission, idempotency, limits, outbox, leases, dispatch,
 # erase, candidates, ...).
 #
 # Every module has a pair of contracts, listing only the children it actually has
@@ -333,6 +333,7 @@ protected_modules =
     fdi.modules.jobs.dependencies
     fdi.modules.jobs.service
     fdi.modules.jobs.submission
+    fdi.modules.jobs.idempotency
     fdi.modules.jobs.limits
     fdi.modules.jobs.outbox
     fdi.modules.jobs.leases
@@ -694,6 +695,7 @@ source_modules =
     fdi.modules.*.tools
     fdi.modules.*.prompts
     fdi.modules.*.submission
+    fdi.modules.*.idempotency
     fdi.modules.*.limits
     fdi.modules.*.outbox
     fdi.modules.*.leases

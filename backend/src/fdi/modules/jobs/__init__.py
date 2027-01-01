@@ -18,9 +18,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fdi.modules.jobs.dependencies import (
+        IdempotencyDep,
         JobDispatcherDep,
         RateLimitsDep,
     )
+    from fdi.modules.jobs.idempotency import forget_old_answers
     from fdi.modules.jobs.leases import LeaseKeeper, LeaseThread, renewal_interval
     from fdi.modules.jobs.limits import (
         EXPOSED_HEADERS,
@@ -65,8 +67,10 @@ if TYPE_CHECKING:
 
 # Public name -> the jobs file that defines it.
 _EXPORTS: dict[str, str] = {
+    "IdempotencyDep": "fdi.modules.jobs.dependencies",
     "JobDispatcherDep": "fdi.modules.jobs.dependencies",
     "RateLimitsDep": "fdi.modules.jobs.dependencies",
+    "forget_old_answers": "fdi.modules.jobs.idempotency",
     "LeaseKeeper": "fdi.modules.jobs.leases",
     "LeaseThread": "fdi.modules.jobs.leases",
     "renewal_interval": "fdi.modules.jobs.leases",
@@ -129,6 +133,7 @@ __all__ = [
     "TOPIC_API_JOB",
     "RETRIES",
     "UPLOADS",
+    "IdempotencyDep",
     "JobAccepted",
     "JobDispatcherDep",
     "JobHandlerRegistry",
@@ -152,6 +157,7 @@ __all__ = [
     "api_job_message",
     "api_job_view",
     "execute_job",
+    "forget_old_answers",
     "publish_pending",
     "refund",
     "register_stale_sweeper",

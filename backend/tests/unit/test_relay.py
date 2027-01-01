@@ -103,3 +103,29 @@ async def test_one_duty_that_fails_does_not_stop_the_others(  # type: ignore[no-
 
 async def test_the_repair_check_can_be_turned_off(relay) -> None:  # type: ignore[no-untyped-def]
     assert "repair_runs" not in await relay(repair_check_enabled=False)
+
+
+async def test_the_answers_of_requests_sent_again_are_purged(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the other hourly duties (#231)."""
+    done: list[object] = []
+
+    class Quota:
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+        async def purge(self) -> None: ...
+
+    async def nothing(*_: object, **__: object) -> None: ...
+
+    async def forget(factory: object) -> int:
+        done.append(factory)
+        return 0
+
+    monkeypatch.setattr(agent, "_purge", nothing)
+    monkeypatch.setattr(agent, "summarise_activity", nothing)
+    monkeypatch.setattr(agent, "DailyQuota", Quota)
+    monkeypatch.setattr(agent, "forget_old_answers", forget)
+    settings = SimpleNamespace(agent_activity_retention_days=1, rate_limit_window_seconds=1)
+    await agent._housekeeping(settings, "factory", lambda: None)  # type: ignore[arg-type]
+    assert done == ["factory"]

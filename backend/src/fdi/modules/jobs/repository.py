@@ -1,5 +1,6 @@
 """Jobs' persistence: the API jobs themselves (`JobRepository`, T5), their
-leases and the transactional outbox (S6, migration 0021; ADR-0010). The lease
+leases, the transactional outbox (S6, migration 0021; ADR-0010) and the keys of requests
+that may be sent again (`IdempotencyRepository`, #231). The lease
 and outbox classes live here, not in agents (R3.2): the job runner and the
 outbox relay sit below the agent runtime.
 
@@ -13,14 +14,17 @@ two hosts with skewed clocks still agree on whose lease is stale.
 
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 import sqlalchemy
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, delete, func, or_, select, text, tuple_, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from fdi.modules.jobs.models import ApiJob, OutboxEventRow
+from fdi.modules.jobs.models import ApiJob, IdempotencyKey, OutboxEventRow
 
 
 class LeaseLost(Exception):
@@ -251,3 +255,91 @@ class JobRepository:
         for name, value in values.items():
             setattr(job, name, value)
         await self._s.flush()
+
+
+# --------------------------------------------------------------------------
+# Requests that are sent again (#231).
+# --------------------------------------------------------------------------
+
+_LOCK_NOT_AVAILABLE = "55P03"
+
+
+class KeyInUse(Exception):
+    """Another request holds the key and did not finish while this one waited."""
+
+
+@dataclass(frozen=True)
+class KeyOwner:
+    """Whose key it is, and for which route: a key means nothing outside of these."""
+
+    user_id: str
+    route: str
+    key: str
+
+
+@dataclass(frozen=True)
+class StoredAnswer:
+    request_hash: str
+    status_code: int
+    body: object
+
+
+class IdempotencyRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def claim(
+        self, owner: KeyOwner, request_hash: str, *, kept: timedelta, wait: timedelta
+    ) -> StoredAnswer | None:
+        """Take the key for this transaction (None), or get the answer stored for it. A
+        transaction that has the key is waited for: `KeyInUse` if that takes too long, and
+        this transaction can then only be rolled back. If the other one rolled back, the key
+        is free.
+
+        The stored answer's row stays locked until this transaction ends."""
+        await self._s.execute(select(
+            func.set_config("lock_timeout", f"{int(wait.total_seconds() * 1000)}ms", True)))
+        new = insert(IdempotencyKey).values(
+            user_id=owner.user_id, route=owner.route, key=owner.key, request_hash=request_hash)
+        try:
+            taken = await self._s.scalar(new.on_conflict_do_update(
+                index_elements=["user_id", "route", "key"],
+                set_={"request_hash": new.excluded.request_hash, "created_at": func.now(),
+                      "status_code": None, "body": None},
+                # Without an answer there is nothing to repeat: a route forgot to record it.
+                where=or_(IdempotencyKey.created_at <= func.now() - kept,
+                          IdempotencyKey.status_code.is_(None)),
+            ).returning(IdempotencyKey.key))
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
+                raise KeyInUse(owner.key) from exc
+            raise
+        await self._s.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+        if taken is not None:
+            return None
+        row = (await self._s.execute(
+            select(IdempotencyKey.request_hash, IdempotencyKey.status_code, IdempotencyKey.body)
+            .where(*_is(owner)))).one()
+        return StoredAnswer(row.request_hash, row.status_code, row.body)
+
+    async def answer(self, owner: KeyOwner, *, status_code: int, body: object) -> None:
+        await self._s.execute(
+            update(IdempotencyKey).where(*_is(owner))
+            .values(status_code=status_code, body=body)
+            .execution_options(synchronize_session=False))
+
+    async def purge(self, *, kept: timedelta) -> int:
+        """Forget what is past its time. Keys that a request or another relay holds are
+        left for the next time, so nobody waits for this."""
+        columns = (IdempotencyKey.user_id, IdempotencyKey.route, IdempotencyKey.key)
+        old = (select(*columns).where(IdempotencyKey.created_at <= func.now() - kept)
+               .with_for_update(skip_locked=True))
+        gone = await self._s.scalars(
+            delete(IdempotencyKey).where(tuple_(*columns).in_(old))
+            .returning(IdempotencyKey.key).execution_options(synchronize_session=False))
+        return len(gone.all())
+
+
+def _is(owner: KeyOwner) -> tuple[ColumnElement[bool], ...]:
+    return (IdempotencyKey.user_id == owner.user_id, IdempotencyKey.route == owner.route,
+            IdempotencyKey.key == owner.key)
