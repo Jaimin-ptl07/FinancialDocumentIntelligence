@@ -115,6 +115,8 @@ def db() -> Iterator[Database]:
             datetime.now(UTC) + timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
         connection.create_function("clock_timestamp_before", 7, lambda *interval: (
             datetime.now(UTC) - timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
+        connection.create_function("greatest", -1, lambda *values: max(
+            (v for v in values if v is not None), default=None))
         connection.create_function("hashtextextended", 2, lambda text, seed: 0)
         connection.create_function("pg_advisory_xact_lock", 1, lambda key: None)
         connection.create_function("set_config", 3, lambda name, value, is_local: value)

@@ -9,6 +9,7 @@ from typing import Final, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.batch import batch_share
 from fdi.modules.documents.domain.health import Away, BreakerRules, Service, needed_services
 from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.queue import QueueRepository, WaitingStep
@@ -87,15 +88,16 @@ class AwayService:
 
 @dataclass(frozen=True)
 class Backlog:
-    """Steps that should have started, or ended, long ago. `not_started`: how many of them a
-    worker tried to start and could not. `worker_gone`: how many are running with nobody at
-    work on them."""
+    """Steps that do not move. `causes`: for how many of them each holds.
+
+    - `cannot_start`: a worker tries to start it again and again, and cannot.
+    - `worker_gone`: it is running, and nobody is at work on it.
+    - `standing_still`: it is due, there is a place for it, and no step starts."""
 
     steps: int
     reports: int
     oldest_seconds: float
-    not_started: int
-    worker_gone: int
+    causes: Mapping[str, int]
 
 
 async def stopped_lately(s: AsyncSession, *, hours: float) -> StoppedLately | None:
@@ -125,40 +127,56 @@ async def services_away(
 
 
 async def processing_backlog(
-    s: AsyncSession, rules: BreakerRules, *, longer_than: float
+    s: AsyncSession, rules: BreakerRules, *, step_limit: int, longer_than: float
 ) -> Backlog | None:
-    """In seconds."""
+    """In seconds. `step_limit`: how many steps may run at once."""
     away = await HealthRepository(s, rules).blocked() if rules.enabled else {}
-    return backlog(await QueueRepository(s).open_steps(), away,
-                   now=await StatusRepository(s).now(), longer_than=longer_than)
+    queue = QueueRepository(s)
+    return backlog(
+        await queue.open_steps(), away, last_start=await queue.last_start(),
+        step_limit=step_limit, now=await StatusRepository(s).now(), longer_than=longer_than)
 
 
 def backlog(
-    steps: Sequence[WaitingStep], away: Away, *, now: datetime, longer_than: float
+    steps: Sequence[WaitingStep], away: Away, *, last_start: datetime | None,
+    step_limit: int, now: datetime, longer_than: float,
 ) -> Backlog | None:
-    """Nothing is late in a Processing run that goes on, or that waits on purpose: for the
-    time of its next attempt, or for a service that is away. The rest of its steps come after
-    that."""
+    """What has not moved for `longer_than`. Work that only waits for its turn is none, however
+    long that takes: as long as steps start, or all places are taken, the queue goes on."""
     latest = now - timedelta(seconds=longer_than)
 
-    def waits_on_purpose(step: WaitingStep) -> bool:
-        later = step.available_at is not None and step.available_at > now
-        return (later and not step.not_started
-                or any(service in away for service in needed_services(step.stage)))
+    def still(step: WaitingStep) -> datetime:
+        return step.heartbeat_at or step.due_since if step.running else step.due_since
 
-    def at_work(step: WaitingStep) -> bool:
-        return step.heartbeat_at is not None and step.heartbeat_at > latest
+    def has_time(step: WaitingStep) -> bool:
+        return step.available_at is not None and step.available_at > now
 
-    fine = {step.run_id for step in steps
-            if (at_work(step) if step.running else waits_on_purpose(step))}
-    late = [step for step in steps if step.run_id not in fine
-            and (step.running or step.due_since <= latest)]
-    if not late:
+    def waits_for_service(step: WaitingStep) -> bool:
+        return any(service in away for service in needed_services(step.stage))
+
+    running = [step for step in steps if step.running]
+    queued = [step for step in steps if not step.running and not waits_for_service(step)]
+    gone = [step for step in running if still(step) <= latest]
+    cannot_start = [step for step in queued
+                    if step.failed_to_start and has_time(step) and still(step) <= latest]
+
+    # What else a Report has queued may come after its step that is at work, or that waits
+    # for its time or a service.
+    goes_on = {step.run_id for step in steps
+               if (step not in gone if step.running else has_time(step) or waits_for_service(step))}
+    places = step_limit - (len(running) - len(gone))
+    for_batches = min(places, batch_share(step_limit) - sum(
+        step.in_batch for step in running if step not in gone))
+    standing = [] if last_start is not None and last_start > latest else [
+        step for step in queued
+        if step.run_id not in goes_on and still(step) <= latest
+        and (for_batches if step.in_batch else places) > 0]
+
+    found = [*gone, *cannot_start, *standing]
+    if not found:
         return None
-    oldest = min((step.heartbeat_at or step.due_since) if step.running else step.due_since
-                 for step in late)
+    causes = {"cannot_start": cannot_start, "worker_gone": gone, "standing_still": standing}
     return Backlog(
-        steps=len(late), reports=len({step.doc_id for step in late}),
-        oldest_seconds=(now - oldest).total_seconds(),
-        not_started=sum(not step.running and step.not_started for step in late),
-        worker_gone=sum(step.running for step in late))
+        steps=len(found), reports=len({step.doc_id for step in found}),
+        oldest_seconds=(now - min(map(still, found))).total_seconds(),
+        causes={name: len(those) for name, those in causes.items() if those})

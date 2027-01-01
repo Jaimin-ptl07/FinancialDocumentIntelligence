@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import DateTime, delete, func, update
+from sqlalchemy import DateTime, delete, func, select, update
 
 import fdi.workers.composition  # noqa: F401 -- registers every stage
 from fdi.modules.agents.runtime.ops import (
@@ -18,7 +18,14 @@ from fdi.modules.agents.runtime.ops import (
     check_alerts,
 )
 from fdi.modules.documents import close_open_steps
-from fdi.modules.documents.models import Document, ProcessingRun, ServiceHealth, StageRun
+from fdi.modules.documents.models import (
+    Document,
+    ProcessingBatch,
+    ProcessingRun,
+    ServiceHealth,
+    StageRun,
+)
+from fdi.modules.identity.models import AppUser
 from fdi.modules.usage import SpendCap
 
 pytestmark = pytest.mark.integration
@@ -37,6 +44,9 @@ async def _an_empty_queue(session_factory) -> AsyncIterator[None]:
             # What has stopped until now is no news: it stopped long ago.
             await s.execute(update(StageRun).where(StageRun.status == "failed").values(
                 updated_at=NOW - timedelta(days=30)))
+            # Nor has any step started lately.
+            await s.execute(update(StageRun).where(StageRun.started_at.is_not(None)).values(
+                started_at=NOW - timedelta(days=30)))
             await s.commit()
     await clean()
     yield
@@ -123,13 +133,52 @@ async def test_work_that_waits_too_long_alerts_until_it_is_done(session_factory)
         return None if alert is None else {
             k: v for k, v in alert.details.items() if k != "oldest_seconds"}
 
-    assert await details(available_at=NOW - timedelta(hours=2)) == {
-        "not_started": 0, "worker_gone": 0}
+    assert await details(available_at=NOW - timedelta(hours=2)) == {"standing_still": 1}
     assert await details(available_at=NOW + timedelta(minutes=10)) is None, "its next attempt"
     assert await details(owed_since=NOW - timedelta(hours=2), error="AccessDenied") == {
-        "not_started": 1, "worker_gone": 0}
+        "cannot_start": 1}
     assert await details(status="running", error=None, started_at=NOW - timedelta(hours=2),
                          heartbeat_at=NOW) is None, "it is at work"
-    assert await details(heartbeat_at=NOW - timedelta(hours=2)) == {
-        "not_started": 0, "worker_gone": 1}
+    assert await details(heartbeat_at=NOW - timedelta(hours=2)) == {"worker_gone": 1}
     assert await details(status="done", artifact_key="k", output_hash="h") is None
+
+
+async def test_work_that_waits_for_its_turn_is_no_backlog(session_factory) -> None:
+    """Two long steps are at work, and an upload has waited for 70 minutes."""
+    long_ago = NOW - timedelta(minutes=70)
+    busy = [await a_step(session_factory, status="running", started_at=long_ago,
+                         heartbeat_at=NOW) for _ in range(2)]
+    await a_step(session_factory, available_at=long_ago)
+    assert PROCESSING_BACKLOG not in await alerts(session_factory)
+    for step_id in busy:
+        await change(session_factory, step_id, status="done", artifact_key="k", output_hash="h")
+    assert PROCESSING_BACKLOG in await alerts(session_factory), "both places are free"
+    await change(session_factory, busy[0], started_at=NOW - timedelta(minutes=5))
+    assert PROCESSING_BACKLOG not in await alerts(session_factory), "steps start again"
+
+
+async def test_what_a_paused_batch_holds_back_is_no_backlog(session_factory) -> None:
+    step_id, batch_id = await a_step(
+        session_factory, available_at=NOW - timedelta(hours=2)), str(uuid.uuid4())
+    async with session_factory() as s:
+        owner = str(uuid.uuid4())
+        s.add(AppUser(id=owner, email=f"{owner}@example.com", password_hash="x"))
+        await s.flush()
+        s.add(ProcessingBatch(id=batch_id, name="b", owner_id=owner, status="paused",
+                              pause_reason="person", spending_limit_inr=1))
+        await s.flush()
+        run_id = select(StageRun.processing_run_id).where(StageRun.id == step_id)
+        await s.execute(update(ProcessingRun).where(ProcessingRun.id.in_(run_id))
+                        .values(batch_id=batch_id))
+        await s.commit()
+    assert PROCESSING_BACKLOG not in await alerts(session_factory)
+
+    async def resumed(hours: float) -> bool:
+        async with session_factory() as s:
+            await s.execute(update(ProcessingBatch).where(ProcessingBatch.id == batch_id).values(
+                status="running", pause_reason=None, resumed_at=NOW - timedelta(hours=hours)))
+            await s.commit()
+        return PROCESSING_BACKLOG in await alerts(session_factory)
+
+    assert not await resumed(0.1), "it could not have run before"
+    assert await resumed(1.5)

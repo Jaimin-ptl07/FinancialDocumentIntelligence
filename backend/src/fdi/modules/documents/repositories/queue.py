@@ -6,16 +6,18 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import ServiceHealth, StageRun, StageStatus
+from fdi.modules.documents.repositories.batches import due_since, held_back, in_batch
 
 
 @dataclass(frozen=True)
 class WaitingStep:
-    """A queued or running step. `due_since`: when it was first due. `available_at`: when it
-    may be sent next. `not_started`: the last try to start it failed."""
+    """A queued or running step. `due_since`: since when it could have run. `available_at`:
+    when it may be sent next. `failed_to_start`: it has the error of a try to start it, which
+    stays after an outage too."""
 
     run_id: str
     doc_id: str
@@ -24,7 +26,8 @@ class WaitingStep:
     due_since: datetime
     available_at: datetime | None
     heartbeat_at: datetime | None
-    not_started: bool
+    failed_to_start: bool
+    in_batch: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,14 +43,23 @@ class QueueRepository:
         self._s = session
 
     async def open_steps(self) -> Sequence[WaitingStep]:
+        """Without what a Batch holds back: that waits for an admin."""
         rows = await self._s.execute(
             select(StageRun.processing_run_id, StageRun.doc_id, StageRun.stage_name,
                    StageRun.status == StageStatus.RUNNING,
-                   func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at),
-                   StageRun.available_at, StageRun.heartbeat_at, StageRun.error.is_not(None))
+                   due_since(), StageRun.available_at, StageRun.heartbeat_at,
+                   StageRun.error.is_not(None), in_batch())
             .where(StageRun.processing_run_id.is_not(None),
-                   StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING))))
+                   or_(StageRun.status == StageStatus.RUNNING,
+                       and_(StageRun.status == StageStatus.QUEUED, ~held_back()))))
         return [WaitingStep(*columns) for columns in rows]
+
+    async def last_start(self) -> datetime | None:
+        """When a worker last took a step."""
+        at: datetime | None = await self._s.scalar(
+            select(func.max(StageRun.started_at))
+            .where(StageRun.processing_run_id.is_not(None)))
+        return at
 
     async def services(self) -> dict[str, ServiceRow]:
         """Those that have failed at least once."""

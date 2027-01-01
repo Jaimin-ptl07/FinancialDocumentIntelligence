@@ -10,6 +10,7 @@ from fdi.modules.documents.models import ServiceHealth
 from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.queue import QueueRepository, WaitingStep
 from fdi.modules.documents.services.processing_health import (
+    Backlog,
     backlog,
     service_states,
     services_away,
@@ -26,8 +27,8 @@ OPEN = {"finished_at": None, "outcome": None}
 
 
 def step(run: str, stage: str = "chunks", *, due: float = -90, running: bool = False,
-         again: float | None = None, beat: float | None = None,
-         not_started: bool = False) -> WaitingStep:
+         again: float | None = None, beat: float | None = None, error: bool = False,
+         in_batch: bool = False) -> WaitingStep:
     """Times are in minutes from now."""
     def at(minutes: float | None) -> datetime | None:
         return None if minutes is None else NOW + timedelta(minutes=minutes)
@@ -35,19 +36,54 @@ def step(run: str, stage: str = "chunks", *, due: float = -90, running: bool = F
     return WaitingStep(
         run_id=run, doc_id=f"report-{run}", stage=stage, running=running,
         due_since=NOW + timedelta(minutes=due), available_at=at(due if again is None else again),
-        heartbeat_at=at(beat), not_started=not_started)
+        heartbeat_at=at(beat), failed_to_start=error, in_batch=in_batch)
 
 
-def late(*steps: WaitingStep, away: dict[Service, HealthView] | None = None):  # type: ignore[no-untyped-def]
-    return backlog(steps, away or {}, now=NOW, longer_than=HOUR)
+def late(*steps: WaitingStep, away: dict[Service, HealthView] | None = None,
+         last_start: float | None = None, limit: int = 2) -> Backlog | None:
+    return backlog(
+        steps, away or {}, now=NOW, longer_than=HOUR, step_limit=limit,
+        last_start=None if last_start is None else NOW + timedelta(minutes=last_start))
 
 
-def test_a_step_that_is_due_too_long_is_late() -> None:
+def working(run: str, **how: bool) -> WaitingStep:
+    """At work for 70 minutes, as reading the sections of a long Report is."""
+    return step(run, "semantic", due=-70, running=True, beat=-1, **how)
+
+
+def test_nothing_moves_when_steps_are_due_and_none_starts() -> None:
     assert late(step("a", due=-59)) is None
-    found = late(step("a", due=-90), step("b", due=-120), step("c", due=-10))
+    found = late(step("a", due=-90), step("b", due=-120), step("c", due=-10), last_start=-61)
     assert found is not None
     assert (found.steps, found.reports, found.oldest_seconds) == (2, 2, 2 * HOUR)
-    assert (found.not_started, found.worker_gone) == (0, 0)
+    assert found.causes == {"standing_still": 2}
+
+
+def test_waiting_for_a_place_is_not_standing_still() -> None:
+    uploads = [step(str(n), due=-70) for n in range(5)]
+    assert late(working("a"), working("b"), *uploads) is None
+    found = late(working("a"), *uploads)
+    assert found is not None, "a place is free, and nobody takes it"
+    assert found.causes == {"standing_still": 5}
+
+
+def test_a_queue_that_is_worked_off_after_an_outage_is_no_backlog() -> None:
+    """All of it was due hours ago. One step at a time starts."""
+    queue = [step(str(n), due=-300) for n in range(20)]
+    assert late(*queue, last_start=-2) is None
+    assert late(*queue, last_start=-61) is not None, "the workers have died meanwhile"
+
+
+def test_a_batch_waits_for_its_own_share() -> None:
+    mine, other = working("a", in_batch=True), step("b", in_batch=True)
+    assert late(mine, other) is None, "the second place is kept for everyday uploads"
+    found = late(mine, other, step("c"))
+    assert found is not None and found.causes == {"standing_still": 1}, "the upload should start"
+    assert late(other) is not None, "no step of a Batch is at work"
+    assert late(mine, other, limit=3) is not None
+    assert late(other, limit=1) is not None, "its share is never nothing"
+    assert late(working("c"), other, limit=1) is None
+    assert late(working("c"), other) is not None
 
 
 def test_nothing_is_late_in_a_report_that_goes_on() -> None:
@@ -61,16 +97,23 @@ def test_what_waits_on_purpose_is_not_late() -> None:
     assert late(step("b", "chunks"), away=away) is not None, "it does not need the model"
 
 
-def test_a_step_that_cannot_be_started_is_late() -> None:
+def test_a_step_that_cannot_be_started_is_late_whatever_else_goes_on() -> None:
     """The file store refuses the key: it is tried again and again, always a while from now."""
-    found = late(step("a", again=10, not_started=True))
-    assert found is not None and (found.steps, found.not_started) == (1, 1)
+    found = late(step("a", again=10, error=True), working("b"), working("c"), last_start=-1)
+    assert found is not None and found.causes == {"cannot_start": 1}
+    assert late(step("a", due=-30, again=10, error=True)) is None
+
+
+def test_the_error_of_an_outage_that_is_over_says_nothing() -> None:
+    """`wait_for_service` leaves it, and the step is due."""
+    assert late(step("a", error=True), last_start=-1) is None
 
 
 def test_a_step_whose_worker_is_gone_is_late() -> None:
     assert late(step("a", due=-300, running=True, beat=-30)) is None
-    found = late(step("a", due=-300, running=True, beat=-90))
-    assert found is not None and (found.worker_gone, found.oldest_seconds) == (1, 1.5 * HOUR)
+    found = late(step("a", due=-300, running=True, beat=-90), last_start=-1)
+    assert found is not None
+    assert (found.causes, found.oldest_seconds) == ({"worker_gone": 1}, 1.5 * HOUR)
 
 
 @pytest.fixture
@@ -156,11 +199,30 @@ async def test_a_short_blip_is_no_alert_nor_a_service_nobody_needs(
 async def test_the_queue_is_read_as_it_stands(db: Database) -> None:  # noqa: F811
     db.report("a")
     db.run("a", "first", **OPEN)
-    db.step("a", "ocr", "done", 0, run="first")
+    db.step("a", "ocr", "done", 7, run="first")
     db.step("a", "chunks", "queued", 1, run="first", error="AccessDenied")
     db.step("a", "quality", "running", 2, run="first")
-    db.step("a", "index", "queued", 3, run=None)  # from before Processing runs
-    found = {s.stage: s for s in await QueueRepository(db).open_steps()}  # type: ignore[arg-type]
+    db.step("a", "index", "queued", 30, run=None)  # from before Processing runs
+    queue = QueueRepository(db)  # type: ignore[arg-type]
+    found = {s.stage: s for s in await queue.open_steps()}
     assert set(found) == {"chunks", "quality"}
-    assert found["chunks"].not_started and not found["chunks"].running
-    assert found["quality"].running and not found["quality"].not_started
+    assert found["chunks"].failed_to_start and not found["chunks"].running
+    assert found["quality"].running and not found["quality"].failed_to_start
+    assert not found["chunks"].in_batch
+    started = await queue.last_start()
+    assert started is not None and started.minute == 7
+
+
+async def test_what_a_batch_holds_back_waits_for_nothing(db: Database) -> None:  # noqa: F811
+    """What is at work in a paused Batch is still looked at: its worker may be gone."""
+    for batch in ("draft", "paused", "running"):
+        db.batch(batch, batch)
+        db.report(batch)
+        db.run(batch, f"run-{batch}", batch_id=batch, **OPEN)
+        db.step(batch, "chunks", "queued", 1, run=f"run-{batch}")
+        db.step(batch, "quality", "running", 2, run=f"run-{batch}")
+    found = await QueueRepository(db).open_steps()  # type: ignore[arg-type]
+    assert sorted((s.doc_id, s.stage) for s in found) == [
+        ("draft", "quality"), ("paused", "quality"), ("running", "chunks"),
+        ("running", "quality")]
+    assert all(s.in_batch for s in found)

@@ -44,9 +44,9 @@ def processing(monkeypatch: pytest.MonkeyPatch) -> Processing:
         assert longer_than == 300
         return now.away
 
-    async def processing_backlog(s: object, rules: object, *, longer_than: float
-                                 ) -> Backlog | None:
-        assert longer_than == 3600
+    async def processing_backlog(s: object, rules: object, *, step_limit: int,
+                                 longer_than: float) -> Backlog | None:
+        assert (step_limit, longer_than) == (2, 3600)
         return now.backlog
 
     for stand_in in (stopped_lately, services_away, processing_backlog):
@@ -63,7 +63,7 @@ async def test_each_fires_and_clears(processing: Processing) -> None:
     assert await alerts() == {}
     processing.stopped = StoppedLately(3, 2, {"refused": 1, "timed_out": 2}, NOW)
     processing.away = [AwayService("The search service", NOW, 4)]
-    processing.backlog = Backlog(5, 4, 7200.0, not_started=2, worker_gone=1)
+    processing.backlog = Backlog(5, 4, 7200.0, {"cannot_start": 2, "worker_gone": 1})
 
     found = await alerts()
 
@@ -74,8 +74,9 @@ async def test_each_fires_and_clears(processing: Processing) -> None:
     assert found[SERVICE_UNAVAILABLE].message == (
         "The search service unavailable since 2027-01-01T12:00:00+00:00; 4 step(s) wait")
     assert found[PROCESSING_BACKLOG].message == (
-        "5 processing step(s) of 4 Report(s) are late, the oldest by 120 min; "
-        "2 could not be started, 1 lost their worker")
+        "5 processing step(s) of 4 Report(s) do not move, the oldest for 120 min: "
+        "2 cannot be started, 1 lost their worker")
+    assert found[PROCESSING_BACKLOG].causes == {"cannot_start", "worker_gone"}
     processing.stopped, processing.away, processing.backlog = None, [], None
     assert await alerts() == {}
 
@@ -108,12 +109,35 @@ def test_an_alert_is_sent_once_until_something_new_happens(monkeypatch: pytest.M
     assert after(0, repeated) and after(601, repeated), "the other kinds are as they were"
 
 
+def test_a_cause_that_is_added_while_an_alert_lasts_is_sent(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sentry_sdk, "capture_message", lambda msg, level: None)
+    clock = [0.0]
+    sink = AlertSink(cooldown_seconds=600, clock=lambda: clock[0])
+
+    def after(seconds: float, *causes: str) -> bool:
+        clock[0] += seconds
+        return bool(sink.emit([Alert(
+            PROCESSING_BACKLOG, "x", 1, 0, causes=frozenset(causes))]))
+
+    assert after(0, "cannot_start")
+    assert not after(601, "cannot_start")
+    assert after(0, "cannot_start", "standing_still"), "now the workers have died too"
+    assert not after(601, "cannot_start", "standing_still")
+    assert not after(0, "cannot_start")
+    assert after(0, "cannot_start", "standing_still"), "it did not hold before"
+    assert not after(60, "cannot_start", "standing_still", "worker_gone")
+    assert after(600, "cannot_start", "standing_still", "worker_gone"), "late, and not lost"
+
+
 def test_the_thresholds_are_settings() -> None:
     values = {"alert_stopped_steps_hours": 6, "alert_service_unavailable_seconds": 60,
-              "alert_processing_wait_seconds": 120, "circuit_breakers_enabled": False}
+              "alert_processing_wait_seconds": 120, "circuit_breakers_enabled": False,
+              "step_limit_total": 5}
     defaults = {n: f.default for n, f in Settings.model_fields.items()}
     settings = Settings.model_construct(**defaults | values)
     found = AlertThresholds.from_settings(settings)
     assert (found.stopped_steps_hours, found.service_unavailable_seconds,
             found.processing_wait_seconds) == (6, 60, 120)
-    assert not found.breakers.enabled
+    assert not found.breakers.enabled and found.step_limit == 5

@@ -34,12 +34,12 @@ And three on report processing (E2 spec §10), which documents answers:
   the Processing page, and no news;
 * `service_unavailable`: Azure, the file store or the search service has been
   away for longer than a blip, and steps wait for it or try it;
-* `processing_backlog`: steps that should have started long ago, one that
-  cannot be started among them, or whose worker is gone. Not those that wait
-  on purpose, for the time of their next attempt or for a service.
+* `processing_backlog`: nothing moves. A step cannot be started, its worker is
+  gone, or steps are due, have a place, and none has started for long. Not
+  steps that wait for their turn, for a time, for a service or for a Batch.
 
 Each of these is sent once: again only when another step has stopped, another
-service is away, or it had cleared in between.
+service is away, a cause is added, or it had cleared in between.
 
 `AlertSink` sends each to Sentry as a warning event (one fingerprint per
 kind, so repeats group) and logs it, with a cooldown per kind so a condition
@@ -62,7 +62,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Final
@@ -103,8 +103,9 @@ LLM_REGISTRY_CODE_DRAFTS: Final = "llm_registry_code_drafts"
 STOPPED_STEPS: Final = "stopped_steps"
 SERVICE_UNAVAILABLE: Final = "service_unavailable"
 PROCESSING_BACKLOG: Final = "processing_backlog"
-# For an alert whose causes are not told apart: it is sent once while it lasts.
-_NO_LATER_CAUSE: Final = datetime.min.replace(tzinfo=UTC)
+_BACKLOG_CAUSES: Final = {
+    "cannot_start": "cannot be started", "worker_gone": "lost their worker",
+    "standing_still": "are due and none starts"}
 # Graph and specialist names, as the runtime stores them (fdi.modules.research.supervisor.graph);
 # literals here so operating the system does not import the agents.
 _SUPERVISOR_GRAPH: Final = "supervisor"
@@ -135,6 +136,7 @@ class AlertThresholds:
     stopped_steps_hours: int = 24
     service_unavailable_seconds: int = 300
     processing_wait_seconds: int = 3_600
+    step_limit: int = 2
     breakers: BreakerRules = field(default_factory=BreakerRules)
 
     @staticmethod
@@ -158,6 +160,7 @@ class AlertThresholds:
             stopped_steps_hours=settings.alert_stopped_steps_hours,
             service_unavailable_seconds=settings.alert_service_unavailable_seconds,
             processing_wait_seconds=settings.alert_processing_wait_seconds,
+            step_limit=settings.step_limit_total,
             breakers=RetryRules.from_settings(settings).breakers,
         )
 
@@ -171,8 +174,9 @@ class Alert:
     """One condition that holds now. `severity` ALERT: something is wrong
     (Sentry, and `fdi-agent health` exits 1). INFO: worth printing, not
     paging -- `health` lists it but stays 0, and Sentry never sees it.
-    `newest`: when the last of its causes began. An alert that has it is sent
-    once, and again while it lasts only for a cause that began later."""
+    `newest`: when the last of its causes began. `causes`: their names. An
+    alert that has either is sent once, and again while it lasts only for a
+    cause that began later, or that did not hold before."""
 
     kind: str
     message: str
@@ -181,6 +185,7 @@ class Alert:
     details: Mapping[str, object] = field(default_factory=dict)
     severity: str = ALERT
     newest: datetime | None = None
+    causes: frozenset[str] = frozenset()
 
 
 async def check_alerts(session: AsyncSession, thresholds: AlertThresholds, prices: SpendCap,
@@ -269,16 +274,17 @@ async def _processing_alerts(session: AsyncSession, thresholds: AlertThresholds)
             SERVICE_UNAVAILABLE, ". ".join(parts), len(away), 0,
             newest=max(a.since for a in away)))
 
-    late = await processing_backlog(session, thresholds.breakers,
-                                    longer_than=thresholds.processing_wait_seconds)
+    late = await processing_backlog(
+        session, thresholds.breakers, step_limit=thresholds.step_limit,
+        longer_than=thresholds.processing_wait_seconds)
     if late is not None:
+        causes = ", ".join(f"{n} {_BACKLOG_CAUSES[cause]}" for cause, n in late.causes.items())
         out.append(Alert(
             PROCESSING_BACKLOG,
-            f"{late.steps} processing step(s) of {late.reports} Report(s) are late, the oldest "
-            f"by {int(late.oldest_seconds // 60)} min; {late.not_started} could not be started, "
-            f"{late.worker_gone} lost their worker", late.steps, 0,
-            {"oldest_seconds": int(late.oldest_seconds), "not_started": late.not_started,
-             "worker_gone": late.worker_gone}, newest=_NO_LATER_CAUSE))
+            f"{late.steps} processing step(s) of {late.reports} Report(s) do not move, the oldest "
+            f"for {int(late.oldest_seconds // 60)} min: {causes}", late.steps, 0,
+            {"oldest_seconds": int(late.oldest_seconds), **late.causes},
+            causes=frozenset(late.causes)))
     return out
 
 
@@ -356,18 +362,24 @@ async def _run_quality_alerts(session: AsyncSession, thresholds: AlertThresholds
     return out
 
 
+def _adds_to(alert: Alert, known: Alert) -> bool:
+    """Whether it has a cause that the one sent before did not have."""
+    later = alert.newest is not None and (known.newest is None or alert.newest > known.newest)
+    return later or not alert.causes <= known.causes
+
+
 class AlertSink:
     """Sends alerts to Sentry (a warning event per alert, grouped by kind)
-    and the log, at most once per kind per cooldown, and one that has an
-    `newest` cause once for that."""
+    and the log, at most once per kind per cooldown, and one that names its
+    causes once for them."""
 
     def __init__(self, *, cooldown_seconds: int = 1_800,
                  clock: object = time.monotonic) -> None:
         self._cooldown = cooldown_seconds
         self._clock = clock
         self._last: dict[str, float] = {}
-        # By kind: the newest cause that was sent, until a check finds them all gone.
-        self._known: dict[str, datetime] = {}
+        # By kind: what was sent, without what has ceased to hold since.
+        self._known: dict[str, Alert] = {}
 
     def emit(self, alerts: Sequence[Alert]) -> list[Alert]:
         """Send what is not in cooldown; returns what was sent. An INFO
@@ -376,21 +388,22 @@ class AlertSink:
 
         now = self._clock()  # type: ignore[operator]
         sent: list[Alert] = []
-        holding = {a.kind for a in alerts}
-        self._known = {k: v for k, v in self._known.items() if k in holding}
+        holding = {a.kind: a for a in alerts}
+        self._known = {k: replace(v, causes=v.causes & holding[k].causes)
+                       for k, v in self._known.items() if k in holding}
         for a in alerts:
             if a.severity == INFO:
                 log.info("agent.alert_info", kind=a.kind, message=a.message)
                 continue
             known = self._known.get(a.kind)
-            if a.newest is not None and known is not None and a.newest <= known:
+            if known is not None and not _adds_to(a, known):
                 continue
             last = self._last.get(a.kind)
             if last is not None and now - last < self._cooldown:
                 continue
             self._last[a.kind] = now
-            if a.newest is not None:
-                self._known[a.kind] = a.newest
+            if a.newest is not None or a.causes:
+                self._known[a.kind] = a
             log.warning("agent.alert", kind=a.kind, message=a.message, value=a.value,
                         threshold=a.threshold, **{f"detail_{k}": v for k, v in a.details.items()})
             with sentry_sdk.new_scope() as scope:
