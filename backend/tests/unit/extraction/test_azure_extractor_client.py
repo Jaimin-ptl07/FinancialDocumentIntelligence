@@ -118,3 +118,16 @@ def test_from_settings_none_when_unconfigured() -> None:
         auth_secret=TEST_SIGNING_SECRET,
     )
     assert AzureOpenAIExtractorClient.from_settings(s) is None
+
+
+def test_a_reply_without_a_message_still_tells_its_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It was paid for, so the caller has to learn what it cost."""
+    from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
+
+    _client_returning(monkeypatch, "{}")
+    c = AzureOpenAIExtractorClient(
+        endpoint="e", key="k", deployment="dep1", model="gpt-4o", api_version="2024-10-21")
+    monkeypatch.setattr(type(c._sdk.chat.completions.create()), "choices", [])
+    result = c.extract(system="sys", user="usr", meta=META)
+    assert result.data == {} and result.usage is not None
+    assert result.usage.input_tokens == 30

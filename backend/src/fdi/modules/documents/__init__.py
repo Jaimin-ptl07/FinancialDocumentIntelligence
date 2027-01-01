@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     # The stage framework: other modules' stages register into REGISTRY and run
     # with a StageContext; the worker and the company registry resolve and run them.
     from fdi.modules.documents.pipeline.effects import LeaseCheck, effect_access, is_effect
+    from fdi.modules.documents.pipeline.failed_calls import count_failed_call
     from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules, StepFailure
     from fdi.modules.documents.pipeline.registry import REGISTRY
     from fdi.modules.documents.pipeline.resolver import DagResolver
@@ -74,6 +75,7 @@ _EXPORTS: dict[str, str] = {
     "LeaseCheck": "fdi.modules.documents.pipeline.effects",
     "effect_access": "fdi.modules.documents.pipeline.effects",
     "is_effect": "fdi.modules.documents.pipeline.effects",
+    "count_failed_call": "fdi.modules.documents.pipeline.failed_calls",
     "FailureKind": "fdi.modules.documents.pipeline.failures",
     "RetryRules": "fdi.modules.documents.pipeline.failures",
     "StepFailure": "fdi.modules.documents.pipeline.failures",
@@ -128,6 +130,7 @@ __all__ = [
     "RetryRules",
     "StageContext",
     "StepFailure",
+    "count_failed_call",
     "effect_access",
     "is_effect",
     "run_stage",

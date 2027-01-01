@@ -27,7 +27,7 @@ may fail, and never all of them; past that the stage raises and nothing is store
 
 from collections.abc import Mapping
 from functools import partial
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, cast
 
 import structlog
 
@@ -38,7 +38,7 @@ from fdi.modules.documents.domain.semantic import (
     SectionType,
     build_snippet,
 )
-from fdi.modules.documents.pipeline.failures import FailureKind, classify
+from fdi.modules.documents.pipeline.failed_calls import count_failed_call
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.ports.semantic import SemanticClient
@@ -54,10 +54,6 @@ log = structlog.get_logger(__name__)
 # The share of sections whose classify() may fail before the run is treated as
 # an outage rather than a few rejected paragraphs. See the module docstring.
 MAX_FAILED_FRACTION = 0.05
-
-# Failures that may be over by the next attempt.
-_TEMPORARY: Final = frozenset({
-    FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE, FailureKind.RESOURCE})
 
 
 class SemanticClassificationError(RuntimeError):
@@ -114,7 +110,7 @@ class SemanticStage:
         )
         tolerance = failure_tolerance(len(sections))
         paid = cast("PaidCaller", ctx.services.get("paid_calls") or DirectCalls(usage))
-        tally = CallTally()
+        tally = CallTally[str]()
 
         def ask(heading: str, snippet: str) -> ClassifyResult:
             result = client.classify(heading, snippet, meta=meta, system=prompt.text)
@@ -148,10 +144,7 @@ class SemanticStage:
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
                 )
-                kind = classify(exc, self.name).kind
-                tally.failed(heading, temporary=kind in _TEMPORARY,
-                             refused=kind is FailureKind.REFUSED,
-                             last=paid.is_last_attempt(kind), error=exc)
+                count_failed_call(tally, heading, exc, stage=self.name, paid=paid)
                 if tally.count > tolerance:
                     raise SemanticClassificationError(
                         f"{tally.count} of {len(sections)} sections failed to "
