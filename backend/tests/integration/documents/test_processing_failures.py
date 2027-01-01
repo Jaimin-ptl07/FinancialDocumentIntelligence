@@ -77,7 +77,6 @@ async def test_f1_a_worker_killed_during_a_local_step(c, azure, scenario) -> Non
     await assert_clean(c, azure, doc)
 
 
-@fails_today(9)
 async def test_f2_a_worker_killed_during_semantic(c, azure, scenario) -> None:
     scenario.row("F2", fault="worker killed during `semantic`, in its 5th call",
                  expected="recovered; at most 1 call repeated", epic="E2")
@@ -314,7 +313,6 @@ async def test_f14_a_lost_result_of_a_local_step(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(9)
 async def test_f14_a_lost_result_of_a_paid_step(c, azure, scenario) -> None:
     scenario.row("F14-paid", fault="the stored result of `semantic` is deleted, then `chunks` "
                                    "needs it",
@@ -542,6 +540,8 @@ async def test_f15_a_worker_that_wakes_after_losing_its_lease(clusters, azure, s
     with setting_up():
         [frozen] = [s["id"] for s in await c.stores.steps(doc) if s["status"] == "running"]
     await c.pause("worker", 0)
+    with setting_up():  # the calls it finished are saved already, under its own attempt
+        paid_before = (await _written_by(c, doc, frozen))["usage"]
     azure.release("chat")
 
     try:
@@ -558,7 +558,8 @@ async def test_f15_a_worker_that_wakes_after_losing_its_lease(clusters, azure, s
 
     after = await _written_by(c, doc, frozen)
     assert before["row"]["status"] == "failed", f"the lost attempt is {before['row']['status']}"
-    assert not before["usage"], "the other worker's calls are booked on the lost attempt"
+    assert before["usage"] == paid_before, (
+        "the other worker's calls are booked on the lost attempt")
     written = {what: after[what] for what in before if after[what] != before[what]}
     assert not written, f"the late worker wrote: {written}"
     await assert_clean(c, azure, doc)

@@ -48,6 +48,8 @@ class AzureOpenAIClient:
         """`system` is the classifier's system prompt text -- the caller's
         pinned version of `semantic_classify` (registry R2), not a constant."""
         start = time.perf_counter()
+        # Saved answers are found by the heading, the text and the system prompt. Change how
+        # they are put together here only with a new version of the prompt.
         messages: list[dict[str, object]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": f"Heading: {heading}\n\n{text}"},

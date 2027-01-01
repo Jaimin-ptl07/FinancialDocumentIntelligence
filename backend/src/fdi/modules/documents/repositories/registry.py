@@ -348,6 +348,23 @@ class RegistryRepository:
                 CompletedRun(output or "", key, began, finished, gaps))
         return history
 
+    async def calls_behind_result(self, doc_id: str, stage_name: str) -> int:
+        """How many model calls were paid for to make the latest completed result of a
+        stage: those of every attempt on the same input, as one goes on where another
+        stopped."""
+        last = (
+            select(StageRun.input_hash, StageRun.stage_version)
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   StageRun.status == "done", StageRun.artifact_key.is_not(None))
+            .order_by(_began_at().desc()).limit(1).subquery())
+        return await self._s.scalar(
+            select(func.count(LlmUsageEvent.id))
+            .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
+            .join(last, (last.c.input_hash == StageRun.input_hash)
+                  & (last.c.stage_version == StageRun.stage_version))
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   LlmUsageEvent.status == CALL_OK)) or 0
+
     async def processing_plans(self, doc_id: str) -> list[list[str]]:
         """The steps each Processing run of `doc_id` covers."""
         return list(await self._s.scalars(

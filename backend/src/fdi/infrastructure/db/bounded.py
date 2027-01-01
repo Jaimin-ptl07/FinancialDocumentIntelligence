@@ -30,8 +30,9 @@ class BoundedTransactions:
     Create, use and close it on one event loop."""
 
     def __init__(self, url: str) -> None:
+        # What is written here can be text of a Report, and errors are logged.
         self._engine = create_async_engine(
-            url, poolclass=NullPool, async_creator=self._connect)
+            url, poolclass=NullPool, async_creator=self._connect, hide_parameters=True)
         self._sessions = make_session_factory(self._engine)
         self._connection: asyncpg.Connection | None = None
         self._turn = asyncio.Lock()

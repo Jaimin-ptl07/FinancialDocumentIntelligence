@@ -3,16 +3,29 @@ is free, and starts no paid step that was not due. Over the in-memory worker of
 test_run_step.py."""
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import minio.error
 import pytest
 
-from fdi.modules.documents import DagResolver
-from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure
+from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.pipeline.failures import (
+    Failure,
+    FailureKind,
+    RetryRules,
+    StepFailure,
+)
 from fdi.modules.documents.pipeline.registry import StageRegistry
-from fdi.modules.documents.services import processing
-from tests.unit.documents.test_run_step import Stage, Store, Worker, worker  # noqa: F401
+from fdi.modules.documents.services import processing, retries
+from fdi.shared.llm.pricing import LlmCallUsage
+from tests.unit.documents.test_run_step import (  # noqa: F401
+    META,
+    Stage,
+    Store,
+    Worker,
+    worker,
+)
 
 
 def no_such_key(key: str) -> minio.error.S3Error:
@@ -299,3 +312,170 @@ async def test_what_a_step_needs_is_not_paid_for_unasked(report: Processed) -> N
     assert report.ended_as("chunks") == "outdated_input"
     assert report.runs[-1].plan == ["chunks"]
     assert report.runs[-1].gaps == {"chunks": {"not_made": True}}
+
+
+# --- a paid result, from saved answers ------------------------------------------------------
+
+
+class Asking(Stage):
+    """`semantic` as it really works: one call for each question."""
+
+    def __init__(self) -> None:
+        super().__init__("semantic", "ast")
+        self.questions = ["1", "2", "3"]
+        self.asked: list[str] = []
+        self.before_question: Callable[[str], object] = lambda question: None
+
+    async def run(self, ctx: StageContext) -> object:
+        self.calls += 1
+        await ctx.read("ast")
+        paid: Any = ctx.services["paid_calls"]
+
+        def ask(question: str) -> str:
+            self.asked.append(question)
+            self.before_question(question)
+            return f"answer {question}"
+
+        return {"answers": [paid.call(
+            source="semantic_classify", request={"question": q}, meta=META,
+            fn=lambda q=q: ask(q),
+            usage_of=lambda _: LlmCallUsage(model="m", input_tokens=1, output_tokens=1,
+                                            duration_ms=1),
+            dump=lambda a: a, load=lambda a: a) for q in self.questions]}
+
+
+@pytest.fixture
+async def asking(worker: Worker) -> Processed:  # noqa: F811
+    report = Processed()
+    report.stages["semantic"] = semantic = Asking()
+    report.registry._stages["semantic"] = semantic
+    report.resolver = DagResolver(report.registry.all())
+    worker.lease.worker = report
+    report.lease = worker.lease
+    await report.request("ocr")
+    return report
+
+
+def asked(report: Processed) -> list[str]:
+    return report.stages["semantic"].asked  # type: ignore[attr-defined,no-any-return]
+
+
+async def test_a_lost_paid_result_is_made_again_from_its_answers(asking: Processed) -> None:
+    await asking.drain()
+    spent = list(asking.usage)
+    asking.lose("semantic")
+    asking.lose("chunks")
+    await asking.request("chunks")
+    await asking.drain()
+    assert asked(asking) == ["1", "2", "3"] and asking.calls("semantic") == [2]
+    assert [u for u in asking.usage if u not in spent] == [
+        s.id for s in asking.steps[-3:] if s.stage_name == "chunks"], "only the fake `chunks`"
+    assert asking.runs[-1].outcome == "complete"
+
+
+async def test_it_stops_if_an_answer_is_missing(asking: Processed) -> None:
+    await asking.drain()
+    asking.answers.popitem()
+    asking.lose("semantic")
+    asking.lose("chunks")
+    await asking.request("chunks")
+    await asking.drain()
+    assert asking.calls("semantic") == [1] and asking.ended_as("chunks") == "missing_input"
+
+
+async def test_it_cannot_pay_even_if_it_asks_something_else(asking: Processed) -> None:
+    """The count of answers was right, and the questions are not the same any more."""
+    await asking.drain()
+    asking.lose("semantic")
+    asking.lose("chunks")
+    asking.stages["semantic"].questions = ["1", "2", "new"]  # type: ignore[attr-defined]
+    await asking.request("chunks")
+    await asking.drain()
+    assert asked(asking) == ["1", "2", "3"]
+    assert asking.ended_as("semantic") == "missing_input"
+    assert asking.runs[-1].outcome == "with_gaps"
+
+
+async def test_a_result_with_gaps_is_not_made_again(asking: Processed) -> None:
+    """What is missing in it has no answer."""
+    await asking.drain()
+    [done] = [s for s in asking.steps if s.stage_name == "semantic"]
+    done.gaps = {"sections": ["Risks"]}
+    asking.lose("semantic")
+    asking.lose("chunks")
+    await asking.request("chunks")
+    await asking.drain()
+    assert asking.calls("semantic") == [1] and asking.ended_as("chunks") == "missing_input"
+
+
+async def test_an_overtaken_paid_step_is_made_from_the_same_answers(asking: Processed) -> None:
+    """A newer release makes a different `ast`, which leads to the same questions."""
+    await asking.drain()
+    asking.lose("ast")
+    asking.lose("chunks")
+    asking.stages["ast"].output = {"made": "by a newer release"}
+    await asking.request("chunks")
+    await asking.drain()
+    assert asked(asking) == ["1", "2", "3"] and asking.calls("semantic") == [2]
+    assert asking.runs[-1].outcome == "complete"
+
+
+async def test_a_call_that_fails_keeps_the_answers_before_it(asking: Processed) -> None:
+    def fail_once(question: str) -> None:
+        if question == "3" and asked(asking).count("3") == 1:
+            raise TimeoutError
+
+    asking.stages["semantic"].before_question = fail_once  # type: ignore[attr-defined]
+    await asking.drain()
+    assert asked(asking) == ["1", "2", "3", "3"]
+    semantic = [s.id for s in asking.steps if s.stage_name == "semantic"]
+    assert [u for u in asking.usage if u in semantic] == [
+        semantic[0], semantic[0], semantic[1]], "each charged once, to the attempt that paid"
+
+
+# --- a worker that is lost again and again ------------------------------------------------
+
+
+class Gains:
+    """Whether the step has new answers each time its worker is lost."""
+
+    def __init__(self, *answers: bool) -> None:
+        self.answers = list(answers)
+
+    def __call__(self, report: Processed) -> None:
+        async def gained_since(doc_id: str, stage: str, since: datetime) -> bool:
+            assert stage == "semantic" and since is not None
+            return self.answers.pop(0)
+        report.gained_since = gained_since  # type: ignore[attr-defined]
+
+
+async def lose_worker_of(report: Processed, kind: FailureKind, stage: str) -> None:
+    step = await report.get_step(report.id_of(stage))
+    assert step is not None and step.status == "queued"
+    claimed = await report.claim(step.id, "token")
+    assert claimed is not None
+    await retries.fail_step(
+        report, report.resolver, claimed, Failure(kind, None, None, ""),  # type: ignore[arg-type]
+        token="token", rules=RetryRules())
+
+
+async def test_new_answers_start_the_count_again_and_none_ends_it(asking: Processed) -> None:
+    Gains(False, True, True, False, False, False)(asking)
+    for stage in ("ocr", "ast"):
+        await asking.deliver(stage)
+    for _ in range(5):
+        await lose_worker_of(asking, FailureKind.WORKER_LOST, "semantic")
+    attempts = [s.attempt for s in asking.steps if s.stage_name == "semantic"]
+    assert attempts == [1, 2, 1, 1, 2, 3]
+    await lose_worker_of(asking, FailureKind.WORKER_LOST, "semantic")
+    assert "semantic" not in asking.queued(), "three times without a new answer"
+
+
+async def test_only_a_lost_worker_is_forgiven(asking: Processed) -> None:
+    Gains()(asking)
+    for stage in ("ocr", "ast"):
+        await asking.deliver(stage)
+    await lose_worker_of(asking, FailureKind.TIMED_OUT, "semantic")
+    await lose_worker_of(asking, FailureKind.TIMED_OUT, "semantic")
+    assert "semantic" not in asking.queued()
+    await lose_worker_of(asking, FailureKind.WORKER_LOST, "quality")

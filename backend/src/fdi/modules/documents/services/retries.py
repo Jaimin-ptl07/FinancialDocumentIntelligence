@@ -19,10 +19,11 @@ from fdi.modules.documents.pipeline.failures import (
     retry_delay,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
-from fdi.modules.documents.pipeline.run import PAID_STAGES
+from fdi.modules.documents.pipeline.run import PAID_STAGES, SAVED_ANSWER_STAGES
+from fdi.modules.documents.repositories.paid import PaidAnswerRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
-from fdi.modules.documents.services.lost_results import make_again
+from fdi.modules.documents.services.lost_results import free_from_answers, make_again
 from fdi.modules.documents.services.processing import steps_due
 
 log = structlog.get_logger(__name__)
@@ -62,16 +63,19 @@ async def fail_step(
     elif failure.kind is FailureKind.MISSING_INPUT and lost:
         history = await registry.completed_history(step.doc_id)
         await make_again(steps, resolver, run, row, lost, history=history,
-                         due=await steps_due(steps, resolver, run, history))
+                         due=await steps_due(steps, resolver, run, history),
+                         free=await free_from_answers(s, step.doc_id, lost, history))
     elif failure.kind is FailureKind.OUTDATED_INPUT:
         _bring_up_to_date(resolver, run, row.stage_name,
                           await registry.completed_history(step.doc_id))
     else:
-        wait = await _next_wait(steps, row, failure, rules, rand)
+        got_further = await _got_further(s, row, failure)
+        wait = (retry_delay(failure, 1, rand=rand, rules=rules) if got_further
+                else await _next_wait(steps, row, failure, rules, rand))
         if wait is not None:
             await steps.queue_step(
                 run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
-                attempt=row.attempt + 1, delay_seconds=wait,
+                attempt=1 if got_further else row.attempt + 1, delay_seconds=wait,
                 correlation_id=step.correlation_id)
     await s.flush()
     log.warning("step.attempt_failed", step_id=step.id, doc_id=step.doc_id,
@@ -79,6 +83,27 @@ async def fail_step(
                 service=failure.service.value if failure.service else None,
                 next_attempt_in=wait)
     return True
+
+
+async def _got_further(s: AsyncSession, row: StageRun, failure: Failure) -> bool:
+    """Whether a step that lost its worker had new paid answers saved in this attempt. Its
+    attempts then count from one again: many deploys in a row cannot stop a long step. Each
+    such round needs a request answered for the first time, so there is an end to them."""
+    return (failure.kind is FailureKind.WORKER_LOST
+            and row.stage_name in SAVED_ANSWER_STAGES and row.started_at is not None
+            and await PaidAnswerRepository(s).gained_since(
+                row.doc_id, row.stage_name, row.started_at))
+
+
+async def on_last_attempt(
+    steps: StepRepository, run_id: str, stage: str, rules: RetryRules
+) -> bool:
+    """Whether the attempt at `stage` that is running is the last one, should a service it
+    needs fail."""
+    series = await steps.retry_series(run_id, stage)
+    return len(series) >= rules.total or any(
+        sum(attempt.error_kind == kind for attempt in series) + 1 >= rules.attempts.get(kind, 1)
+        for kind in (FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE))
 
 
 async def _next_wait(

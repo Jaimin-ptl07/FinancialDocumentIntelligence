@@ -35,6 +35,7 @@ from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.run import (
     PAID_STAGES,
+    SAVED_ANSWER_STAGES,
     BodyUsage,
     StageOutput,
     body_services,
@@ -46,8 +47,13 @@ from fdi.modules.documents.pipeline.run import (
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.lost_results import lost_results, not_paid_again
+from fdi.modules.documents.services.paid_calls import (
+    DEFAULT_SETTINGS,
+    PaidCalls,
+    PaidCallSettings,
+)
 from fdi.modules.documents.services.processing import OPEN, settle_run
-from fdi.modules.documents.services.retries import fail_step
+from fdi.modules.documents.services.retries import fail_step, on_last_attempt
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.observability.sentry import capture_failure
 
@@ -64,6 +70,7 @@ async def run_step(
     registry: StageRegistry, resolver: DagResolver, services: Mapping[str, object],
     database_url: str, lease_seconds: int, azure_model: str = "",
     running_limit: int | None = None, rules: RetryRules = DEFAULT_RULES,
+    paid_settings: PaidCallSettings = DEFAULT_SETTINGS,
 ) -> tuple[str, ...]:
     """Deliver one queued step. Returns the ids of the steps its end made due; () when
     it was not this delivery's to run, or its lease was lost.
@@ -126,6 +133,8 @@ async def run_step(
                                  input_hash=source.input_hash)
         only_stored = (stage.name in PAID_STAGES
                        and stage.name in await not_paid_again(steps, step.run_id))
+        last_attempt = (stage.name in SAVED_ANSWER_STAGES
+                        and await on_last_attempt(steps, step.run_id, stage.name, rules))
         await s.commit()
 
     async def still_ours() -> None:
@@ -139,6 +148,12 @@ async def run_step(
             try:
                 lease.check()  # not `still_ours`: no paid work starts in doubt
                 output = await stored_output(store, stage, source.key)
+                if output is None and stage.name in SAVED_ANSWER_STAGES:
+                    paid = PaidCalls(lease, step, token=token, final_attempt=last_attempt,
+                                     may_pay=not only_stored, settings=paid_settings)
+                    await asyncio.to_thread(paid.load)
+                    svcs["paid_calls"] = paid
+                    only_stored = only_stored and not paid.has_answers
                 if output is None and only_stored:
                     raise StepFailure(
                         FailureKind.MISSING_INPUT,

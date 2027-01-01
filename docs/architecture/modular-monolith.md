@@ -409,8 +409,9 @@ path from step 5.
   and every five minutes a Processing run with nothing open is settled (`repair_runs`).
   A step that fails is classified (`pipeline/failures.py`) and, in the transaction that
   records it, queued again with a later `available_at`, or left stopped
-  (`services/retries.py`); a free result that has gone is made again once
-  (`services/lost_results.py`). The run then ends `complete`, `with_gaps` or `stopped`
+  (`services/retries.py`); a result that has gone is made again once if that is free
+  (`services/lost_results.py`). A step's model calls go through `services/paid_calls.py`,
+  which saves each answer with its usage and cost as it arrives (only `semantic` so far). The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.

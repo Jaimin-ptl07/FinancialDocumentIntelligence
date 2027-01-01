@@ -5,6 +5,8 @@ with real leases and threads, is in tests/integration/documents/test_leased_step
 import asyncio
 import copy
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,8 +19,9 @@ from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
+from fdi.modules.documents.repositories.paid import SavedAnswer
 from fdi.modules.documents.repositories.steps import ClaimedStep
-from fdi.modules.documents.services import processing, retries
+from fdi.modules.documents.services import lost_results, paid_calls, processing, retries
 from fdi.modules.jobs import LeaseLost
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -80,6 +83,8 @@ class Worker(Report):
         self.resolver = DagResolver(self.registry.all())
         self.store = Store()
         self.usage: list[str] = []
+        self.answers: dict[str, SavedAnswer] = {}  # of `semantic`, by request hash
+        self.cost = Decimal(0)
         self.pages: list[int] = []
         self.failed_runs: list[str] = []
         self.running_elsewhere = 0
@@ -110,6 +115,36 @@ class Worker(Report):
 
     async def record_llm_call(self, id: str, *, stage_run_id: str, **_: object) -> None:
         self.usage.append(stage_run_id)
+
+    async def saved(self, doc_id: str, stage: str) -> dict[str, SavedAnswer]:
+        return dict(self.answers)
+
+    async def find(self, doc_id: str, stage: str, request_hash: str) -> SavedAnswer | None:
+        return self.answers.get(request_hash)
+
+    async def add(self, answer_id: str, *, doc_id: str, stage: str, request_hash: str,
+                  answer: object) -> bool:
+        if request_hash in self.answers:
+            return False
+        self.answers[request_hash] = SavedAnswer(answer_id, answer)
+        return True
+
+    async def replace(self, old_id: str, *, answer_id: str, answer: object) -> bool:
+        for request_hash, saved in self.answers.items():
+            if saved.id == old_id:
+                self.answers[request_hash] = SavedAnswer(answer_id, answer)
+                return True
+        return False
+
+    async def count(self, doc_id: str, stage: str) -> int:
+        return len(self.answers)
+
+    async def calls_behind_result(self, doc_id: str, stage: str) -> int:
+        made = {s.id for s in self.steps if s.stage_name == stage}
+        return sum(step in made for step in self.usage)
+
+    async def add_cost(self, run_id: str, inr: Decimal) -> None:
+        self.cost += inr
 
     async def unsend(self, step_id: str) -> None:
         step = await self.get_step(step_id)
@@ -228,12 +263,16 @@ class Lease:
     def run(self, fn: Callable) -> object:
         w = self.worker
         saved = copy.copy(w.steps), [dict(s.__dict__) for s in w.steps], list(w.usage)
+        answers, cost = dict(w.answers), w.cost
         try:
-            result = asyncio.run(fn(w))
+            # Its own thread and loop, as the real one: `semantic` calls it from a loop.
+            with ThreadPoolExecutor(1) as thread:
+                result = thread.submit(asyncio.run, fn(w)).result()
             if self.failures:
                 raise self.failures.pop(0)
         except Exception:
             w.steps, values, w.usage = saved
+            w.answers, w.cost = answers, cost
             for step, value in zip(w.steps, values, strict=True):
                 for name, old in value.items():
                     if not name.startswith("_") and getattr(step, name) != old:
@@ -245,10 +284,13 @@ class Lease:
 @pytest.fixture
 def worker(monkeypatch: pytest.MonkeyPatch) -> Worker:
     worker = Worker()
-    for module in (processing, retries, step_module, run_module):
+    for module in (processing, retries, step_module, run_module, lost_results, paid_calls):
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
-    for module in (processing, retries, step_module):
+    for module in (processing, retries, step_module, paid_calls):
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
+    for module in (retries, lost_results, paid_calls):
+        monkeypatch.setattr(module, "PaidAnswerRepository", lambda s: s)
+    monkeypatch.setattr(paid_calls, "SAVE_RETRY_SECONDS", 0)
     monkeypatch.setattr(step_module, "LeaseThread", worker.lease)
     monkeypatch.setattr(step_module, "RECORD_RETRY_SECONDS", 0)
     return worker

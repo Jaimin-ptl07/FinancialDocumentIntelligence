@@ -409,7 +409,14 @@ Each call is **individually guarded**. Azure OpenAI's content filter rejects
 ordinary annual-report paragraphs (POSH / safety-incident / geopolitical-risk
 prose are common false positives) with a 400. Failing the whole stage — and so
 every downstream stage — over one flagged paragraph on a 1000-section filing is
-disproportionate, so a failure degrades *that section* to `OTHER` and logs.
+disproportionate, so a failure degrades *that section* to `OTHER` and logs. The
+step is then done with `gaps: {"sections": [headings]}`, and its Processing run ends
+`with_gaps`.
+
+A call that fails only for now (429, timeout, 5xx) is asked again in the step's next
+attempt, and becomes a gap only if it still fails in the last. Three such failures in
+a row are an outage (`shared/llm/paid.py::CallTally`): the attempt ends, the last one
+too, and no gap is made of it.
 
 That degradation is bounded (#58, v2): the stage tolerates at most
 `max(1, 5% of sections)` failed calls and never a run where every call failed.
@@ -420,6 +427,24 @@ prompt/model registry (operation `semantic.classify`, ADR-0025).
 
 Cached on `ast`'s output hash: a second run is a store cache hit that does not
 call Azure again, and therefore does not bill again.
+
+**Every answer is saved as it arrives** (#220, `documents/services/paid_calls.py`).
+One transaction writes the `paid_answer` row, its `llm_usage_event` and the run's
+`processing_run.cost_inr`. Before each call the step looks for a saved answer to the
+same request of this Report: prompt name, version and hash, deployment, model,
+temperature, heading and snippet. So:
+
+- A worker that is lost repeats at most the call it was in.
+- A new prompt or model is asked again. A new price is not.
+- An answer in a format that can no longer be read is asked again and replaced.
+- No call starts when the lease was not renewed for two thirds of its length. An answer
+  that arrives after the step was given to another worker is not saved, and neither is
+  its charge: the log line `paid_call.not_saved` has its tokens and cost. The same
+  happens when Postgres is away for longer than the lease.
+- Answers are deleted with their Report. They hold text of it and are never logged.
+
+`fog_mapping` does not save its answers yet, and neither its cost nor that of `ocr` is in
+`processing_run.cost_inr`.
 
 ### 7.2 `chunks` (v4) — deps `(ast, semantic, provenance, structure, basis)`
 
@@ -601,10 +626,17 @@ what follows (`documents/services/retries.py`), in the same transaction:
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
+- **New answers start the count of a lost worker again.** If a step that lost its worker
+  had a request answered for the first time in that attempt, the next attempt is number 1.
+  So many deploys in a row cannot stop a long `semantic`, and a step that kills its worker
+  without getting further still stops.
 - **A result that has gone is made again once in a Processing run**, if that is free: not
-  `ocr`, `semantic` or `fog_mapping`. What was made again is kept in `gaps` of the failed
-  row. The steps after it run again and find their stored results. A paid one among them
-  that was not due anyway stops if it finds none, and is paid for only when asked for.
+  `ocr` or `fog_mapping`, and `semantic` only if it had no gaps and the Report has at least
+  as many saved answers as calls were paid for to make it. It then cannot pay: a request
+  without a saved answer ends the step with `missing_input`. What was made again is kept in
+  `gaps` of the failed row. The steps after it run again and find their stored results. A
+  paid one among them that was not due anyway uses its saved answers, if it has any, or
+  stops, and is paid for only when asked for.
 - **`outdated_input` cannot go round**: the step is queued again only when everything it
   needs is current, and each of those steps has a limited number of attempts.
 - **A stopped step holds up only what needs it.** When nothing is left to do the run ends

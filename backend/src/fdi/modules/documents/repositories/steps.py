@@ -9,6 +9,7 @@ the step with (ADR-0010): one that lost its lease matches no row and gets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Final
 
 from sqlalchemy import extract, func, or_, select, update
@@ -75,6 +76,13 @@ class StepRepository:
         run.finished_at, run.outcome = func.clock_timestamp(), outcome
         run.gaps = dict(gaps) if gaps else None
         await self._s.flush()
+
+    async def add_cost(self, run_id: str, inr: Decimal) -> None:
+        """Count a charge in the run's total, together with the record of that charge."""
+        await self._s.execute(
+            update(ProcessingRun).where(ProcessingRun.id == run_id)
+            .values(cost_inr=ProcessingRun.cost_inr + inr)
+            .execution_options(synchronize_session=False))
 
     async def queue_step(
         self,
