@@ -103,6 +103,41 @@ class StepRepository:
         step.rerun_requested = True
         await self._s.flush()
 
+    async def make_due(self, step: StageRun) -> None:
+        """Have a queued step that waits for its time sent at once. Somebody asked for it,
+        perhaps after removing what was in its way, so its attempts count from one."""
+        now = func.clock_timestamp()
+        await self._s.execute(
+            update(StageRun)
+            .where(StageRun.id == step.id, StageRun.status == StageStatus.QUEUED,
+                   StageRun.available_at > now)
+            .values(available_at=now, dispatched_at=None, attempt=1, updated_at=now)
+            .execution_options(synchronize_session=False))
+
+    async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
+        """The attempts at a step since it was last queued for another reason than a
+        failure, newest first: a retry is numbered one higher than the attempt before."""
+        rows = await self._s.scalars(
+            select(StageRun)
+            .where(StageRun.processing_run_id == run_id, StageRun.stage_name == stage)
+            .order_by(StageRun.created_at.desc(), StageRun.id.desc())
+            .execution_options(populate_existing=True))
+        series: list[StageRun] = []
+        for row in rows:
+            series.append(row)
+            if row.attempt <= 1:
+                break
+        return series
+
+    async def failures(self, run_id: str, kind: str) -> Sequence[StageRun]:
+        """Every attempt of this run that failed in this way."""
+        return list(await self._s.scalars(
+            select(StageRun)
+            .where(StageRun.processing_run_id == run_id, StageRun.error_kind == kind,
+                   StageRun.status == StageStatus.FAILED)
+            .order_by(StageRun.created_at)
+            .execution_options(populate_existing=True)))
+
     async def latest_attempts(self, run_id: str) -> dict[str, StageRun]:
         """The newest attempt at each step of this run, by step name."""
         rows = await self._s.scalars(

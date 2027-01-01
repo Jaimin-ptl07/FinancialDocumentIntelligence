@@ -1,7 +1,7 @@
 """Pure DAG topology + staleness. No I/O: staleness is decided from recorded facts,
 not by reading artifact blobs."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from graphlib import CycleError as _GraphlibCycleError
 from graphlib import TopologicalSorter
 
@@ -38,6 +38,10 @@ class DagResolver:
     def topological_order(self) -> list[str]:
         # static_order already respects deps; make ties deterministic by name within levels
         return sorted(self._order, key=lambda n: (self._depth(n), n))
+
+    def ordered(self, names: Collection[str]) -> list[str]:
+        """Those of `names` that are registered, each after what it depends on."""
+        return [name for name in self.topological_order() if name in names]
 
     def _depth(self, name: str) -> int:
         deps = self._stages[name].deps

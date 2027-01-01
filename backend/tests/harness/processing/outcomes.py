@@ -64,12 +64,17 @@ def steps_of(snapshot: Snapshot, doc_id: str) -> dict[str, str]:
             for s in snapshot.steps if s["doc_id"] == doc_id}
 
 
-def is_finished(snapshot: Snapshot, doc_ids: Sequence[str]) -> bool:
-    """Every step of every Report is done, its Processing run has ended, and no message is
-    left: what follows a step is done before its message is given back."""
-    return (snapshot.queue is not None and snapshot.queue.empty
-            and snapshot.open_runs.isdisjoint(doc_ids)
+def is_processed(snapshot: Snapshot, doc_ids: Sequence[str]) -> bool:
+    """Every step of every Report is done and its Processing run has ended."""
+    return (snapshot.open_runs.isdisjoint(doc_ids)
             and all(steps_of(snapshot, d).get(step) == "done" for d in doc_ids for step in STEPS))
+
+
+def is_finished(snapshot: Snapshot, doc_ids: Sequence[str]) -> bool:
+    """They are processed and no message is left, of any Report: what follows a step is
+    done before its message is given back."""
+    return (snapshot.queue is not None and snapshot.queue.empty
+            and is_processed(snapshot, doc_ids))
 
 
 def describe(snapshot: Snapshot, doc_ids: Sequence[str]) -> str:
@@ -159,6 +164,12 @@ async def _assert_whole(c: System, doc_id: str) -> None:
         doc_id)
     assert projections and projections[0]["status"] == "projected" and projections[0][
         "observation_count"], f"finished with no Financial facts: {projections}"
+    await _assert_run_ended_as(c, doc_id, "complete")
+
+
+async def _assert_run_ended_as(c: System, doc_id: str, expected: str) -> None:
+    outcome = await c.stores.run_outcome(doc_id)
+    assert outcome == expected, f"its Processing run ended as {outcome}, not {expected}"
 
 
 async def unreported_losses(c: System, doc_id: str) -> dict[str, int]:
@@ -199,9 +210,11 @@ def _listed(counts: Mapping[str, int]) -> str:
 
 
 async def stop(c: System, doc_id: str, step: str, *, within: float,
-               at_most: int | None = None) -> dict[str, object]:
+               at_most: int | None = None, outcome: str = "stopped") -> dict[str, object]:
     """Wait until nothing is left to do for the Report, or until `step` was tried more
-    than `at_most` times; returns its last run, which must have failed and say why."""
+    than `at_most` times; returns its last run, which must have failed and say why. The
+    Processing run must end as `outcome`: with gaps if the Report can still be searched or
+    has figures. Every step that does not need `step` must be done."""
     last = Snapshot([])
     at_rest = AtRest([doc_id])
 
@@ -225,6 +238,10 @@ async def stop(c: System, doc_id: str, step: str, *, within: float,
     assert runs() and runs()[-1]["status"] == "failed", (
         f"{step} did not stop: {describe(last, [doc_id])}")
     assert runs()[-1]["error"], f"{step} does not say why it stopped"
+    latest = steps_of(last, doc_id)
+    lost = [s for s in STEPS if s not in _RESOLVER.plan(step) and latest.get(s) != "done"]
+    assert not lost, f"steps that do not need {step} are not done: {', '.join(lost)}"
+    await _assert_run_ended_as(c, doc_id, outcome)
     return runs()[-1]
 
 

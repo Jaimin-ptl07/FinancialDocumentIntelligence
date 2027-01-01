@@ -184,7 +184,11 @@ async def test_a_failed_projection_is_a_failed_step(
     step = await report.deliver("facts")
     assert step.status == "failed"
     assert "ocr" in step.error
-    assert (await report.run()).outcome == "stopped"
+    assert step.error_kind == "missing_input"
+    run = await report.run()
+    assert (run.outcome, run.gaps) == (
+        "with_gaps", {"facts": {"stopped": "missing_input"}}), "the PDF is not read again"
+    assert await report.queued() == [] and report.paid.calls == 0
     assert await report.companies_of_its_figures() == {report.company_id}
 
 
@@ -192,6 +196,7 @@ async def test_facts_are_not_stored_without_the_taxonomy(report: FiledReport) ->
     del report.services["schema"]
     step = await report.store_facts()
     assert step.status == "failed" and "taxonomy" in step.error
+    assert step.error_kind == "unavailable" and await report.queued() == ["facts"]
     assert await report.companies_of_its_figures() == set()
 
 

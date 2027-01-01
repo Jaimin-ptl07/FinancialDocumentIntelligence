@@ -64,6 +64,9 @@ log = structlog.get_logger(__name__)
 # Other stages get no root: a trace per OCR or chunking run would be noise.
 LLM_STAGES: Final = frozenset({"semantic", "fog_mapping"})
 
+# The stages that Azure charges for.
+PAID_STAGES: Final = LLM_STAGES | {"ocr"}
+
 # How often a delivery looks again at a claim that is about to be released.
 CLAIM_POLL_SECONDS: Final = 0.05
 

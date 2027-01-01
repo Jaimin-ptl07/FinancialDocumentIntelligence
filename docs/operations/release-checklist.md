@@ -43,6 +43,8 @@ From this release a Report's work is rows in `stage_run` (`queued`), not message
 
 **Filing and facts are steps too (#217).** Deploy as above: everything stopped first, as an old worker does not know the steps `company_link` and `facts`. A Report that is being processed across the deploy gets both by itself. The release before did that work just after a step had ended, so a Report whose last step ended as its worker was stopped can have been left out. Make up for it once, after the deploy; it costs nothing: `dc exec worker fdi-companies backfill`, and when its steps are done `dc exec worker fdi-facts backfill`. Old Reports are not reprocessed, and do not count as incomplete for want of the two steps.
 
+**Failures are retried by kind (#218).** No migration. A Report that already stopped is not started again by the deploy: find and restart those as the [runbook](deploy-day-runbook.md) says. `FDI_STEP_MAX_ATTEMPTS` now limits the attempts of all kinds together (8; it was 3, and counted lost workers only): delete the line from `.env` if it is set. Rolling back to #216 or #217 needs nothing more than below: they wait for `available_at` too.
+
 **Roll back.** The old release does not know queued steps, or not `company_link` and `facts`. It would leave them, and their Reports would stay "being processed" for ever, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`

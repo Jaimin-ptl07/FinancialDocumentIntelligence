@@ -81,7 +81,7 @@ async def test_a_report_that_could_not_be_filed_is_a_failed_step(
         m.setattr(resolution.CompanyRegistry, "resolve_report", fail)
         step = await worker.deliver("company_link")
     assert step.status == "failed" and "the registry is away" in step.error
-    assert (await worker.run()).outcome == "stopped"
+    assert await worker.queued() == ["company_link"], "tried again later"
     assert (await view(worker)).company_id is None
 
     await worker.request("company_link")
@@ -89,9 +89,7 @@ async def test_a_report_that_could_not_be_filed_is_a_failed_step(
     assert (await view(worker)).company_id is not None
 
 
-async def test_an_issuer_result_that_cannot_be_read_is_a_failed_step(
-    worker: StepWorker,
-) -> None:
+async def test_an_issuer_result_that_has_gone_is_made_again(worker: StepWorker) -> None:
     async with worker.sf() as s:
         issuer = await RegistryRepository(s).latest_completed_run(worker.doc_id, "issuer")
         assert issuer is not None
@@ -99,8 +97,12 @@ async def test_an_issuer_result_that_cannot_be_read_is_a_failed_step(
                         .values(artifact_key=f"test/{uuid.uuid4()}/gone.json"))
         await s.commit()
     await worker.request("company_link")
-    assert (await worker.deliver("company_link")).status == "failed"
-    assert (await worker.run()).outcome == "stopped"
+    assert (await worker.deliver("company_link")).error_kind == "missing_input"
+    assert await worker.queued() == ["issuer"]
+    await worker.deliver("issuer")
+    assert (await worker.deliver("company_link")).status == "done"
+    assert (await view(worker)).company_id is not None
+    assert (await worker.run()).outcome == "complete" and worker.paid.calls == 0
 
 
 async def test_filing_again_files_again_from_the_same_issuer(worker: StepWorker) -> None:

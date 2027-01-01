@@ -203,7 +203,10 @@ The live pipeline runs a stage through `run_step`
 `stage_run` row is claimed under a lease (`FDI_STEP_LEASE_SECONDS`), renewed while the
 stage works, and ended in one transaction with its charges and the rows it makes due.
 [`dispatching.py`](../../backend/src/fdi/modules/documents/services/dispatching.py) sends
-due rows to workers, at most `FDI_STEP_LIMIT_TOTAL` at once, and recovers lost ones. The
+due rows to workers, at most `FDI_STEP_LIMIT_TOTAL` at once, and recovers lost ones. A
+step that fails is tried again after a wait, or stops, by kind of failure
+([`failures.py`](../../backend/src/fdi/modules/documents/pipeline/failures.py),
+[`retries.py`](../../backend/src/fdi/modules/documents/services/retries.py)). The
 claim checks the same limit, because after an outage more messages wait than it allows. The
 input hash, the key, the cache and the usage below are shared with `run_stage`
 ([`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py)), which only tests

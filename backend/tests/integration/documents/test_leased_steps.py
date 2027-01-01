@@ -132,6 +132,19 @@ class Report:
                 select(ProcessingRun.outcome).where(ProcessingRun.doc_id == self.id)
                 .order_by(ProcessingRun.requested_at.desc()).limit(1))
 
+    async def run(self) -> ProcessingRun:
+        """The latest Processing run."""
+        async with self.sf() as s:
+            run = await s.scalar(
+                select(ProcessingRun).where(ProcessingRun.doc_id == self.id)
+                .order_by(ProcessingRun.requested_at.desc()).limit(1))
+        assert run is not None
+        return run
+
+    async def retry_now(self, stage: str) -> None:
+        """The wait before the step's next attempt is over."""
+        await self.set_step(stage, available_at=func.clock_timestamp())
+
     async def charges(self) -> int:
         async with self.sf() as s:
             return await s.scalar(select(func.count()).select_from(LlmUsageEvent)
@@ -411,10 +424,14 @@ async def test_a_body_that_fails_is_recorded_with_its_charges(report: Report) ->
     await report.request("a")
     report.stages["a"].during = boom
     assert await report.deliver("a") == ()
-    [step] = await report.steps()
+    step, retry = await report.steps()
     assert (step.status, step.error_kind, step.error) == (
         "failed", "code_error", "Odd('bad  text')")
+    assert (retry.status, retry.attempt) == ("queued", 2)
     assert await report.charges() == 1 and await report.stored() == []
+    await report.retry_now("a")
+    assert await report.deliver("a") == ()
+    assert await report.charges() == 2
     assert await report.outcome() == "stopped"
 
 

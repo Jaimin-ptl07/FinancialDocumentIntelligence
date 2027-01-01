@@ -12,14 +12,13 @@ import pytest
 
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.run_facts import CompletedRun
-from fdi.modules.documents.models import StageRun
 from fdi.modules.documents.pipeline import run as run_module
 from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import ClaimedStep
-from fdi.modules.documents.services import processing
+from fdi.modules.documents.services import processing, retries
 from fdi.modules.jobs import LeaseLost
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -103,7 +102,7 @@ class Worker(Report):
         for s in self.steps:
             if s.status == "done" and s.artifact_key:
                 history.setdefault(s.stage_name, []).append(CompletedRun(
-                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at))
+                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at, s.gaps))
         return history
 
     async def record_ocr_usage(self, id: str, *, page_count: int, **_: object) -> None:
@@ -111,9 +110,6 @@ class Worker(Report):
 
     async def record_llm_call(self, id: str, *, stage_run_id: str, **_: object) -> None:
         self.usage.append(stage_run_id)
-
-    async def get_step(self, step_id: str) -> StageRun | None:
-        return next((s for s in self.steps if s.id == step_id), None)
 
     async def unsend(self, step_id: str) -> None:
         step = await self.get_step(step_id)
@@ -135,7 +131,7 @@ class Worker(Report):
             return None
         step.status, step.lease_token, step.started_at = "running", token, self.now()
         return ClaimedStep(step.id, step.processing_run_id or "", step.doc_id,
-                           step.stage_name, 1, "")
+                           step.stage_name, step.attempt, "")
 
     async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
 
@@ -188,8 +184,13 @@ class Worker(Report):
             lease_seconds=120, running_limit=running_limit)
 
     async def drain(self) -> None:
-        while names := self.queued():
-            await self.deliver(names[0])
+        """Deliver every step, one that waits for a retry without its wait."""
+        for _ in range(100):
+            if not (names := self.queued()):
+                return
+            for name in dict.fromkeys(names):
+                await self.deliver(name)
+        raise AssertionError(f"it goes on for ever: {self.queued()}")
 
     def states(self, stage: str) -> list[str]:
         return [s.status for s in self.steps if s.stage_name == stage]
@@ -244,9 +245,9 @@ class Lease:
 @pytest.fixture
 def worker(monkeypatch: pytest.MonkeyPatch) -> Worker:
     worker = Worker()
-    for module in (processing, step_module, run_module):
+    for module in (processing, retries, step_module, run_module):
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
-    for module in (processing, step_module):
+    for module in (processing, retries, step_module):
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
     monkeypatch.setattr(step_module, "LeaseThread", worker.lease)
     monkeypatch.setattr(step_module, "RECORD_RETRY_SECONDS", 0)
@@ -318,14 +319,15 @@ async def test_a_step_does_not_run_on_an_input_that_could_not_be_rebuilt(
     await worker.deliver("a")
     worker.stages["b"].output = {"bad": float("nan")}
     await worker.deliver("b")
+    await worker.deliver("b")
     await worker.deliver("c")
     assert worker.queued() == ["d"]
     await worker.deliver("d")
     assert worker.stages["d"].calls == 0
-    assert worker.steps[-1].stage_name == "c"
     d = await worker.get_step(worker.id_of("d"))
     assert d is not None
-    assert (d.status, d.error) == ("failed", "d needs b, whose result is out of date")
+    assert (d.status, d.error_kind) == ("failed", "outdated_input")
+    assert d.error == "d needs b, whose result is out of date"
     assert worker.runs[-1].outcome == "stopped"
 
 
@@ -341,11 +343,16 @@ async def test_a_body_that_fails_is_recorded_with_its_charges(
     await worker.request("a")
     worker.stages["a"].during = boom
     assert await worker.deliver("a") == ()
-    [step] = worker.steps
+    step, retry = worker.steps
     assert (step.status, step.error_kind) == ("failed", "code_error")
     assert step.error == "KeyError('boom')"
     assert [repr(e) for e in to_sentry] == ["KeyError('boom')"]
     assert worker.usage == [step.id]
+    assert (retry.status, retry.attempt) == ("queued", 2)
+    assert 15 <= worker.waits[retry.id] <= 30
+    assert worker.runs[-1].outcome is None
+    await worker.deliver("a")
+    assert worker.states("a") == ["failed", "failed"]
     assert worker.runs[-1].outcome == "stopped"
 
 
@@ -396,7 +403,7 @@ async def test_ocr_that_could_not_be_stored_is_still_charged(worker: Worker) -> 
     worker.store.put_json = down  # type: ignore[method-assign]
     await worker.request("ocr")
     await worker.deliver("ocr")
-    assert worker.states("ocr") == ["failed"] and worker.pages == [3]
+    assert worker.states("ocr") == ["failed", "queued"] and worker.pages == [3]
 
     with pytest.raises(ConnectionRefusedError, match="store down"):
         await run_module.run_stage(

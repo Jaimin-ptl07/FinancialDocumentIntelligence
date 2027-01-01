@@ -335,15 +335,15 @@ class RegistryRepository:
         """Every completed run of every stage of `doc_id`, oldest first."""
         rows = await self._s.execute(
             select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
-                   _began_at(), StageRun.updated_at)
+                   _began_at(), StageRun.updated_at, StageRun.gaps)
             .where(StageRun.doc_id == doc_id, StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
         history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished in rows:
+        for stage, output, key, began, finished, gaps in rows:
             history.setdefault(stage, []).append(
-                CompletedRun(output or "", key, began, finished))
+                CompletedRun(output or "", key, began, finished, gaps))
         return history
 
     async def processing_plans(self, doc_id: str) -> list[list[str]]:

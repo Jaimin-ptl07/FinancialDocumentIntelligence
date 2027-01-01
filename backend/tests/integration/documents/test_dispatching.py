@@ -393,6 +393,7 @@ async def test_a_stale_step_is_failed_and_queued_again(report: Report) -> None:
         await s.commit()
     assert await attempts(report) == [(1, "failed", "worker_lost"), (2, "queued", None)]
     assert await report.outcome() is None
+    await report.retry_now("a")
     await report.drain()
     assert await report.outcome() == "complete"
 
@@ -433,6 +434,7 @@ async def test_a_step_that_keeps_crashing_its_worker_stops_after_three_attempts(
     report: Report,
 ) -> None:
     for _ in range(3):
+        await report.retry_now("a")
         await start(report)
         await report.set_step("a", heartbeat_at=ago(121))
         assert await sweep(report) == 1

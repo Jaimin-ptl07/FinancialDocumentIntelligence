@@ -239,7 +239,8 @@ async def test_f11a_a_step_that_always_raises(c, azure, scenario) -> None:
     doc = await upload(c)
     await has_happened("the entries were refused", lambda: azure.faulted["vectors"] > 0)
 
-    stopped = await stop(c, doc, "index", within=RETRIED)
+    stopped = await stop(c, doc, "index", within=RETRIED, outcome="with_gaps")
+    assert stopped["error_kind"] == "code_error"
     tried = attempts([s for s in await c.stores.steps(doc) if s["stage_name"] == "index"])
     scenario.measure(attempts=tried)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]}")
@@ -256,9 +257,11 @@ async def test_f11b_a_step_that_kills_its_worker(c, azure, scenario) -> None:
     await has_happened("it was killed", lambda: azure.faulted["vectors"] > 0)
 
     try:
-        await stop(c, doc, "index", within=KEEPS_KILLING, at_most=LOST_ATTEMPTS)
+        stopped = await stop(c, doc, "index", within=KEEPS_KILLING, at_most=LOST_ATTEMPTS,
+                             outcome="with_gaps")
     finally:
         scenario.note(f"{azure.faulted['vectors']} processes killed when the scenario ended")
+    assert stopped["error_kind"] == "worker_lost"
     await settle(c, doc)
     assert all(s["status"] not in ("queued", "running") for s in await c.stores.steps(doc))
     assert not await c.stores.open_runs(doc), "its Processing run is still open"
@@ -290,7 +293,6 @@ async def _process_again(c, doc: str, step: str) -> None:
                                  and run["created_at"] > asked_at for run in s.steps))
 
 
-@fails_today(7)
 async def test_f14_a_lost_result_of_a_local_step(c, azure, scenario) -> None:
     scenario.row("F14-free", fault="the stored result of `chunks` is deleted, then `embedding` "
                                    "needs it",
@@ -339,7 +341,8 @@ async def test_f14_a_lost_result_that_must_be_paid_for_again(c, azure, scenario)
     paid = _paid_calls(azure)
     await _process_again(c, doc, "normalize")
 
-    stopped = await stop(c, doc, "normalize", within=RETRIED)
+    stopped = await stop(c, doc, "normalize", within=RETRIED, outcome="with_gaps")
+    assert stopped["error_kind"] == "missing_input"
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]}")
     assert _paid_calls(azure) == paid, "the OCR was paid for again without asking"
     await assert_clean(c, azure, doc)

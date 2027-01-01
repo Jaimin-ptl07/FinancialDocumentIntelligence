@@ -82,10 +82,9 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 # --- MinIO and the vector store -----------------------------------------------
 
 
-@fails_today(8)
 async def test_f7a_minio_down(c, azure, scenario) -> None:
     scenario.row("F7a", fault="MinIO down when `ocr` stores its result, back 60 s later",
-                 expected="recovered without using up attempts", epic="E2")
+                 expected="recovered (that it uses no attempt is Task 8's)", epic="E2")
     azure.delay("ocr", 45)  # longer than MinIO may take to stop
     doc = await upload(c)
     await has_happened("the OCR is at Azure", lambda: azure.ocr_polls > 0)
@@ -103,10 +102,9 @@ async def test_f7a_minio_down(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(8)
 async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
     scenario.row("F7b", fault="vector store down when `index` writes to it, back 20 s later",
-                 expected="recovered without using up attempts", epic="E2")
+                 expected="recovered (that it uses no attempt is Task 8's)", epic="E2")
     azure.down("vectors")
     doc = await upload(c)
     await has_happened("an upsert failed", lambda: azure.faulted["vectors"] > 0)
@@ -136,7 +134,6 @@ async def test_f8_short_faults_of_azure(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(7)
 async def test_f8a_azure_rate_limits(c, azure, scenario) -> None:
     scenario.row("F8a", fault="429 on section labels, asking for 90 s: longer than a call waits",
                  expected="recovered", epic="E2")
@@ -151,7 +148,6 @@ async def test_f8a_azure_rate_limits(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(7)
 async def test_f8b_azure_times_out(clusters, azure, scenario) -> None:
     scenario.row("F8b", fault="two sections time out in all 4 quick attempts (timeout set to "
                               "5 s; the default is 60 s)",
@@ -201,6 +197,7 @@ async def test_f9a_ocr_refuses_the_pdf(c, azure, scenario) -> None:
     stopped = await stop(c, doc, "ocr", within=REPORT)
     prove("the PDF was refused", azure.faulted["ocr"] == 1)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]!r}")
+    assert stopped["error_kind"] == "refused"
     assert azure.ocr_submits == 0, "the PDF was sent again"
     await assert_clean(c, azure, doc)
 

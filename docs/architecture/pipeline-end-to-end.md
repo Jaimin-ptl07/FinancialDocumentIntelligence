@@ -548,7 +548,7 @@ again and shown as failed. They differ in this:
   each step, and is never taken for the work.
 - One that is asked for by name starts at once, even while the steps before it are being
   made again, and runs again when those finish. It uses an input that is out of date; it
-  only fails with `missing_input` when an input was never made.
+  only fails with `missing_input` when an input was never made, or has gone (§7.7).
 - A request for one never makes a step before it run. So correcting a Report read years
   ago costs nothing.
 - A Report processed before they existed is not incomplete for want of them, and no other
@@ -575,7 +575,45 @@ again when somebody else holds it.
 Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
 that one fails).
 
-### 7.7 The test stage
+### 7.7 When a step fails
+
+A failed step is recorded with the kind of failure (`stage_run.error_kind`), told from the
+exception and those it was raised from (`documents/pipeline/failures.py`). The kind decides
+what follows (`documents/services/retries.py`), in the same transaction:
+
+| `error_kind` | For example | Attempts |
+|---|---|---|
+| `rate_limited` | 429 | 5 |
+| `unavailable` | a timeout, a dropped connection, 5xx, MinIO or the vector store down, a deadlock | 5 |
+| `worker_lost` | no heartbeat for a lease | 3 |
+| `timed_out` | over the step's time limit | 2 |
+| `resource` | no memory | 3 |
+| `uncertain_charge` | Azure took the PDF and its reply was lost | 2 |
+| `code_error` | anything else | 2 |
+| `refused` | 400, 401, 403, 404 | 1 |
+| `missing_input` | a stored result has gone, or was never made | 1, after making it again |
+| `outdated_input` | a result it needs must first be made again | does not count |
+
+- **The next attempt is a new row**, `queued` with a later `available_at`. No worker waits
+  with it. The longest waits are 30 s, 2 min, 8 min and 15 min; each is between half of
+  that and all of it, and never shorter than the service asked for (`Retry-After`).
+- **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
+  failures of any kinds stop the step too.
+- **An explicit request** makes a step that waits due at once, and counts from one again.
+- **A result that has gone is made again once in a Processing run**, if that is free: not
+  `ocr`, `semantic` or `fog_mapping`. What was made again is kept in `gaps` of the failed
+  row. The steps after it run again and find their stored results. A paid one among them
+  that was not due anyway stops if it finds none, and is paid for only when asked for.
+- **`outdated_input` cannot go round**: the step is queued again only when everything it
+  needs is current, and each of those steps has a limited number of attempts.
+- **A stopped step holds up only what needs it.** When nothing is left to do the run ends
+  `stopped` if the Report can neither be searched nor has figures (the last `index` and
+  `facts` stored nothing, or never ran), otherwise `with_gaps`. `processing_run.gaps` names
+  the steps: `{"stopped": kind}`, `{"not_made": true}`, or what the step itself reported.
+
+Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued.
+
+### 7.8 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It

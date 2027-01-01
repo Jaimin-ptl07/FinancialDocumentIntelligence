@@ -82,3 +82,13 @@ async def test_a_step_cannot_finish_without_a_stored_result() -> None:
         await StepRepository(s).finish(  # type: ignore[arg-type]
             "step", "token", output_hash="h", artifact_key="")
     assert s.statements == []
+
+
+async def test_only_a_queued_step_that_waits_is_made_due() -> None:
+    """One that is due may have a message under way already, or be running."""
+    s = Recorder(None)
+    await StepRepository(s).make_due(SimpleNamespace(id="step"))  # type: ignore[arg-type]
+    [(sql, params)] = s.statements
+    assert "stage_run.available_at > clock_timestamp()" in sql.split("WHERE")[1]
+    assert "queued" in params.values() and params["attempt"] == 1
+    assert params["dispatched_at"] is None

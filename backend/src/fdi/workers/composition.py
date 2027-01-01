@@ -54,7 +54,7 @@ from fdi.modules.companies import ERASE_HOOKS
 from fdi.modules.companies import (
     stages as companies_stages,  # noqa: F401 - import for its registration side effect
 )
-from fdi.modules.documents import DispatchLimits, sweep_lost_steps
+from fdi.modules.documents import DispatchLimits, RetryRules, sweep_lost_steps
 from fdi.modules.documents import (
     stages as documents_stages,  # noqa: F401 - import for its registration side effect
 )
@@ -250,7 +250,7 @@ async def _sweep_steps(s: AsyncSession, _agent_lease_seconds: int) -> int:
     settings = get_settings()
     return await sweep_lost_steps(
         s, settings.step_lease_seconds, limits=DispatchLimits.from_settings(settings),
-        max_attempts=settings.step_max_attempts)
+        rules=RetryRules.from_settings(settings))
 
 
 def _register_erase_hooks() -> None:

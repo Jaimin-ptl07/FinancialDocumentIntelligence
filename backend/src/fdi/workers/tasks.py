@@ -65,6 +65,7 @@ from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
+    RetryRules,
     StageStatus,
     StepDispatcher,
 )
@@ -144,6 +145,7 @@ async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) ->
         resolver=resolver, services=services, database_url=rt.database_url,
         lease_seconds=rt.settings.step_lease_seconds, azure_model=rt.settings.azure_di_model,
         running_limit=rt.settings.step_limit_total,
+        rules=RetryRules.from_settings(rt.settings),
     )
 
 

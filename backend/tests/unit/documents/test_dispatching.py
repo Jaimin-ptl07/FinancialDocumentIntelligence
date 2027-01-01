@@ -13,13 +13,14 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
 from fdi.modules.documents.repositories.dispatch import (
     DispatchRepository,
     LostStep,
     OpenRun,
     OpenStep,
 )
-from fdi.modules.documents.services import dispatching, processing
+from fdi.modules.documents.services import dispatching, processing, retries
 from fdi.modules.documents.services.dispatching import (
     DispatchLimits,
     StepDispatcher,
@@ -321,9 +322,6 @@ class Recovery(Report):
         self.lost: dict[str, bool] = {}  # the lost steps' ids: whether timed out
         self.busy = False
 
-    async def get_step(self, step_id: str) -> Any:
-        return self.steps[int(step_id)]
-
     async def postpone(self, step_id: str, error: str) -> bool:
         step_ = self.steps[int(step_id)]
         if step_.status != "queued":
@@ -351,11 +349,6 @@ class Recovery(Report):
                 for s in self.steps if s.id in self.lost and s.status == "running"
                 and step_id in (None, s.id)]
 
-    async def queue_step(self, *, attempt: int = 1, **values: Any) -> str:
-        id_ = await super().queue_step(**values)
-        self.steps[-1].attempt = attempt
-        return id_
-
     async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
         step_ = self.steps[int(step_id)]
         step_.status, step_.error_kind, step_.updated_at = "failed", kind, self.now()
@@ -369,8 +362,9 @@ class Recovery(Report):
         self.start(stage)
         self.lost[self._latest(stage).id] = timed_out
 
-    async def sweep(self) -> int:
-        return await sweep_lost_steps(self, 120, resolver=RESOLVER)  # type: ignore[arg-type]
+    async def sweep(self, rules: RetryRules | None = None) -> int:
+        return await sweep_lost_steps(
+            self, 120, resolver=RESOLVER, rules=rules or RetryRules())  # type: ignore[arg-type]
 
     def attempts(self, stage: str) -> list[tuple[int, str, str | None]]:
         return [(s.attempt, s.status, s.error_kind) for s in self.steps if s.stage_name == stage]
@@ -378,7 +372,7 @@ class Recovery(Report):
 
 @pytest.fixture
 def report(monkeypatch: pytest.MonkeyPatch) -> Recovery:
-    for module in (processing, dispatching):
+    for module in (processing, dispatching, retries):
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
     return Recovery()
@@ -390,18 +384,43 @@ async def test_a_lost_step_gets_another_attempt_and_its_run_stays_open(report: R
     assert await report.sweep() == 1
     assert report.attempts("a") == [(1, "failed", "worker_lost"), (2, "queued", None)]
     assert report.runs[-1].outcome is None
+    assert 15 <= report.waits[report._latest("a").id] <= 30
     assert await report.sweep() == 0
 
 
-async def test_a_step_that_keeps_losing_its_worker_stops_after_three_attempts(
+@pytest.mark.parametrize(("timed_out", "kind", "attempts"), [
+    (False, "worker_lost", 3), (True, "timed_out", 2)])
+async def test_a_step_that_keeps_losing_its_worker_stops(
+    report: Recovery, timed_out: bool, kind: str, attempts: int
+) -> None:
+    await report.request("a")
+    for _ in range(attempts):
+        report.lose("a", timed_out=timed_out)
+        assert await report.sweep() == 1
+    assert report.attempts("a") == [(n, "failed", kind) for n in range(1, attempts + 1)]
+    assert report.runs[-1].outcome == "stopped"
+
+
+async def test_each_kind_has_attempts_of_its_own_and_all_together_have_a_limit(
     report: Recovery,
 ) -> None:
     await report.request("a")
-    for _ in range(3):
-        report.lose("a", timed_out=True)
-        assert await report.sweep() == 1
-    assert report.attempts("a") == [(n, "failed", "timed_out") for n in (1, 2, 3)]
-    assert report.runs[-1].outcome == "stopped"
+    rules = RetryRules(total=4, attempts={FailureKind.WORKER_LOST: 3, FailureKind.TIMED_OUT: 3})
+    for timed_out in (True, False, True, False):
+        assert report.queued() == ["a"]
+        report.lose("a", timed_out=timed_out)
+        await report.sweep(rules)
+    assert report.queued() == [], "the fourth attempt was the last, of either kind"
+    assert [n for n, _, _ in report.attempts("a")] == [1, 2, 3, 4]
+
+
+async def test_a_lost_step_that_was_asked_for_again_starts_afresh(report: Recovery) -> None:
+    await report.request("a")
+    report.lose("a")
+    await report.request("a")
+    await report.sweep()
+    assert report.attempts("a") == [(1, "failed", "worker_lost"), (1, "queued", None)]
+    assert report.waits[report._latest("a").id] == 0
 
 
 async def test_a_report_that_is_busy_is_left_for_the_next_sweep(report: Recovery) -> None:

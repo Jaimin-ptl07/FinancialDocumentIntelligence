@@ -9,9 +9,10 @@ A scenario whose Report can no longer move ends sooner (`outcomes.AtRest`).
 
 # A message that brought no worker is sent again.
 RESEND = 300.0
-# Before the second attempt and the third.
+# The longest waits before the second attempt and the third.
 BACKOFF = (30.0, 120.0)
-# A lost step's next attempt begins within this time: a lease, and the sweep after it.
+# A lost step's next attempt begins within this time: a lease, the sweep after it, and
+# the first wait.
 NEXT_ATTEMPT = 180.0
 LOST_ATTEMPTS = 3
 

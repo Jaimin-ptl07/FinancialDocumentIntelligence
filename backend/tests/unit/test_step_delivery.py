@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from fdi.core.config import Settings
+from fdi.modules.documents import RetryRules
 from fdi.modules.documents.models import StageRun
 from fdi.workers import tasks
 
@@ -39,11 +41,13 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
                 session_factory=nullcontext, store=None, database_url="",
                 clients=SimpleNamespace(stage_services=dict),
                 settings=SimpleNamespace(
-                    step_lease_seconds=120, step_limit_total=2, azure_di_model="",
-                    extraction_schema_path="", standard_schema_path=""))
+                    **{name: f.default for name, f in Settings.model_fields.items()
+                       if name.startswith("step_")},
+                    azure_di_model="", extraction_schema_path="", standard_schema_path=""))
 
         async def run_step(step_id: str, **values: object) -> tuple[str, ...]:
             w.did.append(f"run, {values['running_limit']} at once")
+            assert values["rules"] == RetryRules()
             if w.run_error:
                 raise w.run_error
             assert w.step is not None

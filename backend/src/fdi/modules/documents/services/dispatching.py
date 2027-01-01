@@ -21,6 +21,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings
 from fdi.infrastructure.db.bounded import BoundedTransactions
+from fdi.modules.documents.pipeline.failures import (
+    DEFAULT_RULES,
+    Failure,
+    FailureKind,
+    RetryRules,
+)
 from fdi.modules.documents.pipeline.planning import must_wait, waits_for, with_effects
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.resolver import DagResolver
@@ -33,17 +39,12 @@ from fdi.modules.documents.services.processing import (
     request_processing,
     settle_run,
 )
+from fdi.modules.documents.services.retries import fail_step
 
 log = structlog.get_logger(__name__)
 
 # The queue every step goes to (`fdi.workers.app.DEFAULT_QUEUE`), named as its lane.
 STEP_QUEUE: Final = LANE
-
-# How many times a step may lose its worker. Task 7 (#218) gives each kind its own rule.
-MAX_ATTEMPTS: Final = 3
-
-WORKER_LOST: Final = "worker_lost"
-TIMED_OUT: Final = "timed_out"
 
 # Longer than waiting for the lane and giving up on a broker take together.
 FLUSH_SECONDS: Final = 30
@@ -236,10 +237,10 @@ async def postpone_step(s: AsyncSession, step_id: str, error: str) -> bool:
 
 async def sweep_lost_steps(
     s: AsyncSession, lease_seconds: int, *, limits: DispatchLimits | None = None,
-    max_attempts: int = MAX_ATTEMPTS, resolver: DagResolver | None = None,
+    rules: RetryRules = DEFAULT_RULES, resolver: DagResolver | None = None,
 ) -> int:
-    """End every step whose worker is gone and queue its next attempt, if it has one
-    left. A `StaleSweeper`: it never commits, and shares its transaction with others."""
+    """End every step whose worker is gone and queue its next attempt, if `rules` allow
+    one. A `StaleSweeper`: it never commits, and shares its transaction with others."""
     limits, resolver = limits or DispatchLimits(), resolver or DagResolver(REGISTRY.all())
     find = partial(DispatchRepository(s).lost_steps, lease_seconds=lease_seconds,
                    time_limits=limits.time_limits, default_time_limit=limits.default_time_limit)
@@ -252,20 +253,13 @@ async def sweep_lost_steps(
                 if not await RegistryRepository(s).try_lock_document(found.doc_id):
                     continue
                 for step in await find(step_id=found.id):
-                    kind = TIMED_OUT if step.timed_out else WORKER_LOST
-                    steps = StepRepository(s)
-                    await steps.fail(step.id, None, kind=kind, error=_lost_error(
-                        step.timed_out, limits.time_limit(step.stage), lease_seconds))
-                    retried = step.attempt < max_attempts
-                    if retried:
-                        # Before the run is settled, which would find it stopped.
-                        await steps.queue_step(
-                            run_id=step.run_id, doc_id=step.doc_id, stage=step.stage,
-                            attempt=step.attempt + 1, correlation_id=step.correlation_id)
+                    kind = (FailureKind.TIMED_OUT if step.timed_out
+                            else FailureKind.WORKER_LOST)
+                    await fail_step(
+                        s, resolver, step, token=None, rules=rules,
+                        failure=Failure(kind, None, None, _lost_error(
+                            step.timed_out, limits.time_limit(step.stage), lease_seconds)))
                     await settle_run(s, resolver, step.run_id)
-                    log.warning("step.lost", step_id=step.id, doc_id=step.doc_id,
-                                stage=step.stage, attempt=step.attempt, kind=kind,
-                                retried=retried)
                     swept += 1
         except Exception as exc:  # noqa: BLE001 -- the next sweep finds it again
             log.error("step.sweep_failed", step_id=found.id, doc_id=found.doc_id,
