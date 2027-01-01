@@ -225,13 +225,13 @@ async def test_a_paid_step_that_an_outage_held_up_is_made_although_its_input_was
     worker.lease.worker = report
     report.lease = worker.lease
     semantic = report.stages["semantic"]
-    semantic.during = raising(StepFailure(
+    semantic.asks = raising(StepFailure(
         FailureKind.UNAVAILABLE, "down", service=Service.AZURE_OPENAI, retry_after=61))
     await report.request("ocr")
     for stage in ("ocr", "ast", "semantic"):
         await report.deliver(stage)
     assert [s.attempt for s in report.steps if s.stage_name == "semantic"] == [1, 1]
-    semantic.during = lambda: None
+    semantic.asks = lambda: None
     health.rows.clear()
     report.lose("ast")
     await report.deliver("semantic")

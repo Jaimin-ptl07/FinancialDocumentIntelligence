@@ -102,8 +102,10 @@ class Report:
         return next((s for s in self.steps if s.id == step_id), None)
 
     async def make_due(self, step: StageRun) -> None:
-        if step.status == "queued" and self.waits.get(step.id):
-            self.waits[step.id], step.attempt = 0, 1
+        if step.status == "queued":
+            step.owed_since = self.now()
+            if self.waits.get(step.id):
+                self.waits[step.id], step.attempt = 0, 1
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
         series: list[StageRun] = []

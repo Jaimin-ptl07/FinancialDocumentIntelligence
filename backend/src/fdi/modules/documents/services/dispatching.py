@@ -184,8 +184,10 @@ async def _send_due(
         sent.append(step)
     if sent:
         await queue.mark_sent([step.id for step in sent])
-    for step in sent:  # only now: the workers wait for these rows while they end a step
-        await start_tests(s, step.id, services_to_try(step.stage, away) or (), limits.breakers)
+    # Only now: the workers wait for these rows while they end a step.
+    await start_tests(s, [(service, step.id) for step in sent
+                          for service in services_to_try(step.stage, away) or ()],
+                      limits.breakers)
     return len(sent)
 
 

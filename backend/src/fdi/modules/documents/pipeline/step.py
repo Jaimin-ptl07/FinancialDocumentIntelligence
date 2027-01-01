@@ -253,7 +253,7 @@ class _Ending:
     async def failed(self, failure: Failure, lost: frozenset[str]) -> tuple[str, ...]:
         return await self._record(lambda s: fail_step(
             s, self._resolver, self._step, failure, token=self._token, rules=self._rules,
-            lost=lost))
+            lost=lost, served=self._use.served()))
 
     async def _record(
         self, end: Callable[[AsyncSession], Awaitable[bool]],

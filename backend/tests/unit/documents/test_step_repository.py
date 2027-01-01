@@ -88,11 +88,12 @@ async def test_only_a_queued_step_that_waits_is_made_due() -> None:
     """One that is due may have a message under way already, or be running."""
     s = Recorder(None)
     await StepRepository(s).make_due(SimpleNamespace(id="step"))  # type: ignore[arg-type]
-    [(sql, params)] = s.statements
+    (sql, params), (restart, _) = s.statements
     assert "stage_run.available_at > clock_timestamp()" in sql.split("WHERE")[1]
     assert "queued" in params.values() and params["attempt"] == 1
     assert params["dispatched_at"] is None
-    assert params["owed_since"] is None, "its waits start afresh too"
+    assert "owed_since=clock_timestamp()" in restart, "one an outage holds up too"
+    assert "available_at" not in restart
 
 
 async def test_a_step_that_could_not_start_waits_by_how_long_it_was_due() -> None:

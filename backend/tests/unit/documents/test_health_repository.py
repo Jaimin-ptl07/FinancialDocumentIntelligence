@@ -73,7 +73,10 @@ async def test_reading_locks_nothing() -> None:
     assert await repository(s).waited_out("step") == []
     assert not any("FOR UPDATE" in sql for sql in s.statements)
     assert all("clock_timestamp()" in sql for sql in s.statements)
-    assert "FROM stage_run JOIN service_health ON" in s.statements[1]
+    waited_out = s.statements[1]
+    assert "FROM stage_run JOIN service_health ON" in waited_out
+    assert "service_health.retry_at > clock_timestamp()" in waited_out, (
+        "after a pause of the relay a test goes first")
 
 
 async def test_a_failure_while_another_step_tries_the_service_changes_nothing() -> None:
@@ -82,3 +85,19 @@ async def test_a_failure_while_another_step_tries_the_service_changes_nothing() 
     assert s.row is not None and (s.row.state, s.row.test_step_id) == ("testing", "t")
     assert await repository(s).failed(LLM, retry_after=None, error="x", step_id="t")
     assert (s.row.state, s.row.test_step_id, s.row.cooldown_seconds) == ("open", None, 120)
+
+
+async def test_an_answer_in_the_middle_of_a_step_only_ends_its_test() -> None:
+    s = Recorder(row(state="testing", failures=3, cooldown_seconds=60.0, test_step_id="t"))
+    await repository(s).passed(LLM, "t")
+    assert s.row is not None and (s.row.state, s.row.failures) == ("closed", 0)
+    [sql] = s.statements
+    assert "test_step_id = " in sql and "failures >" not in sql and "FOR UPDATE" in sql
+
+
+async def test_a_test_without_a_verdict_is_repeated_after_the_same_wait() -> None:
+    s = Recorder(row(state="testing", failures=3, cooldown_seconds=60.0, test_step_id="t"))
+    await repository(s).unproved(LLM, "t")
+    assert s.row is not None and (s.row.state, s.row.test_step_id) == ("open", None)
+    assert s.row.cooldown_seconds == 60
+    assert "test_step_id = " in s.statements[0]

@@ -42,9 +42,22 @@ class Health:
 
     async def succeeded(self, service: Service, *, step_id: str | None = None) -> None:
         row = self.rows.get(service, _Row())
-        if row.state == BreakerState.CLOSED or (
-                row.state == BreakerState.TESTING and row.test_step_id == step_id):
+        if row.state == BreakerState.CLOSED or self._is_test(service, step_id):
             self.rows[service] = _Row()
+
+    async def passed(self, service: Service, step_id: str) -> None:
+        if self._is_test(service, step_id):
+            self.rows[service] = _Row()
+
+    async def unproved(self, service: Service, step_id: str) -> None:
+        if self._is_test(service, step_id):
+            row = self.rows[service]
+            row.state, row.test_step_id = BreakerState.OPEN, None
+            row.retry_at = self.now + row.cooldown
+
+    def _is_test(self, service: Service, step_id: str | None) -> bool:
+        row = self.rows.get(service, _Row())
+        return row.state == BreakerState.TESTING and row.test_step_id == step_id
 
     async def failed(self, service: Service, *, retry_after: float | None, error: str,
                      step_id: str | None = None) -> bool:

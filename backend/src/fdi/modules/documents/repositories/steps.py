@@ -108,15 +108,16 @@ class StepRepository:
 
     async def make_due(self, step: StageRun) -> None:
         """Have a queued step that waits for its time sent at once. Somebody asked for it,
-        perhaps after removing what was in its way, so its attempts count from one."""
+        perhaps after removing what was in its way, so its attempts count from one. What
+        an outage holds up is due already; it may wait as long as that again."""
         now = func.clock_timestamp()
         await self._s.execute(
             update(StageRun)
             .where(StageRun.id == step.id, StageRun.status == StageStatus.QUEUED,
                    StageRun.available_at > now)
-            .values(available_at=now, dispatched_at=None, owed_since=None, attempt=1,
-                    updated_at=now)
+            .values(available_at=now, dispatched_at=None, attempt=1, updated_at=now)
             .execution_options(synchronize_session=False))
+        await self._update_queued(step.id, owed_since=now)
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
         """The attempts at a step since it was last queued for another reason than a

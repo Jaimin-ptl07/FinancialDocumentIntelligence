@@ -57,14 +57,14 @@ class Reading(Report):
     async def fails(self, stage: str, service: Service, *, retry_after: float | None = None
                     ) -> None:
         """Deliver the step while `service` is away."""
-        self.stages[stage].during = away(service, retry_after=retry_after)
+        self.stages[stage].asks = away(service, retry_after=retry_after)
         await self.retry_now(stage)
         await self.deliver(stage)
 
     async def succeeds(self, stage: str) -> None:
         async def work() -> None: ...
 
-        self.stages[stage].during = work
+        self.stages[stage].asks = work
         await self.retry_now(stage)
         await self.deliver(stage)
         assert (await self.steps(stage))[-1].status == "done"
@@ -276,7 +276,7 @@ async def test_a_step_at_work_when_it_opened_fails_without_an_attempt(
         await opened(LLM)
         await away(LLM, retry_after=2 * HOUR)()
 
-    report.stages["semantic"].during = fail_during_the_outage
+    report.stages["semantic"].asks = fail_during_the_outage
     await report.deliver("semantic")
     assert await report.attempts("semantic") == [(1, "failed"), (1, "queued")]
     row = await health(LLM)
@@ -324,7 +324,7 @@ async def test_a_failed_test_doubles_the_wait_and_uses_no_attempt(
     report = await new_report("semantic")
     await opened(LLM)
     since = (await health(LLM)).unavailable_since
-    report.stages["semantic"].during = away(LLM)
+    report.stages["semantic"].asks = away(LLM)
     for cooldown in (60, 120, 240, 480, 600, 600):
         await opened(LLM, retry_at=ago(0))
         assert await send(report, broker) == 1
@@ -344,7 +344,7 @@ async def test_the_next_test_is_another_reports(
     """If the fault is one Report's own, that Report does not keep the service closed to
     the others."""
     bad, good = await new_report("semantic"), await new_report("semantic")
-    bad.stages["semantic"].during = away(LLM)
+    bad.stages["semantic"].asks = away(LLM)
     await opened(LLM, retry_at=ago(0))
     assert await send(bad, broker) == 1
     await bad.deliver("semantic")
@@ -424,6 +424,48 @@ async def test_a_long_test_closes_it_once_the_service_has_answered(
     report.stages["semantic"].during = at_work
     await report.deliver("semantic", lease_seconds=30)
     assert seen[0] == "testing" and seen[-1] == "closed"
+
+
+async def test_answers_in_the_middle_of_failing_steps_open_it_and_use_attempts(
+    new_report, opened, health, broker: Broker
+) -> None:
+    """Azure labels some sections, and then has enough. That is paid for each time."""
+    report = await new_report("semantic")
+    report.stages["semantic"].during = away(LLM, retry_after=90)
+    for _ in range(5):
+        if (await health(LLM)).state == "open":
+            await opened(LLM, retry_at=ago(0))
+            await report.retry_now("semantic")
+            assert await send(report, broker) == 1
+        await report.deliver("semantic")
+        assert (await health(LLM)).state == "open"
+    assert await report.attempts("semantic") == [(n, "failed") for n in range(1, 6)]
+
+
+async def test_a_renewal_does_not_count_failures_from_zero(
+    new_report, session_factory, health
+) -> None:
+    report = await new_report("semantic")
+    await report.fails("semantic", LLM)
+    async with session_factory() as s:
+        await HealthRepository(s, RULES).passed(LLM, await step_id(report, "semantic"))
+        await s.commit()
+    assert (await health(LLM)).failures == 1
+
+
+async def test_a_test_that_asked_nothing_is_repeated_after_the_same_wait(
+    new_report, opened, health, broker: Broker
+) -> None:
+    report = await new_report("semantic")
+    await report.deliver("semantic")
+    await report.request("semantic")
+    await opened(LLM, retry_at=ago(0))
+    assert await send(report, broker) == 1
+    await report.deliver("semantic")
+    assert report.stages["semantic"].calls == 1, "its result was stored"
+    row = await health(LLM)
+    wait = (row.retry_at - await report.database_time()).total_seconds()
+    assert (row.state, row.cooldown_seconds) == ("open", 30) and 15 < wait <= 30
 
 
 # --- a step that cannot even start ---------------------------------------------------------
@@ -506,6 +548,34 @@ async def test_a_step_asked_for_after_a_day_of_outage_waits_a_day_of_its_own(
     assert await report.attempts("semantic") == [(1, "failed"), (1, "queued")]
 
 
+async def test_nothing_stops_before_somebody_has_tried_the_service_again(
+    new_report, opened, broker: Broker
+) -> None:
+    """The relay was off over the weekend: the service may be back for long."""
+    report = await new_report("semantic")
+    await report.set_step(
+        "semantic", created_at=ago(60 * HOUR), available_at=ago(60 * HOUR))
+    await opened(LLM, unavailable_since=ago(60 * HOUR), retry_at=ago(59 * HOUR))
+    assert await stop_waiting_steps(report.sf, report.resolver, RULES) == 0
+    assert await send(report, broker) == 1
+    assert await stop_waiting_steps(report.sf, report.resolver, RULES) == 0
+    report.stages["semantic"].asks = away(LLM)
+    await report.deliver("semantic")
+    assert await stop_waiting_steps(report.sf, report.resolver, RULES) == 1
+
+
+async def test_asking_for_a_step_again_during_the_outage_lets_it_wait_a_day_more(
+    new_report, opened
+) -> None:
+    report = await new_report("semantic")
+    await report.set_step(
+        "semantic", created_at=ago(25 * HOUR), available_at=ago(25 * HOUR))
+    await opened(LLM, unavailable_since=ago(25 * HOUR))
+    await report.request("semantic")
+    assert await stop_waiting_steps(report.sf, report.resolver, RULES) == 0
+    assert await report.attempts("semantic") == [(1, "queued")]
+
+
 async def test_nothing_stops_once_the_service_is_back(new_report, opened, session_factory
                                                       ) -> None:
     report = await new_report("semantic")
@@ -530,7 +600,7 @@ async def test_with_the_breakers_off_nothing_is_held_back_or_counted(
     assert await stop_waiting_steps(report.sf, report.resolver, OFF) == 0
     assert await send(report, broker, breakers=OFF) == 1
 
-    report.stages["semantic"].during = away(LLM, retry_after=300)
+    report.stages["semantic"].asks = away(LLM, retry_after=300)
     await run_step(
         await step_id(report, "semantic"), session_factory=report.sf, store=report.store,
         registry=report.registry, resolver=report.resolver, services={},

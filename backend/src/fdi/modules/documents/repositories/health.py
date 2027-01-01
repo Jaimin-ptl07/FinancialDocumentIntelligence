@@ -3,9 +3,11 @@ Every time here is the database's.
 
 A change locks the service's row, which Reports share, so the order of locks is: the
 Report's, the step's row, and then this one. Whoever holds it takes no further lock that
-another Report can hold, touches only rows of its own Report and commits, so nobody waits
-for it longer than that takes. A transaction that changes several takes them in the order
-of `needed_services`."""
+another Report can hold, but for other services' rows, touches only rows of its own Report
+and commits, so nobody waits for it longer than that takes. A transaction that changes
+several takes them in the order of their names, as the dispatcher does for all the steps
+it sent. It holds the rows of those steps meanwhile; no end of a step waits for them once
+it has a service's row."""
 
 from datetime import datetime
 from typing import Final
@@ -41,17 +43,32 @@ class HealthRepository:
         self._s, self._rules = session, rules
 
     async def succeeded(self, service: Service, *, step_id: str | None = None) -> None:
-        """The service did its work for this step: failures are counted from zero, and the
+        """A step that the service served is done: failures are counted from zero, and the
         test this step was is passed. While the service is away any other step's success
         says nothing: it may be from before."""
-        row = await self._s.scalar(
-            select(ServiceHealth)
-            .where(ServiceHealth.service == service,
-                   or_(and_(ServiceHealth.state == BreakerState.CLOSED,
-                            ServiceHealth.failures > 0),
-                       and_(ServiceHealth.state == BreakerState.TESTING,
-                            ServiceHealth.test_step_id == step_id)))
-            .with_for_update().execution_options(populate_existing=True))
+        await self._close(or_(
+            and_(ServiceHealth.state == BreakerState.CLOSED, ServiceHealth.failures > 0),
+            _is_test(step_id)), service, step_id)
+
+    async def passed(self, service: Service, step_id: str) -> None:
+        """The service answered this step, which is not done yet. That ends its test, and
+        does not undo the failures of others: it may still fail as they did."""
+        await self._close(_is_test(step_id), service, step_id)
+
+    async def unproved(self, service: Service, step_id: str) -> None:
+        """This step ended, and never found out whether the service is there. If it was the
+        test, another step is, after the same wait."""
+        row = await self._lock(service, _is_test(step_id))
+        if row is None:
+            return
+        row.state, row.test_step_id = BreakerState.OPEN, None
+        row.retry_at = _NOW + _seconds(row.cooldown_seconds or self._rules.first_cooldown)
+        await self._s.flush()
+
+    async def _close(
+        self, condition: ColumnElement[bool], service: Service, step_id: str | None
+    ) -> None:
+        row = await self._lock(service, condition)
         if row is None:
             return
         if row.state != BreakerState.CLOSED:
@@ -60,6 +77,14 @@ class HealthRepository:
         row.state, row.failures = BreakerState.CLOSED, 0
         row.retry_at = row.cooldown_seconds = row.unavailable_since = row.test_step_id = None
         await self._s.flush()
+
+    async def _lock(
+        self, service: Service, condition: ColumnElement[bool]
+    ) -> ServiceHealth | None:
+        row: ServiceHealth | None = await self._s.scalar(
+            select(ServiceHealth).where(ServiceHealth.service == service, condition)
+            .with_for_update().execution_options(populate_existing=True))
+        return row
 
     async def failed(
         self, service: Service, *, retry_after: float | None, error: str,
@@ -113,9 +138,7 @@ class HealthRepository:
 
     async def take_test(self, service: Service, step_id: str) -> bool:
         """Let this step try the service. False if it is back, or another step tries it."""
-        row = await self._s.scalar(
-            select(ServiceHealth).where(ServiceHealth.service == service, self._test_due())
-            .with_for_update().execution_options(populate_existing=True))
+        row = await self._lock(service, self._test_due())
         if row is None:
             return False
         row.state, row.test_step_id = BreakerState.TESTING, step_id
@@ -139,7 +162,10 @@ class HealthRepository:
     async def waited_out(self, step_id: str | None = None) -> list[tuple[str, str, str]]:
         """(id, Report, why) of the queued steps, or of this one, that have waited for one
         service for as long as an outage may last. A step that was queued later than the
-        service went away has waited since then."""
+        service went away has waited since then.
+
+        Only between two tests: if nobody tried the service for a while (the relay or
+        RabbitMQ was away, or the breakers were off), it may be back, and a test goes first."""
         latest_start = _NOW - _seconds(self._rules.longest_outage)
         needs_it = or_(
             ServiceHealth.service == Service.OBJECT_STORE,
@@ -149,7 +175,7 @@ class HealthRepository:
             select(StageRun.id, StageRun.doc_id, ServiceHealth.service,
                    ServiceHealth.unavailable_since, ServiceHealth.last_error)
             .select_from(StageRun).join(ServiceHealth, needs_it)
-            .where(ServiceHealth.state != BreakerState.CLOSED,
+            .where(ServiceHealth.state == BreakerState.OPEN, ServiceHealth.retry_at > _NOW,
                    ServiceHealth.unavailable_since <= latest_start,
                    StageRun.processing_run_id.is_not(None),
                    StageRun.status == StageStatus.QUEUED,
@@ -163,6 +189,11 @@ class HealthRepository:
             found.setdefault(id_, (id_, doc_id, f"{service} has been unavailable since "
                                                 f"{_iso(since)}; last error: {error}"))
         return list(found.values())
+
+
+def _is_test(step_id: str | None) -> ColumnElement[bool]:
+    return and_(ServiceHealth.state == BreakerState.TESTING,
+                ServiceHealth.test_step_id == step_id)
 
 
 def _iso(at: datetime | None) -> str | None:

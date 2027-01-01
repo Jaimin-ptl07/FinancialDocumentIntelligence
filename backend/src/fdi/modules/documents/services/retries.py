@@ -16,6 +16,7 @@ from fdi.modules.documents.pipeline.failures import (
     Failure,
     FailureKind,
     RetryRules,
+    Service,
     retry_delay,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
@@ -43,11 +44,14 @@ class RunningStep(Protocol):
 async def fail_step(
     s: AsyncSession, resolver: DagResolver, step: RunningStep, failure: Failure, *,
     token: str | None, rules: RetryRules, lost: Collection[str] = (),
+    served: Collection[Service] | None = None,
     rand: Callable[[], float] = random.random,
 ) -> bool:
     """Record how the step failed and what follows. Call it under the Report's lock, and
     `settle_run` after it: that would find a step without its next attempt stopped, and
     could close the run. `lost`: the results it needed that are not stored any more.
+    `served`: the services that answered it before it failed; None if its worker is gone
+    and nobody can tell.
 
     False, as for `StepRepository.fail`, when this was recorded before: then all that
     belongs to it was too."""
@@ -57,7 +61,8 @@ async def fail_step(
     row, run = await steps.get_step(step.id), await steps.get_run(step.run_id)
     if row is None or run is None or run.doc_id is None:
         return True  # the Report was deleted
-    away = await record_failure(s, row.id, row.stage_name, failure, rules.breakers)
+    away = served is not None and await record_failure(
+        s, row.id, row.stage_name, failure, rules.breakers, served=served)
     wait: float | None = None
     if row.rerun_requested:
         pass  # `settle_run` queues it afresh, due at once

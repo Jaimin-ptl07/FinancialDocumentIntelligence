@@ -631,6 +631,7 @@ closed --3 failures in a row, or asked to wait over 60 s--> open
 open --after 30 s, or as long as it asked--> testing (one step is sent)
 testing --the service answered--> closed
 testing --it failed--> open, for twice as long as before (at most 10 min)
+testing --nobody asked the service--> open, for as long as before
 testing --its worker or its message was lost--> another step is sent
 ```
 
@@ -643,12 +644,16 @@ testing --its worker or its message was lost--> another step is sent
   an insert that Milvus turns down. One Report's own fault does not hold up the others.
 - **Attempts.** The failures that lead to the opening use one each, at most 3 for one step.
   The one that opens it, a failed test, and a step that was at work when it opened use
-  none: the new row has the same `attempt`. `owed_since` keeps since when the
+  none: the new row has the same `attempt`. But a step that the service had answered before
+  it failed always uses one: it may have been paid for, and has to come to an end. `owed_since` keeps since when the
   step is due, as it does for a step that could not start.
 - **When it closes.** As soon as the test has an answer of the service, which the worker
   reports with its next heartbeat. It does not have to finish: `semantic` can take hours.
+  The failures of a closed breaker are counted from zero only when a step is done.
 - **After 24 hours** without the service, a step that was due all that time stops as
-  `unavailable`, and its run ends. The relay sees to it.
+  `unavailable`, and its run ends. The relay sees to it, and only between two tests: after
+  a pause of its own the service is tried first. An explicit request starts the 24 hours
+  again.
 
 `FDI_CIRCUIT_BREAKERS_ENABLED=false` turns all of this off: every failure then uses an
 attempt, and no step is stopped for waiting.

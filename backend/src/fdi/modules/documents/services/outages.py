@@ -6,7 +6,7 @@ of them at a time to try it, and the first that the service serves lets the othe
 Nothing but the database connects the workers, so each of them finds out from the rows
 of `service_health` (`repositories/health.py`, which also states the order of locks)."""
 
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -41,25 +41,37 @@ async def must_wait_for_service(
 
 
 async def start_tests(
-    s: AsyncSession, step_id: str, services: Collection[Service], rules: BreakerRules
+    s: AsyncSession, tests: Iterable[tuple[Service, str]], rules: BreakerRules
 ) -> None:
-    """Have a step that was just sent try these services. If one came back meanwhile the
+    """Have steps that were just sent try these services. If one came back meanwhile the
     step runs as any other; if another step tries it, the claim gives this one back."""
-    for service in sorted(services):
+    for service, step_id in sorted(tests):
         await HealthRepository(s, rules).take_test(service, step_id)
 
 
 async def record_failure(
-    s: AsyncSession, step_id: str, stage: str, failure: Failure, rules: BreakerRules
+    s: AsyncSession, step_id: str, stage: str, failure: Failure, rules: BreakerRules, *,
+    served: Collection[Service] = (),
 ) -> bool:
-    """Count a failure against its service, under the locks of the Report and the step.
-    True if the service is away: then the failure is not the step's. That includes the
-    failure that made it so, and a step that was at work at that moment."""
-    if not rules.enabled or failure.service is None or not says_away(failure, stage):
+    """What a failure says about the services the step needs, under the locks of the Report
+    and the step. True if it is an outage's and not the step's: also for the failure that
+    opened the breaker, and for a step that was at work at that moment.
+
+    Not so if that service is among those that `served` the step before it failed. It
+    counts as away all the same, but such a step was paid for, and could go on so for ever
+    if that used no attempt."""
+    if not rules.enabled:
         return False
-    return await HealthRepository(s, rules).failed(
-        failure.service, retry_after=failure.retry_after, error=failure.detail,
-        step_id=step_id)
+    health, away = HealthRepository(s, rules), False
+    for service in needed_services(stage):
+        if service == failure.service and says_away(failure, stage):
+            away = await health.failed(service, retry_after=failure.retry_after,
+                                       error=failure.detail, step_id=step_id)
+        elif service in served:
+            await health.passed(service, step_id)
+        else:
+            await health.unproved(service, step_id)
+    return away and failure.service not in served
 
 
 class ServiceUse:
@@ -69,10 +81,10 @@ class ServiceUse:
     def __init__(self, step_id: str, stage: str, usage: BodyUsage, rules: BreakerRules) -> None:
         self._step_id, self._stage = step_id, stage
         self._usage, self._rules = usage, rules
-        self._reported: set[Service] = set()
         self.store_answered = False
 
-    def _served(self, made: StageOutput | None) -> set[Service]:
+    def served(self, made: StageOutput | None = None) -> frozenset[Service]:
+        """`made`: the result, if the step made one."""
         served = {Service.OBJECT_STORE} if self.store_answered else set()
         own = STEP_SERVICE.get(self._stage)
         if own is not None and (
@@ -81,26 +93,28 @@ class ServiceUse:
                     call.error_kind is None for call in tuple(self._usage.llm.llm_calls))
                 or own is Service.VECTOR_STORE and made is not None and not made.gaps):
             served.add(own)
-        return served
+        return frozenset(served)
 
     async def report(self, s: AsyncSession) -> None:
         """While the step works, from the renewals of its lease: a test can take hours,
         and the others need not wait for its end once the service has answered."""
-        await self._record(s, self._served(None) - self._reported)
+        if self._rules.enabled:
+            served = self.served()
+            for service in needed_services(self._stage):
+                if service in served:
+                    await HealthRepository(s, self._rules).passed(service, self._step_id)
 
     async def report_end(self, s: AsyncSession, made: StageOutput | None) -> None:
-        """`made`: the result, unless it was stored already. Call it last in the
-        transaction that ends the step."""
-        await self._record(s, self._served(made))
-
-    async def _record(self, s: AsyncSession, served: Collection[Service]) -> None:
+        """The step is done. `made`: the result, unless it was stored already. Call it
+        last in the transaction that ends the step."""
         if not self._rules.enabled:
             return
+        health, served = HealthRepository(s, self._rules), self.served(made)
         for service in needed_services(self._stage):
             if service in served:
-                await HealthRepository(s, self._rules).succeeded(
-                    service, step_id=self._step_id)
-        self._reported.update(served)
+                await health.succeeded(service, step_id=self._step_id)
+            else:
+                await health.unproved(service, self._step_id)
 
 
 async def stop_waiting_steps(
