@@ -10,25 +10,25 @@ import docker
 import pytest
 import pytest_asyncio
 
+from tests.harness.processing.bounds import REPORT
 from tests.harness.processing.cluster import LABEL, Cluster
 from tests.harness.processing.fake_azure import FakeAzure
+from tests.harness.processing.outcomes import assert_clean, finish
 from tests.harness.processing.report import REPORT_PDF
 
 
-@pytest.mark.harness
+@pytest.mark.harness(epic="E2")
 async def test_a_report_is_processed_by_real_workers(scenario) -> None:
     scenario.row("P0", fault="none", expected="every step done", epic="E2")
     async with FakeAzure() as azure, Cluster(azure) as c:
         doc = await c.upload(REPORT_PDF, year="FY2024-25")
-        # Steps run again as later ones finish, so wait until none is left open.
-        await c.until(lambda s: s.latest(doc, "index") == "done"
-                      and s.latest(doc, "fog_reason") == "done"
-                      and all(step["status"] == "done" for step in s.steps), timeout_s=90)
+        await finish(c, azure, doc, within=REPORT)
         assert azure.ocr_submits == 1
         assert len(azure.chat_calls) == len(set(azure.chat_calls)) > 0
         # `index` also ends as done when a worker has no vector store at all.
-        assert azure.vectors
-        assert all(key.startswith(f"{doc}:") for key in azure.vectors)
+        assert azure.vectors_of(doc)
+        assert len(azure.vectors) == len(azure.vectors_of(doc))
+        await assert_clean(c, azure, doc)
 
 
 # Before the tests that share a cluster: one at a time is what a machine can take.

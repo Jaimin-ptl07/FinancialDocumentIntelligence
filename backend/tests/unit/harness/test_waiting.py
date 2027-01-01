@@ -1,16 +1,21 @@
 """What the harness decides about its containers, without any container."""
 
 import asyncio
+import itertools
 import logging
 import time
+from collections.abc import Awaitable, Callable
 
 import httpx
 import pytest
 
 from tests.harness.processing.waiting import (
+    Queue,
     Replicas,
     Snapshot,
+    Unreadable,
     find_connection,
+    hold_still,
     raise_or_note,
     run_all,
     wait_for,
@@ -18,7 +23,8 @@ from tests.harness.processing.waiting import (
 
 
 def _snapshot(status: str) -> Snapshot:
-    return Snapshot([{"doc_id": "d", "stage_name": "ocr", "status": status, "error": None}])
+    return Snapshot([{"doc_id": "d", "stage_name": "ocr", "status": status, "error": None}],
+                    Queue(0, 0))
 
 
 async def _wait(read: object, timeout_s: float) -> float:
@@ -44,10 +50,32 @@ def test_a_replica_that_exited_without_being_killed_has_crashed() -> None:
     replicas = Replicas()
     replicas.killed("worker", "a")
 
-    assert replicas.crashed({"a": "worker 0", "b": "worker 1"}, exited={"a"}) == []
-    assert replicas.crashed({"a": "worker 0", "b": "worker 1"}, exited={"a", "b"}) == ["worker 1"]
+    names = {"a": "worker 0", "b": "worker 1"}
+    assert replicas.crashed(names, lambda: {"a"}) == []
+    assert replicas.crashed(names, lambda: {"a", "b"}) == ["worker 1"]
     replicas.started("worker", "a")
-    assert replicas.crashed({"a": "worker 0"}, exited={"a"}) == ["worker 0"]
+    assert replicas.crashed(names, lambda: {"a"}) == ["worker 0"]
+
+
+def test_a_replica_killed_while_the_containers_are_listed_has_not_crashed() -> None:
+    replicas = Replicas()
+
+    def listing() -> set[str]:
+        replicas.killed("worker", "a")
+        return {"a"}
+
+    assert replicas.crashed({"a": "worker 0"}, listing) == []
+
+
+def test_a_replica_started_while_the_containers_are_listed_has_not_crashed() -> None:
+    replicas = Replicas()
+    replicas.killed("worker", "a")
+
+    def listing() -> set[str]:
+        replicas.started("worker", "a")
+        return {"a"}  # as it was a moment before
+
+    assert replicas.crashed({"a": "worker 0"}, listing) == []
 
 
 # --- waiting for a state -----------------------------------------------------
@@ -71,11 +99,19 @@ async def test_a_state_seen_after_the_deadline_does_not_count() -> None:
         await _wait(read, 0.1)
 
 
-async def test_waiting_outlasts_an_unreadable_database_and_says_so_at_the_end() -> None:
+async def test_a_database_unreadable_to_the_end_is_not_a_state_that_was_not_reached() -> None:
     async def read() -> Snapshot:
         raise ConnectionRefusedError("postgres is down")
 
-    with pytest.raises(TimeoutError, match="(?s)postgres is down.*THE LOGS"):
+    with pytest.raises(Unreadable, match="(?s)postgres is down.*THE LOGS"):
+        await _wait(read, 0.3)
+
+
+async def test_a_queue_nobody_could_read_is_not_a_state_that_was_not_reached() -> None:
+    async def read() -> Snapshot:
+        return Snapshot(_snapshot("running").steps, None)
+
+    with pytest.raises(Unreadable, match="RabbitMQ cannot be read"):
         await _wait(read, 0.3)
 
 
@@ -85,6 +121,41 @@ async def test_waiting_stops_at_once_on_any_other_error() -> None:
 
     with pytest.raises(RuntimeError, match="worker 0 exited by itself"):
         await _wait(read, 60)
+
+
+# --- a state that holds ------------------------------------------------------
+
+
+def _states(*states: str) -> Callable[[], Awaitable[str]]:
+    left = iter(states)
+    last = states[-1]
+
+    async def read() -> str:
+        return next(left, last)
+
+    return read
+
+
+async def test_a_state_that_holds_is_returned() -> None:
+    state = await hold_still(_states("busy", "idle"), lambda s: s == "idle", seconds=0.3,
+                             timeout_s=5)
+    assert state == "idle"
+
+
+async def test_a_moment_between_two_steps_is_not_the_end() -> None:
+    steps = _states("idle", "busy", "idle", "busy", "idle again")
+    state = await hold_still(steps, lambda s: s.startswith("idle"), seconds=0.3, timeout_s=10)
+    assert state == "idle again"
+
+
+async def test_a_quiet_state_that_still_changes_does_not_hold() -> None:
+    count = itertools.count()
+
+    async def read() -> int:
+        return next(count)
+
+    with pytest.raises(TimeoutError, match="does not settle"):
+        await hold_still(read, lambda _: True, seconds=0.5, timeout_s=1)
 
 
 # --- a connection to the API -------------------------------------------------
