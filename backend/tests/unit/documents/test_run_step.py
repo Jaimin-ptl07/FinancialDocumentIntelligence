@@ -16,6 +16,14 @@ from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline import run as run_module
 from fdi.modules.documents.pipeline import step as step_module
+from fdi.modules.documents.pipeline.failures import (
+    DEFAULT_RULES,
+    BreakerRules,
+    FailureKind,
+    RetryRules,
+    Service,
+    StepFailure,
+)
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
@@ -25,6 +33,7 @@ from fdi.modules.documents.services import lost_results, paid_calls, processing,
 from fdi.modules.jobs import LeaseLost
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_processing_service import Report
 
 META = Prompt("test", 1, "a test prompt").meta(Operation.SEMANTIC_CLASSIFY)
@@ -37,12 +46,14 @@ class Stage:
         self.name, self.deps = name, deps
         self.calls = 0
         self.output: object = {"made": name}
+        self.asks: Callable[[], object] = lambda: None  # before the model answers
         self.during: Callable[[], object] = lambda: None
 
     async def run(self, ctx: StageContext) -> object:
         self.calls += 1
         for dep in self.deps:
             await ctx.read(dep)
+        self.asks()
         ctx.services["usage"].record_llm(  # type: ignore[attr-defined]
             "semantic_classify",
             LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),
@@ -177,6 +188,9 @@ class Worker(Report):
 
     async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
 
+    async def renew(self, step_id: str, token: str) -> None:
+        await self.check_lease(step_id, token)
+
     async def check_lease(self, step_id: str, token: str) -> None:
         step = await self.get_step(step_id)
         if step is None or (step.status, step.lease_token) != ("running", token):
@@ -218,12 +232,14 @@ class Worker(Report):
     def id_of(self, stage: str) -> str:
         return [s.id for s in self.steps if s.stage_name == stage][-1]
 
-    async def deliver(self, stage: str, *, running_limit: int | None = None
-                      ) -> tuple[str, ...]:
+    async def deliver(
+        self, stage: str, *, running_limit: int | None = None,
+        rules: RetryRules = DEFAULT_RULES,
+    ) -> tuple[str, ...]:
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
             registry=self.registry, resolver=self.resolver, services=self.services, database_url="",
-            lease_seconds=120, running_limit=running_limit)
+            lease_seconds=120, running_limit=running_limit, rules=rules)
 
     async def drain(self) -> None:
         """Deliver every step, one that waits for a retry without its wait."""
@@ -245,10 +261,12 @@ class Lease:
     def __init__(self, worker: Worker) -> None:
         self.worker = worker
         self.failures: list[Exception] = []
+        self.renew: Callable = lambda s: None
         self.is_safe, self.lost = True, False
         self.regains = False  # whether the next renewal succeeds
 
-    def __call__(self, renew: object, **_: object) -> "Lease":
+    def __call__(self, renew: Callable, **_: object) -> "Lease":
+        self.renew = renew
         return self
 
     def __enter__(self) -> "Lease":
@@ -558,3 +576,265 @@ async def test_a_step_beyond_the_limit_is_given_back(worker: Worker) -> None:
     assert worker.stages["a"].calls == 0
     worker.running_elsewhere = 1
     assert len(await worker.deliver("a", running_limit=2)) == 2
+
+
+# --- a service that is away ---
+
+LLM, STORE = Service.AZURE_OPENAI, Service.OBJECT_STORE
+
+
+@pytest.fixture
+def semantic(worker: Worker) -> Worker:
+    """One step that asks a model, and nothing after it."""
+    worker.stages = {"semantic": Stage("semantic")}
+    worker.registry = StageRegistry()
+    worker.registry.register(worker.stages["semantic"])
+    worker.resolver = DagResolver(worker.registry.all())
+    return worker
+
+
+def away(service: Service = LLM, *, retry_after: float | None = None) -> Callable[[], object]:
+    def fail() -> None:
+        raise StepFailure(FailureKind.UNAVAILABLE, "down", service=service,
+                          retry_after=retry_after)
+    return fail
+
+
+def numbers(worker: Worker) -> list[tuple[int, str]]:
+    return [(s.attempt, s.status) for s in worker.steps]
+
+
+async def test_an_outage_uses_three_attempts_at_most_however_long_it_lasts(
+    semantic: Worker, health: Health
+) -> None:
+    await semantic.request("semantic")
+    semantic.stages["semantic"].asks = away()
+    for _ in range(3):
+        assert health.state(LLM) == "closed"
+        await semantic.deliver("semantic")
+    assert health.state(LLM) == "open"
+    assert numbers(semantic) == [(1, "failed"), (2, "failed"), (3, "failed"), (3, "queued")]
+    waiting = semantic.steps[-1]
+    assert semantic.waits[waiting.id] == 0, "only the breaker holds it back"
+    assert waiting.owed_since == semantic.steps[-2].created_at
+
+    assert await semantic.deliver("semantic") == ()
+    assert semantic.stages["semantic"].calls == 3, "a message from before the outage"
+
+    for wait in (60, 120, 240, 480, 600, 600):
+        health.now = health.rows[LLM].retry_at
+        assert await health.take_test(LLM, semantic.id_of("semantic"))
+        await semantic.deliver("semantic")
+        assert health.rows[LLM].retry_at - health.now == wait
+    assert {s.attempt for s in semantic.steps} == {1, 2, 3}
+    assert semantic.steps[-1].owed_since == waiting.owed_since
+
+    health.now += 600
+    assert await health.take_test(LLM, semantic.id_of("semantic"))
+    semantic.stages["semantic"].asks = lambda: None
+    await semantic.deliver("semantic")
+    assert health.state(LLM) == "closed"
+    assert semantic.runs[-1].outcome is not None and numbers(semantic)[-1] == (3, "done")
+
+
+async def test_attempts_an_outage_ended_are_not_counted_afterwards(
+    semantic: Worker, health: Health
+) -> None:
+    """Ten of them after one real failure: the step has all its other attempts left."""
+    await semantic.request("semantic")
+    semantic.stages["semantic"].asks = away()
+    await semantic.deliver("semantic")
+    semantic.stages["semantic"].asks = away(retry_after=61)
+    await semantic.deliver("semantic")
+    for _ in range(9):
+        health.now = health.rows[LLM].retry_at
+        await health.take_test(LLM, semantic.id_of("semantic"))
+        await semantic.deliver("semantic")
+    assert numbers(semantic)[-1] == (2, "queued") and len(semantic.steps) == 12
+
+    health.rows.clear()
+    semantic.stages["semantic"].asks = away()
+    await semantic.deliver("semantic")
+    assert numbers(semantic)[-1] == (3, "queued")
+    assert 60 <= semantic.waits[semantic.steps[-1].id] <= 120, "after its second failure"
+
+
+async def test_a_step_at_work_when_the_breaker_opens_loses_no_attempt(
+    semantic: Worker, health: Health
+) -> None:
+    await semantic.request("semantic")
+
+    def fail_during_an_outage() -> None:
+        health.open(LLM)
+        away()()
+
+    semantic.stages["semantic"].asks = fail_during_an_outage
+    await semantic.deliver("semantic")
+    assert numbers(semantic) == [(1, "failed"), (1, "queued")]
+
+
+async def test_a_success_between_failures_keeps_it_closed(
+    semantic: Worker, health: Health
+) -> None:
+    for asks in (away(), away(), lambda: None, away(), away()):
+        if not semantic.queued():
+            semantic.store.objects.clear()
+            await semantic.request("semantic")
+        semantic.stages["semantic"].asks = asks
+        await semantic.deliver("semantic")
+    assert health.state(LLM) == "closed" and health.rows[LLM].failures == 2
+
+
+async def test_a_step_that_did_not_ask_the_service_says_nothing_about_it(
+    semantic: Worker, health: Health
+) -> None:
+    """Its result was stored already."""
+    await semantic.request("semantic")
+    await semantic.deliver("semantic")
+    await semantic.request("semantic")
+    health.open(LLM, test_in=0)
+    await health.take_test(LLM, semantic.id_of("semantic"))
+    await semantic.deliver("semantic")
+    assert semantic.stages["semantic"].calls == 1
+    assert health.state(LLM) == "open", "and another step tries it"
+    assert health.rows[LLM].retry_at == health.now + 30, "after the same wait"
+
+
+async def test_a_test_lets_the_others_go_as_soon_as_the_service_answers(
+    semantic: Worker, health: Health
+) -> None:
+    """`semantic` can take hours."""
+    await semantic.request("semantic")
+    health.open(LLM, test_in=0)
+    await health.take_test(LLM, semantic.id_of("semantic"))
+    seen: list[str] = []
+
+    async def at_work() -> None:
+        await semantic.lease.renew(semantic)
+        seen.append(health.state(LLM))
+
+    semantic.stages["semantic"].during = at_work
+    await semantic.deliver("semantic")
+    assert seen == ["closed"]
+
+
+async def test_with_the_breakers_off_every_failure_uses_an_attempt(
+    semantic: Worker, health: Health
+) -> None:
+    off = RetryRules(breakers=BreakerRules(enabled=False))
+    await semantic.request("semantic")
+    semantic.stages["semantic"].asks = away(retry_after=300)
+    health.open(LLM)
+    for _ in range(5):
+        await semantic.deliver("semantic", rules=off)
+    assert numbers(semantic) == [(n, "failed") for n in range(1, 6)]
+    assert health.used == 0
+
+
+async def test_a_step_that_needs_another_service_is_not_held_back(
+    worker: Worker, health: Health
+) -> None:
+    health.open(LLM)
+    await worker.request("a")
+    assert len(await worker.deliver("a")) == 2
+    health.open(STORE)
+    assert await worker.deliver("b") == ()
+    assert worker.stages["b"].calls == 0 and worker.states("b") == ["queued"]
+
+
+def answers_then_fails(worker: Worker, *, retry_after: float | None = None
+                       ) -> Callable[[], object]:
+    """Some sections are labelled, the lease is renewed, and then Azure has enough."""
+    async def work() -> None:
+        await worker.lease.renew(worker)
+        away(retry_after=retry_after)()
+    return work
+
+
+async def test_answers_in_the_middle_of_failing_steps_do_not_keep_it_closed(
+    semantic: Worker, health: Health
+) -> None:
+    await semantic.request("semantic")
+    semantic.stages["semantic"].during = answers_then_fails(semantic)
+    for failures in (1, 2, 3):
+        await semantic.deliver("semantic")
+        assert health.rows[LLM].failures == failures
+    assert health.state(LLM) == "open"
+
+
+async def test_a_step_that_was_answered_before_it_failed_uses_an_attempt_each_time(
+    semantic: Worker, health: Health
+) -> None:
+    """Each time it is paid for, so it must come to an end, as the test too."""
+    await semantic.request("semantic")
+    semantic.stages["semantic"].during = answers_then_fails(semantic, retry_after=90)
+    for _ in range(20):
+        if not semantic.queued():
+            break
+        if health.state(LLM) != "closed":
+            health.now = health.rows[LLM].retry_at
+            assert await health.take_test(LLM, semantic.id_of("semantic"))
+        await semantic.deliver("semantic")
+    assert numbers(semantic) == [(n, "failed") for n in range(1, 6)]
+
+
+async def test_an_outage_that_others_end_again_and_again_has_an_end(
+    semantic: Worker, health: Health
+) -> None:
+    """Azure asks this step for a long wait each time, and serves another Report between."""
+    await semantic.request("semantic")
+    semantic.stages["semantic"].asks = away(retry_after=90)
+    for delivery in range(20):
+        if not semantic.queued():
+            break
+        health.rows.clear()  # another Report's step was served
+        semantic.a_day_has_passed = delivery >= 10
+        await semantic.deliver("semantic")
+    assert numbers(semantic) == [(1, "failed")] * 11 + [(n, "failed") for n in range(2, 6)]
+
+
+async def test_a_store_that_reads_and_does_not_write_uses_attempts(
+    worker: Worker, health: Health
+) -> None:
+    await worker.request("a")
+    worker.stages["a"].during = away(STORE, retry_after=90)
+    for _ in range(20):
+        if not worker.queued():
+            break
+        if health.state(STORE) != "closed":
+            health.now = health.rows[STORE].retry_at
+            assert await health.take_test(STORE, worker.id_of("a"))
+        await worker.deliver("a")
+    assert worker.stages["a"].calls == 5
+
+
+async def test_a_test_that_fails_for_another_reason_waits_as_long_again(
+    semantic: Worker, health: Health
+) -> None:
+    await semantic.request("semantic")
+    health.open(LLM, test_in=0)
+    await health.take_test(LLM, semantic.id_of("semantic"))
+
+    def bug() -> None:
+        raise KeyError("x")
+
+    semantic.stages["semantic"].asks = bug
+    await semantic.deliver("semantic")
+    assert health.state(LLM) == "open" and health.rows[LLM].retry_at == 30
+    assert health.rows[LLM].cooldown == 30, "not doubled: nobody asked the service"
+    assert numbers(semantic) == [(1, "failed"), (2, "queued")]
+
+
+async def test_a_test_that_was_answered_and_fails_for_another_reason_closes_it(
+    semantic: Worker, health: Health
+) -> None:
+    await semantic.request("semantic")
+    health.open(LLM, test_in=0)
+    await health.take_test(LLM, semantic.id_of("semantic"))
+
+    def bug() -> None:
+        raise KeyError("x")
+
+    semantic.stages["semantic"].during = bug
+    await semantic.deliver("semantic")
+    assert health.state(LLM) == "closed"

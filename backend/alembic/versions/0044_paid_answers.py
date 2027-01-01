@@ -5,7 +5,7 @@ that is tried again asks only what it has no answer for. Deleted with its Report
 is JSON, not JSONB, which refuses a NUL character. Additive; old Reports have none.
 
 Revision ID: 0044
-Revises: 0042
+Revises: 0043
 Create Date: 2027-01-01
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0044"
-down_revision = "0042"
+down_revision = "0043"
 branch_labels = None
 depends_on = None
 

@@ -90,6 +90,9 @@ class OcrOperations:
     ) -> None:
         self._client, self._lease, self._step = client, lease, step
         self._lease_token, self._azure_model, self._settings = token, azure_model, settings
+        # Azure gave this attempt a result. That it accepts PDFs is not enough: the breaker
+        # is there for the results too, and asking for one again costs nothing.
+        self.answered = False
         self._submissions = rules.attempts.get(FailureKind.UNCERTAIN_CHARGE, 1)
 
     def analyze(self, pdf: bytes) -> Mapping[str, object]:
@@ -164,6 +167,7 @@ class OcrOperations:
         except Exception as exc:
             # Without the frames below this one, which hold the token.
             raise self._not_collected(found, exc.with_traceback(None)) from None
+        self.answered = True
         pages = raw.get("pages")
         count = len(pages) if isinstance(pages, list) else 0
         # Now: should storing the result be the last thing this worker does, nobody else

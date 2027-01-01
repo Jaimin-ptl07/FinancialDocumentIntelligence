@@ -13,6 +13,7 @@ already stored."""
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
+from functools import partial
 from typing import Final, cast
 
 import structlog
@@ -53,6 +54,7 @@ from fdi.modules.documents.services.ocr_operations import (
     OcrOperations,
     OcrSettings,
 )
+from fdi.modules.documents.services.outages import ServiceUse, must_wait_for_service
 from fdi.modules.documents.services.paid_calls import (
     DEFAULT_SETTINGS,
     PaidCalls,
@@ -67,7 +69,7 @@ log = structlog.get_logger(__name__)
 
 RECORD_RETRY_SECONDS: Final = 1.0
 
-# The one lane every step runs in, until Task 8 (#219) adds others.
+# The one lane every step runs in.
 LANE: Final = "celery"
 
 
@@ -104,6 +106,7 @@ async def run_step(
     # One short transaction under the Report's lock: no other step can start or finish
     # between the checks, the claim and the key. Locks in this order: the Report, the
     # step's row, the claims of the lane. Whoever holds the last waits for nothing more.
+    # (A step that ends takes its services' rows after its own: `repositories/health.py`.)
     async with session_factory() as s:
         registered, steps = RegistryRepository(s), StepRepository(s)
         await registered.lock_document(queued.doc_id)
@@ -116,6 +119,12 @@ async def run_step(
             return ()
         if not await steps.lock_queued(step_id):
             return ()
+        if await must_wait_for_service(s, step_id, stage.name, rules.breakers):
+            await steps.unsend(step_id)  # as above
+            await s.commit()
+            log.info("step.service_away", step_id=step_id, doc_id=queued.doc_id,
+                     stage=stage.name)
+            return ()
         if running_limit is not None:
             await steps.lock_claims(LANE)
             if await steps.count_running() >= running_limit:
@@ -124,7 +133,8 @@ async def run_step(
                 log.info("step.no_place", step_id=step_id, doc_id=queued.doc_id,
                          stage=stage.name)
                 return ()
-        lease = LeaseThread(lambda session: StepRepository(session).renew(step_id, token),
+        use = ServiceUse(step_id, stage.name, usage, rules.breakers)
+        lease = LeaseThread(partial(_renew, step_id, token, use),
                             database_url=database_url, lease_seconds=lease_seconds)
         step = await steps.claim(step_id, token)
         if step is None:
@@ -149,22 +159,26 @@ async def run_step(
         # In another thread, because this loop may hold a lock the renewal waits for.
         await asyncio.to_thread(lease.wait_until_safe)
 
-    ocr: OcrOperations | None = None
     if stage.name == "ocr" and (client := svcs.get("ocr")) is not None:
-        ocr = OcrOperations(cast(OcrClient, client), lease, step, token=token,
-                            azure_model=azure_model, rules=rules, settings=ocr_settings)
-        svcs["ocr"], usage.counts_ocr = ocr, False
-    ending = _Ending(step, token, lease, resolver, usage, azure_model, rules, ocr)
+        svcs["ocr"] = use.ocr = OcrOperations(
+            cast(OcrClient, client), lease, step, token=token, azure_model=azure_model,
+            rules=rules, settings=ocr_settings)
+        usage.counts_ocr = False
+    ending = _Ending(step, token, lease, resolver, usage, azure_model, rules, use)
     try:
         with lease:
             try:
                 lease.check()  # not `still_ours`: no paid work starts in doubt
+                made = None
                 output = await stored_output(store, stage, source.key)
+                use.store_answered = True
                 if output is None and stage.name in SAVED_ANSWER_STAGES:
                     paid = PaidCalls(lease, step, token=token, last_attempt_for=last_for,
-                                     may_pay=not only_stored, settings=paid_settings)
+                                     may_pay=not only_stored,
+                                     tells_outages=rules.breakers.enabled,
+                                     settings=paid_settings)
                     await asyncio.to_thread(paid.load)
-                    svcs["paid_calls"] = paid
+                    svcs["paid_calls"] = use.paid_calls = paid
                     only_stored = only_stored and not paid.has_answers
                 if output is None and only_stored:
                     raise StepFailure(
@@ -172,7 +186,7 @@ async def run_step(
                         f"{stage.name} has no stored result for its input, which was made "
                         f"again, and is paid for only when somebody asks for it")
                 if output is None:
-                    output = await execute_body(
+                    made = output = await execute_body(
                         stage, source, doc_id=step.doc_id, run_id=step_id,
                         correlation_id=step.correlation_id or None,
                         session_factory=session_factory, store=store, services=svcs,
@@ -186,11 +200,16 @@ async def run_step(
                 return await ending.failed(*await _explain(exc, stage.name, store, history,
                                                            source.artifacts))
             await still_ours()
-            return await ending.finished(output, source.key)
+            return await ending.finished(output, source.key, made=made)
     except LeaseLost as exc:
         log.warning("step.lease_lost", step_id=step_id, doc_id=step.doc_id, stage=step.stage,
                     reason=str(exc))
         return ()
+
+
+async def _renew(step_id: str, token: str, use: ServiceUse, s: AsyncSession) -> None:
+    await StepRepository(s).renew(step_id, token)
+    await use.report(s)
 
 
 async def _must_wait(steps: StepRepository, resolver: DagResolver, step_id: str) -> bool:
@@ -244,31 +263,34 @@ class _Ending:
 
     def __init__(
         self, step: ClaimedStep, token: str, lease: LeaseThread, resolver: DagResolver,
-        usage: BodyUsage, azure_model: str, rules: RetryRules, ocr: OcrOperations | None,
+        usage: BodyUsage, azure_model: str, rules: RetryRules, use: ServiceUse,
     ) -> None:
         self._step, self._token, self._lease = step, token, lease
         self._resolver, self._usage, self._azure_model = resolver, usage, azure_model
-        self._rules, self._ocr = rules, ocr
+        self._rules, self._use = rules, use
         self._due: tuple[str, ...] = ()
 
-    async def finished(self, output: StageOutput, artifact_key: str) -> tuple[str, ...]:
+    async def finished(
+        self, output: StageOutput, artifact_key: str, *, made: StageOutput | None
+    ) -> tuple[str, ...]:
         async def end(s: AsyncSession) -> bool:
             new = await StepRepository(s).finish(
                 self._step.id, self._token, output_hash=output.output_hash,
                 artifact_key=artifact_key, gaps=output.gaps)
-            if new and self._ocr is not None:
-                await self._ocr.collected(s)
+            if new and self._use.ocr is not None:
+                await self._use.ocr.collected(s)
             return new
 
-        return await self._record(end)
+        return await self._record(end, lambda s: self._use.report_end(s, made))
 
     async def failed(self, failure: Failure, lost: frozenset[str]) -> tuple[str, ...]:
         return await self._record(lambda s: fail_step(
             s, self._resolver, self._step, failure, token=self._token, rules=self._rules,
-            lost=lost))
+            lost=lost, served=self._use.served()))
 
     async def _record(
-        self, end: Callable[[AsyncSession], Awaitable[bool]]
+        self, end: Callable[[AsyncSession], Awaitable[bool]],
+        last: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> tuple[str, ...]:
         async def write(s: AsyncSession) -> None:
             await RegistryRepository(s).lock_document(self._step.doc_id)
@@ -278,6 +300,8 @@ class _Ending:
                 s, self._usage, doc_id=self._step.doc_id, run_id=self._step.id,
                 correlation_id=self._step.correlation_id or None, azure_model=self._azure_model)
             self._due = await settle_run(s, self._resolver, self._step.run_id)
+            if last is not None:
+                await last(s)
 
         while True:
             # Tried once more after the lease stops being safe. The row decides, and a

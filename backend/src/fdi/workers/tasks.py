@@ -122,10 +122,12 @@ async def _run_step_async(
 async def _record_unstarted(step_id: str, error: Exception, db_url: str | None) -> None:
     """If the step is still queued, this delivery failed before it could start it: MinIO
     is down, say. On an engine of its own, as the failure may be the runtime's."""
-    engine = make_engine(db_url or get_settings().database_url)
+    settings = get_settings()
+    engine = make_engine(db_url or settings.database_url)
     try:
         async with make_session_factory(engine)() as s:
-            await postpone_step(s, step_id, repr(error))
+            await postpone_step(s, step_id, repr(error), cause=error,
+                                breakers=RetryRules.from_settings(settings).breakers)
             await s.commit()
     except Exception as exc:  # noqa: BLE001 -- Postgres is away too: it is sent again
         log.warning("step.not_recorded", step_id=step_id, error=repr(exc))

@@ -57,9 +57,11 @@ class Stage:
         self.name, self.deps = name, deps
         self.calls = 0
         self.during: Callable[[], Awaitable[None]] = _nothing
+        self.asks: Callable[[], Awaitable[None]] = _nothing  # before the model answers
 
     async def run(self, ctx: StageContext) -> object:
         self.calls += 1
+        await self.asks()
         ctx.services["usage"].record_llm(  # type: ignore[attr-defined]
             "semantic_classify",
             LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),

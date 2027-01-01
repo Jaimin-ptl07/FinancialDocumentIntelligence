@@ -88,7 +88,7 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 | **llmops** | Prompt and model registry: drafts, eval gate, admin approval, rollback, promotion between environments; run quality | `llmops/services/{resolver,gate,promotion,seed,rules}.py`, `llmops/domain/{gate,model_config,model_prices,run_quality}.py` | `llm_prompt_version`, `llm_model_config`, `llm_eval_run` |
 | **usage** | OCR and LLM usage ledger, INR pricing, per-user daily spend cap, daily quota counters | `usage/service.py`, `usage/repository.py` | `ocr_usage_event`, `llm_usage_event`, `daily_quota` |
 | **jobs** | API jobs, admission (`submit_job`), per-user limits, transactional outbox, leases, the facts task's sender | `jobs/{submission,limits,outbox,leases,dispatch,service}.py` | `api_job`, `outbox_event` |
-| **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run` |
+| **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run`, `service_health` |
 | **companies** | Company registry keyed by CIN (ADR-0003), name resolution, filings, Report erase, Workspaces, the `issuer` stage | `companies/services/{registry,resolution,filings,workspaces}.py`, `companies/stages/issuer.py` | `company`, `company_identifier`, `company_change`, `report_link_change`, `workspace`, `workspace_company` |
 | **facts** | Financial Object Graph (FOG) stages and rules, taxonomy and Concepts, the Financial facts projection, Metrics, comparisons | `facts/domain/fog/`, `facts/domain/{projection,financial_facts,calculation,comparison}.py`, `facts/service.py` | `concept`, `financial_projection`, `financial_observation`, `financial_fact`, `financial_validation` |
 | **retrieval** | `RetrievalService` and Evidence, Milvus vector store, Postgres structure graph, chunk/embedding/index/graph-load stages | `retrieval/services/unified.py`, `retrieval/infrastructure/{milvus,postgres_graph}.py`, `retrieval/ports/` | `graph_node`, `graph_edge` |
@@ -206,8 +206,10 @@ stage works, and ended in one transaction with its charges and the rows it makes
 due rows to workers, at most `FDI_STEP_LIMIT_TOTAL` at once, and recovers lost ones. A
 step that fails is tried again after a wait, or stops, by kind of failure
 ([`failures.py`](../../backend/src/fdi/modules/documents/pipeline/failures.py),
-[`retries.py`](../../backend/src/fdi/modules/documents/services/retries.py)). The
-claim checks the same limit, because after an outage more messages wait than it allows. The
+[`retries.py`](../../backend/src/fdi/modules/documents/services/retries.py)). While
+a service it needs is away, a step waits and uses no attempt
+([`health.py`](../../backend/src/fdi/modules/documents/domain/health.py)). The
+claim checks the limit and the services too, because messages sent earlier may wait. The
 input hash, the key, the cache and the usage below are shared with `run_stage`
 ([`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py)), which only tests
 still call:

@@ -14,8 +14,14 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.domain.health import HealthView
 from fdi.modules.documents.domain.run_facts import CompletedRun
-from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
+from fdi.modules.documents.pipeline.failures import (
+    BreakerRules,
+    FailureKind,
+    RetryRules,
+    Service,
+)
 from fdi.modules.documents.repositories.dispatch import (
     DispatchRepository,
     LostStep,
@@ -35,6 +41,9 @@ from fdi.modules.documents.services.dispatching import (
     steps_alone,
     sweep_lost_steps,
 )
+from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
+from tests.unit.documents.conftest import Health
+from tests.unit.documents.test_failures import REFUSED_CONNECTION, raised_from
 from tests.unit.documents.test_processing_service import Report
 from tests.unit.jobs.silent_postgres import SilentPostgres
 
@@ -94,6 +103,44 @@ def test_steps_side_by_side_in_one_report_are_both_sent() -> None:
 
 def test_a_step_this_release_does_not_have_is_left_alone() -> None:
     assert chosen(step("z"), step("a1"), total=1) == ["a1"]
+
+
+# --- a service that is away ---
+
+
+SERVICES = DagResolver({s.name: s for s in (
+    _S("ocr"), _S("chunks"), _S("semantic"), _S("fog_mapping"), _S("index"))})
+LLM, STORE = Service.AZURE_OPENAI, Service.OBJECT_STORE
+
+
+def of(stage: str, n: int = 0, *, state: str = "due") -> OpenStep:
+    return replace(step("a", state=state), id=f"{stage}{n}", run_id=f"{stage}{n}", stage=stage)
+
+
+def chosen_while(away: dict[Service, HealthView], *steps: OpenStep, total: int = 2) -> list[str]:
+    return [s.id for s in choose_steps(steps, SERVICES, total, away)]
+
+
+def test_steps_that_need_a_service_that_is_away_stay_and_the_others_go() -> None:
+    steps = [of("semantic"), of("fog_mapping"), of("chunks"), of("ocr")]
+    assert chosen_while({LLM: HealthView()}, *steps) == ["chunks0", "ocr0"]
+    assert chosen_while({STORE: HealthView()}, *steps) == [], "every step needs it"
+
+
+def test_one_step_tries_the_service() -> None:
+    due = {LLM: HealthView(test_due=True)}
+    steps = [of("semantic"), of("fog_mapping"), of("semantic", 1), of("chunks")]
+    assert chosen_while(due, *steps, total=4) == ["semantic0", "chunks0"]
+    everything = {LLM: HealthView(test_due=True), STORE: HealthView(test_due=True)}
+    assert chosen_while(everything, *steps, total=4) == ["semantic0"]
+
+
+def test_a_step_that_is_held_back_takes_no_place() -> None:
+    """Its message was sent before the outage, and whoever gets it gives it back."""
+    sent = [of("semantic", n, state="sent") for n in range(2)]
+    assert chosen_while({LLM: HealthView("other")}, *sent, of("chunks")) == ["chunks0"]
+    trying = {LLM: HealthView("semantic0")}
+    assert chosen_while(trying, *sent, of("chunks"), of("ocr")) == ["chunks0"]
 
 
 # --- dispatch_due -------------------------------------------------------------
@@ -323,6 +370,13 @@ class Recovery(Report):
         super().__init__()
         self.lost: dict[str, bool] = {}  # the lost steps' ids: whether timed out
         self.busy = False
+        self.held: str | None = None  # the last step that waits for a service
+
+    async def lock_queued(self, step_id: str) -> bool:
+        return self.steps[int(step_id)].status == "queued"
+
+    async def wait_for_service(self, step_id: str, error: str) -> None:
+        self.steps[int(step_id)].error, self.held = error, step_id
 
     async def postpone(self, step_id: str, error: str) -> bool:
         step_ = self.steps[int(step_id)]
@@ -578,3 +632,61 @@ def test_a_rollback_reprocesses_from_the_topmost_open_steps() -> None:
     assert restart_points(RESOLVER, {"a", "d"}) == ["a"]
     assert restart_points(RESOLVER, {"gone"}) == ["gone"]
     assert restart_points(RESOLVER, set()) == []
+
+
+# --- an outage ---
+
+
+async def test_the_step_that_is_sent_to_try_a_service_is_remembered(health: Health) -> None:
+    health.open(Service.OBJECT_STORE)
+    queue, broker = Queue(step("a1"), step("a2")), Broker()
+    assert await send(queue, broker) == 0
+    health.now = 30
+    assert await send(queue, broker) == 1
+    assert health.state(Service.OBJECT_STORE) == "testing"
+    assert await health.blocked() == {Service.OBJECT_STORE: HealthView("a1")}
+    health.now = 1000
+    assert await send(queue, broker) == 0, "one at a time"
+    health.lost.add("a1")
+    assert await send(queue, broker) == 1
+    assert broker.ids == ["a1", "a2"]
+
+
+async def test_a_step_that_was_not_sent_does_not_become_the_test(health: Health) -> None:
+    health.open(Service.OBJECT_STORE, test_in=0)
+    queue = Queue(step("a1"))
+    assert await send(queue, Broker(accepts=0)) == 0
+    assert health.state(Service.OBJECT_STORE) == "open"
+
+
+async def test_nothing_is_held_back_with_the_breakers_off(health: Health) -> None:
+    health.open(Service.OBJECT_STORE)
+    limits = DispatchLimits(breakers=BreakerRules(enabled=False))
+    assert await send(Queue(step("a1")), Broker(), limits) == 1
+    assert health.used == 0
+
+
+async def test_a_step_that_cannot_start_counts_against_the_service_and_then_waits_for_it(
+    report: Recovery, health: Health
+) -> None:
+    down = raised_from(RuntimeError("no bucket"), REFUSED_CONNECTION)
+    await report.request("a")
+    [queued] = report.steps
+    for _ in range(3):
+        assert report.held is None
+        assert await postpone_step(
+            report, queued.id, "no MinIO", cause=down)  # type: ignore[arg-type]
+    assert health.state(Service.OBJECT_STORE) == "open"
+    assert report.held == queued.id, "no wait of its own: it goes when MinIO is back"
+    assert (queued.status, queued.attempt, queued.error) == ("queued", 1, "no MinIO")
+
+
+@pytest.mark.parametrize("cause", [
+    KeyError("x"), ConnectionRefusedError(), VectorStoreUnreachable("x")])
+async def test_another_reason_why_a_step_cannot_start_counts_against_nothing(
+    report: Recovery, health: Health, cause: Exception
+) -> None:
+    await report.request("a")
+    for _ in range(4):
+        await postpone_step(report, report.steps[0].id, "x", cause=cause)  # type: ignore[arg-type]
+    assert health.rows == {} and report.held is None

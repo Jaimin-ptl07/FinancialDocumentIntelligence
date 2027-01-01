@@ -1,6 +1,7 @@
 """One cluster at a time, used by one scenario after another."""
 
 import logging
+import os
 from collections.abc import Mapping
 
 from tests.harness.processing.cluster import Cluster
@@ -10,6 +11,10 @@ from tests.harness.processing.waiting import ReplicaCrashed
 
 # More than the 20 a day an Invitee has by default: many scenarios share a cluster.
 _UPLOADS_PER_DAY = {"FDI_RATE_LIMIT_UPLOADS_PER_DAY": "1000"}
+
+# Settings for every cluster of this run, "NAME=value NAME=value", to measure the same
+# scenarios with something turned off.
+_FOR_ALL = "HARNESS_SETTINGS"
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +31,8 @@ class SharedCluster:
     async def get(self, *, workers: int = 1, pairs: int = 1,
                   env: Mapping[str, str] | None = None) -> Cluster:
         """One with this many workers, and `pairs` of API and relay."""
-        kind = (workers, pairs, dict(env or {}))
+        for_all = dict(s.split("=", 1) for s in os.environ.get(_FOR_ALL, "").split())
+        kind = (workers, pairs, {**for_all, **(env or {})})
         if self._cluster is None or self._kind != kind:
             await self.close()
             cluster = Cluster(self._azure, workers=workers, apis=pairs, relays=pairs,

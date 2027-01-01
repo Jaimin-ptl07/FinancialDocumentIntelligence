@@ -413,7 +413,10 @@ path from step 5.
   (`services/lost_results.py`). A step's model calls go through `services/paid_calls.py`,
   which saves each answer with its usage and cost as it arrives (only `semantic` so far),
   and the submission of `ocr` through `services/ocr_operations.py`, which records it before
-  it is sent. The run then ends `complete`, `with_gaps` or `stopped`
+  it is sent.
+  While Azure, MinIO or Milvus is away, the steps that need it wait without using attempts
+  (`domain/health.py`, `services/outages.py`, and the table `service_health` that all
+  workers share). The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.

@@ -14,11 +14,13 @@ from fdi.modules.documents.pipeline.failures import (
     Failure,
     FailureKind,
     RetryRules,
+    Service,
     StepFailure,
 )
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.services import processing, retries
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_run_step import (  # noqa: F401
     META,
     Stage,
@@ -232,6 +234,30 @@ async def test_a_paid_step_that_waited_for_a_retry_is_made_although_its_input_wa
     for stage in ("ocr", "ast", "semantic"):
         await report.deliver(stage)
     semantic.during = lambda: None
+    report.lose("ast")
+    await report.deliver("semantic")
+    await report.drain()
+    assert report.calls("ocr", "ast") == [1, 2]
+    assert report.states("semantic") == ["failed", "failed", "done"]
+    assert report.runs[-1].outcome == "complete"
+
+
+async def test_a_paid_step_that_an_outage_held_up_is_made_although_its_input_was_lost(
+    worker: Worker, health: Health,  # noqa: F811
+) -> None:
+    """It was queued again with the same attempt number."""
+    report = Processed()
+    worker.lease.worker = report
+    report.lease = worker.lease
+    semantic = report.stages["semantic"]
+    semantic.asks = raising(StepFailure(
+        FailureKind.UNAVAILABLE, "down", service=Service.AZURE_OPENAI, retry_after=61))
+    await report.request("ocr")
+    for stage in ("ocr", "ast", "semantic"):
+        await report.deliver(stage)
+    assert [s.attempt for s in report.steps if s.stage_name == "semantic"] == [1, 1]
+    semantic.asks = lambda: None
+    health.rows.clear()
     report.lose("ast")
     await report.deliver("semantic")
     await report.drain()

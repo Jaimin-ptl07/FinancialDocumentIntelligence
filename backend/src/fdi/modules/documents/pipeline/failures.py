@@ -13,6 +13,9 @@ from fdi.core.config import Settings
 from fdi.infrastructure.db.errors import may_pass, unreachable
 from fdi.infrastructure.llm import model_policy
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, retry_after_seconds
+from fdi.modules.documents.domain.health import LONGEST_RETRY_AFTER as LONGEST_RETRY_AFTER
+from fdi.modules.documents.domain.health import BreakerRules as BreakerRules
+from fdi.modules.documents.domain.health import Service as Service
 
 
 class FailureKind(StrEnum):
@@ -34,13 +37,6 @@ class FailureKind(StrEnum):
     OUTDATED_INPUT = "outdated_input"
 
 
-class Service(StrEnum):
-    AZURE_OCR = "azure_ocr"
-    AZURE_OPENAI = "azure_openai"
-    OBJECT_STORE = "object_store"
-    VECTOR_STORE = "vector_store"
-
-
 class StepFailure(Exception):
     """For a stage that knows itself what kind of failure this is."""
 
@@ -52,7 +48,9 @@ class StepFailure(Exception):
 
 @dataclass(frozen=True)
 class Failure:
-    """`detail` is the technical text, for admins only."""
+    """`detail` is the technical text, for admins only. `service` is the one
+    that was away or refused. It is None when a service was there and failed this one
+    request, which says nothing about the next: only an outage counts for a breaker."""
 
     kind: FailureKind
     service: Service | None
@@ -63,15 +61,13 @@ class Failure:
 # --- how often, and after how long ------------------------------------------------
 
 BACKOFF_FACTOR: Final = 4
-# No service is waited for longer than an outage may last (spec §5.3), whatever it asks.
-LONGEST_RETRY_AFTER: Final = 24 * 3600.0
 
 
 @dataclass(frozen=True)
 class RetryRules:
     """`attempts`: how often a step may fail in each way before it stops; a kind that is
     not named is not tried again. `total` bounds a step that fails now in one way, now in
-    another."""
+    another. What fails because a service is away is not counted: see `breakers`."""
 
     attempts: Mapping[FailureKind, int] = field(default_factory=lambda: {
         FailureKind.RATE_LIMITED: 5,
@@ -85,6 +81,7 @@ class RetryRules:
     total: int = 8
     first_wait: float = 30.0
     longest_wait: float = 900.0
+    breakers: BreakerRules = field(default_factory=BreakerRules)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -101,6 +98,15 @@ class RetryRules:
             total=settings.step_attempts_total,
             first_wait=settings.step_retry_first_wait_seconds,
             longest_wait=settings.step_retry_longest_wait_seconds,
+            breakers=BreakerRules(
+                enabled=settings.circuit_breakers_enabled,
+                failures=settings.circuit_breaker_failures,
+                long_wait=settings.circuit_breaker_long_wait_seconds,
+                first_cooldown=settings.circuit_breaker_first_cooldown_seconds,
+                longest_cooldown=settings.circuit_breaker_longest_cooldown_seconds,
+                longest_outage=settings.circuit_breaker_longest_outage_seconds,
+                test_lost_after=settings.step_resend_after_seconds,
+            ),
         )
 
 
@@ -244,7 +250,10 @@ def _object_store(exc: BaseException) -> _Cause:
     code = getattr(exc, "code", None)
     kind = (FailureKind.MISSING_INPUT if code in _NOT_THERE
             else FailureKind.REFUSED if code in _WRONG_KEY else FailureKind.UNAVAILABLE)
-    return _Cause(kind, Service.OBJECT_STORE)
+    status = getattr(getattr(exc, "response", None), "status", None)
+    answered = kind is FailureKind.UNAVAILABLE and isinstance(status, int) and (
+        400 <= status < 500)
+    return _Cause(kind, None if answered else Service.OBJECT_STORE)
 
 
 # --- what people are told ---------------------------------------------------------

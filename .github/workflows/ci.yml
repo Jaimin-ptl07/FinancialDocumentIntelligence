@@ -93,6 +93,7 @@ jobs:
           uv run --directory backend pytest tests/integration -q
           --ignore=tests/integration/documents/test_processing_failures.py
           --ignore=tests/integration/documents/test_processing_outages.py
+          --ignore=tests/integration/documents/test_processing_long_outage.py
           --ignore=tests/integration/documents/test_processing_load.py
 
       # NOTE: tests/e2e is deliberately NOT run here. Those tests drive a running
@@ -122,6 +123,7 @@ jobs:
         file:
           - test_processing_failures.py
           - test_processing_outages.py
+          - test_processing_long_outage.py
           - test_processing_load.py
     steps:
       - uses: actions/checkout@v4
@@ -142,7 +144,13 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Failure scenarios
-        run: uv run --directory backend pytest tests/integration/documents/${{ matrix.file }} -v
+        run: >-
+          uv run --directory backend pytest tests/integration/documents/${{ matrix.file }} -v
+          --harness-report=${{ runner.temp }}/scenarios.json
+
+      - name: What was measured
+        if: always()
+        run: cat ${{ runner.temp }}/scenarios.json
 
   frontend:
     runs-on: ubuntu-latest

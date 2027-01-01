@@ -41,7 +41,7 @@ Rows = dict[str, dict[str, object]]
 
 # What scenarios measure, and which of several values to show: the worst.
 MEASURES = {"reports_per_minute": min, "p95_report_seconds": max, "repeated_paid_calls": max,
-            "next_attempt_seconds": max}
+            "next_attempt_seconds": max, "most_attempts": max, "reports_needing_retry": max}
 
 
 def _load(path: Path, epic: str | None) -> Rows:

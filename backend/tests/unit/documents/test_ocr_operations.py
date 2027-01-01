@@ -15,6 +15,7 @@ from azure.core.exceptions import HttpResponseError, ServiceRequestError, Servic
 from fdi.infrastructure.ocr.errors import OcrResultLost, OcrUncertain, OcrUnreadable
 from fdi.modules.documents.models import OcrOperation
 from fdi.modules.documents.pipeline import step as step_module
+from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
@@ -23,6 +24,7 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
 
 TOKEN = "the-secret-token"
+WITHOUT_BREAKERS = RetryRules(breakers=BreakerRules(enabled=False))
 
 
 class Killed(BaseException):
@@ -96,6 +98,7 @@ class Reading:
     def __init__(self, worker: Worker) -> None:  # noqa: F811
         self.worker, self.azure = worker, Azure()
         self.charges: dict[str, tuple[int, bool]] = {}
+        self.rules = RetryRules()
         worker.registry = StageRegistry()
         for stage in (OcrStage(), Stage("after", "ocr")):
             worker.registry.register(stage)
@@ -112,7 +115,7 @@ class Reading:
         await step_module.run_step(
             step_id, session_factory=lambda: w, store=w.store,  # type: ignore[arg-type]
             registry=w.registry, resolver=w.resolver, services={"ocr": self.azure},
-            database_url="", lease_seconds=120)
+            database_url="", lease_seconds=120, rules=self.rules)
         step = await w.get_step(step_id)
         assert step is not None
         return step.error_kind or step.status
@@ -313,6 +316,7 @@ async def test_a_step_that_stops_while_azure_reads_counts_the_charge_once(
     reading: Reading,
 ) -> None:
     """Its estimate, as nobody may ever ask for the result. Asked for, it costs no more."""
+    reading.rules = WITHOUT_BREAKERS
     reading.azure.on_collect = raising(http(503))
     for _ in range(5):
         assert reading.is_waiting() and not reading.charges

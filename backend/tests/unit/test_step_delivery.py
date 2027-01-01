@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from fdi.core.config import Settings
-from fdi.modules.documents import RetryRules
+from fdi.modules.documents import BreakerRules, RetryRules
 from fdi.modules.documents.models import StageRun
 from fdi.workers import tasks
 
@@ -42,7 +42,7 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
                 clients=SimpleNamespace(stage_services=dict),
                 settings=SimpleNamespace(
                     **{name: f.default for name, f in Settings.model_fields.items()
-                       if name.startswith(("step_", "gpt_", "llm_", "usd_"))},
+                       if name.startswith(("step_", "circuit_breaker", "gpt_", "llm_", "usd_"))},
                     azure_di_model="", azure_di_polling_timeout_s=600, ocr_cost_per_page_inr=1,
                     extraction_schema_path="", standard_schema_path=""))
 
@@ -107,3 +107,32 @@ async def test_a_step_that_could_not_start_is_recorded(worker) -> None:  # type:
     with pytest.raises(KeyError):
         await w.deliver()
     assert w.did == ["run, 2 at once", "flush, wait=True", "record 'unknown stage'"]
+
+
+async def test_what_kept_a_step_from_starting_counts_by_the_rules_of_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    postponed: list[tuple[object, ...]] = []
+
+    class Session:
+        async def commit(self) -> None:
+            postponed.append(("commit",))
+
+    class Engine:
+        async def dispose(self) -> None: ...
+
+    async def postpone(s: object, step_id: str, error: str, *, cause: object,
+                       breakers: BreakerRules) -> bool:
+        postponed.append((step_id, error, cause, breakers.failures, breakers.enabled))
+        return True
+
+    values = {name: f.default for name, f in Settings.model_fields.items()}
+    monkeypatch.setattr(tasks, "get_settings", lambda: SimpleNamespace(
+        **{**values, "circuit_breaker_failures": 7, "circuit_breakers_enabled": False}))
+    monkeypatch.setattr(tasks, "make_engine", lambda url: Engine())
+    monkeypatch.setattr(tasks, "make_session_factory",
+                        lambda engine: lambda: nullcontext(Session()))
+    monkeypatch.setattr(tasks, "postpone_step", postpone)
+    down = ConnectionError("no MinIO")
+    await tasks._record_unstarted("s1", down, "postgresql+asyncpg://h/d")
+    assert postponed == [("s1", repr(down), down, 7, False), ("commit",)]

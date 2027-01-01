@@ -90,21 +90,29 @@ class Report:
 
     async def queue_step(
         self, *, run_id: str, doc_id: str, stage: str, attempt: int = 1,
-        delay_seconds: float = 0, **_: object,
+        delay_seconds: float = 0, owed_since: datetime | None = None, **_: object,
     ) -> str:
         step = StageRun(id=str(len(self.steps)), processing_run_id=run_id, doc_id=doc_id,
                         stage_name=stage, status="queued", created_at=self.now(),
-                        attempt=attempt, rerun_requested=False)
+                        attempt=attempt, rerun_requested=False, owed_since=owed_since)
         self.steps.append(step)
         self.waits[step.id] = delay_seconds
         return step.id
+
+    a_day_has_passed = False  # since every step was due
+
+    async def owed_longer_than(self, step_id: str, seconds: float) -> bool:
+        assert seconds == 24 * 3600
+        return self.a_day_has_passed
 
     async def get_step(self, step_id: str) -> StageRun | None:
         return next((s for s in self.steps if s.id == step_id), None)
 
     async def make_due(self, step: StageRun) -> None:
-        if step.status == "queued" and self.waits.get(step.id):
-            self.waits[step.id], step.attempt = 0, 1
+        if step.status == "queued":
+            step.owed_since = self.now()
+            if self.waits.get(step.id):
+                self.waits[step.id], step.attempt = 0, 1
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
         series: list[StageRun] = []
