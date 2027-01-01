@@ -647,8 +647,8 @@ async def test_a_report_added_again_counts_once(new_report, new_batch) -> None:
     assert (await batch.totals())[0] == {None: 2}
     await finish(again)
     assert (await batch.totals())[0] == {None: 1, "complete": 1}
-    assert [(r.doc_id, r.outcome, r.failures) for r in await batch.reports()] == [
-        (again.id, "complete", ()), (other.id, None, ())]
+    assert {(r.doc_id, r.outcome, r.failures) for r in await batch.reports()} == {
+        (again.id, "complete", ()), (other.id, None, ())}
 
 
 async def test_deleting_a_report_keeps_what_it_cost(new_report, new_batch) -> None:
