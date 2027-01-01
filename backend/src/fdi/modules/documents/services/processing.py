@@ -39,7 +39,7 @@ class ReportGone(ValueError):
 
 
 class ReportBusy(ValueError):
-    """The Report has an open Processing run, which a limited request may not join."""
+    """The Report has an open Processing run, which this request may not join."""
 
     def __init__(self, doc_id: str) -> None:
         super().__init__(f"document {doc_id} is being processed")
@@ -71,6 +71,11 @@ async def request_processing(
     at once if it has its inputs, whatever is being made again before it. If the step
     waits for its next attempt it is due at once, and has all its attempts again.
 
+    With `retry_of`, the Processing run somebody retries, the run is a Retry: a step it
+    covers whose result has gaps asks again for what is missing (`pipeline/filling.py`),
+    which without it is left as it is. Requests of one Retry share its run. `ReportBusy` is
+    raised while another run is open, as that one would not fill anything.
+
     With `only`, the run covers exactly those steps: nothing after them, and no repair of
     what they need, so the caller checks first that their inputs are current. It is
     always a new run, and `ReportBusy` is raised while another is open: that one would
@@ -86,7 +91,7 @@ async def request_processing(
         raise ReportGone(doc_id)
 
     run = await steps.open_run(doc_id)
-    if run is not None and only is not None:
+    if run is not None and (only is not None or retry_of and run.retry_of is None):
         raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)

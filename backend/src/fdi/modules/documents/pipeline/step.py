@@ -128,11 +128,13 @@ async def run_step(
             due = await settle_run(s, resolver, step.run_id)
             await s.commit()
             return due
-        source = await stage_input(s, stage, step.doc_id, history, svcs, run_id=step_id)
-        await steps.record_input(step_id, token, stage_version=stage.version,
-                                 input_hash=source.input_hash)
         only_stored = (stage.name in PAID_STAGES
                        and stage.name in await not_paid_again(steps, step.run_id))
+        source = await stage_input(
+            s, stage, step.doc_id, history, svcs, run_id=step_id,
+            retry_run=None if only_stored else await _retry_run(steps, step))
+        await steps.record_input(step_id, token, stage_version=stage.version,
+                                 input_hash=source.input_hash)
         last_for = (await last_attempt_for(steps, step.run_id, stage.name, rules)
                     if stage.name in SAVED_ANSWER_STAGES else frozenset())
         await s.commit()
@@ -179,6 +181,12 @@ async def run_step(
         log.warning("step.lease_lost", step_id=step_id, doc_id=step.doc_id, stage=step.stage,
                     reason=str(exc))
         return ()
+
+
+async def _retry_run(steps: StepRepository, step: ClaimedStep) -> str | None:
+    """The step's Processing run if that is a Retry, which fills gaps."""
+    run = await steps.get_run(step.run_id)
+    return run.id if run is not None and run.retry_of is not None else None
 
 
 async def _must_wait(steps: StepRepository, resolver: DagResolver, step_id: str) -> bool:

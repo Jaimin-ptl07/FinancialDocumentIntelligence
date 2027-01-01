@@ -337,15 +337,17 @@ class RegistryRepository:
         """Every completed run of every stage of `doc_id`, oldest first."""
         rows = await self._s.execute(
             select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
-                   _began_at(), StageRun.updated_at, StageRun.gaps)
+                   _began_at(), StageRun.updated_at, StageRun.gaps, StageRun.input_hash,
+                   StageRun.stage_version, StageRun.processing_run_id)
             .where(StageRun.doc_id == doc_id, StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
         history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished, gaps in rows:
+        for stage, output, key, began, finished, gaps, input_hash, version, run_id in rows:
             history.setdefault(stage, []).append(
-                CompletedRun(output or "", key, began, finished, gaps))
+                CompletedRun(output or "", key, began, finished, gaps, input_hash or "",
+                             version or 0, run_id))
         return history
 
     async def has_llm_call(self, id: str) -> bool:

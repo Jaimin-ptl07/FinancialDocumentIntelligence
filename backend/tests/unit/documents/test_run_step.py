@@ -109,7 +109,8 @@ class Worker(Report):
         for s in self.steps:
             if s.status == "done" and s.artifact_key:
                 history.setdefault(s.stage_name, []).append(CompletedRun(
-                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at, s.gaps))
+                    s.output_hash or "", s.artifact_key, s.started_at, s.updated_at, s.gaps,
+                    s.input_hash or "", s.stage_version or 0, s.processing_run_id))
         return history
 
     async def record_ocr_usage(self, id: str, *, page_count: int, **_: object) -> None:
@@ -175,7 +176,10 @@ class Worker(Report):
         return ClaimedStep(step.id, step.processing_run_id or "", step.doc_id,
                            step.stage_name, step.attempt, "")
 
-    async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
+    async def record_input(self, step_id: str, token: str, **values: object) -> None:
+        step = await self.get_step(step_id)
+        for name, value in values.items():
+            setattr(step, name, value)
 
     async def check_lease(self, step_id: str, token: str) -> None:
         step = await self.get_step(step_id)
@@ -211,9 +215,12 @@ class Worker(Report):
 
     # -- what a test does --------------------------------------------------------
 
-    async def request(self, stage: str) -> processing.RequestedRun:
+    async def request(  # type: ignore[override]
+        self, stage: str, *, retry: bool = False
+    ) -> processing.RequestedRun:
         return await processing.request_processing(
-            self, self.resolver, doc_id="doc", from_stage=stage)  # type: ignore[arg-type]
+            self, self.resolver, doc_id="doc", from_stage=stage,  # type: ignore[arg-type]
+            retry_of=self.runs[-1].id if retry else None)
 
     def id_of(self, stage: str) -> str:
         return [s.id for s in self.steps if s.stage_name == stage][-1]

@@ -10,7 +10,7 @@ from fdi.modules.documents.domain.semantic import ClassifyResult
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.shared.llm.pricing import LlmCallUsage
-from tests.unit.documents.test_failures import given_up
+from tests.unit.documents.test_failures import from_openai, given_up
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
 
 
@@ -95,3 +95,23 @@ async def test_an_attempt_is_the_last_only_for_the_kind_that_is_used_up(
     report.client.reply = failing(reason)
     await report.deliver("semantic")
     assert report.ended_as()[4:] == ends
+
+
+async def test_a_retry_asks_only_for_the_sections_that_are_missing(report: Labelled) -> None:
+    def refuse(heading: str) -> str:
+        if heading == "S2":
+            raise from_openai(400)
+        return "NOTES"
+
+    report.client.reply = refuse
+    await report.deliver("semantic")
+    report.client.reply = lambda heading: "NOTES"
+    report.client.asked.clear()
+    await report.request("semantic")
+    await report.deliver("semantic")
+    assert report.client.asked == [], "asking for the step again leaves the gap"
+    await report.request("semantic", retry=True)
+    await report.deliver("semantic")
+    assert report.client.asked == ["S2"]
+    gaps = [s.gaps for s in report.steps if s.stage_name == "semantic"]
+    assert gaps == [{"sections": ["S2"]}, {"sections": ["S2"]}, None]

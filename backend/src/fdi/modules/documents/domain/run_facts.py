@@ -18,10 +18,13 @@ class RunFacts:
 class CompletedRun:
     """One done run. `began_at` is when it read which outputs its dependencies
     held, `finished_at` when it recorded its own (see `lock_document`). `gaps`: what it
-    said is missing."""
+    said is missing. `run_id`: the Processing run it belongs to, if any."""
 
     output_hash: str
     artifact_key: str
     began_at: datetime
     finished_at: datetime
     gaps: Mapping[str, object] | None = None
+    input_hash: str = ""
+    stage_version: int = 0
+    run_id: str | None = None
