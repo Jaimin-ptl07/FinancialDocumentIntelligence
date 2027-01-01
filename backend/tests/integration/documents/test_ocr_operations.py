@@ -214,7 +214,7 @@ async def test_a_step_that_stops_while_azure_reads_is_charged_once(report: Scann
     await report.request("ocr")
     assert await report.read() == "done"
     assert report.azure.submits == 1 and await report.states() == ["collected"]
-    assert await report.charged() == ([(3, False)], ESTIMATE), "the closed run keeps its cost"
+    assert await report.charged() == ([(3, False)], 3), "the run that sent it pays what it was"
     async with report.sf() as s:
         assert await RegistryRepository(s).page_count(report.id) == 3
 

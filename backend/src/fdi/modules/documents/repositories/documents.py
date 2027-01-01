@@ -196,7 +196,7 @@ class DocumentRepository:
 
         Call it last: no step of the Report can start or end until the caller commits."""
         await self.lock_for_deletion(doc_id)
-        await OcrOperationRepository(self._s).charge_before_deletion(doc_id)
+        await OcrOperationRepository(self._s).charge_unfinished(doc_id)
         steps = StepRepository(self._s)
         run = await steps.open_run(doc_id)
         await UsageRepository(self._s).detach_from_document(doc_id)

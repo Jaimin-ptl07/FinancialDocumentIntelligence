@@ -163,8 +163,7 @@ async def _stop_waiting(
     [(_, _, why)] = still
     await steps.stop_queued(step_id, kind=FailureKind.UNAVAILABLE, error=why)
     if step.stage_name == "ocr":
-        await OcrOperationRepository(s).charge_unfinished(
-            doc_id, run_id=step.processing_run_id, correlation_id=step.correlation_id)
+        await OcrOperationRepository(s).charge_unfinished(doc_id)
     await settle_run(s, resolver, step.processing_run_id)
     log.warning("step.outage_too_long", step_id=step_id, doc_id=doc_id,
                 stage=step.stage_name, error=why)

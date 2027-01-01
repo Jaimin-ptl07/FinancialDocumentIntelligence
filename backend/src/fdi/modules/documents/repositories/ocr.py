@@ -8,15 +8,16 @@ from typing import Final
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.ocr_operation import RESULT_KEPT, OcrState
+from fdi.modules.documents.domain.ocr_operation import (
+    ASSUMED_PAGES,
+    OPEN_STATES,
+    RESULT_KEPT,
+    OcrState,
+)
 from fdi.modules.documents.models import OcrOperation
 from fdi.modules.documents.repositories.steps import INR_PLACES, StepRepository
 from fdi.modules.usage import UsageRepository
 
-# What a PDF whose pages cannot be counted is taken to have (spec §7).
-ASSUMED_PAGES: Final = 500
-
-_OPEN: Final = (OcrState.SUBMITTING, OcrState.ACCEPTED)
 _LOST: Final = (OcrState.UNCERTAIN, OcrState.EXPIRED)
 
 
@@ -28,7 +29,7 @@ class OcrOperationRepository:
         """The Report's operation that has not ended; at most one exists."""
         found: OcrOperation | None = await self._s.scalar(
             select(OcrOperation)
-            .where(OcrOperation.doc_id == doc_id, OcrOperation.state.in_(_OPEN))
+            .where(OcrOperation.doc_id == doc_id, OcrOperation.state.in_(OPEN_STATES))
             .execution_options(populate_existing=True))
         return found
 
@@ -62,62 +63,47 @@ class OcrOperationRepository:
         """Nothing came of it, and nothing was charged."""
         await self._s.execute(
             delete(OcrOperation)
-            .where(OcrOperation.id == operation_id, OcrOperation.state.in_(_OPEN))
+            .where(OcrOperation.id == operation_id, OcrOperation.state.in_(OPEN_STATES))
             .execution_options(synchronize_session=False))
 
-    async def end(
-        self, operation: OcrOperation, state: OcrState, *, run_id: str,
-        correlation_id: str | None,
-    ) -> None:
+    async def end(self, operation: OcrOperation, state: OcrState) -> None:
         """Close an open operation and count its charge. The token is not needed any more."""
-        await self.charge(operation, run_id=run_id, correlation_id=correlation_id,
-                          uncertain=state is not OcrState.COLLECTED)
+        await self.charge(operation, uncertain=state is not OcrState.COLLECTED)
         operation.state, operation.token = state, None
         await self._s.flush()
 
-    async def charge(
-        self, operation: OcrOperation, *, run_id: str, correlation_id: str | None,
-        uncertain: bool,
-    ) -> None:
-        """Count what the operation costs: in the usage ledger, and in the total of the
-        Processing run. Once only, however often this is called. If the result of one that
-        was counted as an estimate comes after all, the ledger gets the real pages; the
-        cost of that run stays as it was."""
+    async def charge(self, operation: OcrOperation, *, uncertain: bool) -> None:
+        """Count what the operation costs, in the usage ledger and in the total of the
+        Processing run that sent the PDF, whoever collects the result. Once only, however
+        often this is called. If the result of one that was counted as an estimate comes
+        after all, both get what its real pages cost."""
         usage = UsageRepository(self._s)
+        sent_by = await StepRepository(self._s).get_step(operation.stage_run_id)
         pages = ASSUMED_PAGES if operation.pages is None else operation.pages
-        if await usage.has_ocr_usage(operation.id):
-            if not uncertain:
-                await usage.confirm_ocr_usage(operation.id, page_count=pages)
+        counted = await usage.ocr_pages(operation.id)
+        if counted is None:
+            took = operation.updated_at - operation.submitted_at
+            await usage.record_ocr_usage(
+                operation.id, doc_id=operation.doc_id, stage_run_id=operation.stage_run_id,
+                correlation_id=sent_by.correlation_id if sent_by is not None else None,
+                page_count=pages, azure_model=operation.azure_model,
+                duration_ms=int(took.total_seconds() * 1000), uncertain=uncertain)
+        elif uncertain:
             return
-        took = operation.updated_at - operation.submitted_at
-        await usage.record_ocr_usage(
-            operation.id, doc_id=operation.doc_id, stage_run_id=operation.stage_run_id,
-            correlation_id=correlation_id, page_count=pages,
-            azure_model=operation.azure_model,
-            duration_ms=int(took.total_seconds() * 1000), uncertain=uncertain)
-        await StepRepository(self._s).add_cost(
-            run_id, (pages * operation.page_price_inr).quantize(INR_PLACES))
+        else:
+            await usage.confirm_ocr_usage(operation.id, page_count=pages)
+        if sent_by is not None and sent_by.processing_run_id is not None:
+            await StepRepository(self._s).add_cost(
+                sent_by.processing_run_id,
+                ((pages - (counted or 0)) * operation.page_price_inr).quantize(INR_PLACES))
 
-    async def charge_unfinished(
-        self, doc_id: str, *, run_id: str, correlation_id: str | None
-    ) -> None:
-        """The `ocr` step stops: count what Azure may still have, as nobody may ever ask for
-        its result. The operation stays open, for whoever does."""
+    async def charge_unfinished(self, doc_id: str) -> None:
+        """The `ocr` step stops, or the Report is being deleted: count what Azure may still
+        have, as nobody may ever ask for its result. The operation stays open, for whoever
+        does."""
         operation = await self.open(doc_id)
         if operation is not None:
-            await self.charge(operation, run_id=run_id, correlation_id=correlation_id,
-                              uncertain=True)
-
-    async def charge_before_deletion(self, doc_id: str) -> None:
-        """The Report is being deleted: count what Azure may still have of it, in the
-        Processing run that sent it. Nobody will ask for the result."""
-        operation = await self.open(doc_id)
-        if operation is None:
-            return
-        sent_by = await StepRepository(self._s).get_step(operation.stage_run_id)
-        if sent_by is not None and sent_by.processing_run_id is not None:
-            await self.charge(operation, run_id=sent_by.processing_run_id,
-                              correlation_id=sent_by.correlation_id, uncertain=True)
+            await self.charge(operation, uncertain=True)
 
     async def lost_count(self, doc_id: str) -> int:
         """How many PDFs were sent for the Report with no result to show for it, since a
@@ -139,6 +125,6 @@ class OcrOperationRepository:
     async def _update(self, operation_id: str, **values: object) -> None:
         await self._s.execute(
             update(OcrOperation)
-            .where(OcrOperation.id == operation_id, OcrOperation.state.in_(_OPEN))
+            .where(OcrOperation.id == operation_id, OcrOperation.state.in_(OPEN_STATES))
             .values(updated_at=func.clock_timestamp(), **values)
             .execution_options(synchronize_session=False))

@@ -191,9 +191,11 @@ class UsageRepository:
         )
         await self._s.flush()
 
-    async def has_ocr_usage(self, id: str) -> bool:
-        return await self._s.scalar(
-            select(OcrUsageEvent.id).where(OcrUsageEvent.id == id)) is not None
+    async def ocr_pages(self, id: str) -> int | None:
+        """The pages this read was counted with, or None if it was not counted."""
+        pages: int | None = await self._s.scalar(
+            select(OcrUsageEvent.page_count).where(OcrUsageEvent.id == id))
+        return pages
 
     async def confirm_ocr_usage(self, id: str, *, page_count: int) -> None:
         """The result of an uncertain charge has come, with its real number of pages."""

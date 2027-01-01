@@ -8,6 +8,9 @@ from typing import Final
 # its pages disagree, so the earlier one counts.
 RESULT_KEPT: Final = timedelta(hours=24)
 
+# What a PDF whose pages cannot be counted, or are not counted yet, is taken to have (spec §7).
+ASSUMED_PAGES: Final = 500
+
 
 class OcrState(StrEnum):
     SUBMITTING = "submitting"
@@ -15,3 +18,7 @@ class OcrState(StrEnum):
     COLLECTED = "collected"
     UNCERTAIN = "uncertain"
     EXPIRED = "expired"
+
+
+# Azure has the PDF, or may have it, and its result was not collected.
+OPEN_STATES: Final = (OcrState.SUBMITTING, OcrState.ACCEPTED)

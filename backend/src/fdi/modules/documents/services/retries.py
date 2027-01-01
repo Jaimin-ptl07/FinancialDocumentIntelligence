@@ -135,8 +135,7 @@ async def _for_ocr(
         # There is one repeat, and it costs money: not while the same outage goes on.
         wait = max(wait, rules.longest_wait)
     if wait is None:
-        await operations.charge_unfinished(step.doc_id, run_id=step.run_id,
-                                           correlation_id=step.correlation_id or None)
+        await operations.charge_unfinished(step.doc_id)
     return wait
 
 

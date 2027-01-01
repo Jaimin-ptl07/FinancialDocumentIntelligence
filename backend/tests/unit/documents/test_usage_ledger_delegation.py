@@ -49,8 +49,8 @@ class _FakeOperations:
     def __init__(self, session: _Session) -> None:
         self.session = session
 
-    async def charge_before_deletion(self, doc_id: str) -> None:
-        self.session.log.append(f"ocr.charge_before_deletion:{doc_id}")
+    async def charge_unfinished(self, doc_id: str) -> None:
+        self.session.log.append(f"ocr.charge_unfinished:{doc_id}")
 
 
 class _FakeSteps:
@@ -99,7 +99,7 @@ async def test_delete_locks_the_report_and_keeps_what_was_spent(
     assert log == [
         f"lock:{doc_id}",
         "execute:document WHERE document.id = :id_1 FOR UPDATE",
-        f"ocr.charge_before_deletion:{doc_id}",
+        f"ocr.charge_unfinished:{doc_id}",
         f"usage.detach_from_document:{doc_id}",
         "execute:stage_run",
         "execute:document",

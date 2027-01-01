@@ -183,8 +183,8 @@ async def reading(
     class Usage:
         def __init__(self, s: object) -> None: ...
 
-        async def has_ocr_usage(self, id: str) -> bool:
-            return id in reading.charges
+        async def ocr_pages(self, id: str) -> int | None:
+            return reading.charges[id][0] if id in reading.charges else None
 
         async def record_ocr_usage(self, id: str, *, page_count: int, uncertain: bool,
                                    **_: object) -> None:
@@ -315,7 +315,7 @@ async def test_no_failure_while_waiting_leads_to_a_second_submission(
         await reading.worker.request("ocr")
     reading.azure.on_collect = nothing
     assert await reading.read() == "done"
-    assert (reading.azure.submits, reading.worker.cost) == (1, 3 if kind != "refused" else 7)
+    assert (reading.azure.submits, reading.worker.cost) == (1, 3)
 
 
 @pytest.mark.parametrize("error", [
@@ -342,7 +342,8 @@ async def test_no_error_carries_the_token_to_sentry(
 async def test_a_step_that_stops_while_azure_reads_counts_the_charge_once(
     reading: Reading,
 ) -> None:
-    """Its estimate, as nobody may ever ask for the result. Asked for, it costs no more."""
+    """Its estimate, as nobody may ever ask for the result. If somebody does, it costs what
+    Azure read, and no more."""
     reading.rules = WITHOUT_BREAKERS
     reading.azure.on_collect = raising(http(503))
     for _ in range(5):
@@ -353,8 +354,8 @@ async def test_a_step_that_stops_while_azure_reads_counts_the_charge_once(
     reading.azure.on_collect = nothing
     await reading.worker.request("ocr")
     assert await reading.read() == "done"
-    assert (reading.azure.submits, reading.worker.cost) == (1, 7)
-    assert list(reading.charges.values()) == [(3, False)], "Azure's number, in the ledger"
+    assert (reading.azure.submits, reading.worker.cost) == (1, 3)
+    assert list(reading.charges.values()) == [(3, False)], "Azure's number"
 
 
 async def test_an_outage_while_azure_reads_uses_no_attempt(reading: Reading) -> None:

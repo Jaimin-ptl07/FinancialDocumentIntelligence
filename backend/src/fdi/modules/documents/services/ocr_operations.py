@@ -21,7 +21,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from decimal import Decimal
-from typing import Final, Self, TypedDict
+from typing import Final, Self
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,11 +77,6 @@ class _Found:
     lost: int = 0
 
 
-class _ChargedTo(TypedDict):
-    run_id: str
-    correlation_id: str | None
-
-
 class OcrOperations:
     """What the `ocr` step of one worker uses in place of the OCR client. `analyze` blocks
     its thread."""
@@ -130,7 +125,7 @@ class OcrOperations:
         if operation is not None:
             await operations.end(
                 operation, OcrState.COLLECTED if operation.state == OcrState.ACCEPTED
-                else OcrState.UNCERTAIN, **self._charged_to())
+                else OcrState.UNCERTAIN)
 
     async def _find(self, s: AsyncSession) -> _Found:
         operations = OcrOperationRepository(s)
@@ -142,7 +137,7 @@ class OcrOperations:
                 ended = OcrState.EXPIRED
             else:
                 return _Found(operation.id, operation.token)
-            await operations.end(operation, ended, **self._charged_to())
+            await operations.end(operation, ended)
             log.warning("ocr.charge_uncertain", step_id=self._step.id, doc_id=self._step.doc_id,
                         operation_id=operation.id, state=ended.value)
         return _Found(lost=await operations.lost_count(self._step.doc_id))
@@ -215,13 +210,9 @@ class OcrOperations:
             operations = OcrOperationRepository(s)
             operation = await operations.open(self._step.doc_id)
             if operation is not None:  # an earlier try was not committed
-                await operations.end(operation, state, **self._charged_to())
+                await operations.end(operation, state)
 
         self._write(end)
-
-    def _charged_to(self) -> _ChargedTo:
-        return {"run_id": self._step.run_id,
-                "correlation_id": self._step.correlation_id or None}
 
     def _write[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
         """`fn` in a short transaction of its own, while the step is this worker's."""
