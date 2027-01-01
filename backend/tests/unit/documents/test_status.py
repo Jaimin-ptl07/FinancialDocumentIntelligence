@@ -64,6 +64,13 @@ def test_waiting_in_a_batch_that_runs() -> None:
     assert shown(report).message == "Waiting to start. 3 Reports ahead"
 
 
+def test_what_azure_has_read_is_collected_during_a_pause() -> None:
+    report = (Report(None).run(-9, ended=False, batch="paused", held=False)
+              .step("ocr", "failed", -9, kind="unavailable")
+              .step("ocr", "queued", -8, attempt=2, due=5))
+    assert "Trying again at 14:05" in shown(report).message
+
+
 def test_a_step_that_ends_during_a_pause_is_at_work() -> None:
     report = Report(None).run(-9, ended=False, batch="paused").step("ocr", "running", -9)
     assert shown(report).state == "processing"

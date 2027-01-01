@@ -24,6 +24,7 @@ from fdi.modules.documents.models import (
     StageRun,
     StageStatus,
 )
+from fdi.modules.documents.repositories.batches import held_back
 from fdi.modules.facts.models import FinancialProjection
 
 
@@ -61,15 +62,13 @@ class StepRows:
 
 @dataclass(frozen=True)
 class BatchRef:
-    """The Batch a Processing run belongs to."""
+    """The Batch a Processing run belongs to. `held`: it keeps what the run has queued from
+    starting, which is not so for all of it (`held_back`)."""
 
     id: str
     name: str
     status: BatchStatus
-
-    @property
-    def held(self) -> bool:
-        return self.status in HELD
+    held: bool
 
 
 @dataclass(frozen=True)
@@ -204,13 +203,17 @@ class StatusRepository:
                              and_(its_batch.status == BatchStatus.RUNNING,
                                   ProcessingRun.batch_id.is_not(None), sooner)))
                   .correlate(ProcessingRun).scalar_subquery())
+        goes_on = (select(StageRun.id)
+                   .where(StageRun.processing_run_id == ProcessingRun.id,
+                          StageRun.status == StageStatus.QUEUED, ~held_back())
+                   .correlate(ProcessingRun).exists())
         runs: dict[str, list[RunRow]] = {}
         costs: dict[str, float] = {}
         ahead: dict[str, int] = {}
-        for run, count, batch_name, batch_status in await self._s.execute(
+        for run, count, batch_name, batch_status, free in await self._s.execute(
                 select(ProcessingRun,
                        case((ProcessingRun.finished_at.is_(None), before), else_=None),
-                       ProcessingBatch.name, ProcessingBatch.status)
+                       ProcessingBatch.name, ProcessingBatch.status, goes_on)
                 .outerjoin(ProcessingBatch, ProcessingBatch.id == ProcessingRun.batch_id)
                 .where(ProcessingRun.doc_id.in_(list(doc_ids)))
                 .order_by(ProcessingRun.requested_at, ProcessingRun.id)
@@ -219,7 +222,8 @@ class StatusRepository:
                 id=run.id, plan=tuple(run.plan), requested_steps=tuple(run.requested_steps),
                 retry_of=run.retry_of, requested_at=run.requested_at,
                 open=run.finished_at is None,
-                batch=(BatchRef(run.batch_id, batch_name, BatchStatus(batch_status))
+                batch=(BatchRef(run.batch_id, batch_name, BatchStatus(batch_status),
+                                held=batch_status in HELD and not free)
                        if run.batch_id is not None else None)))
             costs[run.doc_id] = costs.get(run.doc_id, 0.0) + float(run.cost_inr)
             if count is not None:

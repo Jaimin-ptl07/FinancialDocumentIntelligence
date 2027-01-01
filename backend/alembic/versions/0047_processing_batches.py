@@ -63,6 +63,7 @@ def downgrade() -> None:
         raise RuntimeError(f"{unfinished} Report(s) of Batches are unfinished. Run "
                            "`fdi-agent close-open-steps` first.")
     op.drop_index("ix_processing_run_batch_id", table_name="processing_run")
-    op.drop_column("processing_run", "batch_doc_id")
+    # Not there in a database that was migrated before this revision had it.
+    op.execute("ALTER TABLE processing_run DROP COLUMN IF EXISTS batch_doc_id")
     op.drop_column("processing_run", "batch_id")
     op.drop_table("processing_batch")
