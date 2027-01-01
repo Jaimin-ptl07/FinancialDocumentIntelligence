@@ -173,11 +173,16 @@ async def sweep_stale(
     that already has an unsent message is skipped.
 
     Each topic's sweeper runs in registration order, all in one
-    transaction."""
+    transaction. One that fails undoes its own work, and the others still run."""
     swept = 0
     async with session_factory() as s:
         for sweeper in sweepers.sweepers():
-            swept += await sweeper(s, lease_seconds)
+            try:
+                async with s.begin_nested():
+                    swept += await sweeper(s, lease_seconds)
+            except Exception as exc:  # noqa: BLE001 -- tried again at the next sweep
+                log.error("outbox.sweep_failed", sweeper=getattr(
+                    sweeper, "__qualname__", repr(sweeper)), error=repr(exc))
         await s.commit()
     return swept
 
