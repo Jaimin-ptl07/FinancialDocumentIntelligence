@@ -17,7 +17,7 @@ from fdi.infrastructure.llm.model_policy import ModelCallFailed, ModelCallPolicy
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.infrastructure.ocr.errors import OcrResultLost
 from fdi.modules.documents.domain.ocr_schema import normalize_ocr
-from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, SectionType
+from fdi.modules.documents.domain.semantic import CHECK_HEADING, CLASSIFY_PROMPT, SectionType
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
@@ -478,6 +478,21 @@ def test_labels_and_mappings_are_counted_apart(azure: FakeAzure) -> None:
     assert (len(azure.labels.asked), len(azure.labels.answered)) == (1, 1)
     assert azure.labels.faulted == 0
     assert len(azure.chat_calls) == 2
+
+
+def test_a_check_is_no_section(azure: FakeAzure) -> None:
+    """Asked as the product does, with the section's own heading in one and not the other."""
+    client = AzureOpenAIClient(**_openai(azure))  # type: ignore[arg-type]
+    azure.script("chat", Reply(status=503))
+    for heading, text in ((CHECK_HEADING, ""), (CHECK_HEADING, "a text"), ("Notes", "")):
+        client.classify(heading, text, meta=CLASSIFY, system=CLASSIFY_PROMPT.text)
+
+    assert (len(azure.checks.asked), len(azure.checks.answered)) == (2, 1)
+    assert (azure.checks.faulted, azure.labels.faulted) == (1, 0)
+    assert len(azure.labels.answered) == 2
+    assert azure.chat_requests == azure.chat_calls == azure.labels.answered
+    azure.reset()
+    assert azure.checks.asked == []
 
 
 def test_only_one_kind_of_question_can_be_down(azure: FakeAzure) -> None:

@@ -6,10 +6,10 @@ from collections.abc import Callable
 import pytest
 
 from fdi.modules.documents import DagResolver
-from fdi.modules.documents.domain.semantic import ClassifyResult
+from fdi.modules.documents.domain.semantic import CHECK_HEADING, ClassifyResult
 from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
-from fdi.modules.documents.stages.semantic import CHECK_HEADING, SemanticStage
+from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_failures import from_openai, given_up
@@ -173,6 +173,37 @@ async def test_two_stubborn_sections_stop_their_own_report_only(
     report.client.reply = failing("timeout", "S1", "S2")
     await try_on(report, health)
     assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "unavailable"
+
+
+@pytest.mark.parametrize("report", [60], indirect=True)  # which bear 3 failures
+async def test_three_stubborn_sections_apart_are_no_outage(
+    report: Labelled, health: Health
+) -> None:
+    """From the second attempt on only saved answers lie between them, so they fail in a
+    row. Azure answers the check, so each attempt counts."""
+    report.client.reply = failing("timeout", "S5", "S30", "S55")
+    await try_on(report, health)
+    assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "unavailable"
+    assert report.client.asked[60:] == ["S5", "S30", "S55", CHECK_HEADING] * 4
+
+
+async def test_no_check_is_made_when_the_worker_lacks_memory(report: Labelled) -> None:
+    def reply(heading: str) -> str:
+        if heading == "S3":
+            raise MemoryError
+        return "NOTES"
+
+    report.client.reply = reply
+    await report.deliver("semantic")
+    assert report.ended_as()[0] == "resource"
+    assert CHECK_HEADING not in report.client.asked
+
+
+async def test_a_check_that_fails_is_on_record_as_a_failed_call(report: Labelled) -> None:
+    report.client.reply = failing("timeout", "S3", CHECK_HEADING)
+    await report.deliver("semantic")
+    assert report.client.asked[3:] == ["S3", CHECK_HEADING]
+    assert len(report.charges) - 1 == 3 + 2  # without that of `ast`
 
 
 @pytest.mark.parametrize("away_from", [2, 5])

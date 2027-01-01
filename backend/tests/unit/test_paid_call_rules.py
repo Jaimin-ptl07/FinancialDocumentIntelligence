@@ -72,6 +72,8 @@ def test_it_says_whether_the_service_answered_after_the_last_failure() -> None:
     t.failed("2", **TEMPORARY)
     t.failed("3", temporary=False, refused=True)
     assert not t.in_doubt, "a refusal is an answer"
+    t.failed("4", **TEMPORARY, of_service=False)
+    assert not t.in_doubt, "the worker lacked memory, say"
 
 
 @pytest.mark.parametrize("works_again", ["answer", "refusal"])

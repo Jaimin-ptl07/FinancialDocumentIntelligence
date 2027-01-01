@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from fdi.infrastructure.db.bounded import BoundedTransactions
 from fdi.infrastructure.db.engine import make_engine
 from fdi.modules.documents import DocumentRepository, StageContext, sweep_lost_steps
-from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
+from fdi.modules.documents.domain.semantic import CHECK_HEADING, CLASSIFY_PROMPT, ClassifyResult
 from fdi.modules.documents.models import PaidAnswer, ProcessingRun, ServiceHealth, StageRun
 from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -26,7 +26,7 @@ from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.steps import StepRepository
-from fdi.modules.documents.stages.semantic import CHECK_HEADING, SemanticStage
+from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.jobs import LeaseThread
 from fdi.modules.llmops import PinnedVersions
 from fdi.modules.usage.models import LlmUsageEvent
@@ -454,10 +454,10 @@ async def test_an_outage_in_the_last_attempt_is_waited_out(
         await others(failures=0)
         step = await report.label(rules=RetryRules())
         assert (step.attempt, step.error_kind) == (attempt, "unavailable")
-    assert report.client.asked[5:] == [CHECK_HEADING] + ["S1", CHECK_HEADING] * 3
+    assert report.client.asked[5:] == ["S1", CHECK_HEADING] * 3, "the others answered first"
     assert len(await report.answers()) == 4
     by_step, cost = await report.charged()
-    assert sorted(by_step.values()) == [1, 1, 1, 5] and cost == 8 * COST
+    assert sorted(by_step.values()) == [1, 1, 1, 4] and cost == 7 * COST
 
     await others(failures=2)
     report.client.before = lambda heading: raising(given_up("timeout"))()
