@@ -41,12 +41,13 @@ async def _an_empty_queue(session_factory) -> AsyncIterator[None]:
         async with session_factory() as s:
             await close_open_steps(s)
             await s.execute(delete(ServiceHealth))
-            # What has stopped until now is no news: it stopped long ago.
-            await s.execute(update(StageRun).where(StageRun.status == "failed").values(
-                updated_at=NOW - timedelta(days=30)))
-            # Nor has any step started lately.
+            # No step has started lately.
             await s.execute(update(StageRun).where(StageRun.started_at.is_not(None)).values(
                 started_at=NOW - timedelta(days=30)))
+            # What has stopped until now is no news: it stopped long ago. Last, as every
+            # other change of a row sets `updated_at`.
+            await s.execute(update(StageRun).where(StageRun.status == "failed").values(
+                updated_at=NOW - timedelta(days=30)))
             await s.commit()
     await clean()
     yield
