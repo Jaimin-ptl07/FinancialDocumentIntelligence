@@ -6,9 +6,9 @@ every step by itself. Whoever finished or requested something dispatches at once
 relay does the same every few seconds, from what the database holds.
 
 Every transaction takes these locks in this order: the Report's, a step's row, the
-claims of the lane (only `run_step`), a service's (`repositories/health.py`), the Batch's
-(`repositories/batches.py`). The dispatcher takes the lane's, then rows, then services';
-it never waits for a row, and nobody waits for the lane while holding another lock."""
+claims (only `run_step`), a service's (`repositories/health.py`), the Batch's
+(`repositories/batches.py`). The dispatcher takes its own, then rows, then services';
+it never waits for a row, and nobody waits for the dispatcher while holding another lock."""
 
 import asyncio
 from collections import defaultdict
@@ -22,8 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings
 from fdi.infrastructure.db.bounded import BoundedTransactions
-from fdi.modules.documents.domain.batch import batch_share
 from fdi.modules.documents.domain.health import Away, HealthView
+from fdi.modules.documents.domain.lanes import EVERY_LANE, Lanes
 from fdi.modules.documents.pipeline.breakers import is_held_back, services_to_try
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
@@ -36,7 +36,6 @@ from fdi.modules.documents.pipeline.failures import (
 from fdi.modules.documents.pipeline.planning import must_wait, waits_for, with_effects
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.resolver import DagResolver
-from fdi.modules.documents.pipeline.step import LANE
 from fdi.modules.documents.repositories.dispatch import DispatchRepository, OpenStep
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
@@ -55,10 +54,7 @@ from fdi.modules.documents.services.retries import fail_step
 
 log = structlog.get_logger(__name__)
 
-# The queue every step goes to (`fdi.workers.app.DEFAULT_QUEUE`), named as its lane.
-STEP_QUEUE: Final = LANE
-
-# Longer than waiting for the lane and giving up on a broker take together.
+# Longer than waiting for the dispatcher at work and giving up on a broker take together.
 FLUSH_SECONDS: Final = 30
 
 
@@ -72,11 +68,11 @@ class StepSender(Protocol):
 
 @dataclass(frozen=True)
 class DispatchLimits:
-    """`total`: how many steps may be running or on their way to a worker. A message no
+    """`lanes`: how many steps may be running or on their way to a worker. A message no
     worker took within `resend_after_seconds` is taken for lost. The time limits are in
     seconds, by stage."""
 
-    total: int = 2
+    lanes: Lanes = field(default_factory=Lanes)
     resend_after_seconds: int = 300
     time_limits: Mapping[str, int] = field(
         default_factory=lambda: {"ocr": 1800, "semantic": 14400})
@@ -86,7 +82,8 @@ class DispatchLimits:
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
         return cls(
-            total=settings.step_limit_total,
+            lanes=Lanes(total=settings.step_limit_total, split=settings.split_lanes,
+                        azure=settings.step_limit_azure, steps=settings.step_limit_steps),
             resend_after_seconds=settings.step_resend_after_seconds,
             time_limits={"ocr": settings.step_time_limit_ocr_seconds,
                          "semantic": settings.step_time_limit_semantic_seconds},
@@ -99,12 +96,12 @@ class DispatchLimits:
 
 
 def choose_steps(
-    open_steps: Sequence[OpenStep], resolver: DagResolver, total: int,
+    open_steps: Sequence[OpenStep], resolver: DagResolver, lanes: Lanes,
     away: Away | None = None,
 ) -> list[OpenStep]:
     """The steps to send now, given every open step in the order to send them. One that
     needs a service that is `away` is sent only to try it, one step for each service.
-    Batches together get no more than their share of `total`."""
+    In each lane Batches together get no more than their share of its places."""
     away = dict(away or {})
     stages = set(resolver.topological_order())
     open_in_run: defaultdict[str, list[str]] = defaultdict(list)
@@ -123,22 +120,24 @@ def choose_steps(
             step.stage, step.id, away)
 
     taken = [step for step in open_steps if takes_place(step)]
-    free = total - len(taken)
-    for_batches = batch_share(total) - sum(step.in_batch for step in taken)
+    free = {lane: lane.limit - sum(lane.takes(step.stage) for step in taken)
+            for lane in lanes.all()}
+    for_batches = {lane: lane.for_batches - sum(
+        step.in_batch for step in taken if lane.takes(step.stage)) for lane in free}
     chosen: list[OpenStep] = []
     for step in open_steps:
-        if len(chosen) >= free:
-            break
-        if not step.due or step.stage not in stages or waiting(step):
+        lane = lanes.of(step.stage)
+        if free[lane] <= 0 or step.in_batch and for_batches[lane] <= 0:
             continue
-        if step.in_batch and for_batches <= 0:
+        if not step.due or step.stage not in stages or waiting(step):
             continue
         tests = services_to_try(step.stage, away)
         if tests is None:
             continue
         away |= dict.fromkeys(tests, HealthView(test_step_id=step.id))
         chosen.append(step)
-        for_batches -= step.in_batch
+        free[lane] -= 1
+        for_batches[lane] -= step.in_batch
     return chosen
 
 
@@ -166,12 +165,12 @@ async def _send_due(
     another dispatcher is at work."""
     queue = DispatchRepository(s)
     if wait:
-        await queue.lock_lane(STEP_QUEUE)
-    elif not await queue.try_lock_lane(STEP_QUEUE):
+        await queue.lock_dispatch(EVERY_LANE)
+    elif not await queue.try_lock_dispatch(EVERY_LANE):
         return 0
     away = await services_away(s, limits.breakers)
     chosen = choose_steps(
-        await queue.open_steps(limits.resend_after_seconds), resolver, limits.total, away)
+        await queue.open_steps(limits.resend_after_seconds), resolver, limits.lanes, away)
     if not chosen:
         return 0
     unsent = await queue.lock_unsent([c.id for c in chosen], limits.resend_after_seconds)
@@ -184,7 +183,8 @@ async def _send_due(
             await asyncio.to_thread(partial(
                 sender.apply_async, args=[step.id],
                 kwargs={"correlation_id": step.correlation_id},
-                queue=STEP_QUEUE, time_limit=limits.time_limit(step.stage)))
+                queue=limits.lanes.of(step.stage).queue,
+                time_limit=limits.time_limit(step.stage)))
         except Exception as exc:  # noqa: BLE001 -- the relay sends it
             log.warning("step.publish_failed", step_id=step.id, stage=step.stage,
                         error=repr(exc))

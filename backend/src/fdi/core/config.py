@@ -379,6 +379,12 @@ class Settings(BaseSettings):
     step_lease_seconds: int = Field(default=120, ge=30)
     # How many steps may run at once, over every Report and worker.
     step_limit_total: int = Field(default=2, ge=1)
+    # Two lanes in place of one (#232): the steps that wait for Azure (`ocr`, `semantic`,
+    # `fog_mapping`) get a queue and a limit of their own, and so do the others. It needs
+    # the worker of the compose profile `lanes`; `step_limit_total` is not used then.
+    split_lanes: bool = False
+    step_limit_azure: int = Field(default=2, ge=1)
+    step_limit_steps: int = Field(default=2, ge=1)
     # A step no worker has started this long after it was sent is sent again.
     step_resend_after_seconds: int = Field(default=300, ge=30)
     # After this many seconds the step's process is killed.

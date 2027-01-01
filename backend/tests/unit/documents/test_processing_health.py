@@ -1,11 +1,13 @@
 """What counts as work that piles up, and how the services are shown: over hand-written rows,
 and over the real SQL on SQLite where that is what may go wrong."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from fdi.modules.documents.domain.health import BreakerRules, HealthView, Service
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.models import ServiceHealth
 from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.queue import QueueRepository, WaitingStep
@@ -40,10 +42,12 @@ def step(run: str, stage: str = "chunks", *, due: float = -90, running: bool = F
 
 
 def late(*steps: WaitingStep, away: dict[Service, HealthView] | None = None,
-         last_start: float | None = None, limit: int = 2) -> Backlog | None:
+         last_start: float | None = None, limit: int = 2,
+         lanes: Lanes | None = None, last_stage: str = "chunks") -> Backlog | None:
     return backlog(
-        steps, away or {}, now=NOW, longer_than=HOUR, step_limit=limit,
-        last_start=None if last_start is None else NOW + timedelta(minutes=last_start))
+        steps, away or {}, now=NOW, longer_than=HOUR, lanes=lanes or Lanes(limit),
+        last_starts={} if last_start is None else {
+            last_stage: NOW + timedelta(minutes=last_start)})
 
 
 def working(run: str, **how: bool) -> WaitingStep:
@@ -196,6 +200,24 @@ async def test_a_short_blip_is_no_alert_nor_a_service_nobody_needs(
     assert await names(300) == ["The search service"]
 
 
+def test_a_lane_whose_worker_is_gone_is_a_backlog_while_the_other_goes_on() -> None:
+    """With `FDI_SPLIT_LANES` on and the worker for Azure's steps not started, say."""
+    waits = step("a", "ocr", due=-90)
+    two = Lanes(split=True)
+    found = late(waits, lanes=two, last_start=-1, last_stage="chunks")
+    assert found is not None and found.causes == {"standing_still": 1}
+    assert late(waits, lanes=two, last_start=-1, last_stage="semantic") is None
+    assert late(waits, last_start=-1, last_stage="chunks") is None, "one lane: it goes on"
+
+
+def test_the_places_of_a_lane_are_counted_in_it() -> None:
+    reading = [replace(working(run), stage="semantic") for run in "bc"]
+    two = Lanes(split=True)
+    assert late(step("a", "ocr", due=-90), *reading, lanes=two) is None
+    assert late(step("a", "chunks", due=-90), *reading, lanes=two) is not None
+    assert late(step("a", "chunks", due=-90), *reading) is None
+
+
 async def test_the_queue_is_read_as_it_stands(db: Database) -> None:  # noqa: F811
     db.report("a")
     db.run("a", "first", **OPEN)
@@ -209,8 +231,8 @@ async def test_the_queue_is_read_as_it_stands(db: Database) -> None:  # noqa: F8
     assert found["chunks"].failed_to_start and not found["chunks"].running
     assert found["quality"].running and not found["quality"].failed_to_start
     assert not found["chunks"].in_batch
-    started = await queue.last_start()
-    assert started is not None and started.minute == 7
+    assert {stage: at.minute for stage, at in (await queue.last_starts()).items()} == {
+        "ocr": 7, "quality": 2, "chunks": 1}
 
 
 async def test_what_a_batch_holds_back_waits_for_nothing(db: Database) -> None:  # noqa: F811

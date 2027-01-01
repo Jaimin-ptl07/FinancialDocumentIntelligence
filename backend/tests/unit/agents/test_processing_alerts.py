@@ -18,6 +18,7 @@ from fdi.modules.agents.runtime.ops import (
     AlertSink,
     AlertThresholds,
 )
+from fdi.modules.documents import Lanes
 from fdi.modules.documents.repositories.stopped import StoppedLately
 from fdi.modules.documents.services.processing_health import AwayService, Backlog
 
@@ -44,9 +45,9 @@ def processing(monkeypatch: pytest.MonkeyPatch) -> Processing:
         assert longer_than == 300
         return now.away
 
-    async def processing_backlog(s: object, rules: object, *, step_limit: int,
+    async def processing_backlog(s: object, rules: object, *, lanes: Lanes,
                                  longer_than: float) -> Backlog | None:
-        assert (step_limit, longer_than) == (2, 3600)
+        assert (lanes, longer_than) == (Lanes(), 3600)
         return now.backlog
 
     for stand_in in (stopped_lately, services_away, processing_backlog):
@@ -140,4 +141,4 @@ def test_the_thresholds_are_settings() -> None:
     found = AlertThresholds.from_settings(settings)
     assert (found.stopped_steps_hours, found.service_unavailable_seconds,
             found.processing_wait_seconds) == (6, 60, 120)
-    assert not found.breakers.enabled and found.step_limit == 5
+    assert not found.breakers.enabled and found.lanes == Lanes(5)

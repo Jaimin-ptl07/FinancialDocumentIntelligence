@@ -22,8 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents.domain.batch import PauseReason, batch_share
+from fdi.modules.documents.domain.batch import PauseReason
 from fdi.modules.documents.domain.health import PAID_STAGES
+from fdi.modules.documents.domain.lanes import EVERY_LANE, Lanes
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.models import ProcessingRun, StageStatus
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
@@ -76,23 +77,20 @@ log = structlog.get_logger(__name__)
 
 RECORD_RETRY_SECONDS: Final = 1.0
 
-# The one lane every step runs in.
-LANE: Final = "celery"
-
 
 async def run_step(
     step_id: str, *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     registry: StageRegistry, resolver: DagResolver, services: Mapping[str, object],
     database_url: str, lease_seconds: int, azure_model: str = "",
-    running_limit: int | None = None, rules: RetryRules = DEFAULT_RULES,
+    lanes: Lanes | None = None, rules: RetryRules = DEFAULT_RULES,
     paid_settings: PaidCallSettings = DEFAULT_SETTINGS,
     ocr_settings: OcrSettings = DEFAULT_OCR_SETTINGS,
 ) -> tuple[str, ...]:
     """Deliver one queued step. Returns the ids of the steps its end made due; () when
     it was not this delivery's to run, or its lease was lost.
 
-    With `running_limit` steps running already it is given back. The dispatcher keeps to
-    the same limit, but after an outage more messages wait than it allows at once. So is
+    With `lanes`, one whose lane is full is given back. The dispatcher keeps to
+    the same limits, but after an outage more messages wait than it allows at once. So is
     one whose Batch has been paused since its message was sent. One that makes paid calls
     stops between two of them when that happens, and is queued again as it was.
 
@@ -114,7 +112,7 @@ async def run_step(
 
     # One short transaction under the Report's lock: no other step can start or finish
     # between the checks, the claim and the key. Locks in this order: the Report, the
-    # step's row, the claims of the lane. Whoever holds the last waits for nothing more.
+    # step's row, the claims. Whoever holds the last waits for nothing more.
     # (A step that ends takes its services' rows after its own, and then the Batch's:
     # `repositories/health.py`, `repositories/batches.py`.)
     async with session_factory() as s:
@@ -144,10 +142,11 @@ async def run_step(
             log.info("step.service_away", step_id=step_id, doc_id=queued.doc_id,
                      stage=stage.name)
             return ()
-        if running_limit is not None:
-            await steps.lock_claims(LANE)
-            if await steps.count_running() >= running_limit or in_batch and (
-                    await steps.count_running(of_batches=True) >= batch_share(running_limit)):
+        if lanes is not None:
+            lane = lanes.of(stage.name)
+            await steps.lock_claims(EVERY_LANE)
+            if await steps.count_running(lane) >= lane.limit or in_batch and (
+                    await steps.count_running(lane, of_batches=True) >= lane.for_batches):
                 await steps.unsend(step_id)  # as above
                 await s.commit()
                 log.info("step.no_place", step_id=step_id, doc_id=queued.doc_id,

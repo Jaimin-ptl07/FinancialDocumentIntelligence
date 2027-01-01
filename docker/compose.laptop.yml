@@ -62,6 +62,10 @@ services:
     mem_limit: 2560m
     cpus: 2.0
 
+  # Off unless asked for, as everywhere (`--profile lanes` with FDI_SPLIT_LANES=true).
+  azure-worker:
+    mem_limit: 1536m
+
   agent-worker:
     profiles: [split-workers]
 

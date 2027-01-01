@@ -115,19 +115,19 @@ def test_publishing_to_a_broker_that_is_down_fails_within_seconds(
 
 def test_the_step_task_takes_what_the_dispatcher_sends(monkeypatch: pytest.MonkeyPatch) -> None:
     """`**options` would swallow a misspelled name: pinned on the message itself."""
-    from fdi.modules.documents.services.dispatching import STEP_QUEUE
+    from fdi.modules.documents.domain.lanes import AZURE_QUEUE
     from fdi.workers.tasks import run_step_task
 
     sent: list[tuple[str, dict[str, object]]] = []
     monkeypatch.setattr(run_step_task.app.amqp, "send_task_message",
                         lambda producer, name, message, **options: sent.append(
                             (name, {**message.headers, **options})))
-    run_step_task.apply_async(args=["s1"], kwargs={"correlation_id": "c"}, queue=STEP_QUEUE,
+    run_step_task.apply_async(args=["s1"], kwargs={"correlation_id": "c"}, queue=AZURE_QUEUE,
                               time_limit=7)
     [(name, message)] = sent
     assert name == "fdi.run_step"
     assert message["timelimit"] == [7, None]
-    assert getattr(message["queue"], "name", message["queue"]) == "celery"
+    assert getattr(message["queue"], "name", message["queue"]) == "fdi.azure"
     assert run_step_task.ignore_result is True
     # Postgres is the queue. Delivered again at once, a message that kills its process
     # before the step is claimed would do so for ever: no attempt is counted.

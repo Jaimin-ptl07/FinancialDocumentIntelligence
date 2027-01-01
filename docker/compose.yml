@@ -104,6 +104,9 @@ x-backend-env: &backend-env
   # E2 (#216): sending and recovering the steps of a Report.
   FDI_STEP_LEASE_SECONDS: ${FDI_STEP_LEASE_SECONDS}
   FDI_STEP_LIMIT_TOTAL: ${FDI_STEP_LIMIT_TOTAL}
+  FDI_SPLIT_LANES: ${FDI_SPLIT_LANES}
+  FDI_STEP_LIMIT_AZURE: ${FDI_STEP_LIMIT_AZURE}
+  FDI_STEP_LIMIT_STEPS: ${FDI_STEP_LIMIT_STEPS}
   FDI_STEP_RESEND_AFTER_SECONDS: ${FDI_STEP_RESEND_AFTER_SECONDS}
   FDI_STEP_TIME_LIMIT_OCR_SECONDS: ${FDI_STEP_TIME_LIMIT_OCR_SECONDS}
   FDI_STEP_TIME_LIMIT_SEMANTIC_SECONDS: ${FDI_STEP_TIME_LIMIT_SEMANTIC_SECONDS}
@@ -300,7 +303,9 @@ services:
     # A CLI flag here would be a SECOND source of truth that silently wins over the
     # env var, making FDI_WORKER_CONCURRENCY look configurable while doing nothing.
     #
-    # `-Q celery`: the pipeline pool consumes the default queue ONLY. Agent
+    # `-Q celery`: the pipeline pool consumes the default queue, and adds the
+    # queues of the steps by itself (fdi.workers.app): which ones depends on
+    # FDI_SPLIT_LANES. Agent
     # runs go to `fdi.agent` (fdi.workers.app.AGENT_QUEUE) and are consumed by
     # `agent-worker` below, so research never starves ingestion (S6, §15).
     command:
@@ -318,6 +323,40 @@ services:
       rabbitmq: {condition: service_healthy}
     healthcheck:
       test: ["CMD-SHELL", "celery -A fdi.workers.app inspect ping -d celery@$$HOSTNAME"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # The steps that wait for Azure, when they have a lane of their own. Two things
+  # turn that on, and both are needed: FDI_SPLIT_LANES=true, and
+  # COMPOSE_PROFILES=lanes (or `--profile lanes`). See
+  # docs/operations/report-processing.md.
+  azure-worker:
+    <<: *backend-build
+    profiles: [lanes]
+    environment:
+      <<: *backend-env
+      FDI_WORKER_CONCURRENCY: ${FDI_AZURE_WORKER_CONCURRENCY:-2}
+    restart: unless-stopped
+    command:
+      - celery
+      - -A
+      - fdi.workers.app
+      - worker
+      - -Q
+      - fdi.azure
+      - -n
+      - azure@%h
+      - --pool=prefork
+      - --loglevel=INFO
+    mem_limit: 2g
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      minio: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A fdi.workers.app inspect ping -d azure@$$HOSTNAME"]
       interval: 30s
       timeout: 10s
       retries: 3

@@ -24,6 +24,7 @@ from fdi.modules.documents import (
     stop_waiting_steps,
     sweep_lost_steps,
 )
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.models import ServiceHealth, StageRun
 from fdi.modules.documents.pipeline.failures import Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -137,8 +138,9 @@ def opened(session_factory):
 
 async def send(report: Report, broker: Broker, *, total: int = 2,
                breakers: BreakerRules = RULES) -> int:
-    return await dispatch_due(report.sf, broker, DispatchLimits(total=total, breakers=breakers),
-                              resolver=report.resolver)
+    return await dispatch_due(
+        report.sf, broker, DispatchLimits(lanes=Lanes(total), breakers=breakers),
+        resolver=report.resolver)
 
 
 async def step_id(report: Report, stage: str) -> str:

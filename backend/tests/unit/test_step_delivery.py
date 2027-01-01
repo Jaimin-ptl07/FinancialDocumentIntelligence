@@ -42,12 +42,13 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
                 clients=SimpleNamespace(stage_services=dict),
                 settings=SimpleNamespace(
                     **{name: f.default for name, f in Settings.model_fields.items()
-                       if name.startswith(("step_", "circuit_breaker", "gpt_", "llm_", "usd_"))},
+                       if name.startswith(("step_", "split_", "circuit_breaker", "gpt_",
+                                           "llm_", "usd_"))},
                     azure_di_model="", azure_di_polling_timeout_s=600, ocr_cost_per_page_inr=1,
                     extraction_schema_path="", standard_schema_path=""))
 
         async def run_step(step_id: str, **values: object) -> tuple[str, ...]:
-            w.did.append(f"run, {values['running_limit']} at once")
+            w.did.append(f"run, {values['lanes'].total} at once")
             assert values["rules"] == RetryRules()
             if w.run_error:
                 raise w.run_error

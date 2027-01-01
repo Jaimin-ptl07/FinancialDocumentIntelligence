@@ -55,12 +55,13 @@ class QueueRepository:
                        and_(StageRun.status == StageStatus.QUEUED, ~held_back(or_may_pay=True)))))
         return [WaitingStep(*columns) for columns in rows]
 
-    async def last_start(self) -> datetime | None:
-        """When a worker last took a step."""
-        at: datetime | None = await self._s.scalar(
-            select(func.max(StageRun.started_at))
-            .where(StageRun.processing_run_id.is_not(None)))
-        return at
+    async def last_starts(self) -> dict[str, datetime]:
+        """When a worker last took a step, by stage."""
+        rows = await self._s.execute(
+            select(StageRun.stage_name, func.max(StageRun.started_at))
+            .where(StageRun.processing_run_id.is_not(None))
+            .group_by(StageRun.stage_name))
+        return {stage: at for stage, at in rows if at is not None}
 
     async def services(self) -> dict[str, ServiceRow]:
         """Those that have failed at least once."""

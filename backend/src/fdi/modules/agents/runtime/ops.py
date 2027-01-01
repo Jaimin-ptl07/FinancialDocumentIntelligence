@@ -82,6 +82,8 @@ from fdi.modules.agents.models import (
 from fdi.modules.agents.repositories.ops import AgentOpsRepository
 from fdi.modules.documents import (
     BreakerRules,
+    DispatchLimits,
+    Lanes,
     RetryRules,
     processing_backlog,
     services_away,
@@ -136,7 +138,7 @@ class AlertThresholds:
     stopped_steps_hours: int = 24
     service_unavailable_seconds: int = 300
     processing_wait_seconds: int = 3_600
-    step_limit: int = 2
+    lanes: Lanes = field(default_factory=Lanes)
     breakers: BreakerRules = field(default_factory=BreakerRules)
 
     @staticmethod
@@ -160,7 +162,7 @@ class AlertThresholds:
             stopped_steps_hours=settings.alert_stopped_steps_hours,
             service_unavailable_seconds=settings.alert_service_unavailable_seconds,
             processing_wait_seconds=settings.alert_processing_wait_seconds,
-            step_limit=settings.step_limit_total,
+            lanes=DispatchLimits.from_settings(settings).lanes,
             breakers=RetryRules.from_settings(settings).breakers,
         )
 
@@ -275,7 +277,7 @@ async def _processing_alerts(session: AsyncSession, thresholds: AlertThresholds)
             newest=max(a.since for a in away)))
 
     late = await processing_backlog(
-        session, thresholds.breakers, step_limit=thresholds.step_limit,
+        session, thresholds.breakers, lanes=thresholds.lanes,
         longer_than=thresholds.processing_wait_seconds)
     if late is not None:
         causes = ", ".join(f"{n} {_BACKLOG_CAUSES[cause]}" for cause, n in late.causes.items())

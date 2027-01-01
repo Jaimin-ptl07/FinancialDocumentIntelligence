@@ -16,6 +16,7 @@ import pytest
 from fdi.modules.documents import DagResolver, StageContext
 from fdi.modules.documents.domain.batch import BatchStatus
 from fdi.modules.documents.domain.health import HealthView
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline.failures import (
     BreakerRules,
@@ -75,7 +76,7 @@ def step(name: str, *, run: str | None = None, state: str = "due") -> OpenStep:
 
 
 def chosen(*steps: OpenStep, total: int = 2) -> list[str]:
-    return [s.id for s in choose_steps(steps, RESOLVER, total)]
+    return [s.id for s in choose_steps(steps, RESOLVER, Lanes(total))]
 
 
 def test_running_and_sent_steps_use_up_the_limit() -> None:
@@ -124,6 +125,57 @@ def test_a_batch_leaves_one_place_free() -> None:
         assert chosen(batch("b", state=state), *steps) == []
 
 
+# --- lanes ---
+
+LANES = DagResolver({s.name: s for s in (_S("ocr"), _S("semantic"), _S("chunks"), _S("facts"))})
+
+
+def of(stage: str, n: int = 0, *, state: str = "due", in_batch: bool = False) -> OpenStep:
+    return replace(step("x", state=state), id=f"{stage}{n}", run_id=f"{stage}{n}", stage=stage,
+                   in_batch=in_batch)
+
+
+def chosen_by_lane(*steps: OpenStep, **limits: int) -> list[str]:
+    return [s.id for s in choose_steps(steps, LANES, Lanes(split=True, **limits))]
+
+
+def test_long_azure_steps_leave_the_places_of_the_others_free() -> None:
+    at_work = [of("semantic", n, state="running") for n in range(2)]
+    due = [of("ocr"), of("facts"), of("chunks"), of("chunks", 1)]
+    assert chosen_by_lane(*at_work, *due) == ["facts0", "chunks0"]
+    assert [s.id for s in choose_steps([*at_work, *due], LANES, Lanes(2))] == []
+    assert chosen_by_lane(*(of("chunks", n, state="sent") for n in range(2)), *due) == ["ocr0"]
+
+
+def test_each_lane_has_its_own_limit() -> None:
+    due = [of(stage, n) for n in range(4) for stage in ("ocr", "chunks")]
+    assert chosen_by_lane(*due, azure=1, steps=3) == ["ocr0", "chunks0", "chunks1", "chunks2"]
+
+
+def test_batches_leave_a_place_free_in_each_lane() -> None:
+    of_batch = [of(stage, n, in_batch=True) for n in range(2) for stage in ("ocr", "chunks")]
+    assert chosen_by_lane(*of_batch) == ["ocr0", "chunks0"]
+    at_work = of("semantic", state="running", in_batch=True)
+    assert chosen_by_lane(at_work, *of_batch) == ["chunks0"]
+
+
+async def test_each_step_goes_to_the_queue_of_its_lane() -> None:
+    broker = Broker()
+    await dispatch_due(
+        Queue(of("ocr"), of("chunks")), broker,  # type: ignore[arg-type]
+        DispatchLimits(lanes=Lanes(split=True)), resolver=LANES)
+    assert [options["queue"] for _, _, options in broker.messages] == ["fdi.azure", "fdi.steps"]
+
+
+async def test_a_change_of_the_setting_sends_nothing_twice() -> None:
+    """What was sent to the one queue counts in the lane it belongs to now, and back."""
+    queue, broker = Queue(of("ocr"), of("semantic"), of("chunks"), of("facts")), Broker()
+    for lanes in (Lanes(), Lanes(split=True), Lanes()):
+        await dispatch_due(queue, broker, DispatchLimits(lanes=lanes),  # type: ignore[arg-type]
+                           resolver=LANES)
+    assert broker.ids == ["ocr0", "semantic0", "chunks0", "facts0"]
+
+
 def test_everyday_steps_may_take_every_place() -> None:
     assert chosen(step("a1"), step("a2"), batch("a3")) == ["a1", "a2"]
     assert chosen(batch("b", state="running"), step("a1"), step("a2")) == ["a1"]
@@ -137,12 +189,8 @@ SERVICES = DagResolver({s.name: s for s in (
 LLM, STORE = Service.AZURE_OPENAI, Service.OBJECT_STORE
 
 
-def of(stage: str, n: int = 0, *, state: str = "due") -> OpenStep:
-    return replace(step("a", state=state), id=f"{stage}{n}", run_id=f"{stage}{n}", stage=stage)
-
-
 def chosen_while(away: dict[Service, HealthView], *steps: OpenStep, total: int = 2) -> list[str]:
-    return [s.id for s in choose_steps(steps, SERVICES, total, away)]
+    return [s.id for s in choose_steps(steps, SERVICES, Lanes(total), away)]
 
 
 def test_steps_that_need_a_service_that_is_away_stay_and_the_others_go() -> None:
@@ -197,13 +245,13 @@ class Queue:
             raise ConnectionError("the reply was lost")
         self.sent += self._marked
 
-    async def lock_lane(self, lane: str) -> None: ...
+    async def lock_dispatch(self, name: str) -> None: ...
 
-    async def try_lock_lane(self, lane: str) -> bool:
+    async def try_lock_dispatch(self, name: str) -> bool:
         return not self.lane_taken
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
-        return [step(s.id, run=s.run_id, state="sent") if s.id in self.sent else s
+        return [replace(s, sent=True, due=False) if s.id in self.sent else s
                 for s in self.steps]
 
     async def lock_unsent(self, ids: Sequence[str], resend_after_seconds: int) -> set[str]:
@@ -243,7 +291,7 @@ async def send(queue: Queue, broker: Broker, limits: DispatchLimits | None = Non
 
 
 async def test_each_message_names_its_step_and_carries_the_steps_time_limit() -> None:
-    limits = DispatchLimits(total=3, time_limits={"b": 7}, default_time_limit=9)
+    limits = DispatchLimits(lanes=Lanes(3), time_limits={"b": 7}, default_time_limit=9)
     broker = Broker()
     assert await send(Queue(step("a"), step("b")), broker, limits) == 2
     assert broker.messages == [
@@ -268,10 +316,10 @@ async def test_a_step_that_was_claimed_meanwhile_is_not_sent() -> None:
 
 async def test_a_broker_that_is_down_is_tried_once_and_what_it_took_is_kept() -> None:
     queue, broker = Queue(step("a1"), step("a2"), step("a3")), Broker(accepts=1)
-    assert await send(queue, broker, DispatchLimits(total=3)) == 1
+    assert await send(queue, broker, DispatchLimits(lanes=Lanes(3))) == 1
     assert queue.sent == ["a1"]
     broker.accepts = 1000
-    assert await send(queue, broker, DispatchLimits(total=3)) == 2
+    assert await send(queue, broker, DispatchLimits(lanes=Lanes(3))) == 2
     assert queue.sent == ["a1", "a2", "a3"]
 
 
@@ -372,19 +420,13 @@ async def test_a_report_a_batch_holds_back_does_not_end_a_command(
 
 def test_the_brief_limits_are_the_defaults() -> None:
     limits = DispatchLimits()
-    assert (limits.total, limits.resend_after_seconds) == (2, 300)
+    assert (limits.lanes.total, limits.resend_after_seconds) == (2, 300)
     assert [limits.time_limit(s) for s in ("ocr", "semantic", "chunks")] == [1800, 14400, 3600]
-
-
-def test_steps_go_to_the_queue_the_pipeline_worker_reads() -> None:
-    from fdi.workers.app import DEFAULT_QUEUE
-
-    assert dispatching.STEP_QUEUE == DEFAULT_QUEUE
 
 
 def test_cancelling_a_flush_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     class Slow(Queue):
-        async def lock_lane(self, lane: str) -> None:
+        async def lock_dispatch(self, name: str) -> None:
             await asyncio.sleep(60)
 
     async def scenario() -> None:
@@ -684,7 +726,7 @@ async def test_a_rollback_names_a_report_whose_filing_had_failed(
 def test_an_effect_is_sent_although_what_it_follows_is_running() -> None:
     steps = [replace(step(stage, run="r", state=state), stage=stage)
              for stage, state in (("paid", "running"), ("facts", "due"), ("reason", "due"))]
-    assert [s.stage for s in choose_steps(steps, WITH_EFFECTS, 3)] == ["facts"]
+    assert [s.stage for s in choose_steps(steps, WITH_EFFECTS, Lanes(3))] == ["facts"]
 
 
 def test_a_rollback_reprocesses_from_the_topmost_open_steps() -> None:

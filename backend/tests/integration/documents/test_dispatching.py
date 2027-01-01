@@ -9,9 +9,10 @@ from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 
 from fdi.modules.documents import (
+    BreakerRules,
     DispatchLimits,
     DocumentRepository,
     RegistryRepository,
@@ -22,6 +23,7 @@ from fdi.modules.documents import (
     request_processing,
     sweep_lost_steps,
 )
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.models import Document, ProcessingRun, StageRun
 from fdi.modules.documents.repositories.dispatch import DispatchRepository
 from fdi.modules.documents.repositories.steps import StepRepository
@@ -37,6 +39,7 @@ class Broker:
 
     def __init__(self) -> None:
         self.messages: list[str] = []
+        self.queues: list[str] = []
         self.up = True
         self.on_publish: Callable[[str], None] = lambda step_id: None
 
@@ -45,6 +48,7 @@ class Broker:
             raise ConnectionRefusedError("no broker")
         self.on_publish(args[0])
         self.messages.append(args[0])
+        self.queues.append(queue)
 
 
 def ago(seconds: float):
@@ -281,7 +285,7 @@ async def test_a_dispatcher_waiting_for_a_frozen_one_gives_up(
 
     monkeypatch.setattr(dispatch, "LANE_WAIT", "200ms")
     async with report.sf() as frozen:
-        await DispatchRepository(frozen).lock_lane("celery")
+        await DispatchRepository(frozen).lock_dispatch("celery")
         flush = StepDispatcher(report.sf, broker, DispatchLimits(), report.resolver,
                                database_url=report.database_url).flush
         await asyncio.wait_for(flush(), 5)
@@ -327,6 +331,51 @@ async def test_messages_left_by_an_outage_do_not_run_more_steps_than_the_limit(
     assert set(broker.messages) <= {(await r.steps("a"))[0].id for r in refused}
 
 
+async def test_a_step_is_refused_only_by_the_steps_at_work_in_its_own_lane(new_report) -> None:
+    for _ in range(2):
+        busy = await new_report()
+        await busy.set_step("a", stage_name="semantic", status="running", started_at=ago(5),
+                            heartbeat_at=ago(1))
+    report = await new_report()
+    assert await report.deliver("a", lanes=Lanes()) == (), "one lane, and it is full"
+    assert len(await report.deliver("a", lanes=Lanes(split=True))) == 2
+    async with report.sf() as s:
+        counted = [await StepRepository(s).count_running(lane)
+                   for lanes in (Lanes(), Lanes(split=True)) for lane in lanes.all()]
+    assert counted == [2, 2, 0]
+
+
+async def test_changing_the_setting_while_steps_are_queued_sends_each_of_them_once(
+    new_report, broker: Broker
+) -> None:
+    """On and off again: what went to the other queue counts in its lane, and what was
+    lost with one is sent again to the queue that is read now."""
+    no_breakers = BreakerRules(enabled=False)  # what other tests left is not looked at
+    split = DispatchLimits(lanes=Lanes(split=True), breakers=no_breakers)
+    one = DispatchLimits(breakers=no_breakers)
+    reports = [await new_report() for _ in range(6)]
+    for n, report in enumerate(reports):
+        await report.set_step("a", stage_name="ocr" if n < 3 else "chunks",
+                              available_at=ago(100 - n))
+
+    async def dispatch(limits: DispatchLimits) -> int:
+        return await dispatch_due(reports[0].sf, broker, limits)  # every step there is
+
+    assert await dispatch(one) == 2, "two of the three `ocr`"
+    assert await dispatch(split) == 2, "`ocr` is full, the others have places of their own"
+    assert await dispatch(one) == 0
+    assert len(set(broker.messages)) == 4
+    assert broker.queues == ["celery"] * 2 + ["fdi.steps"] * 2
+
+    async with reports[0].sf() as s:
+        await s.execute(update(StageRun).where(StageRun.id.in_(broker.messages))
+                        .values(dispatched_at=ago(301)))
+        await s.commit()
+    assert await dispatch(one) == 2
+    assert set(broker.messages[4:]) <= set(broker.messages[:4])
+    assert broker.queues[4:] == ["celery"] * 2
+
+
 async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
     new_report, broker: Broker
 ) -> None:
@@ -334,7 +383,7 @@ async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
     claimed, sent = await new_report(), await new_report()
     async with sent.sf() as publishing:
         queue = DispatchRepository(publishing)
-        await queue.lock_lane("celery")
+        await queue.lock_dispatch("celery")
         assert await queue.lock_unsent([(await sent.steps("a"))[0].id], 300)
         assert len(await asyncio.wait_for(claimed.deliver("a", running_limit=2), 20)) == 2
 

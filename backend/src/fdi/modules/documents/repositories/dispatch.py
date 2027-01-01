@@ -110,15 +110,15 @@ class DispatchRepository:
 
     # -- sending -----------------------------------------------------------------
 
-    async def lock_lane(self, lane: str) -> None:
-        """One dispatcher at a time per lane, until the transaction ends."""
-        await lock_for_all(self._s, f"dispatch:{lane}")
+    async def lock_dispatch(self, name: str) -> None:
+        """One dispatcher at a time, until the transaction ends."""
+        await lock_for_all(self._s, f"dispatch:{name}")
 
-    async def try_lock_lane(self, lane: str) -> bool:
+    async def try_lock_dispatch(self, name: str) -> bool:
         """The same without waiting: False if another dispatcher has it."""
         await _limit_waits(self._s)
         return bool(await self._s.scalar(select(
-            func.pg_try_advisory_xact_lock(func.hashtextextended(f"dispatch:{lane}", 0)))))
+            func.pg_try_advisory_xact_lock(func.hashtextextended(f"dispatch:{name}", 0)))))
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
         """In the order they are to be sent. Everyday requests come before Batches, and go by

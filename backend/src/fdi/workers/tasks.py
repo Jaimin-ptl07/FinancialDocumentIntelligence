@@ -65,6 +65,7 @@ from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
 from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
+    DispatchLimits,
     RetryRules,
     StageStatus,
     StepDispatcher,
@@ -148,7 +149,7 @@ async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) ->
         step_id, session_factory=rt.session_factory, store=rt.store, registry=REGISTRY,
         resolver=resolver, services=services, database_url=rt.database_url,
         lease_seconds=rt.settings.step_lease_seconds, azure_model=rt.settings.azure_di_model,
-        running_limit=rt.settings.step_limit_total,
+        lanes=DispatchLimits.from_settings(rt.settings).lanes,
         rules=RetryRules.from_settings(rt.settings),
         paid_settings=PaidCallSettings.from_settings(rt.settings),
         ocr_settings=OcrSettings.from_settings(rt.settings),

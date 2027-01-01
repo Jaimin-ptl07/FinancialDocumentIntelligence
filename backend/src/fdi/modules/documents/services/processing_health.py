@@ -9,8 +9,8 @@ from typing import Final, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.batch import batch_share
 from fdi.modules.documents.domain.health import Away, BreakerRules, Service, needed_services
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.queue import QueueRepository, WaitingStep
 from fdi.modules.documents.repositories.status import StatusRepository
@@ -127,22 +127,24 @@ async def services_away(
 
 
 async def processing_backlog(
-    s: AsyncSession, rules: BreakerRules, *, step_limit: int, longer_than: float
+    s: AsyncSession, rules: BreakerRules, *, lanes: Lanes, longer_than: float
 ) -> Backlog | None:
-    """In seconds. `step_limit`: how many steps may run at once."""
+    """In seconds."""
     away = await HealthRepository(s, rules).blocked() if rules.enabled else {}
     queue = QueueRepository(s)
     return backlog(
-        await queue.open_steps(), away, last_start=await queue.last_start(),
-        step_limit=step_limit, now=await StatusRepository(s).now(), longer_than=longer_than)
+        await queue.open_steps(), away, last_starts=await queue.last_starts(),
+        lanes=lanes, now=await StatusRepository(s).now(), longer_than=longer_than)
 
 
 def backlog(
-    steps: Sequence[WaitingStep], away: Away, *, last_start: datetime | None,
-    step_limit: int, now: datetime, longer_than: float,
+    steps: Sequence[WaitingStep], away: Away, *, last_starts: Mapping[str, datetime],
+    lanes: Lanes, now: datetime, longer_than: float,
 ) -> Backlog | None:
-    """What has not moved for `longer_than`. Work that only waits for its turn is none, however
-    long that takes: as long as steps start, or all places are taken, the queue goes on."""
+    """What has not moved for `longer_than`. `last_starts`: when a step was last taken, by
+    stage. Work that only waits for its turn is none, however long that takes: as long as
+    steps start, or all places are taken, the queue goes on. Each lane is judged alone: the
+    worker of one may be gone while the other's goes on."""
     latest = now - timedelta(seconds=longer_than)
 
     def still(step: WaitingStep) -> datetime:
@@ -164,13 +166,17 @@ def backlog(
     # for its time or a service.
     goes_on = {step.run_id for step in steps
                if (step not in gone if step.running else has_time(step) or waits_for_service(step))}
-    places = step_limit - (len(running) - len(gone))
-    for_batches = min(places, batch_share(step_limit) - sum(
-        step.in_batch for step in running if step not in gone))
-    standing = [] if last_start is not None and last_start > latest else [
-        step for step in queued
-        if step.run_id not in goes_on and still(step) <= latest
-        and (for_batches if step.in_batch else places) > 0]
+    standing: list[WaitingStep] = []
+    for lane in lanes.all():
+        if any(at > latest for stage, at in last_starts.items() if lane.takes(stage)):
+            continue
+        at_work = [step for step in running if step not in gone and lane.takes(step.stage)]
+        places = lane.limit - len(at_work)
+        for_batches = min(places, lane.for_batches - sum(step.in_batch for step in at_work))
+        standing += [
+            step for step in queued
+            if lane.takes(step.stage) and step.run_id not in goes_on and still(step) <= latest
+            and (for_batches if step.in_batch else places) > 0]
 
     found = [*gone, *cannot_start, *standing]
     if not found:

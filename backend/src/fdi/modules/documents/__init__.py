@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
     # Where a Report's stored results are (the Company side erases them).
     from fdi.modules.documents.domain.keys import artifact_prefix
+    from fdi.modules.documents.domain.lanes import Lanes
 
     # The stage lifecycle states (a StrEnum, not an ORM class; R11.1): the company
     # registry reads a Report's readiness from its latest stage-run statuses.
@@ -129,6 +130,7 @@ _EXPORTS: dict[str, str] = {
     "add_reports": "fdi.modules.documents.services.batches",
     "add_upload_to_batch": "fdi.modules.documents.services.batches",
     "check_batch_open": "fdi.modules.documents.services.batches",
+    "Lanes": "fdi.modules.documents.domain.lanes",
     "DispatchLimits": "fdi.modules.documents.services.dispatching",
     "StepDispatcher": "fdi.modules.documents.services.dispatching",
     "close_open_steps": "fdi.modules.documents.services.dispatching",
@@ -222,6 +224,7 @@ __all__ = [
     "stop_waiting_steps",
     "sweep_lost_steps",
     # what an operator is alerted to
+    "Lanes",
     "processing_backlog",
     "services_away",
     "stopped_lately",

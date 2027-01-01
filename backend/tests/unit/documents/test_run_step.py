@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import StageContext
+from fdi.modules.documents.domain.lanes import Lane, Lanes
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.models import StageRun
 from fdi.modules.documents.pipeline import leavings
@@ -183,11 +184,11 @@ class Worker(Report):
         step = await self.get_step(step_id)
         return step is not None and step.status == "queued"
 
-    async def lock_claims(self, lane: str) -> None: ...
+    async def lock_claims(self, name: str) -> None: ...
 
     batch_steps_elsewhere = 0
 
-    async def count_running(self, *, of_batches: bool = False) -> int:
+    async def count_running(self, lane: Lane, *, of_batches: bool = False) -> int:
         elsewhere = self.batch_steps_elsewhere if of_batches else self.running_elsewhere
         return elsewhere + sum(s.status == "running" for s in self.steps)
 
@@ -280,7 +281,7 @@ class Worker(Report):
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
             registry=self.registry, resolver=self.resolver, services=self.services, database_url="",
-            lease_seconds=120, running_limit=running_limit, rules=rules)
+            lease_seconds=120, lanes=Lanes(running_limit) if running_limit else None, rules=rules)
 
     async def drain(self, *, rules: RetryRules = DEFAULT_RULES) -> None:
         """Deliver every step, one that waits for a retry without its wait."""

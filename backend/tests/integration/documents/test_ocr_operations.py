@@ -24,6 +24,7 @@ from fdi.modules.documents import (
     request_processing,
     sweep_lost_steps,
 )
+from fdi.modules.documents.domain.lanes import Lanes
 from fdi.modules.documents.models import OcrOperation, ProcessingRun, ServiceHealth, StageRun
 from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.failures import BreakerRules
@@ -82,7 +83,8 @@ class Scanned(Report):
             step_id, session_factory=self.sf, store=self.store, registry=self.registry,
             resolver=self.resolver, services={"ocr": self.azure},
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
-            azure_model="prebuilt-layout", running_limit=running_limit), timeout=90)
+            azure_model="prebuilt-layout",
+            lanes=Lanes(running_limit) if running_limit else None), timeout=90)
         step = next((s for s in await self.steps("ocr") if s.id == step_id), None)
         return "deleted" if step is None else step.error_kind or step.status
 

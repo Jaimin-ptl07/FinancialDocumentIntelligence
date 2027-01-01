@@ -17,6 +17,8 @@ from sqlalchemy import delete, extract, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.batch import NEEDS_INR, PauseReason
+from fdi.modules.documents.domain.health import PAID_STAGES
+from fdi.modules.documents.domain.lanes import Lane
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.repositories.batches import BatchRepository, due_since, in_batch
 from fdi.modules.documents.repositories.dispatch import lock_for_all
@@ -231,15 +233,18 @@ class StepRepository:
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
             .with_for_update()) is not None
 
-    async def lock_claims(self, lane: str) -> None:
-        """One claim at a time per lane, until the transaction ends."""
-        await lock_for_all(self._s, f"claim:{lane}")
+    async def lock_claims(self, name: str) -> None:
+        """One claim at a time, until the transaction ends."""
+        await lock_for_all(self._s, f"claim:{name}")
 
-    async def count_running(self, *, of_batches: bool = False) -> int:
-        """Over every Report, or those processed in a Batch, and as committed now: call it
-        after `lock_claims`."""
+    async def count_running(self, lane: Lane, *, of_batches: bool = False) -> int:
+        """In this lane, over every Report or those processed in a Batch, and as committed
+        now: call it after `lock_claims`."""
         query = select(func.count()).select_from(StageRun).where(
             StageRun.processing_run_id.is_not(None), StageRun.status == StageStatus.RUNNING)
+        if lane.azure is not None:
+            paid = StageRun.stage_name.in_(sorted(PAID_STAGES))
+            query = query.where(paid if lane.azure else ~paid)
         return await self._s.scalar(query.where(in_batch()) if of_batches else query) or 0
 
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
