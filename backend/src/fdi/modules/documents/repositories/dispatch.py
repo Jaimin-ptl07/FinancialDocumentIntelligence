@@ -9,13 +9,14 @@ from typing import Final
 from sqlalchemy import ColumnElement, Interval, and_, case, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.db.bounded import IDLE_LIMIT
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.jobs import stale_heartbeat
 
 # How long to wait for a lock every Report shares, and how long one may be held: a
 # dispatcher publishes meanwhile, and a process that froze must not stop every other.
 LANE_WAIT: Final = "10s"
-LANE_HOLD: Final = "60s"
+LANE_HOLD: Final = IDLE_LIMIT
 
 INTERRUPTED: Final = "interrupted"
 

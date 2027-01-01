@@ -10,6 +10,7 @@ import sqlalchemy
 from sqlalchemy import ColumnElement, Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.db.bounded import IDLE_LIMIT
 from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
 from fdi.modules.documents.models import Document, StageRun
 from fdi.modules.usage import (
@@ -176,13 +177,22 @@ class RegistryRepository:
         `DagResolver.unsettled` compares when runs began and finished. Under
         this lock those times (`clock_timestamp()`, read while holding it) are
         the order the transactions really happened in: a run that began after
-        another finished did see its output, and one that began before did not."""
+        another finished did see its output, and one that began before did not.
+
+        The transaction may not stand idle for longer than `IDLE_LIMIT` from here on: a
+        worker frozen while it holds the lock would stop every other step of the Report."""
+        await self._limit_idling()
         await self._s.execute(select(func.pg_advisory_xact_lock(_document_lock(doc_id))))
 
     async def try_lock_document(self, doc_id: str) -> bool:
         """`lock_document` without waiting. False if another transaction holds it."""
+        await self._limit_idling()
         return bool(await self._s.scalar(
             select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
+
+    async def _limit_idling(self) -> None:
+        await self._s.execute(select(
+            func.set_config("idle_in_transaction_session_timeout", IDLE_LIMIT, True)))
 
     async def start_run(
         self,
