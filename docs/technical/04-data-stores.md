@@ -3,8 +3,8 @@
 > Part of the FDI technical documentation set ([index](README.md)). Refreshed 2026-12-12
 > against `main`. Four stores: **Postgres** (every application record, the Financial facts
 > projection, the structure graph, agent state), **MinIO** (every artifact body and
-> uploaded PDF), **Milvus** (the hybrid retrieval index), **Redis** (Celery results and
-> rate-limit counters). Neo4j was removed in 2026-12 (see §5).
+> uploaded PDF), **Milvus** (the hybrid retrieval index), **Redis** (the Celery result
+> backend, where nothing is stored). Neo4j was removed in 2026-12 (see §5).
 
 ---
 
@@ -281,16 +281,18 @@ compose file, see [07-setup-and-operations](07-setup-and-operations.md)).
 
 ## 4. Redis
 
-Redis (`FDI_RESULT_BACKEND`) is the Celery result backend. It also holds the per-user
-daily quotas
-([`modules/usage/infrastructure/redis_counters.py`](../../backend/src/fdi/modules/usage/infrastructure/redis_counters.py)):
-fixed-window counters keyed `fdi:quota:<bucket>:<user>:<window_s>:<n>`, aligned to the
-epoch (default window 86400 s, so quotas reset at 00:00 UTC), with check-and-increment in
-one Lua script. Settings: `FDI_RATE_LIMIT_REDIS_URL` (defaults to the result backend),
-`FDI_RATE_LIMIT_JOBS_PER_DAY`, `FDI_RATE_LIMIT_UPLOADS_PER_DAY`. The in-flight job cap is
-counted from `api_job` and the daily spend cap from `llm_usage_event`, both in Postgres.
-The Redis client is lazy, so an unreachable Redis does not stop the API booting; a
-metered request then fails with 500.
+Redis (`FDI_RESULT_BACKEND`) is configured as the Celery result backend, but tasks ignore
+their results (`task_ignore_result`), so publishing and running them never touches it. A
+Redis outage does not block uploads, questions or processing.
+
+The per-user daily quotas are Postgres rows
+(`daily_quota`, [`modules/usage/repository.py`](../../backend/src/fdi/modules/usage/repository.py)):
+one fixed-window counter per (bucket, user, window), aligned to the epoch (default window
+86400 s, so quotas reset at 00:00 UTC) and timed by the database, spent with one
+`INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit`. The relay's hourly purge drops
+windows older than 7 days. Settings: `FDI_RATE_LIMIT_JOBS_PER_DAY`,
+`FDI_RATE_LIMIT_UPLOADS_PER_DAY`. The in-flight job cap is counted from `api_job` and the
+daily spend cap from `llm_usage_event`.
 
 ---
 

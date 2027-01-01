@@ -219,7 +219,7 @@ async def upload_document(
             on_created=audit,
         )
     except Exception:
-        await refund(limits, UPLOADS, user_id)
+        await refund(limits, UPLOADS, user_id, window_start=quota.window_start)
         raise
     set_quota_headers(response, quota)
     return _view(doc)

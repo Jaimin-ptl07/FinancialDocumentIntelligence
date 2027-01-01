@@ -113,7 +113,9 @@ def _configure(app: Celery) -> None:
         "accept_content": ["json"],
         "timezone": "UTC",
         "enable_utc": True,
-        "task_track_started": True,
+        # Nothing reads a task's result, and keeping one would make publishing
+        # depend on Redis.
+        "task_ignore_result": True,
         "task_default_queue": DEFAULT_QUEUE,
         # Routing is publisher-side: whoever sends `fdi.run_agent` (the API's
         # outbox fast path, the relay) reads this and puts it on AGENT_QUEUE.

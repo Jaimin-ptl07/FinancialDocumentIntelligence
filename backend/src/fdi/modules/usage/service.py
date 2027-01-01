@@ -6,7 +6,7 @@ runs spend on Azure OpenAI today, priced from the LLM usage ledger by
 `cost_usd_expr` (registry R3): each call at its model config's price, as the
 ledger row records it; a row from before R2 at the configured token prices.
 A cheap model is counted cheaply. The day is the same epoch-aligned UTC window the
-rate limits use (fdi.modules.usage.infrastructure.redis_counters), so every cap resets together at
+daily quotas use (fdi.modules.usage.repository), so every cap resets together at
 00:00 UTC.
 
 Two enforcement points:

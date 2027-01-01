@@ -98,3 +98,17 @@ async def test_costs_and_purge_activity_and_fail_run(relay_env, session_factory,
     assert await relay_env(["fail-run", run_id, "--reason", "test"]) == 0
     assert "marked failed" in capsys.readouterr().out
     assert await relay_env(["fail-run", run_id]) == 1
+
+
+async def test_a_relay_tick_purges_old_quota_windows(relay_env, session_factory, user_id) -> None:
+    async with session_factory.begin() as s:
+        await s.execute(text(
+            "INSERT INTO daily_quota (bucket, user_id, window_start, count) "
+            "VALUES ('jobs', :user, now() - interval '8 days', 1)"), {"user": user_id})
+
+    assert await relay_env(["relay", "--once"]) == 0
+
+    async with session_factory() as s:
+        left = await s.scalar(text("SELECT count(*) FROM daily_quota WHERE user_id = :user"),
+                              {"user": user_id})
+    assert left == 0

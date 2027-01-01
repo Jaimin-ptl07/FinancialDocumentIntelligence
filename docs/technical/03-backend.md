@@ -86,7 +86,7 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 | **identity** | Users ("Invitees"), login, JWT access + rotating refresh tokens, the access-token gate, the admin flag, `fdi-admin` | `identity/router.py`, `identity/dependencies.py` (`require_access_token`, `CurrentUserDep`, `AdminUserDep`), `identity/cli.py` | `app_user`, `refresh_token` |
 | **audit** | Append-only audit log written in the same transaction as the change (ADR-0018); `@audited` route decorator; `fdi-audit backfill` | `audit/domain/events.py`, `audit/dependencies.py`, `audit/repositories/` | `audit_event` |
 | **llmops** | Prompt and model registry: drafts, eval gate, admin approval, rollback, promotion between environments; run quality | `llmops/services/{resolver,gate,promotion,seed,rules}.py`, `llmops/domain/{gate,model_config,model_prices,run_quality}.py` | `llm_prompt_version`, `llm_model_config`, `llm_eval_run` |
-| **usage** | OCR and LLM usage ledger, INR pricing, per-user daily spend cap, Redis quota counters | `usage/service.py`, `usage/infrastructure/redis_counters.py` | `ocr_usage_event`, `llm_usage_event` |
+| **usage** | OCR and LLM usage ledger, INR pricing, per-user daily spend cap, daily quota counters | `usage/service.py`, `usage/repository.py` | `ocr_usage_event`, `llm_usage_event`, `daily_quota` |
 | **jobs** | API jobs, admission (`submit_job`), per-user limits, transactional outbox, leases, `StageDispatcher` | `jobs/{submission,limits,outbox,leases,dispatch,service}.py` | `api_job`, `outbox_event` |
 | **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run` |
 | **companies** | Company registry keyed by CIN (ADR-0003), name resolution, filings, Report erase, Workspaces, the `issuer` stage | `companies/services/{registry,resolution,filings,workspaces}.py`, `companies/stages/issuer.py` | `company`, `company_identifier`, `company_change`, `report_link_change`, `workspace`, `workspace_company` |
@@ -117,7 +117,7 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
   (publishing `fdi.run_agent` / `fdi.run_job`) and `FactProjectionDispatcher`; the
   agent budget and graph catalogue (`research/graphs.py::default_graphs`); the
   `RunEventNotifier` (one Postgres `LISTEN` for SSE wake-ups); the `LlmRegistry`
-  resolver (listens for registry `NOTIFY`); eval `CANDIDATES`; `RateLimits` (Redis
+  resolver (listens for registry `NOTIFY`); eval `CANDIDATES`; `RateLimits` (daily
   quotas, concurrency cap, spend cap).
 - The only API-side import of worker code is the local
   `from fdi.workers.tasks import ...` inside the lifespan. Importing it also imports
@@ -568,8 +568,7 @@ Research chat streams only text that passed the policy (ADR-0019).
   (`..._UPLOADS_PER_DAY` 20), jobs in flight (`..._MAX_CONCURRENT_JOBS` 1), and a daily
   INR spend cap (`FDI_DAILY_COST_CAP_INR` 500) checked at submit and converted to a token
   allowance for each run. Refusals are 429s (`daily_quota`, `concurrency`,
-  `daily_cost_cap`). Counters are in Redis (`FDI_RATE_LIMIT_REDIS_URL`, else the result
-  backend).
+  `daily_cost_cap`). Quota counters are in Postgres (`daily_quota`).
 
 ## 14. Evaluation
 

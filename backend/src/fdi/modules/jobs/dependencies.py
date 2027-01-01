@@ -38,7 +38,7 @@ def get_job_dispatcher(request: Request) -> OutboxDispatcher:
 
 
 def get_rate_limits(request: Request) -> RateLimits:
-    """The per-Invitee limits (T7), built in lifespan around one Redis client."""
+    """The per-Invitee limits (T7), built in lifespan."""
     limits: RateLimits = request.app.state.rate_limits
     return limits
 

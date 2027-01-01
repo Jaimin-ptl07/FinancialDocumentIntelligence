@@ -36,7 +36,8 @@
   (docker/compose.yml `outbox-relay`). Each tick it publishes every unsent
   `outbox_event` row; every few ticks it re-owes work whose worker was lost
   (a run or job `running` under a stale lease) and purges the checkpoints of
-  runs finished longer ago than `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`.
+  runs finished longer ago than `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`, and
+  drops daily-quota windows older than a week.
   With Atlas configured it also finishes corrections of Extracted values:
   approved ones take effect, lost outcomes are looked up (ADR-0029).
   `--once` does one of each and exits (tests, cron, an operator nudge).
@@ -119,7 +120,7 @@ from fdi.modules.llmops import (
     resolve_code_revision,
     seed_registry,
 )
-from fdi.modules.usage import SpendCap
+from fdi.modules.usage import DailyQuota, SpendCap
 from fdi.workers.composition import ALL_PROMPTS
 from fdi.workers.tasks import run_agent_task, run_job_task
 
@@ -228,6 +229,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                     await _purge(settings)
                     await summarise_activity(
                         factory, retention_days=settings.agent_activity_retention_days)
+                    await DailyQuota(
+                        factory, window_seconds=settings.rate_limit_window_seconds).purge()
                     last_purge = time.monotonic()
                 if once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS:
                     await _alerts(settings, factory, sink)

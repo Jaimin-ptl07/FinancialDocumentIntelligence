@@ -2721,6 +2721,58 @@
         ]
       ]
     },
+    "daily_quota": {
+      "columns": [
+        [
+          "bucket",
+          "VARCHAR(32)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "user_id",
+          "VARCHAR(36)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "window_start",
+          "DATETIME",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "count",
+          "INTEGER",
+          false,
+          false,
+          null,
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "bucket",
+            "user_id",
+            "window_start"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "document": {
       "columns": [
         [

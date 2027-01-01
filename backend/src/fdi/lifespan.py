@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 
 import structlog
 from fastapi import FastAPI
-from redis.asyncio import Redis
 
 from fdi.core.config import get_settings
 from fdi.core.logging import configure_logging
@@ -219,13 +218,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     app.state.candidates = CANDIDATES
 
-    # T7: per-Invitee limits. A lazy client -- no connection until the first
-    # metered request -- so an unreachable Redis does not stop boot, matching
-    # the bucket reasoning above; a metered request then fails loudly (500)
-    # rather than admitting work it cannot count.
-    redis = Redis.from_url(settings.rate_limit_redis_url or settings.result_backend)
+    # T7: per-Invitee limits. The quota has its own connection pool: it is
+    # charged while the request holds a connection from the main one.
+    quota_engine = make_engine(settings.database_url)
     app.state.rate_limits = RateLimits(
-        quota=DailyQuota(redis, window_seconds=settings.rate_limit_window_seconds),
+        quota=DailyQuota(
+            make_session_factory(quota_engine),
+            window_seconds=settings.rate_limit_window_seconds,
+        ),
         jobs_per_day=settings.rate_limit_jobs_per_day,
         uploads_per_day=settings.rate_limit_uploads_per_day,
         max_concurrent_jobs=settings.rate_limit_max_concurrent_jobs,
@@ -246,5 +246,5 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             # Its own try: a notifier that fails to stop must not leave the
             # registry's LISTEN connection open.
             await app.state.llm_registry.close()
-        await redis.aclose()
+        await quota_engine.dispose()
         await engine.dispose()

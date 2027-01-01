@@ -80,7 +80,9 @@ async def submit_job(
         await session.commit()
     except Exception:
         # Nothing committed, so nothing will be spent: charge nothing.
-        await ratelimit.refund(limits, ratelimit.JOBS, user_id)
+        await ratelimit.refund(
+            limits, ratelimit.JOBS, user_id, window_start=quota.window_start
+        )
         raise
     await dispatcher.flush([outbox_id])
     log.info("job.queued", job_id=job_id, kind=kind)

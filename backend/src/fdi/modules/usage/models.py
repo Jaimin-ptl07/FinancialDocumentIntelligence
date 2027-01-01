@@ -1,5 +1,6 @@
 """Usage's ORM models: the usage ledgers (`ocr_usage_event`, `llm_usage_event`), what the
-costing reads, the daily spend cap and the spend alert sum."""
+costing reads, the daily spend cap and the spend alert sum. And the daily quota counters
+(`daily_quota`)."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -40,6 +41,19 @@ class OcrUsageEvent(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class DailyQuotaCount(Base):
+    """The units one Invitee has spent of one daily quota (`bucket`) in the
+    window starting at `window_start`. Rows are short-lived: the relay purges
+    windows older than a week."""
+
+    __tablename__ = "daily_quota"
+
+    bucket: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    window_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
 class LlmUsageEvent(Base):

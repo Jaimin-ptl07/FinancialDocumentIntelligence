@@ -397,10 +397,10 @@ async def upload_report(
             on_created=audit,
         )
     except (CompanyCurationError, FiledElsewhere) as exc:
-        await refund(limits, UPLOADS, invitee_id)
+        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
         raise _upload_refused(exc) from exc
     except Exception:
-        await refund(limits, UPLOADS, invitee_id)
+        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
         raise
     set_quota_headers(response, quota)
 

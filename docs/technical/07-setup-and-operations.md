@@ -90,7 +90,7 @@ The maintainer's machine remaps postgres → 9512, redis → 9510, api → 9514 
 |---|---|---|---|
 | `postgres` | `postgres:18.4` | 5432 | All application data (see [04](04-data-stores.md)) |
 | `minio` | `ghcr.io/jaimin-ptl07/minio` (digest-pinned) | 9000, 9001 | Artifact store |
-| `redis` | `redis:8.8.0` | 6379 | Celery results, rate-limit counters |
+| `redis` | `redis:8.8.0` | 6379 | Celery result backend (nothing is stored there) |
 | `rabbitmq` | `rabbitmq:4.3.2-management` | 5672, 15672 | Celery broker |
 | `migrate` | backend image | — | One-shot: `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry` |
 | `api` | backend image | 8000 | FastAPI (`uvicorn fdi.main:app`) |
@@ -177,7 +177,7 @@ with dev values.
 | Costing | `FDI_OCR_COST_PER_PAGE_INR`, `FDI_LLM_INPUT_COST_PER_MTOK_USD`, `FDI_LLM_OUTPUT_COST_PER_MTOK_USD`, `FDI_USD_TO_INR_RATE` |
 | Schemas & eval | `FDI_EXTRACTION_SCHEMA_PATH` (the schema document the FOG loads; `/schema` edits it), `FDI_STANDARD_SCHEMA_PATH` (v4.3 system schema), `FDI_BENCHMARK_DIR`, `FDI_EXTRACTION_RUN_MAX_REPORTS` (10), `FDI_EXTRACTION_MAX_FIELDS_PER_CALL` (110), `FDI_EXTRACTION_FOLLOW_UP_ROUNDS` (2) |
 | Auth | `FDI_AUTH_SECRET`, `FDI_AUTH_ACCESS_TTL_SECONDS` (900), `FDI_AUTH_REFRESH_TTL_SECONDS`, `FDI_AUTH_COOKIE_PATH` (`/auth` in dev, `/api/auth` behind the edge) |
-| Limits | `FDI_RATE_LIMIT_*` (Redis URL, jobs/day 50, uploads/day 20, concurrent jobs 1, window, stale-job seconds), `FDI_DAILY_COST_CAP_INR` (500; 0 turns it off) |
+| Limits | `FDI_RATE_LIMIT_*` (jobs/day 50, uploads/day 20, concurrent jobs 1, window, stale-job seconds), `FDI_DAILY_COST_CAP_INR` (500; 0 turns it off) |
 | Agent runtime | `FDI_AGENT_*` budgets, lease and time limits, checkpoint and activity retention, `FDI_AGENT_EXTRACTION_APPROVAL_CELLS`, `FDI_OUTBOX_RELAY_INTERVAL_SECONDS` |
 | Model-call policy | `FDI_MODEL_TIMEOUT_SECONDS`, `FDI_MODEL_MAX_ATTEMPTS`, `FDI_MODEL_BACKOFF_*`, `FDI_MODEL_RETRY_AFTER_MAX_SECONDS`, `FDI_AGENT_MAX_MODEL_RETRIES` |
 | Observability | `FDI_SENTRY_DSN`, `FDI_TRACE_SAMPLE_RATIO`, `FDI_TRACE_CONTENT`, `FDI_LLM_TRACE_CONTENT`, `FDI_LLM_TRACE_CONTENT_MAX_CHARS`, `FDI_LANGFUSE_HOST`/`PUBLIC_KEY`/`SECRET_KEY`/`RETENTION_DAYS`/`UI_URL`, `FDI_ENV` (`local` or `prod`; `prod` refuses registry drafting), `FDI_RELEASE` |
