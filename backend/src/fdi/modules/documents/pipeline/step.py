@@ -5,9 +5,10 @@ and ends by recording the outcome together with the steps it makes due. Every wr
 conditional on the lease: a worker that lost it writes nothing more, and whoever holds
 the step now does the work.
 
-Nothing is redelivered by the broker. A worker that dies, or cannot record its
-outcome, leaves the step `running` with a heartbeat that goes stale; the sweep finds
-it, and the next attempt reuses a result that was already stored."""
+A message the broker delivers again finds the step claimed and does nothing. A worker
+that dies, or cannot record its outcome, leaves the step `running` with a heartbeat that
+goes stale; `sweep_lost_steps` finds it, and the next attempt reuses a result that was
+already stored."""
 
 import asyncio
 import uuid
@@ -20,11 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.models import StageStatus
-from fdi.modules.documents.pipeline.planning import waits_for
+from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect
+from fdi.modules.documents.pipeline.planning import must_wait
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.run import (
     BodyUsage,
+    StageOutput,
     body_services,
     execute_body,
     record_usage,
@@ -35,10 +38,14 @@ from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.processing import OPEN, settle_run
 from fdi.modules.jobs import LeaseLost, LeaseThread
+from fdi.observability.sentry import capture_failure
 
 log = structlog.get_logger(__name__)
 
 RECORD_RETRY_SECONDS: Final = 1.0
+
+# The one lane every step runs in, until Task 8 (#219) adds others.
+LANE: Final = "celery"
 
 # The kinds of failure known here. Task 7 (#218) classifies them all.
 MISSING_INPUT: Final = "missing_input"
@@ -49,9 +56,13 @@ async def run_step(
     step_id: str, *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     registry: StageRegistry, resolver: DagResolver, services: Mapping[str, object],
     database_url: str, lease_seconds: int, azure_model: str = "",
+    running_limit: int | None = None,
 ) -> tuple[str, ...]:
     """Deliver one queued step. Returns the ids of the steps its end made due; () when
     it was not this delivery's to run, or its lease was lost.
+
+    With `running_limit` steps running already it is given back. The dispatcher keeps to
+    the same limit, but after an outage more messages wait than it allows at once.
 
     A body that fails is an outcome, recorded and logged, not raised. What is raised
     is a failure to claim the step or to record how it ended."""
@@ -63,15 +74,34 @@ async def run_step(
     usage = BodyUsage()
     svcs = await body_services(stage.name, services, usage)
     token = str(uuid.uuid4())
+    if is_effect(stage):
+        svcs |= EffectAccess(
+            session_factory, store,
+            lambda s: StepRepository(s).check_lease(step_id, token)).as_services()
 
     # One short transaction under the Report's lock: no other step can start or finish
-    # between the checks, the claim and the key.
+    # between the checks, the claim and the key. Locks in this order: the Report, the
+    # step's row, the claims of the lane. Whoever holds the last waits for nothing more.
     async with session_factory() as s:
         registered, steps = RegistryRepository(s), StepRepository(s)
         await registered.lock_document(queued.doc_id)
         if await _must_wait(steps, resolver, step_id):
+            # This message is used up. Without another the step would wait out the
+            # resend time after the other one has finished.
+            await steps.unsend(step_id)
+            await s.commit()
             log.info("step.waiting", step_id=step_id, doc_id=queued.doc_id, stage=stage.name)
             return ()
+        if not await steps.lock_queued(step_id):
+            return ()
+        if running_limit is not None:
+            await steps.lock_claims(LANE)
+            if await steps.count_running() >= running_limit:
+                await steps.unsend(step_id)  # as above
+                await s.commit()
+                log.info("step.no_place", step_id=step_id, doc_id=queued.doc_id,
+                         stage=stage.name)
+                return ()
         lease = LeaseThread(lambda session: StepRepository(session).renew(step_id, token),
                             database_url=database_url, lease_seconds=lease_seconds)
         step = await steps.claim(step_id, token)
@@ -85,7 +115,7 @@ async def run_step(
             due = await settle_run(s, resolver, step.run_id)
             await s.commit()
             return due
-        source = await stage_input(s, stage, step.doc_id, history, svcs)
+        source = await stage_input(s, stage, step.doc_id, history, svcs, run_id=step_id)
         await steps.record_input(step_id, token, stage_version=stage.version,
                                  input_hash=source.input_hash)
         await s.commit()
@@ -100,7 +130,7 @@ async def run_step(
         with lease:
             try:
                 lease.check()  # not `still_ours`: no paid work starts in doubt
-                output = await stored_output(store, source.key)
+                output = await stored_output(store, stage, source.key)
                 if output is None:
                     output = await execute_body(
                         stage, source, doc_id=step.doc_id, run_id=step_id,
@@ -112,6 +142,7 @@ async def run_step(
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
+                capture_failure(exc)
                 return await ending.failed(CODE_ERROR, repr(exc))
             await still_ours()
             return await ending.finished(output, source.key)
@@ -128,16 +159,21 @@ async def _must_wait(steps: StepRepository, resolver: DagResolver, step_id: str)
     if step is None or step.processing_run_id is None:
         return False  # the claim finds nothing
     attempts = await steps.latest_attempts(step.processing_run_id)
-    return waits_for(resolver, step.stage_name,
+    return must_wait(resolver, step.stage_name,
                      [name for name, other in attempts.items() if other.status in OPEN])
 
 
 def _input_problem(resolver: DagResolver, history: RunHistory, stage: str) -> str | None:
     """Why the step cannot be made from what its dependencies hold now. Nothing that
-    could change this is pending, or the step would be waiting."""
-    missing = [d for d in resolver.dependencies(stage) if not history.get(d)]
+    could change this is pending, or the step would be waiting. An effect uses an input
+    that is out of date: Reports read long ago must be correctable, and to make it again
+    could cost money nobody asked to spend."""
+    missing = [d for d in resolver.dependencies(stage)
+               if not history.get(d) and not resolver.is_effect(d)]
     if missing:
         return f"{stage} needs {', '.join(missing)}, which has no completed run"
+    if resolver.is_effect(stage):
+        return None
     unsettled = resolver.unsettled(history)
     outdated = [d for d in resolver.dependencies(stage) if d in unsettled]
     if outdated:
@@ -157,9 +193,10 @@ class _Ending:
         self._resolver, self._usage, self._azure_model = resolver, usage, azure_model
         self._due: tuple[str, ...] = ()
 
-    async def finished(self, output_hash: str, artifact_key: str) -> tuple[str, ...]:
+    async def finished(self, output: StageOutput, artifact_key: str) -> tuple[str, ...]:
         return await self._record(lambda steps: steps.finish(
-            self._step.id, self._token, output_hash=output_hash, artifact_key=artifact_key))
+            self._step.id, self._token, output_hash=output.output_hash,
+            artifact_key=artifact_key, gaps=output.gaps))
 
     async def failed(self, kind: str, error: str) -> tuple[str, ...]:
         # A retry (Task 7) is queued in this same write, after `fail`: `settle_run`

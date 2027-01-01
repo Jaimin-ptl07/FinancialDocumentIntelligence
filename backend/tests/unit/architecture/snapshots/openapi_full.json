@@ -18120,7 +18120,7 @@
     },
     "/docs/{doc_id}/reprocess": {
       "post": {
-        "description": "Dispatch `from_stage`; its successors chain themselves once it finishes.\n\nA thin slice of `resolver.plan(from_stage)`: only the requested stage is\npublished here, not its whole downstream plan.",
+        "description": "Run `from` again and then everything after it, in the Report's open Processing\nrun or a new one. 422 for a stage that does not exist.",
         "operationId": "reprocess_docs__doc_id__reprocess_post",
         "parameters": [
           {
@@ -19327,7 +19327,7 @@
     },
     "/ping-job": {
       "post": {
-        "description": "Persist the document, publish a \"ping\" stage run. The worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.\n\nPublishing goes through an injected `StageDispatcher` rather than an inline\n`from fdi.<module> import run_stage_task`. That import was a real\nlayering violation, not a formality: `api` and `workers` are independent\nsiblings, and a function-local import evades the eye but not the import\ngraph -- lint-imports reported it at this line. The seam lives in\n`fdi.<module>`, below both, and the concrete task is chosen in\n`api/app.py`'s lifespan.",
+        "description": "Persist the document and its \"ping\" step together. A worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.",
         "operationId": "create_ping_job_ping_job_post",
         "responses": {
           "202": {

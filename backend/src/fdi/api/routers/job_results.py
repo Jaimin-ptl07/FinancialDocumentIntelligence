@@ -61,7 +61,7 @@ async def get_job(
         status=run.status,
         artifact_key=run.artifact_key,
         artifact_url=artifact_url,
-        error=run.error,
+        error=run.failure,
     )
 
 

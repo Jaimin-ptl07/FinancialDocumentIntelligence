@@ -12,12 +12,31 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import StageRun, StageStatus
-from fdi.modules.documents.pipeline.planning import ready_steps, run_plan, waits_for
+from fdi.modules.documents.pipeline.planning import (
+    ready_steps,
+    run_plan,
+    waits_for,
+    with_effects,
+)
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 
 OPEN = frozenset({StageStatus.QUEUED, StageStatus.RUNNING})
+
+
+class ReportGone(ValueError):
+    """The Report was deleted before the request reached it."""
+
+    def __init__(self, doc_id: str) -> None:
+        super().__init__(f"no document {doc_id}")
+
+
+class ReportBusy(ValueError):
+    """The Report has an open Processing run, which a limited request may not join."""
+
+    def __init__(self, doc_id: str) -> None:
+        super().__init__(f"document {doc_id} is being processed")
 
 
 @dataclass(frozen=True)
@@ -39,20 +58,31 @@ async def request_processing(
     requested_by: str | None = None,
     correlation_id: str = "",
     retry_of: str | None = None,
+    only: Collection[str] | None = None,
 ) -> RequestedRun:
     """Ask for `from_stage` and everything after it, in the Report's open Processing
-    run or a new one. `from_stage` runs even when its result is current."""
+    run or a new one. `from_stage` runs even when its result is current. An effect starts
+    at once if it has its inputs, whatever is being made again before it.
+
+    With `only`, the run covers exactly those steps: nothing after them, and no repair of
+    what they need, so the caller checks first that their inputs are current. It is
+    always a new run, and `ReportBusy` is raised while another is open: that one would
+    go on to steps the request must not start, or never count as complete."""
     if from_stage not in resolver.topological_order():
         raise ValueError(f"unknown stage {from_stage!r}")
+    if only is not None and from_stage not in only:
+        raise ValueError(f"only {sorted(only)}, which does not include {from_stage!r}")
     registry, steps = RegistryRepository(s), StepRepository(s)
     await registry.lock_document(doc_id)
     document = await registry.get_document(doc_id)
     if document is None:
-        raise ValueError(f"no document {doc_id}")
+        raise ReportGone(doc_id)
 
-    history = await registry.completed_history(doc_id)
-    plan = run_plan(resolver, history, from_stage)
     run = await steps.open_run(doc_id)
+    if run is not None and only is not None:
+        raise ReportBusy(doc_id)
+    history = await registry.completed_history(doc_id)
+    plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
     created = run is None
     if run is None:
         run = await steps.create_run(
@@ -65,7 +95,7 @@ async def request_processing(
 
     attempts = await steps.latest_attempts(run.id)
     open_steps = _open(attempts)
-    repairs = set(resolver.repairs(history, from_stage))
+    repairs = set(resolver.repairs(history, from_stage)) if only is None else set()
     if from_stage in open_steps and attempts[from_stage].status == StageStatus.RUNNING:
         await steps.request_rerun(attempts[from_stage])
 
@@ -74,7 +104,8 @@ async def request_processing(
     # nothing else would show that it is owed.
     asked = (repairs | {from_stage}) - open_steps
     due = [name for name in _ordered(resolver, asked)
-           if not waits_for(resolver, name, open_steps | asked)]
+           if _at_once(resolver, history, name)
+           or not waits_for(resolver, name, open_steps | asked)]
     run.requested_steps = _ordered(resolver, asked.union(run.requested_steps) - set(due))
     step_ids = [
         await steps.queue_step(run_id=run.id, doc_id=doc_id, stage=name,
@@ -102,16 +133,21 @@ async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tup
     history = await registry.completed_history(run.doc_id)
     attempts = await steps.latest_attempts(run_id)
     unsettled = resolver.unsettled(history)
-    plan, open_steps = frozenset(run.plan), _open(attempts)
+    plan, open_steps = with_effects(resolver, run.plan), _open(attempts)
+    if not plan <= set(run.plan):
+        run.plan = _ordered(resolver, plan)
     stopped = _stopped(resolver, history, attempts)
     # Asked for by name, so they run even when their result is current.
     asked = {name for name, step in attempts.items() if step.rerun_requested}
     asked = asked.union(run.requested_steps) - open_steps
-    can_run = {name for name in asked if unsettled.isdisjoint(resolver.dependencies(name))}
+    at_once = {name for name in asked if _at_once(resolver, history, name)}
+    can_run = at_once | {
+        name for name in asked
+        if not resolver.is_effect(name) and unsettled.isdisjoint(resolver.dependencies(name))}
     can_run.update(ready_steps(resolver, history, plan=plan, open_steps=open_steps,
                                stopped=stopped))
     due = [name for name in _ordered(resolver, can_run)
-           if not waits_for(resolver, name, open_steps | can_run)]
+           if name in at_once or not waits_for(resolver, name, open_steps | can_run)]
     step_ids = [
         await steps.queue_step(run_id=run_id, doc_id=run.doc_id, stage=name,
                                correlation_id=run.correlation_id or "")
@@ -127,6 +163,11 @@ async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tup
             run, "stopped" if unfinished else "with_gaps" if gaps else "complete", gaps)
     await s.flush()
     return tuple(step_ids)
+
+
+def _at_once(resolver: DagResolver, history: RunHistory, name: str) -> bool:
+    """Whether a step that was asked for by name starts without waiting for others."""
+    return resolver.is_effect(name) and resolver.has_inputs(history, name)
 
 
 def _ordered(resolver: DagResolver, names: Collection[str]) -> list[str]:

@@ -83,6 +83,7 @@ class Worker(Report):
         self.usage: list[str] = []
         self.pages: list[int] = []
         self.failed_runs: list[str] = []
+        self.running_elsewhere = 0
         self.lease = Lease(self)
 
     # -- the session and the repositories ----------------------------------------
@@ -114,6 +115,20 @@ class Worker(Report):
     async def get_step(self, step_id: str) -> StageRun | None:
         return next((s for s in self.steps if s.id == step_id), None)
 
+    async def unsend(self, step_id: str) -> None:
+        step = await self.get_step(step_id)
+        assert step is not None
+        step.dispatched_at = None
+
+    async def lock_queued(self, step_id: str) -> bool:
+        step = await self.get_step(step_id)
+        return step is not None and step.status == "queued"
+
+    async def lock_claims(self, lane: str) -> None: ...
+
+    async def count_running(self) -> int:
+        return self.running_elsewhere + sum(s.status == "running" for s in self.steps)
+
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         step = await self.get_step(step_id)
         if step is None or step.status != "queued":
@@ -123,6 +138,11 @@ class Worker(Report):
                            step.stage_name, 1, "")
 
     async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
+
+    async def check_lease(self, step_id: str, token: str) -> None:
+        step = await self.get_step(step_id)
+        if step is None or (step.status, step.lease_token) != ("running", token):
+            raise LeaseLost(step_id)
 
     async def finish(self, step_id: str, token: str, **values: Any) -> bool:
         return await self._end(step_id, token, "done", values)
@@ -160,11 +180,12 @@ class Worker(Report):
     def id_of(self, stage: str) -> str:
         return [s.id for s in self.steps if s.stage_name == stage][-1]
 
-    async def deliver(self, stage: str) -> tuple[str, ...]:
+    async def deliver(self, stage: str, *, running_limit: int | None = None
+                      ) -> tuple[str, ...]:
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
             registry=self.registry, resolver=self.resolver, services={}, database_url="",
-            lease_seconds=120)
+            lease_seconds=120, running_limit=running_limit)
 
     async def drain(self) -> None:
         while names := self.queued():
@@ -258,8 +279,12 @@ async def test_a_step_waits_for_one_requested_after_it_was_queued(worker: Worker
     await worker.request("c")
     assert worker.queued() == ["d", "c"]
 
+    d = await worker.get_step(worker.id_of("d"))
+    assert d is not None
+    d.dispatched_at = worker.now()
     assert await worker.deliver("d") == ()
     assert worker.queued() == ["d", "c"], "still owed"
+    assert d.dispatched_at is None, "its message is used up: sent again once `c` is done"
     worker.stages["c"].output = {"made": "c again"}
     worker.store.objects.clear()
     worker.store.objects.update({s.artifact_key: {} for s in worker.steps
@@ -304,7 +329,12 @@ async def test_a_step_does_not_run_on_an_input_that_could_not_be_rebuilt(
     assert worker.runs[-1].outcome == "stopped"
 
 
-async def test_a_body_that_fails_is_recorded_with_its_charges(worker: Worker) -> None:
+async def test_a_body_that_fails_is_recorded_with_its_charges(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    to_sentry: list[BaseException] = []
+    monkeypatch.setattr(step_module, "capture_failure", to_sentry.append)
+
     def boom() -> None:
         raise KeyError("boom")
 
@@ -314,6 +344,7 @@ async def test_a_body_that_fails_is_recorded_with_its_charges(worker: Worker) ->
     [step] = worker.steps
     assert (step.status, step.error_kind) == ("failed", "code_error")
     assert step.error == "KeyError('boom')"
+    assert [repr(e) for e in to_sentry] == ["KeyError('boom')"]
     assert worker.usage == [step.id]
     assert worker.runs[-1].outcome == "stopped"
 
@@ -457,3 +488,17 @@ async def test_an_error_in_the_finish_is_raised_and_leaves_nothing(worker: Worke
     with pytest.raises(RuntimeError, match="a bug"):
         await worker.deliver("a")
     assert worker.states("a") == ["running"] and worker.queued() == [] and worker.usage == []
+
+
+async def test_a_step_beyond_the_limit_is_given_back(worker: Worker) -> None:
+    """After an outage more messages wait than may run. The step is sent again once a
+    place is free, so it must not count as sent."""
+    await worker.request("a")
+    step = worker.steps[-1]
+    step.dispatched_at = worker.now()
+    worker.running_elsewhere = 2
+    assert await worker.deliver("a", running_limit=2) == ()
+    assert (step.status, step.dispatched_at) == ("queued", None)
+    assert worker.stages["a"].calls == 0
+    worker.running_elsewhere = 1
+    assert len(await worker.deliver("a", running_limit=2)) == 2

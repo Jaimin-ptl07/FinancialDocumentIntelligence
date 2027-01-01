@@ -15,9 +15,12 @@ from urllib.parse import urlsplit, urlunsplit
 import pytest
 import sqlalchemy
 from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.db.bounded import BoundedTransactions
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
+from fdi.infrastructure.db.errors import connection_failed
 from fdi.modules.documents import (
     DagResolver,
     DocumentRepository,
@@ -29,6 +32,7 @@ from fdi.modules.documents.models import ProcessingRun, StageRun
 from fdi.modules.documents.pipeline import step as step_module
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.step import run_step
+from fdi.modules.documents.repositories import registry as registry_module
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.modules.usage.models import LlmUsageEvent
@@ -103,12 +107,14 @@ class Report:
         return [(s.stage_name, s.status) for s in await self.steps()]
 
     async def deliver(self, stage: str, *, lease_seconds: int = 120, session_factory=None,
-                      database_url: str | None = None) -> tuple[str, ...]:
+                      database_url: str | None = None, running_limit: int | None = None
+                      ) -> tuple[str, ...]:
         step = (await self.steps(stage))[-1]
         return await asyncio.wait_for(run_step(
             step.id, session_factory=session_factory or self.sf, store=self.store,
             registry=self.registry, resolver=self.resolver, services={},
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
+            running_limit=running_limit,
         ), timeout=90)
 
     async def drain(self) -> None:
@@ -348,6 +354,33 @@ async def test_a_step_starts_when_it_holds_the_lock(report: Report) -> None:
     await delivery
     [step] = await report.steps("a")
     assert step.started_at is not None and step.started_at >= released
+
+
+@pytest.mark.parametrize("take", ["lock_document", "try_lock_document"])
+async def test_a_worker_frozen_with_the_reports_lock_does_not_keep_it(
+    report: Report, monkeypatch: pytest.MonkeyPatch, take: str
+) -> None:
+    monkeypatch.setattr(registry_module, "IDLE_LIMIT", "1s")
+    async with report.sf() as frozen:
+        await getattr(RegistryRepository(frozen), take)(report.id)
+        async with report.sf() as s:
+            await asyncio.wait_for(RegistryRepository(s).lock_document(report.id), timeout=20)
+        with pytest.raises(DBAPIError) as ended:
+            await frozen.execute(select(1))
+        assert connection_failed(ended.value)
+        await frozen.invalidate()
+
+
+async def test_a_renewal_may_not_stand_idle_either(report: Report) -> None:
+    """Frozen between its write and its commit, it would keep the sweep from the step."""
+    transactions = BoundedTransactions(report.database_url)
+    try:
+        limit = await transactions.run(
+            lambda s: s.scalar(sqlalchemy.text("SHOW idle_in_transaction_session_timeout")),
+            seconds=10)
+    finally:
+        await transactions.close()
+    assert limit == "1min"
 
 
 async def test_a_step_that_is_not_due_is_not_claimed(report: Report) -> None:

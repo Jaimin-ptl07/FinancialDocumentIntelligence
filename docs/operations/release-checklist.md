@@ -16,8 +16,45 @@ These checks are required before a deploy that changes anything under `backend/s
 6. **Before migration 0041** (Processing runs): stop all workers before running migration 0041. It marks every `running` step as failed with kind `interrupted`; a step a live worker finishes afterwards would be `done` and still carry that kind.
 7. **After deploy**: `dc exec api fdi-agent health` exits 0, and a Sentry trace of one `/ask` shows the run's spans under the request.
 
+## Steps of Reports sent from Postgres (#216)
+
+From this release a Report's work is rows in `stage_run` (`queued`), not messages in RabbitMQ. It needs `outbox-relay` running: without it, lost steps are not recovered. Nothing is reprocessed by the deploy itself.
+
+**Deploy.**
+
+1. Let running Reports finish if you can: a step that is stopped starts again from its beginning, at its own cost.
+2. Stop everything that processes Reports, old workers above all. One that stays up takes `fdi.run_step` messages it does not know and throws them away; the step is then sent again five minutes later.
+   `dc stop api worker agent-worker outbox-relay`
+3. `dc pull && dc up -d` (locally `dc up -d --build`). `migrate` runs first. Messages of the old release that are still in RabbitMQ become requests.
+4. Check: upload one Report. `dc logs --since 5m outbox-relay worker` shows no repeated `outbox.relay_tick_failed`, `step.dispatch_failed` or `step.publish_failed`, and
+   ```sh
+   dc exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+     "select status, count(*), min(created_at) from stage_run where processing_run_id is not null group by 1"'
+   ```
+   shows at most `FDI_STEP_LIMIT_TOTAL` (2) `running`.
+5. A step that was running at step 2 was marked `interrupted` if this deploy ran migration 0041; if an earlier deploy ran it, the step still says `running`. Its message normally goes back to RabbitMQ when the old worker stops, and then becomes a request. Check that none was left behind:
+   ```sql
+   select old.doc_id, old.stage_name from stage_run old
+   where old.processing_run_id is null
+     and (old.status = 'running' or old.error_kind = 'interrupted')
+     and not exists (select 1 from processing_run r where r.doc_id = old.doc_id);
+   ```
+   For each row, once the workers are idle: `POST /docs/<doc_id>/reprocess?from=<stage_name>`.
+
+**Filing and facts are steps too (#217).** Deploy as above: everything stopped first, as an old worker does not know the steps `company_link` and `facts`. A Report that is being processed across the deploy gets both by itself. The release before did that work just after a step had ended, so a Report whose last step ended as its worker was stopped can have been left out. Make up for it once, after the deploy; it costs nothing: `dc exec worker fdi-companies backfill`, and when its steps are done `dc exec worker fdi-facts backfill`. Old Reports are not reprocessed, and do not count as incomplete for want of the two steps.
+
+**Roll back.** The old release does not know queued steps, or not `company_link` and `facts`. It would leave them, and their Reports would stay "being processed" for ever, so end them first, with the NEW image:
+
+1. `dc stop api worker agent-worker outbox-relay`
+2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints a line `<doc_id> <stage>` for each stage an unfinished Report has to start again from: its topmost steps that had not finished. Reports that reprocessing is wrong for are not in the file for that step; the command names them on the terminal. They are the ones with an unfinished `fdi-companies backfill`, and the ones that only had still to be filed or to have their figures stored. Note whether it named any.
+3. Only if the older release comes before migration 0041: `dc run --rm --no-deps api alembic downgrade 0040`. This drops the Processing runs, and the daily quota counters with them. The old `migrate` does not start on a schema it does not know.
+4. Check out the previous SHA, set its `IMAGE_TAG`, `dc pull && dc up -d`. Its workers log `Received unregistered task` for each `fdi.run_step` message left in RabbitMQ and drop it: expected.
+5. If step 2 named Reports for the backfills, or a `company_link` or `facts` step had failed in a run that was already closed: `dc exec worker fdi-companies backfill`, and when its steps are done `dc exec worker fdi-facts backfill`. Both are free. In the older release the first runs the `issuer` stage by itself and nothing after it. Do not reprocess those Reports from `issuer`: the older release would go on to `fog_mapping`, which is paid for.
+6. For each line in the file: `POST /docs/<doc_id>/reprocess?from=<stage>`. Do not start from `ocr` instead. A stored result is reused only if the older release would make it from the same inputs with the same stage version, prompt, model and taxonomy; otherwise it is made again, and `ocr`, `semantic` and `fog_mapping` are paid for. The listed stages and everything after them run again under the same rule: a paid one among them is paid for, unless its stored result still fits.
+
 ## One-time notes
 
+- **`FDI_EXTRACTION_SCHEMA_PATH` must be set in `.env`.** `docker/compose.yml` passes it on without a default, so without it the containers get an empty path. Unless an edited schema is stored in MinIO, processing then finishes without making any figures. Check before a deploy: `dc config | grep FDI_EXTRACTION_SCHEMA_PATH` must show a path.
 - **Daily quotas move from Redis to Postgres (#230).** Counters start again once at this deploy, so an Invitee who had used up a daily limit gets a full one. The old `fdi:quota:*` keys in Redis expire by themselves. `FDI_RATE_LIMIT_REDIS_URL` is no longer a setting: a line left in `.env` is ignored and can be deleted at leisure.
 
 `dc` above is shorthand for the deployment's Compose command, run from the repo root. Locally that is `docker compose -f docker/compose.yml --env-file .env` (add `-f docker/compose.override.yml` if you keep a local port-remap file); on the production host it is the `dc` the deploy-day runbook defines (`sudo docker compose -f docker/compose.prod.yml --env-file .env --profile graph`, run from `/opt/fdi`). For example, locally in bash:
