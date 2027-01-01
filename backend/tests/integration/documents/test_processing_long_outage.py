@@ -1,5 +1,6 @@
-"""An outage of half an hour, with and without the circuit breakers (E2 spec §10: P2). See
-test_processing_failures.py for how scenarios are written.
+"""What needs a cluster with settings of its own (E2 spec §10): an outage of half an hour,
+with and without the circuit breakers (P2), and a lost worker when Azure's steps have a lane
+of their own. See test_processing_failures.py for how scenarios are written.
 """
 
 from __future__ import annotations
@@ -8,9 +9,25 @@ import asyncio
 
 import pytest
 
-from tests.harness.processing.bounds import OUTAGE_ATTEMPTS
-from tests.harness.processing.outcomes import STEPS, most_attempts, needing_retry, steps_of
-from tests.harness.processing.situations import new_report, prove, reach, setting_up
+from tests.harness.processing.bounds import LOST_STEP, OUTAGE_ATTEMPTS
+from tests.harness.processing.fake_azure import asks_for_a_label
+from tests.harness.processing.outcomes import (
+    STEPS,
+    assert_clean,
+    most_attempts,
+    needing_retry,
+    repeated_paid_calls,
+    steps_of,
+)
+from tests.harness.processing.situations import (
+    has_happened,
+    new_report,
+    prove,
+    reach,
+    recover,
+    setting_up,
+    upload,
+)
 from tests.harness.processing.waiting import Snapshot
 
 pytestmark = [pytest.mark.integration, pytest.mark.harness(epic="E2")]
@@ -64,3 +81,27 @@ async def test_p2_ten_reports_and_an_outage_of_half_an_hour(
                   f"{azure.faulted['vectors']} requests were refused")
     if breakers == "on":
         assert retry == 0 and most <= OUTAGE_ATTEMPTS
+
+
+async def test_f2_lanes_the_worker_of_azures_lane_killed_during_semantic(
+    clusters, azure, scenario
+) -> None:
+    scenario.row("F2-lanes", fault="two lanes; `azure-worker` killed during `semantic`, in its "
+                                   "5th call",
+                 expected="recovered; at most the call it was in is repeated", epic="E2")
+    c = await clusters.get(env={"FDI_SPLIT_LANES": "true"})
+    azure.delay("chat", 3, only=asks_for_a_label)
+    doc = await upload(c)
+    await has_happened("semantic is in its 5th call", lambda: len(azure.labels.answered) >= 5)
+    await reach(c, lambda s: s.latest(doc, "semantic") == "running")
+    killed_at = await c.stores.now()
+    await c.kill("azure-worker")
+    azure.delay("chat", 0)
+    await c.start("azure-worker")
+
+    await recover(c, azure, scenario, doc, step="semantic", since=killed_at, within=LOST_STEP)
+    runs = [s for s in await c.stores.steps(doc) if s["stage_name"] == "semantic"]
+    assert [s["error_kind"] for s in runs] == ["worker_lost", None], "the other worker had it"
+    repeated = repeated_paid_calls(azure)
+    assert repeated <= 1, f"{repeated} model calls were paid for twice"
+    await assert_clean(c, azure, doc)
