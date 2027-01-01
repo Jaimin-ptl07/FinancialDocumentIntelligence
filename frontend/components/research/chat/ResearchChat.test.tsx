@@ -132,6 +132,31 @@ describe("ResearchChat", () => {
     await waitFor(() => expect(posted).toEqual([{ message: "What was revenue?" }]));
   });
 
+  it("sends a first question again with the key it had, so it starts once", async () => {
+    const keys: (string | null)[] = [];
+    handlers([]);
+    server.use(
+      http.post(`${V1}/conversations`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return HttpResponse.json(conversation, { status: 201 });
+      }),
+      http.post(`${V1}/conversations/cv1/messages`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return keys.length === 2
+          ? HttpResponse.error()
+          : HttpResponse.json({ conversation_id: "cv1", message_id: "m1", run_id: "r1", job_id: "j1", status: "queued", title: "x" }, { status: 202 });
+      }),
+    );
+    renderWithQuery(<ResearchChat conversationId={null} />);
+    await userEvent.type(await screen.findByLabelText("Your question"), "What was revenue?{Enter}");
+    await waitFor(() => expect(keys).toHaveLength(2));
+    await screen.findByRole("alert");
+    await userEvent.type(screen.getByLabelText("Your question"), "{Enter}");
+    await waitFor(() => expect(keys).toHaveLength(4));
+    expect(keys[0]).toBeTruthy();
+    expect(new Set(keys).size).toBe(1);
+  });
+
   it("opens the scope for a comparison that still needs its Companies", async () => {
     handlers([]);
     renderWithQuery(<ResearchChat conversationId={null} />);

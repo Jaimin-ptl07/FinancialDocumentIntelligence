@@ -19,6 +19,12 @@ const json = (method: string, body: unknown): RequestInit & { method: string } =
   body: JSON.stringify(body),
 });
 
+/** For what starts work. `key`: from `useSendOnce` (lib/sendOnce). */
+const keyed = (key: string, init: RequestInit & { method: string }) => ({
+  ...init,
+  headers: { ...(init.headers as Record<string, string>), "idempotency-key": key },
+});
+
 const qs = (params: Record<string, string | number | boolean | string[] | null | undefined>) => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -227,13 +233,13 @@ export const discardDraft = (schemaId: string, revision: number) =>
 export const planExtraction = (body: In["ExtractionIn"]) =>
   request<S.ExtractionPlan>(`${V1}/extractions/plan`, json("POST", body));
 
-export const startExtraction = (body: In["ExtractionIn"]) =>
-  request<S.ExtractionRunAccepted>(`${V1}/extractions`, json("POST", body));
+export const startExtraction = (body: In["ExtractionIn"], key: string) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions`, keyed(key, json("POST", body)));
 
 /** A new run that reads only the Fields `runId` failed to read. Refused
  *  (409) when that run had no failed read. */
-export const retryExtraction = (runId: string) =>
-  request<S.ExtractionRunAccepted>(`${V1}/extractions/${enc(runId)}/retry`, { method: "POST" });
+export const retryExtraction = (runId: string, key: string) =>
+  request<S.ExtractionRunAccepted>(`${V1}/extractions/${enc(runId)}/retry`, keyed(key, { method: "POST" }));
 
 /** The caller's runs, newest first, with summary counts (#87): one schema's,
  *  one published version's, or only draft (`use_draft: true`) runs. */
@@ -334,8 +340,8 @@ export const runEventsPath = (runId: string) => `${V1}/agent-runs/${enc(runId)}/
 export const cancelAgentRun = (runId: string) =>
   request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/cancel`, { method: "POST" });
 
-export const resumeAgentRun = (runId: string) =>
-  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, { method: "POST" });
+export const resumeAgentRun = (runId: string, key: string) =>
+  request<S.AgentRun>(`${V1}/agent-runs/${enc(runId)}/resume`, keyed(key, { method: "POST" }));
 
 /** Approve or reject a run's pending Approval, with an optional note (#85). */
 export const decideApproval = (
@@ -369,8 +375,8 @@ export const listConversations = (
 export const getConversation = (conversationId: string) =>
   request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`);
 
-export const createConversation = (body: In["ConversationIn"]) =>
-  request<S.Conversation>(`${V1}/conversations`, json("POST", body));
+export const createConversation = (body: In["ConversationIn"], key: string) =>
+  request<S.Conversation>(`${V1}/conversations`, keyed(key, json("POST", body)));
 
 export const updateConversation = (conversationId: string, body: In["ConversationPatchIn"]) =>
   request<S.Conversation>(`${V1}/conversations/${enc(conversationId)}`, json("PATCH", body));
@@ -390,8 +396,8 @@ export const listMessages = (conversationId: string) =>
     `${V1}/conversations/${enc(conversationId)}/messages`,
   );
 
-export const postMessage = (conversationId: string, body: In["MessageIn"]) =>
-  request<S.Posted>(`${V1}/conversations/${enc(conversationId)}/messages`, json("POST", body));
+export const postMessage = (conversationId: string, body: In["MessageIn"], key: string) =>
+  request<S.Posted>(`${V1}/conversations/${enc(conversationId)}/messages`, keyed(key, json("POST", body)));
 
 export const conversationEventsPath = (conversationId: string) =>
   `${V1}/conversations/${enc(conversationId)}/events`;
@@ -425,13 +431,13 @@ export const listSessionEvidence = (sessionId: string) =>
 export const getSessionResults = (sessionId: string) =>
   request<S.SessionResults>(`${V1}/research/${enc(sessionId)}/results`);
 
-export const postSessionMessage = (sessionId: string, body: In["MessageIn"]) =>
-  request<S.Posted>(`${V1}/research/${enc(sessionId)}/messages`, json("POST", body));
+export const postSessionMessage = (sessionId: string, body: In["MessageIn"], key: string) =>
+  request<S.Posted>(`${V1}/research/${enc(sessionId)}/messages`, keyed(key, json("POST", body)));
 
 // ---------------------------------------------------------- Research reports
 
-export const generateResearchReport = (body: In["ReportIn"]) =>
-  request<S.ResearchReportAccepted>(`${V1}/research-reports`, json("POST", body));
+export const generateResearchReport = (body: In["ReportIn"], key: string) =>
+  request<S.ResearchReportAccepted>(`${V1}/research-reports`, keyed(key, json("POST", body)));
 
 export const listResearchReports = (sessionId?: string) =>
   request<{ reports: S.ResearchReport[] }>(
@@ -584,8 +590,12 @@ export async function getRegistryEvalEstimate(kind: RegistryKind, name: string, 
 
 /** Queue the draft's eval (202). A 409 says why not: over the cap, another
  *  eval running, prod, or a review-only operation. */
-export async function startRegistryEval(kind: RegistryKind, name: string, includeJudge: boolean): Promise<S.RegistryEvalAccepted> {
-  const response = await authorizedFetch(`${draftPath(kind, name)}/draft/eval`, json("POST", { include_judge: includeJudge }));
+export async function startRegistryEval(
+  kind: RegistryKind, name: string, includeJudge: boolean, key: string,
+): Promise<S.RegistryEvalAccepted> {
+  const response = await authorizedFetch(
+    `${draftPath(kind, name)}/draft/eval`, keyed(key, json("POST", { include_judge: includeJudge })),
+  );
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryEvalAccepted;
 }

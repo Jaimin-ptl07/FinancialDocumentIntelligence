@@ -42,6 +42,7 @@ import {
   useSessionGeneration,
   useUnsavedEdits,
 } from "@/lib/llmRegistry";
+import { useSendOnce } from "@/lib/sendOnce";
 import { Button, EmptyState, ErrorState, Input, StatusPill, cn, type PillTone } from "@/components/ui";
 import { rekeyWarning } from "./ModelDraft";
 import { asRecord, asStrings, card, codeBox, list, refusal, soft, subhead, useRegistryRefresh, type Json } from "./shared";
@@ -291,8 +292,11 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
   const rekey = draft.kind === "model" && model.data?.draft
     ? rekeyWarning(operation, model.data.live, model.data.draft) : null;
 
+  const sendOnce = useSendOnce();
   const start = useMutation({
-    mutationFn: () => startRegistryEval(draft.kind, draft.name, includeJudge),
+    // After another eval, the same one again is a new action.
+    mutationFn: () => sendOnce([draft.kind, draft.name, includeJudge, gate.latest_eval_id],
+      (key) => startRegistryEval(draft.kind, draft.name, includeJudge, key)),
     onSuccess: async (accepted) => {
       // Watched from the start: even a run that is over by its first read
       // moves the gate.
