@@ -99,6 +99,8 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
     crumbs.push({ label: "Conversation" });
   } else if (parts[0] === "schemas" && parts[1]) {
     crumbs.push({ label: "Schema", schemaId: parts[1] });
+  } else if (parts[0] === "processing" && parts[1]) {
+    crumbs.push({ label: "Batch" });
   }
 
   // The last crumb is the page itself: not a link.

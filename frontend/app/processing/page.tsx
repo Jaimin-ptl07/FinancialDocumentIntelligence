@@ -1,8 +1,8 @@
 "use client";
 
-/** Processing (#226): for admins, the state of the services that reading a
- *  Report needs, and every step that stopped, with its technical reason and
- *  Retry. */
+/** Processing, for admins: Batches (#229), and with `?tab=stopped` every step
+ *  that stopped, with its technical reason and Retry, and the state of the
+ *  services that reading a Report needs (#226). */
 
 import { ProcessingAdmin } from "@/components/processing/ProcessingAdmin";
 

@@ -65,6 +65,7 @@ describe("navigation", () => {
     expect(sectionOf("/prompts")?.label).toBe("Prompts & models");
     expect(breadcrumbsFor("/prompts")).toEqual([{ label: "Prompts & models" }]);
     expect(breadcrumbsFor("/processing")).toEqual([{ label: "Processing" }]);
+    expect(breadcrumbsFor("/processing/b1")).toEqual([{ label: "Processing", href: "/processing" }, { label: "Batch" }]);
   });
 
   it("has no trail outside the four sections", () => {

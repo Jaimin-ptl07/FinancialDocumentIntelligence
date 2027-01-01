@@ -1,40 +1,33 @@
 "use client";
 
-/** The Processing page. Anyone but an admin is told it is not for them, and
- *  nothing is asked for; the server refuses them all the same. */
+/** The Processing page: Batches, and the steps that stopped with the services
+ *  they need. The tab is `?tab=` in the address; without it, Batches. */
 
-import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
-import { EmptyState, ErrorState, PageTitle, SkeletonText, buttonClass } from "@/components/ui";
-import { useRegistryAccess } from "@/lib/llmRegistry";
+import { PageTitle, Tabs } from "@/components/ui";
 
+import { BatchList } from "./BatchList";
+import { ProcessingGate } from "./ProcessingGate";
 import { ServiceStates } from "./ServiceStates";
 import { StoppedSteps } from "./StoppedSteps";
 
+const TABS = [{ id: "batches", label: "Batches" }, { id: "stopped", label: "Stopped steps" }];
+
 export function ProcessingAdmin() {
-  const access = useRegistryAccess();
+  const router = useRouter();
+  const pathname = usePathname();
+  const tab = useSearchParams().get("tab") === "stopped" ? "stopped" : "batches";
   return (
-    <div className="flex flex-col gap-6 p-6 lg:p-8">
-      <PageTitle title="Processing"
-        description={access.isAdmin
-          ? "The steps of reading Reports that stopped, and the services these steps need."
-          : undefined} />
-      {!access.known ? (
-        <div aria-busy="true" aria-label="Checking your access"><SkeletonText lines={3} /></div>
-      ) : null}
-      {access.error ? <ErrorState title="Could not check your access" error={access.error}
-        retrying={access.retrying} onRetry={access.retry} /> : null}
-      {access.known && !access.isAdmin && !access.error ? (
-        <EmptyState title="Processing is for admins"
-          description="A Report's own page says how far it is, and lets you retry it."
-          action={<Link href="/companies" className={buttonClass()}>Go to Companies</Link>} />
-      ) : null}
-      {access.isAdmin ? (
-        <>
-          <ServiceStates />
-          <StoppedSteps />
-        </>
-      ) : null}
-    </div>
+    <ProcessingGate>
+      <PageTitle title="Processing" description="Reports processed together, and the steps of reading Reports that stopped." />
+      <Tabs label="Processing" items={TABS} value={tab}
+        onChange={(id) => router.replace(id === "stopped" ? `${pathname}?tab=stopped` : pathname, { scroll: false })}
+        renderPanel={(id) => (
+          <div className="flex flex-col gap-6 pt-5">
+            {id === "stopped" ? <><ServiceStates /><StoppedSteps /></> : <BatchList />}
+          </div>
+        )} />
+    </ProcessingGate>
   );
 }
