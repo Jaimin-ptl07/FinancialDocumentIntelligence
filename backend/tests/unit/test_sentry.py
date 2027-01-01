@@ -11,7 +11,7 @@ Why the tests below assert on tags rather than the log/`instance` plumbing:
 the id reaches Sentry through the SCOPE, not the structlog contextvar. The
 contextvar is provably empty by capture time on both paths -- the API
 middleware's `finally: clear_correlation_id()` runs while the exception is
-still unwinding past it, and `run_stage_task` clears in its own `finally`
+still unwinding past it, and `run_step_task` clears in its own `finally`
 before Celery's tracer sees the failure. Sentry, uniquely, keeps a per-request
 /per-task scope OBJECT alive across that unwind (asgi.py's `isolation_scope`
 and celery's `_wrap_tracer`), and a tag written to that object survives. The
