@@ -2,9 +2,10 @@
 
 `RegistryRepository.record_ocr_usage` and `DocumentRepository.delete` delegate to
 `UsageRepository` on the same session, and the delete keeps its order: the Report's
-lock, without which a step that ends meanwhile adds rows between the deletes, usage rows,
-then stage_run, then document, then one flush. No documents file builds or deletes
-a usage row itself."""
+lock, without which a step that ends meanwhile adds rows between the deletes, and its row,
+then what Azure may still charge for, the end of the Processing run, the usage rows, which
+stay without the Report, then stage_run, then document, then one flush. No documents
+file builds or deletes a usage row itself."""
 
 import ast
 from pathlib import Path
@@ -25,7 +26,8 @@ class _Session:
         self.log = log
 
     async def execute(self, stmt: Any) -> None:
-        self.log.append(f"execute:{stmt.table.name}")
+        what = stmt.table.name if hasattr(stmt, "table") else str(stmt).split("FROM ")[1]
+        self.log.append("execute:" + " ".join(what.split()))
 
     async def flush(self) -> None:
         self.log.append("flush")
@@ -38,8 +40,27 @@ class _FakeUsageRepository:
     async def record_ocr_usage(self, id: str, **kwargs: object) -> None:
         self.session.log.append(f"usage.record_ocr_usage:{id}:{sorted(kwargs.items())}")
 
-    async def delete_for_document(self, doc_id: str) -> None:
-        self.session.log.append(f"usage.delete_for_document:{doc_id}")
+    async def detach_from_document(self, doc_id: str) -> None:
+        self.session.log.append(f"usage.detach_from_document:{doc_id}")
+
+
+class _FakeOperations:
+    def __init__(self, session: _Session) -> None:
+        self.session = session
+
+    async def charge_before_deletion(self, doc_id: str) -> None:
+        self.session.log.append(f"ocr.charge_before_deletion:{doc_id}")
+
+
+class _FakeSteps:
+    def __init__(self, session: _Session) -> None:
+        self.session = session
+
+    async def open_run(self, doc_id: str) -> str | None:
+        return None if doc_id == "idle" else f"run of {doc_id}"
+
+    async def close_run(self, run: str, outcome: str) -> None:
+        self.session.log.append(f"close:{run}:{outcome}")
 
 
 class _FakeRegistry:
@@ -64,16 +85,22 @@ async def test_record_ocr_usage_goes_through_usage(monkeypatch: pytest.MonkeyPat
     ]
 
 
-async def test_delete_locks_the_report_and_drops_usage_rows_first(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("doc_id", ["d1", "idle"])
+async def test_delete_locks_the_report_and_keeps_what_was_spent(
+    monkeypatch: pytest.MonkeyPatch, doc_id: str,
 ) -> None:
     monkeypatch.setattr(documents_repo, "UsageRepository", _FakeUsageRepository)
-    monkeypatch.setattr(documents_repo, "RegistryRepository", _FakeRegistry, raising=False)
+    monkeypatch.setattr(documents_repo, "RegistryRepository", _FakeRegistry)
+    monkeypatch.setattr(documents_repo, "OcrOperationRepository", _FakeOperations)
+    monkeypatch.setattr(documents_repo, "StepRepository", _FakeSteps)
     log: list[str] = []
-    await DocumentRepository(_Session(log)).delete("d1")  # type: ignore[arg-type]
+    await DocumentRepository(_Session(log)).delete(doc_id)  # type: ignore[arg-type]
     assert log == [
-        "lock:d1",
-        "usage.delete_for_document:d1",
+        f"lock:{doc_id}",
+        "execute:document WHERE document.id = :id_1 FOR UPDATE",
+        f"ocr.charge_before_deletion:{doc_id}",
+        *([] if doc_id == "idle" else [f"close:run of {doc_id}:cancelled"]),
+        f"usage.detach_from_document:{doc_id}",
         "execute:stage_run",
         "execute:document",
         "flush",

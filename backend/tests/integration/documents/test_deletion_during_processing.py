@@ -51,18 +51,20 @@ async def somebody_waits_for_a_lock(report: Report) -> None:
 
 
 async def assert_gone(report: Report, run_id: str) -> None:
-    """No row is left but the Processing run, which the repair check closes."""
+    """No row is left but the Processing run, which the deletion closed. The repair check
+    finds nothing to do."""
     assert await report.steps() == []
     assert await report.charges() == 0
     async with report.sf() as s:
         assert await s.scalar(
             select(func.count()).select_from(Document).where(Document.id == report.id)) == 0
-        assert await settle_run(s, report.resolver, run_id) == ()
-        await s.commit()
-    async with report.sf() as s:
         run = await s.get(ProcessingRun, run_id)
         assert run is not None
         assert (run.doc_id, run.outcome) == (None, "cancelled")
+        assert run.finished_at is not None
+    async with report.sf() as s:
+        assert await settle_run(s, report.resolver, run_id) == ()
+        await s.commit()
     assert await report.steps() == []
 
 

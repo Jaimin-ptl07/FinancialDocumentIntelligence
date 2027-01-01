@@ -120,6 +120,17 @@ class OcrOperationRepository:
             await self.charge(operation, run_id=run_id, correlation_id=correlation_id,
                               uncertain=True)
 
+    async def charge_before_deletion(self, doc_id: str) -> None:
+        """The Report is being deleted: count what Azure may still have of it, in the
+        Processing run that sent it. Nobody will ask for the result."""
+        operation = await self.open(doc_id)
+        if operation is None:
+            return
+        sent_by = await StepRepository(self._s).get_step(operation.stage_run_id)
+        if sent_by is not None and sent_by.processing_run_id is not None:
+            await self.charge(operation, run_id=sent_by.processing_run_id,
+                              correlation_id=sent_by.correlation_id, uncertain=True)
+
     async def lost_count(self, doc_id: str) -> int:
         """How many PDFs were sent for the Report with no result to show for it, since a
         person last asked for `ocr` with Retry."""

@@ -81,7 +81,7 @@ def usage_cost_usd(e: type[LlmUsageEvent], prices: UsagePrices) -> ColumnElement
 class UsageRepository:
     """Writes the usage ledger (`llm_usage_event`, `ocr_usage_event`) and reads
     an owner's spend from it. Other modules write the ledger only through it
-    (R10.1): documents records OCR usage and drops a Report's rows here."""
+    (R10.1): documents records OCR usage and detaches a Report's rows here."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -203,17 +203,15 @@ class UsageRepository:
             .values(page_count=page_count, uncertain=False)
             .execution_options(synchronize_session=False))
 
-    async def delete_for_document(self, doc_id: str) -> None:
-        """Delete a Report's usage rows -- OCR first, then LLM -- on the caller's
-        session, without a flush: the caller deletes the rows they reference
-        (stage_run, then document) and flushes. Moved verbatim from documents'
-        `DocumentRepository.delete` (R10.1)."""
-        await self._s.execute(
-            delete(OcrUsageEvent).where(OcrUsageEvent.doc_id == doc_id)
-        )
-        await self._s.execute(
-            delete(LlmUsageEvent).where(LlmUsageEvent.doc_id == doc_id)
-        )
+    async def detach_from_document(self, doc_id: str) -> None:
+        """Before a Report and its steps are deleted: its usage rows stay, without saying
+        whose they were. The money was spent, so no total, and no Invitee's daily spend,
+        may shrink by a deletion."""
+        for event in (OcrUsageEvent, LlmUsageEvent):
+            await self._s.execute(
+                update(event).where(event.doc_id == doc_id)
+                .values(doc_id=None, stage_run_id=None)
+                .execution_options(synchronize_session=False))
 
 
 @dataclass(frozen=True)

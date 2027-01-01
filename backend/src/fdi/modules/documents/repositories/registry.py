@@ -106,6 +106,10 @@ class DocumentCostSummary(TypedDict):
     llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
+# What the steps' model calls are recorded as. Nothing else uses these sources.
+_STAGE_OF_SOURCE = {"semantic_classify": "semantic", "fog_mapping": "fog_mapping"}
+
+
 def _began_at() -> sqlalchemy.ColumnElement[datetime]:
     """When a run read its inputs. `created_at` is when it was asked for, which
     for a queued step is earlier; rows from before leases have only that."""
@@ -191,6 +195,13 @@ class RegistryRepository:
         await self.limit_idling()
         return bool(await self._s.scalar(
             select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
+
+    async def hold_document(self, doc_id: str) -> bool:
+        """Keep the Report from being deleted until the transaction ends, for a write
+        about it without its lock. Waits for a deletion under way; False if it is gone."""
+        return await self._s.scalar(
+            select(Document.id).where(Document.id == doc_id)
+            .with_for_update(read=True, key_share=True)) is not None
 
     async def limit_idling(self) -> None:
         """From here on Postgres ends this transaction once it has stood idle for
@@ -288,7 +299,12 @@ class RegistryRepository:
     ) -> None:
         """One model call as a client reported it (`usage`) and its caller
         described it (`meta`). With `error_kind` it is a `failed` row: the
-        policy gave up, `usage` is `ModelCallFailed.usage()` (no tokens)."""
+        policy gave up, `usage` is `ModelCallFailed.usage()` (no tokens).
+
+        A call made outside the steps may be for a Report that was deleted meanwhile: it
+        was paid for, so it is recorded without the Report."""
+        if doc_id is not None and stage_run_id is None and not await self.hold_document(doc_id):
+            doc_id = None
         await UsageRepository(self._s).record_llm_usage(
             id, doc_id=doc_id, stage_run_id=stage_run_id, source=source,
             correlation_id=correlation_id, model=usage.model,
@@ -761,7 +777,8 @@ class RegistryRepository:
         """Raw usage totals per document, corpus-wide (costing feature) --
         the "which filings cost the most" listing. /ask's doc_id=NULL rows
         belong to no document and are excluded (they still count in
-        corpus_cost_totals/corpus_cost_by_source). Two grouped queries
+        corpus_cost_totals/corpus_cost_by_source), as do those of
+        deleted Reports. Two grouped queries
         (ocr, llm) merged in Python rather than a SQL UNION, since the two
         tables measure different things (pages vs tokens) -- matches
         document_cost_by_source's own per-source merge shape, one level up."""
@@ -770,6 +787,7 @@ class RegistryRepository:
             for doc_id, count in (
                 await self._s.execute(
                     select(OcrUsageEvent.doc_id, func.sum(OcrUsageEvent.page_count))
+                    .where(OcrUsageEvent.doc_id.is_not(None))
                     .group_by(OcrUsageEvent.doc_id)
                 )
             ).all()
@@ -826,7 +844,8 @@ class RegistryRepository:
         classify' and hardcoded the key "semantic", which reported every
         other stage's spend as zero -- and `fog_mapping`, the only stage in
         the FOG pipeline that spends money at all, is exactly such a stage.
-        Joining means a new billed stage appears here on its own."""
+        Joining means a new billed stage appears here on its own. Only the rows of
+        a deleted Report, whose steps are gone, are told by their `source`."""
         result: dict[str, CorpusCostTotals] = {}
         ocr_total = (
             await self._s.execute(
@@ -838,16 +857,19 @@ class RegistryRepository:
                 ocr_page_count=int(ocr_total), llm_input_tokens=0, llm_output_tokens=0,
                 llm_cost_usd=0.0,
             )
+        stage = func.coalesce(
+            StageRun.stage_name, case(_STAGE_OF_SOURCE, value=LlmUsageEvent.source))
         by_stage = (
             await self._s.execute(
                 select(
-                    StageRun.stage_name,
+                    stage,
                     func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
                     func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
                     func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0),
                 )
-                .join(StageRun, LlmUsageEvent.stage_run_id == StageRun.id)
-                .group_by(StageRun.stage_name)
+                .outerjoin(StageRun, LlmUsageEvent.stage_run_id == StageRun.id)
+                .where(stage.is_not(None))
+                .group_by(stage)
             )
         ).all()
         for stage_name, in_tok, out_tok, usd in by_stage:

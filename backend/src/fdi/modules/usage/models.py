@@ -24,17 +24,19 @@ from fdi.infrastructure.db.base import Base
 
 class OcrUsageEvent(Base):
     """One PDF that Azure Document Intelligence was sent. Its id is that of its
-    `ocr_operation`, so a charge is counted once. Always doc- and stage_run-scoped: OCR
-    only ever runs inside a step of one document. Costing feature (docs/superpowers/
-    specs/2026-07-28-costing-feature-design.md); INR cost is computed at read time from
-    `page_count`, never stored here."""
+    `ocr_operation`, so a charge is counted once. OCR only ever runs inside a step of one
+    document: `doc_id` and `stage_run_id` are None once that Report is deleted. Costing feature
+    (docs/superpowers/specs/2026-07-28-costing-feature-design.md); INR cost is computed at read
+    time from `page_count`, never stored here."""
 
     __tablename__ = "ocr_usage_event"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    doc_id: Mapped[str] = mapped_column(ForeignKey("document.id"), index=True, nullable=False)
-    stage_run_id: Mapped[str] = mapped_column(
-        ForeignKey("stage_run.id"), index=True, nullable=False
+    doc_id: Mapped[str | None] = mapped_column(
+        ForeignKey("document.id"), index=True, nullable=True
+    )
+    stage_run_id: Mapped[str | None] = mapped_column(
+        ForeignKey("stage_run.id"), index=True, nullable=True
     )
     correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     page_count: Mapped[int] = mapped_column(nullable=False)
@@ -69,7 +71,8 @@ class LlmUsageEvent(Base):
     nullable: `/ask` is corpus-wide (doc_id NULL), and both `/ask` and
     field extraction run OUTSIDE run_stage entirely (stage_run_id NULL)
     -- only the `semantic` and `fog_mapping` stages' calls carry a real
-    stage_run_id. Costing feature (docs/superpowers/specs/2026-07-28-
+    stage_run_id. Both are also NULL once the Report is deleted. Costing feature
+    (docs/superpowers/specs/2026-07-28-
     costing-feature-design.md); INR cost is computed at read time from
     input_tokens/output_tokens, never stored here.
 
