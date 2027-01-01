@@ -25,7 +25,7 @@ async def _process(c, azure, count: int, *, within: float) -> tuple[float, float
     took from its own upload to its own last step. All times are the database's."""
     with setting_up():
         docs = await c.upload_together([new_report() for _ in range(count)])
-    await finish(c, *docs, within=within)
+    await finish(c, azure, *docs, within=within)
     for doc in docs:
         await assert_clean(c, azure, doc)
     times = await c.stores.rows(
@@ -52,7 +52,9 @@ async def test_p1_ten_reports_without_faults(c, azure, scenario) -> None:
         scenario.note(f"run {run}: {speed:.2f} Reports per minute, p95 {slowest:.1f} s")
         assert repeated_paid_calls(azure, reports=_REPORTS) == 0
     scenario.measure(reports_per_minute=round(median(per_minute), 3),
-                     p95_report_seconds=round(median(p95), 1), repeated_paid_calls=0)
+                     p95_report_seconds=round(median(p95), 1))
+    spread = (max(per_minute) - min(per_minute)) / median(per_minute)
+    scenario.note(f"the runs lie {spread:.0%} of the median apart")
 
 
 async def test_f13a_twenty_uploads_at_once(c, azure, scenario) -> None:
@@ -60,7 +62,5 @@ async def test_f13a_twenty_uploads_at_once(c, azure, scenario) -> None:
     azure.delay("chat", 0.05)
     azure.delay("ocr", 1)
     speed, slowest = await _process(c, azure, 20, within=1200)
-    repeated = repeated_paid_calls(azure, reports=20)
     scenario.note(f"{speed:.2f} Reports per minute, p95 {slowest:.1f} s")
-    scenario.measure(repeated_paid_calls=repeated)
-    assert repeated == 0
+    assert repeated_paid_calls(azure, reports=20) == 0

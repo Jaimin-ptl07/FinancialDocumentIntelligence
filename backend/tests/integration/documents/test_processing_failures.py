@@ -10,13 +10,26 @@ from __future__ import annotations
 
 import hashlib
 
+import httpx
 import pytest
 
+from tests.harness.processing.bounds import (
+    KEEPS_KILLING,
+    LOST_ATTEMPTS,
+    LOST_MESSAGE,
+    LOST_STEP,
+    NEXT_ATTEMPT,
+    REPORT,
+    RETRIED,
+    TAKEN_OVER,
+)
+from tests.harness.processing.cluster import Refused
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
+    STEPS,
     assert_clean,
+    attempts,
     finish,
-    next_attempt_seconds,
     repeated_paid_calls,
     settle,
     steps_of,
@@ -28,6 +41,7 @@ from tests.harness.processing.situations import (
     new_report,
     prove,
     reach,
+    recover,
     semantic_alone,
     setting_up,
     upload,
@@ -53,10 +67,7 @@ async def test_f1_a_worker_killed_during_a_local_step(c, azure, scenario) -> Non
     azure.delay("vectors", 0)
     await c.start("worker")
 
-    with scenario.recovering():
-        await finish(c, doc, within=120)
-    scenario.measure(next_attempt_seconds=await next_attempt_seconds(c, doc, "index", killed_at),
-                     repeated_paid_calls=repeated_paid_calls(azure))
+    await recover(c, azure, scenario, doc, step="index", since=killed_at, within=LOST_STEP)
     await assert_clean(c, azure, doc)
 
 
@@ -66,19 +77,15 @@ async def test_f2_a_worker_killed_during_semantic(c, azure, scenario) -> None:
                  expected="recovered; at most 1 call repeated", epic="E2")
     azure.delay("chat", 3, only=asks_for_a_label)
     doc = await upload(c)
-    await has_happened("semantic is in its 5th call", lambda: len(azure.chat_calls) >= 5)
+    await has_happened("semantic is in its 5th call", lambda: len(azure.labels.answered) >= 5)
     await reach(c, lambda s: s.latest(doc, "semantic") == "running")
     killed_at = await c.stores.now()
     await c.kill("worker")
     azure.delay("chat", 0)
     await c.start("worker")
 
-    with scenario.recovering():
-        await finish(c, doc, within=120)
+    await recover(c, azure, scenario, doc, step="semantic", since=killed_at, within=LOST_STEP)
     repeated = repeated_paid_calls(azure)
-    scenario.measure(
-        next_attempt_seconds=await next_attempt_seconds(c, doc, "semantic", killed_at),
-        repeated_paid_calls=repeated)
     assert repeated <= 1, f"{repeated} model calls were paid for twice"
     await assert_clean(c, azure, doc)
 
@@ -96,10 +103,7 @@ async def test_f3_a_worker_killed_after_ocr_was_accepted(c, azure, scenario) -> 
     await c.kill("worker")
     await c.start("worker")
 
-    with scenario.recovering():
-        await finish(c, doc, within=180)
-    scenario.measure(next_attempt_seconds=await next_attempt_seconds(c, doc, "ocr", killed_at),
-                     repeated_paid_calls=repeated_paid_calls(azure))
+    await recover(c, azure, scenario, doc, step="ocr", since=killed_at, within=LOST_STEP)
     assert azure.ocr_submits == 1, f"OCR was paid for {azure.ocr_submits} times"
     await assert_clean(c, azure, doc)
 
@@ -117,11 +121,9 @@ async def test_f4_a_worker_killed_while_ocr_was_being_sent(c, azure, scenario) -
     prove("the worker never learned that it was accepted", azure.ocr_polls == 0)
     await c.start("worker")
 
-    with scenario.recovering():
-        await finish(c, doc, within=120)
+    await recover(c, azure, scenario, doc, step="ocr", since=killed_at, within=LOST_STEP)
     charges = await c.stores.count("ocr_usage_event", doc_id=doc)
-    scenario.measure(next_attempt_seconds=await next_attempt_seconds(c, doc, "ocr", killed_at),
-                     repeated_paid_calls=repeated_paid_calls(azure), charges_counted=charges)
+    scenario.measure(charges_counted=charges)
     assert azure.ocr_submits == 2, f"OCR was sent {azure.ocr_submits} times"
     assert charges == 2, f"{charges} of the 2 OCR charges is counted"
     await assert_clean(c, azure, doc)
@@ -135,7 +137,7 @@ async def test_f5a_rabbitmq_restarted(c, azure, scenario) -> None:
                  epic="E2")
     azure.delay("chat", 2, only=asks_for_a_label)
     doc = await upload(c)
-    await has_happened("semantic is in its 2nd call", lambda: len(azure.chat_calls) >= 2)
+    await has_happened("semantic is in its 2nd call", lambda: len(azure.labels.answered) >= 2)
     with setting_up():
         held = (await c.stores.queue()).held
     prove("a worker holds a message", held > 0)
@@ -146,8 +148,7 @@ async def test_f5a_rabbitmq_restarted(c, azure, scenario) -> None:
     scenario.note(f"{held} message(s) were held by the worker when RabbitMQ stopped")
 
     with scenario.recovering():
-        await finish(c, doc, within=150)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=LOST_STEP)
     await assert_clean(c, azure, doc)
 
 
@@ -163,7 +164,7 @@ async def test_f5b_the_queue_emptied(c, azure, scenario) -> None:
     await c.start("worker")
 
     with scenario.recovering():
-        await finish(c, doc, within=60)
+        await finish(c, azure, doc, within=LOST_MESSAGE)
     await assert_clean(c, azure, doc)
 
 
@@ -178,10 +179,9 @@ async def test_f10_the_same_message_delivered_five_times(c, azure, scenario) -> 
     prove("five copies wait", (await c.stores.queue()).waiting == 5)
     await c.start("worker")
 
-    await finish(c, doc, within=180)
+    await finish(c, azure, doc, within=REPORT)
     repeated = repeated_paid_calls(azure)
     runs = [s for s in await c.stores.steps(doc) if s["stage_name"] == "ocr"]
-    scenario.measure(repeated_paid_calls=repeated)
     scenario.note(f"{len(runs)} `ocr` record(s), {azure.ocr_submits} OCR sent to Azure")
     assert azure.ocr_submits == 1, f"OCR was done {azure.ocr_submits} times"
     assert repeated == 0, f"{repeated} paid calls were repeated"
@@ -194,6 +194,7 @@ async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
                               "is lost with its worker and its message",
                  expected="recovered", epic="E2")
     doc = await semantic_alone(c, azure)
+    killed_at = await c.stores.now()
     await c.kill("worker")
     await c.take_back_messages()
     await reach(c, lambda s: s.queue is not None and s.queue.waiting > 0 and s.queue.held == 0)
@@ -202,9 +203,7 @@ async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
     azure.release("chat")
     await c.start("worker")
 
-    with scenario.recovering():
-        await finish(c, doc, within=90)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+    await recover(c, azure, scenario, doc, step="semantic", since=killed_at, within=LOST_STEP)
     await assert_clean(c, azure, doc)
 
 
@@ -218,12 +217,12 @@ async def test_f11a_a_step_that_always_raises(c, azure, scenario) -> None:
     doc = await upload(c)
     await has_happened("the entries were refused", lambda: azure.faulted["vectors"] > 0)
 
-    stopped = await stop(c, doc, "index", within=180)
-    runs = [s for s in await c.stores.steps(doc) if s["stage_name"] == "index"]
-    scenario.measure(attempts=len(runs))
+    stopped = await stop(c, doc, "index", within=RETRIED)
+    tried = attempts([s for s in await c.stores.steps(doc) if s["stage_name"] == "index"])
+    scenario.measure(attempts=tried)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]}")
     # Spec §5.1: two attempts for a failure nobody foresaw.
-    assert len(runs) <= 2, f"{len(runs)} attempts at a step that cannot succeed"
+    assert tried <= 2, f"{tried} attempts at a step that cannot succeed"
     await assert_clean(c, azure, doc)
 
 
@@ -236,11 +235,9 @@ async def test_f11b_a_step_that_kills_its_worker(c, azure, scenario) -> None:
     await has_happened("it was killed", lambda: azure.faulted["vectors"] > 0)
 
     try:
-        await stop(c, doc, "index", within=60)
+        await stop(c, doc, "index", within=KEEPS_KILLING, at_most=LOST_ATTEMPTS)
     finally:
-        runs = [s for s in await c.stores.steps(doc) if s["stage_name"] == "index"]
-        scenario.measure(attempts=len(runs))
-        scenario.note(f"{azure.faulted['vectors']} processes killed by the time it was given up")
+        scenario.note(f"{azure.faulted['vectors']} processes killed when the scenario ended")
     await settle(c, doc)
     assert all(s["status"] != "running" for s in await c.stores.steps(doc))
 
@@ -256,6 +253,10 @@ async def _lose_results(c, doc: str, *steps: str) -> None:
                    and s["status"] == "done"][-1]["artifact_key"]
             await c.stores.delete_object(str(key))
             assert await c.stores.objects(str(key)) == set()
+
+
+def _paid_calls(azure) -> tuple[int, int]:
+    return len(azure.chat_calls), azure.ocr_submits
 
 
 async def _process_again(c, doc: str, step: str) -> None:
@@ -274,14 +275,14 @@ async def test_f14_a_lost_result_of_a_local_step(c, azure, scenario) -> None:
                  expected="rebuilt at no cost", epic="E2")
     doc = await upload(c)
     with setting_up():
-        await finish(c, doc, within=180)
+        await finish(c, azure, doc, within=REPORT)
     await _lose_results(c, doc, "chunks", "embedding")
-    paid = len(azure.chat_calls), azure.ocr_submits
+    paid = _paid_calls(azure)
     await _process_again(c, doc, "embedding")
 
     with scenario.recovering():
-        await finish(c, doc, within=90)
-    assert (len(azure.chat_calls), azure.ocr_submits) == paid
+        await finish(c, azure, doc, within=RETRIED)
+    assert _paid_calls(azure) == paid, "the rebuilt result was paid for again"
     await assert_clean(c, azure, doc)
 
 
@@ -292,15 +293,39 @@ async def test_f14_a_lost_result_of_a_paid_step(c, azure, scenario) -> None:
                  expected="rebuilt from the saved answers at no cost", epic="E2")
     doc = await upload(c)
     with setting_up():
-        await finish(c, doc, within=180)
+        await finish(c, azure, doc, within=REPORT)
     await _lose_results(c, doc, "semantic", "chunks")
-    paid = len(azure.chat_calls), azure.ocr_submits
+    paid = _paid_calls(azure)
     await _process_again(c, doc, "chunks")
 
     with scenario.recovering():
-        await finish(c, doc, within=90)
-    assert (len(azure.chat_calls), azure.ocr_submits) == paid
+        await finish(c, azure, doc, within=RETRIED)
+    assert _paid_calls(azure) == paid, "the rebuilt result was paid for again"
     await assert_clean(c, azure, doc)
+
+
+@fails_today(13)
+async def test_f14_a_lost_result_that_must_be_paid_for_again(c, azure, scenario) -> None:
+    scenario.row("F14-ocr", fault="the stored result of `ocr` is deleted, then `normalize` "
+                                  "needs it",
+                 expected="stopped with a reason; nothing paid, and the cost of a repeat is shown",
+                 epic="E2")
+    doc = await upload(c)
+    with setting_up():
+        await finish(c, azure, doc, within=REPORT)
+    await _lose_results(c, doc, "ocr", "normalize")
+    paid = _paid_calls(azure)
+    await _process_again(c, doc, "normalize")
+
+    stopped = await stop(c, doc, "normalize", within=RETRIED)
+    scenario.note(f"the reason recorded: {str(stopped['error'])[:160]}")
+    assert _paid_calls(azure) == paid, "the OCR was paid for again without asking"
+    await assert_clean(c, azure, doc)
+    try:
+        shown = (await c.request("GET", f"/api/v1/reports/{doc}/processing")).json()
+    except Refused as exc:
+        raise AssertionError(f"nothing shows what repeating the OCR costs: {exc}") from exc
+    assert shown["retry_cost_inr"], f"the cost of repeating the OCR is not shown: {shown}"
 
 
 # --- something changes while a step runs --------------------------------------
@@ -316,7 +341,7 @@ async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> Non
     with setting_up():
         doc = await c.upload(pdf, year=year)
     await reach(c, lambda s: s.latest(doc, "semantic") == "running")
-    await has_happened("semantic is in a call", lambda: bool(azure.chat_calls))
+    await has_happened("semantic is in a call", lambda: bool(azure.labels.answered))
     with setting_up():
         prove("its OCR charge is recorded",
               await c.stores.count("ocr_usage_event", doc_id=doc) == 1)
@@ -338,39 +363,118 @@ async def test_f20_a_report_deleted_during_processing(c, azure, scenario) -> Non
     assert not any(left.values()), f"left behind: { {k: n for k, n in left.items() if n} }"
 
 
+async def _mapping_held(c, azure) -> str:
+    """Upload a Report and wait until `fog_mapping`, after which its facts are stored,
+    is held in a call."""
+    azure.hold("chat", only=lambda body: not asks_for_a_label(body))
+    doc = await upload(c)
+    await has_happened("fog_mapping is in a call", lambda: bool(azure.mappings.answered))
+    await reach(c, lambda s: all(steps_of(s, doc).get(step) == "done" for step in STEPS
+                                 if step not in ("fog_mapping", "fog_reason")))
+    return doc
+
+
+async def _waiting_for_a_lock(c, table: str) -> list[int]:
+    """Wait until queries about `table` wait for a lock; returns their connections' ids."""
+    with setting_up():
+        waiting = await hold_still(lambda: c.stores.rows(
+            "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+            "AND query LIKE '%' || $1 || '%'", table), bool, seconds=0, timeout_s=90)
+    return [int(w["pid"]) for w in waiting]
+
+
+async def _are_connected(c, connections: list[int]) -> bool:
+    return bool(await c.stores.rows(
+        "SELECT 1 FROM pg_stat_activity WHERE pid = ANY($1)", connections))
+
+
+async def _have_ended(c, connections: list[int]) -> None:
+    """Wait until the tasks that used these connections are over."""
+    async def look() -> bool:
+        return not await _are_connected(c, connections)
+
+    with setting_up():
+        await hold_still(look, bool, seconds=0, timeout_s=REPORT)
+
+
+async def _facts_by_company(c, doc: str) -> dict[str, object]:
+    return {str(r["company_id"]): r["n"] for r in await c.stores.rows(
+        "SELECT f.company_id, count(*) AS n FROM financial_fact f "
+        "JOIN financial_observation o ON o.id = f.selected_observation_id "
+        "WHERE o.doc_id = $1 GROUP BY 1", doc)}
+
+
+async def _assert_facts_under(c, doc: str, company: str) -> None:
+    facts = await _facts_by_company(c, doc)
+    right = facts.pop(company, 0)
+    assert right and not facts, (f"{right} facts under the corrected Company, "
+                                 f"{sum(facts.values())} under the earlier one")
+
+
 async def test_f21_the_company_corrected_while_facts_are_stored(c, azure, scenario) -> None:
-    scenario.row("F21", fault="Company corrected while the Report's facts are being stored",
+    scenario.row("F21a", fault="Company corrected while the step waits to store the facts",
                  expected="facts end under the corrected Company", epic="E2")
     with setting_up():
         other = await c.create_company("Kestrel Harness Castings Limited",
                                        "L27100MH1999PLC654321")
-    azure.hold("chat")
-    doc = await upload(c)
-    await reach(c, lambda s: steps_of(s, doc).get("fog_mapping") == "running")
+    doc = await _mapping_held(c, azure)
     # Storing facts locks the Company's row. Holding that lock stops it there, after it
     # has read which Company the Report belongs to.
     lock = await c.stores.connect()
     try:
-        held = lock.transaction()
-        await held.start()
+        await lock.execute("BEGIN")
         await lock.execute("SELECT id FROM company WHERE id = $1 FOR UPDATE", c.company_id)
         azure.release("chat")
-        with setting_up():
-            await hold_still(lambda: c.stores.rows(
-                "SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
-                "AND query LIKE '%company%'"), bool, seconds=0, timeout_s=90)
+        await _waiting_for_a_lock(c, "company")
         await c.request("PUT", f"/api/v1/reports/{doc}/company", {"company_id": other})
     finally:
         await lock.close()  # which ends the transaction
 
-    await finish(c, doc, within=120)
+    await finish(c, azure, doc, within=REPORT)
     await settle(c, doc)
-    facts = {str(r["company_id"]): r["n"] for r in await c.stores.rows(
-        "SELECT f.company_id, count(*) AS n FROM financial_fact f "
-        "JOIN financial_observation o ON o.id = f.selected_observation_id "
-        "WHERE o.doc_id = $1 GROUP BY 1", doc)}
-    assert set(facts) == {other}, (f"facts under the corrected Company: {facts.get(other, 0)}, "
-                                   f"under the earlier one: {facts.get(c.company_id, 0)}")
+    await _assert_facts_under(c, doc, other)
+    await assert_clean(c, azure, doc)
+
+
+@fails_today(6)
+async def test_f21_the_company_corrected_after_it_was_read(clusters, azure, scenario) -> None:
+    scenario.row("F21b", fault="Company corrected, and the correction's facts stored by another "
+                               "worker, after the step had read the earlier Company",
+                 expected="facts end under the corrected Company", epic="E2")
+    c = await clusters.get(workers=2, pairs=2)
+    await c.kill("worker", 1)
+    with setting_up():
+        other = await c.create_company("Osprey Harness Fasteners Limited", "L28990MH1999PLC654322")
+    doc = await _mapping_held(c, azure)
+    # What it reads right after the Report. That lock stops it there; freezing its worker
+    # keeps it there when the lock is gone.
+    lock = await c.stores.connect()
+    try:
+        await lock.execute("BEGIN")
+        await lock.execute("LOCK TABLE financial_projection IN ACCESS EXCLUSIVE MODE")
+        azure.release("chat")
+        late = await _waiting_for_a_lock(c, "financial_projection")
+        await c.pause("worker", 0)
+    finally:
+        await lock.close()
+    try:
+        # RabbitMQ would give the frozen worker more work.
+        await c.take_back_messages()
+        await c.start("worker")
+        await c.request("PUT", f"/api/v1/reports/{doc}/company", {"company_id": other})
+        with setting_up():
+            await hold_still(lambda: c.stores.rows(
+                "SELECT 1 FROM financial_projection WHERE doc_id = $1 AND company_id = $2 "
+                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=REPORT)
+            prove("the corrected facts are stored",
+                  set(await _facts_by_company(c, doc)) == {other})
+            prove("the late projection is still open", await _are_connected(c, late))
+    finally:
+        await c.resume("worker", 0)
+    await _have_ended(c, late)
+
+    await finish(c, azure, doc, within=REPORT)
+    await _assert_facts_under(c, doc, other)
     await assert_clean(c, azure, doc)
 
 
@@ -388,14 +492,18 @@ async def test_f17_one_of_two_apis_relays_and_workers_killed(clusters, azure, sc
         await c.until(lambda s: s.queue is not None and s.queue.held == 4, timeout_s=60)
     await has_happened("all four are at Azure", lambda: azure.ocr_submits == 4)
     # Each worker runs two steps, so the one killed had two of these.
+    killed_at = await c.stores.now()
     for role in ("worker", "relay", "api"):
         await c.kill(role)
     azure.delay("ocr", 1)
-    docs.append(await upload(c))
+    pdf, year = new_report()
+    try:
+        docs.append(await c.upload(pdf, year=year))
+    except (Refused, httpx.TransportError) as exc:
+        raise AssertionError(f"the API that is left does not take an upload: {exc}") from exc
 
-    with scenario.recovering():
-        await finish(c, *docs, within=240)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure, reports=len(docs)))
+    await recover(c, azure, scenario, *docs, step="ocr", since=killed_at,
+                  within=NEXT_ATTEMPT + 2 * REPORT)
     for doc in docs:
         await assert_clean(c, azure, doc)
 
@@ -416,16 +524,17 @@ async def test_f15_a_worker_that_wakes_after_losing_its_lease(clusters, azure, s
 
     try:
         taken_over = True
-        await c.until(lambda s: s.latest(doc, "semantic") == "done", timeout_s=200)
+        await c.until(lambda s: s.latest(doc, "semantic") == "done", timeout_s=TAKEN_OVER)
     except TimeoutError:
         taken_over = False
     finally:
         await c.resume("worker", 0)
-    await finish(c, doc, within=120)
+        scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+    await finish(c, azure, doc, within=REPORT)
     late = next(s for s in await c.stores.steps(doc) if s["id"] == frozen)
     scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
     scenario.note(f"another worker finished the step while the first was frozen: {taken_over}; "
                   f"the frozen worker's own run ended as {late['status']}")
-    assert taken_over, "no other worker took the step over in 200 s"
+    assert taken_over, f"no other worker took the step over in {TAKEN_OVER:.0f} s"
     assert late["status"] != "done", "the worker finished its step after it had lost it"
     await assert_clean(c, azure, doc)

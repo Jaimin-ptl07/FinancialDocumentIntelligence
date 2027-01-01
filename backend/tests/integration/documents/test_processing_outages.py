@@ -10,16 +10,17 @@ from collections import Counter
 import httpx
 import pytest
 
+from tests.harness.processing.bounds import LOST_STEP, REPORT, RETRIED
 from tests.harness.processing.cluster import Refused
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
+    SECTIONS,
     assert_clean,
     finish,
-    repeated_paid_calls,
     stop,
+    unreported_losses,
 )
 from tests.harness.processing.situations import (
-    SECTIONS,
     fails_today,
     has_happened,
     new_report,
@@ -40,15 +41,6 @@ async def _postgres_answers(c) -> bool:
     return True
 
 
-async def _unread_lines(c, scenario, doc: str) -> None:
-    """Note the mapping calls that failed and that no step reported."""
-    failed = await c.stores.count("llm_usage_event", doc_id=doc, source="fog_mapping",
-                                  status="failed")
-    if failed:
-        scenario.note(f"`fog_mapping` is recorded as done although {failed} of its model calls "
-                      "failed: lines are missing and nothing says so")
-
-
 # --- Postgres -----------------------------------------------------------------
 
 
@@ -65,8 +57,7 @@ async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
     azure.release("chat")
 
     with scenario.recovering():
-        await finish(c, doc, within=90)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=LOST_STEP)
     await assert_clean(c, azure, doc)
 
 
@@ -79,15 +70,14 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
         await c.stop_service("postgres")
         azure.release("chat")
         await has_happened("every section was answered",
-                           lambda: len(set(azure.chat_calls)) >= SECTIONS, timeout_s=60)
+                           lambda: len(set(azure.labels.answered)) >= SECTIONS, timeout_s=60)
         await asyncio.sleep(15)
         prove("Postgres is down", not await _postgres_answers(c))
     finally:
         await c.start_service("postgres")
 
     with scenario.recovering():
-        await finish(c, doc, within=90)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=LOST_STEP)
     await assert_clean(c, azure, doc)
 
 
@@ -98,7 +88,7 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 async def test_f7a_minio_down(c, azure, scenario) -> None:
     scenario.row("F7a", fault="MinIO down when `ocr` stores its result, back 60 s later",
                  expected="recovered without using up attempts", epic="E2")
-    azure.delay("ocr", 20)
+    azure.delay("ocr", 45)  # longer than MinIO may take to stop
     doc = await upload(c)
     await has_happened("the OCR is at Azure", lambda: azure.ocr_polls > 0)
     try:
@@ -111,8 +101,7 @@ async def test_f7a_minio_down(c, azure, scenario) -> None:
         await c.start_service("minio")
 
     with scenario.recovering():
-        await finish(c, doc, within=120)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=RETRIED)
     await assert_clean(c, azure, doc)
 
 
@@ -127,7 +116,7 @@ async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
     azure.up("vectors")
 
     with scenario.recovering():
-        await finish(c, doc, within=120)
+        await finish(c, azure, doc, within=RETRIED)
     await assert_clean(c, azure, doc)
 
 
@@ -144,25 +133,23 @@ async def test_f8_short_faults_of_azure(c, azure, scenario) -> None:
                  Reply(status=503))
     doc = await upload(c)
 
-    await finish(c, doc, within=180)
+    await finish(c, azure, doc, within=REPORT)
     prove("every fault happened", azure.faulted == {"ocr": 1, "chat": 3})
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
     await assert_clean(c, azure, doc)
 
 
 @fails_today(7)
 async def test_f8a_azure_rate_limits(c, azure, scenario) -> None:
-    scenario.row("F8a", fault="429 on model calls, asking for 90 s: longer than a call waits",
+    scenario.row("F8a", fault="429 on section labels, asking for 90 s: longer than a call waits",
                  expected="recovered", epic="E2")
-    azure.down("chat", Reply(status=429, retry_after="90"))
+    azure.down("chat", Reply(status=429, retry_after="90"), only=asks_for_a_label)
     doc = await upload(c)
-    await has_happened("two sections were refused", lambda: azure.faulted["chat"] >= 2)
+    await has_happened("two sections were refused", lambda: azure.labels.faulted >= 2)
     await asyncio.sleep(2)
     azure.up("chat")
 
     with scenario.recovering():
-        await finish(c, doc, within=180)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=RETRIED)
     await assert_clean(c, azure, doc)
 
 
@@ -175,17 +162,16 @@ async def test_f8b_azure_times_out(clusters, azure, scenario) -> None:
     azure.hold("chat", only=asks_for_a_label)
     doc = await upload(c)
     await has_happened("two sections were asked four times each", lambda: [
-        n for _, n in Counter(azure.chat_calls).most_common(2)] == [4, 4])
+        n for _, n in Counter(azure.labels.answered).most_common(2)] == [4, 4])
     await asyncio.sleep(6)  # the last attempt times out too
     azure.release("chat")
 
     with scenario.recovering():
-        await finish(c, doc, within=120)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        await finish(c, azure, doc, within=RETRIED)
     await assert_clean(c, azure, doc)
 
 
-@fails_today(8)
+@fails_today(8, 10)
 async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scenario) -> None:
     scenario.row("F8c", fault="Azure OpenAI answers 503 for 60 s",
                  expected="recovered; the breaker opens and closes", epic="E2")
@@ -193,15 +179,15 @@ async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scena
     doc = await upload(c)
     await has_happened("the outage is felt", lambda: azure.faulted["chat"] > 0)
     await asyncio.sleep(60)
-    prove("two sections used up their quick attempts", azure.faulted["chat"] >= 8)
+    prove("two sections used up their quick attempts", azure.labels.faulted >= 8)
+    prove("line mappings failed too", azure.mappings.faulted >= 4)
     azure.up("chat")
 
     try:
         with scenario.recovering():
-            await finish(c, doc, within=180)
+            await finish(c, azure, doc, within=RETRIED)
     finally:
-        await _unread_lines(c, scenario, doc)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+        scenario.note(f"missing in steps recorded as done: {await unreported_losses(c, doc)}")
     await assert_clean(c, azure, doc)
 
 
@@ -214,26 +200,29 @@ async def test_f9a_ocr_refuses_the_pdf(c, azure, scenario) -> None:
     azure.script("ocr", Reply(status=400))
     doc = await upload(c)
 
-    stopped = await stop(c, doc, "ocr", within=90)
+    stopped = await stop(c, doc, "ocr", within=REPORT)
     prove("the PDF was refused", azure.faulted["ocr"] == 1)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]!r}")
     assert azure.ocr_submits == 0, "the PDF was sent again"
     await assert_clean(c, azure, doc)
 
 
+@fails_today(10)
 async def test_f9b_azure_refuses_the_key(c, azure, scenario) -> None:
     scenario.row("F9b", fault="Azure OpenAI refuses the key (401)",
-                 expected="stopped with a reason, no retry", epic="E2")
+                 expected="stopped with a reason, no retry; what is missing is reported",
+                 epic="E2")
     azure.down("chat", Reply(status=401))
     doc = await upload(c)
 
-    stopped = await stop(c, doc, "semantic", within=180)
-    prove("calls were refused", azure.faulted["chat"] > 0)
+    stopped = await stop(c, doc, "semantic", within=REPORT)
+    prove("labels and mappings were refused", azure.labels.faulted > 0 < azure.mappings.faulted)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]!r}")
-    await _unread_lines(c, scenario, doc)
     asked_again = len(azure.chat_requests) - len(set(azure.chat_requests))
     assert asked_again == 0, f"{asked_again} refused question(s) were asked again"
     await assert_clean(c, azure, doc)
+    lost = await unreported_losses(c, doc)
+    assert not lost, f"recorded as done, though failed calls left out: {lost}"
 
 
 # --- Redis --------------------------------------------------------------------
@@ -256,7 +245,7 @@ async def test_f16_redis_down(c, azure, scenario) -> None:
         refusal = f"{type(exc).__name__}: {str(exc)[:200]}"
     processing = "finished"
     try:
-        await finish(c, *docs, within=180)
+        await finish(c, azure, *docs, within=RETRIED)
     except (AssertionError, TimeoutError, ReplicaCrashed) as exc:
         processing = str(exc)
     scenario.note(f"upload while Redis is down: {refusal or 'accepted'}")
