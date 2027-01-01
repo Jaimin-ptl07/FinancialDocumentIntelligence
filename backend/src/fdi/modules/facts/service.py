@@ -21,9 +21,10 @@ the same transaction that changes its Observations, under a row lock on the
 Company, so two Reports of one Company projected at once cannot interleave.
 
 That transaction also holds the Report's lock, so what an Invitee corrects while a
-projection is being made is seen before it is written. Everyone else takes the Report's
-lock first and may then wait for a Company, so here, where the Companies come first, the
-Report's is only tried: a transaction that never waits for it cannot deadlock on it.
+projection is being made is seen before it is written. Steps, requests and corrections
+take the Report's lock first and may then wait for a Company, so here, where the Companies
+come first, the Report's is only tried: a transaction that never waits for it cannot
+deadlock on it. Deleting a Report does not take its lock yet (#223).
 """
 
 from __future__ import annotations
@@ -446,7 +447,9 @@ class FinancialFactService:
     async def _lock_companies(self, company_ids: Sequence[str]) -> None:
         """Serialise projections that touch the same Company: re-deriving its
         facts reads every Observation it has, so two must not interleave.
-        Locked in id order, so two transactions never deadlock."""
+        Locked in id order, so two transactions never deadlock. A process frozen while
+        it holds one would stop every other of that Company: hence the limit first."""
+        await RegistryRepository(self._s).limit_idling()
         companies = CompanyRepository(self._s)
         for company_id in sorted(company_ids):
             await companies.lock_for_update(company_id)
@@ -727,7 +730,13 @@ async def project_document(
 ) -> ProjectionOutcome:
     """Project one Report version in its own session, seeding the Concepts
     from the standard schema document first if none are stored yet. The one
-    entry point the worker, the API and `fdi-facts` share."""
+    entry point the worker and `fdi-facts` share.
+
+    An empty `formulas_schema` is what `load_schema` returns for a taxonomy it could not
+    read. It raises `ArtifactUnreadable`: without the formulas, every composed sum would
+    be dropped from the stored facts, and the outcome would still say `projected`."""
+    if not formulas_schema:
+        raise ArtifactUnreadable("the taxonomy document could not be read")
     async with session_factory() as session:
         service = FinancialFactService(
             session=session, store=store, formulas_schema=formulas_schema)

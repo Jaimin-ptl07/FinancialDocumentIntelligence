@@ -188,8 +188,11 @@ async def test_a_failed_projection_is_a_failed_step(
     assert await report.companies_of_its_figures() == {report.company_id}
 
 
-async def test_facts_are_not_stored_without_the_taxonomy(report: FiledReport) -> None:
-    del report.services["schema"]
+@pytest.mark.parametrize("schema", [None, {}])  # {}: what a corrupt file is read as
+async def test_facts_are_not_stored_without_the_taxonomy(
+    report: FiledReport, schema: object
+) -> None:
+    report.services["schema"] = schema
     step = await report.store_facts()
     assert step.status == "failed" and "taxonomy" in step.error
     assert await report.companies_of_its_figures() == set()

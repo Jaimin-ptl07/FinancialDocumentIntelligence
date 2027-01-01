@@ -102,9 +102,9 @@ from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
     REGISTRY,
     BasisStage,
+    DagResolver,
     RegistryRepository,
     StageStatus,
-    is_effect,
     read_artifact,
 )
 from fdi.modules.documents.domain.basis import bases_present
@@ -1023,10 +1023,11 @@ class CompanyRegistry:
 def _stages_of(plans: Sequence[Sequence[str]]) -> set[str]:
     """The stages a Report's progress is counted over: those its Processing runs cover.
     When none of them read it from the start, it was read before there were Processing
-    runs, by every stage there was: all but the effects, which it only has if a run does."""
+    runs, by all that follows an upload but the effects, which it only has if a run does."""
     covered = {stage for plan in plans for stage in plan}
     if FIRST_STAGE not in covered:
-        covered |= {name for name, stage in REGISTRY.all().items() if not is_effect(stage)}
+        resolver = DagResolver(REGISTRY.all())
+        covered |= {s for s in resolver.plan(FIRST_STAGE) if not resolver.is_effect(s)}
     return covered
 
 

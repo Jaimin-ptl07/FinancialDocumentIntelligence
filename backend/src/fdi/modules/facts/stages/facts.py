@@ -27,12 +27,9 @@ class FactsStage:
     async def run(self, ctx: StageContext) -> object:
         access = effect_access(ctx)
         schema = ctx.services.get("schema")
-        if not isinstance(schema, Mapping):
-            # Without its formulas the composed sums would be dropped without a word.
-            raise ValueError("the taxonomy document could not be read")
         outcome = await project_document(
             session_factory=access.session_factory, store=access.store, doc_id=ctx.doc_id,
-            formulas_schema=schema,
+            formulas_schema=schema if isinstance(schema, Mapping) else {},
             standard_schema_path=cast(str, ctx.services["standard_schema_path"]),
             check_lease=access.check_lease)
         log.info("facts.project_done", doc_id=ctx.doc_id, status=outcome.status,
