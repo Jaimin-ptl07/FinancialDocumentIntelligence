@@ -9,10 +9,13 @@ import threading
 import time
 from collections.abc import Callable
 
+import asyncpg
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from fdi.modules.jobs import LeaseLost, LeaseThread
+from tests.unit.jobs.fake_asyncpg import SilentServer
 
 NO_DATABASE = "postgresql+asyncpg://u:p@127.0.0.1:1/none"
 
@@ -93,6 +96,57 @@ def test_failed_renewals_make_it_unsafe_but_not_lost_and_it_recovers() -> None:
         wait_until(lease.safe)
 
 
+def test_waiting_ends_when_a_renewal_succeeds() -> None:
+    renew = Renewals(ConnectionRefusedError("down"))
+    with leased(renew, seconds=2) as lease:
+        lease.wait_until_safe()  # it still is
+        wait_until(lambda: not lease.safe())
+        renew.steps = (0.0,)
+        lease.wait_until_safe()
+        assert lease.safe()
+
+
+def test_waiting_ends_when_the_row_was_taken() -> None:
+    renew = Renewals(ConnectionRefusedError("down"))
+    with leased(renew, seconds=8) as lease:
+        wait_until(lambda: not lease.safe(), timeout=7)
+        renew.steps = (LeaseLost("taken"),)
+        began = time.monotonic()
+        with pytest.raises(LeaseLost):
+            lease.wait_until_safe()
+        assert lease.lost and time.monotonic() - began < 1.5
+
+
+def test_waiting_ends_when_the_lease_has_run_out() -> None:
+    lease = leased(Renewals(ConnectionRefusedError("down")), seconds=2)
+    built = time.monotonic()
+    with lease:
+        wait_until(lambda: not lease.safe())
+        with pytest.raises(LeaseLost):
+            lease.wait_until_safe()
+    assert time.monotonic() - built == pytest.approx(2, abs=0.3)
+
+
+def test_leaving_ends_a_wait() -> None:
+    lease = leased(Renewals(ConnectionRefusedError("down")), seconds=40)
+    lease._renewed_at -= 30  # unsafe, with 10 s left
+    ended = []
+
+    def wait() -> None:
+        try:
+            lease.wait_until_safe()
+        except LeaseLost as exc:
+            ended.append(exc)
+
+    with lease:
+        waiter = threading.Thread(target=wait)
+        waiter.start()
+        time.sleep(0.2)
+        assert ended == []
+    waiter.join(timeout=2)
+    assert len(ended) == 1
+
+
 def test_the_lease_counts_from_before_it_was_entered() -> None:
     """It is built before the claim is sent, so a slow claim does not extend it."""
     lease = leased(Renewals(ConnectionRefusedError("down")))
@@ -155,6 +209,84 @@ def test_work_that_hangs_is_given_up() -> None:
 
     with leased(Renewals()) as lease, pytest.raises(TimeoutError):
         lease.run(work)
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> SilentServer:
+    server = SilentServer()
+    monkeypatch.setattr(asyncpg, "connect", server.connect)
+    return server
+
+
+async def query(s: AsyncSession) -> None:
+    await s.execute(text("SELECT 1"))
+
+
+async def fail() -> None:
+    raise KeyError("boom")
+
+
+async def hang() -> None:
+    await asyncio.sleep(60)
+
+
+async def nothing() -> None: ...
+
+
+@pytest.mark.parametrize(("silent_on", "then"), [
+    ("commit", nothing),
+    ("rollback", fail),
+    ("rollback", hang),  # the time is already up when it is undone
+])
+def test_a_connection_that_goes_silent_is_replaced(
+    server: SilentServer, silent_on: str, then: Callable
+) -> None:
+    """Kept, it would be the only one, and every later renewal would wait for it."""
+    async def work(s: AsyncSession) -> None:
+        await query(s)
+        server.silence(silent_on)
+        await then()
+
+    renew = Renewals()
+    with leased(renew, seconds=4) as lease:
+        began = time.monotonic()
+        with pytest.raises((TimeoutError, KeyError)):
+            lease.run(work)
+        [silent] = server.connections
+        assert silent_on in silent.calls or then is hang
+        assert time.monotonic() - began < 1 + 2.5, "a quarter of the lease, and the goodbye"
+        lease.run(query)
+        assert silent.closed and len(server.connections) == 2
+        wait_until(lambda: lease.safe() and renew.sent[-1] > began)
+        assert not lease.lost
+
+
+def test_a_renewal_whose_commit_goes_silent_is_sent_again(server: SilentServer) -> None:
+    with leased(query, seconds=8) as lease:
+        lease.run(query)
+        server.silence("commit")
+        wait_until(lambda: len(server.connections) == 2, timeout=10)
+        wait_until(lambda: "commit" in server.connections[1].calls)
+        assert server.connections[0].closed
+        assert lease.safe()
+
+
+def test_a_connection_is_kept_between_transactions(server: SilentServer) -> None:
+    with leased(query) as lease:
+        for _ in range(3):
+            lease.run(query)
+        time.sleep(0.6)
+    [connection] = server.connections
+    assert connection.calls.count("commit") >= 5 and connection.closed
+
+
+def test_leaving_does_not_wait_for_a_silent_connection(server: SilentServer) -> None:
+    with leased(query, seconds=4) as lease:
+        lease.run(query)
+        server.silence("ping", "query", "commit", "rollback")
+        time.sleep(1.2)  # a renewal is waiting on it
+        began = time.monotonic()
+    assert time.monotonic() - began < 6
 
 
 def test_leaving_ends_work_still_running_in_another_thread() -> None:

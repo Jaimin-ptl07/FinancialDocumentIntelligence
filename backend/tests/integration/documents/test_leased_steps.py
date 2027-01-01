@@ -7,7 +7,7 @@ import asyncio
 import threading
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
@@ -63,6 +63,9 @@ class Stage:
         await self.during()
         return {"made": self.name, "from": built_from}
 
+    def key_material(self, services: Mapping[str, object]) -> str:
+        return ""
+
 
 class Report:
     """One Report whose steps are a -> b, c -> d(b, c)."""
@@ -108,8 +111,13 @@ class Report:
         ), timeout=90)
 
     async def drain(self) -> None:
+        """Deliver every queued step until none is left. One may have to wait for
+        another, but not all of them."""
         while queued := [name for name, status in await self.statuses() if status == "queued"]:
-            await self.deliver(queued[0])
+            before = await self.statuses()
+            for name in queued:
+                await self.deliver(name)
+            assert await self.statuses() != before, f"no queued step could run: {queued}"
 
     async def outcome(self) -> str | None:
         async with self.sf() as s:
@@ -231,6 +239,36 @@ async def test_a_worker_that_lost_its_lease_writes_nothing(report: Report) -> No
     assert await report.stored() == [] and await report.charges() == 0
 
 
+@pytest.mark.parametrize("taken", [False, True])
+async def test_a_result_made_during_an_outage_is_kept_if_the_step_is_still_ours(
+    report: Report, postgres_url: str, taken: bool
+) -> None:
+    """The body ends while the lease is no longer safe, before the database is back."""
+    with proxied(postgres_url) as (proxy, url, proxy_loop):
+        async def up_again() -> None:
+            await asyncio.sleep(14.5)  # of a lease of 20 s, safe for 13.3 s
+            await proxy.up()
+
+        async def outlast_the_lease() -> None:
+            await asyncio.to_thread(proxy.down_from_thread)
+            asyncio.run_coroutine_threadsafe(up_again(), proxy_loop)
+            if taken:  # by a direct connection: only this worker is cut off
+                await report.set_step("a", lease_token="another worker")
+            await asyncio.sleep(13.6)
+            assert await report.stored() == []
+
+        report.stages["a"].during = outlast_the_lease
+        await report.request("a")
+        due = await report.deliver("a", lease_seconds=20, database_url=url)
+    assert report.stages["a"].calls == 1
+    if taken:
+        assert due == () and await report.stored() == []
+        assert await report.statuses() == [("a", "running")]
+    else:
+        assert len(due) == 2 and len(await report.stored()) == 1
+        assert await report.charges() == 1
+
+
 @pytest.mark.parametrize("fails", [False, True])
 async def test_the_row_refuses_a_worker_whose_lease_was_just_taken(
     report: Report, fails: bool
@@ -273,9 +311,8 @@ async def test_a_rerun_request_during_the_run_queues_it_again(report: Report) ->
 
 
 async def test_a_result_already_stored_is_reused(report: Report) -> None:
-    """A worker stored its result and died before recording it."""
     await report.request("a")
-    await report.deliver("a")
+    await report.drain()
     [done] = await report.steps("a")
     await report.request("a")
     await report.drain()

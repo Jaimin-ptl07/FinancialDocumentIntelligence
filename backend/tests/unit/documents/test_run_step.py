@@ -80,6 +80,8 @@ class Worker(Report):
         self.resolver = DagResolver(self.registry.all())
         self.store = Store()
         self.usage: list[str] = []
+        self.pages: list[int] = []
+        self.failed_runs: list[str] = []
         self.lease = Lease(self)
 
     # -- the session and the repositories ----------------------------------------
@@ -101,6 +103,9 @@ class Worker(Report):
                 history.setdefault(s.stage_name, []).append(CompletedRun(
                     s.output_hash or "", s.artifact_key, s.started_at, s.updated_at))
         return history
+
+    async def record_ocr_usage(self, id: str, *, page_count: int, **_: object) -> None:
+        self.pages.append(page_count)
 
     async def record_llm_call(self, id: str, *, stage_run_id: str, **_: object) -> None:
         self.usage.append(stage_run_id)
@@ -135,6 +140,16 @@ class Worker(Report):
             setattr(step, name, value)
         return True
 
+    # -- what only `run_stage` calls --------------------------------------------------
+
+    async def try_claim_artifact(self, key: str) -> bool:
+        return True
+
+    async def start_run(self, *_: object) -> None: ...
+
+    async def fail_run(self, run_id: str, error: str) -> None:
+        self.failed_runs.append(run_id)
+
     # -- what a test does --------------------------------------------------------
 
     async def request(self, stage: str) -> processing.RequestedRun:
@@ -166,6 +181,7 @@ class Lease:
         self.worker = worker
         self.failures: list[Exception] = []
         self.is_safe, self.lost = True, False
+        self.regains = False  # whether the next renewal succeeds
 
     def __call__(self, renew: object, **_: object) -> "Lease":
         return self
@@ -181,6 +197,10 @@ class Lease:
     def check(self) -> None:
         if not self.safe():
             raise LeaseLost("lost")
+
+    def wait_until_safe(self) -> None:
+        self.is_safe = self.is_safe or self.regains
+        self.check()
 
     def run(self, fn: Callable) -> object:
         w = self.worker
@@ -303,6 +323,55 @@ async def test_a_lease_lost_during_the_body_writes_nothing(worker: Worker) -> No
     assert await worker.deliver("a") == ()
     assert worker.store.objects == {} and worker.usage == []
     assert worker.states("a") == ["running"], "whoever holds it now ends it"
+
+
+@pytest.mark.parametrize("regains", [True, False])
+async def test_a_result_made_while_the_database_was_away_waits_for_a_renewal(
+    worker: Worker, regains: bool
+) -> None:
+    """It was paid for. It is kept if the step turns out to be still this worker's."""
+    def outage() -> None:
+        worker.lease.is_safe, worker.lease.regains = False, regains
+
+    await worker.request("a")
+    worker.stages["a"].during = outage
+    due = await worker.deliver("a")
+    if regains:
+        assert due == (worker.id_of("b"), worker.id_of("c"))
+        assert worker.states("a") == ["done"] and len(worker.store.objects) == 1
+    else:
+        assert due == () and worker.states("a") == ["running"]
+        assert worker.store.objects == {} and worker.usage == []
+
+
+async def test_no_body_starts_while_the_lease_is_not_safe(worker: Worker) -> None:
+    """A renewal would succeed, but paid work is not started in the hope of one."""
+    await worker.request("a")
+    worker.lease.is_safe, worker.lease.regains = False, True
+    assert await worker.deliver("a") == ()
+    assert worker.stages["a"].calls == 0
+
+
+async def test_ocr_that_could_not_be_stored_is_still_charged(worker: Worker) -> None:
+    """Both runners. The pages were read and billed before the store failed."""
+    async def down(key: str, body: object) -> None:
+        raise ConnectionRefusedError("store down")
+
+    ocr = Stage("ocr")
+    ocr.output = {"pages": [{}, {}, {}]}
+    worker.registry.register(ocr)
+    worker.resolver = DagResolver(worker.registry.all())
+    worker.store.put_json = down  # type: ignore[method-assign]
+    await worker.request("ocr")
+    await worker.deliver("ocr")
+    assert worker.states("ocr") == ["failed"] and worker.pages == [3]
+
+    with pytest.raises(ConnectionRefusedError, match="store down"):
+        await run_module.run_stage(
+            doc_id="doc", stage_name="ocr", run_id="legacy", correlation_id=None,
+            session_factory=lambda: worker, store=worker.store,  # type: ignore[arg-type]
+            registry=worker.registry, resolver=worker.resolver)
+    assert worker.failed_runs == ["legacy"] and worker.pages == [3, 3]
 
 
 async def test_a_failure_after_the_lease_was_taken_writes_nothing(worker: Worker) -> None:

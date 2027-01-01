@@ -114,11 +114,13 @@ class LeaseThread:
         self._database_url = database_url
         self._interval = lease_seconds / 4
         self._safe_seconds = lease_seconds * 2 / 3
+        self._lease_seconds = lease_seconds
         self._renewed_at = time.monotonic()
         self._started: Future[_Running] = Future()
         self._thread: threading.Thread | None = None
-        # Guards `_open`: work is accepted only while the loop is sure to run it.
-        self._gate = threading.Lock()
+        # Guards `_open`: work is accepted only while the loop is sure to run it. Also
+        # tells `wait_until_safe` that `_open`, `_renewed_at` or `lost` has changed.
+        self._gate = threading.Condition()
         self._open = False
         self.lost = False
 
@@ -145,6 +147,7 @@ class LeaseThread:
             running = self._started.result()
             with self._gate:
                 self._open = False
+                self._gate.notify_all()
                 running.loop.call_soon_threadsafe(running.stop.set)
         self._thread.join()
 
@@ -154,6 +157,18 @@ class LeaseThread:
     def check(self) -> None:
         if not self.safe():
             raise LeaseLost("lease lost" if self.lost else "lease not renewed in time")
+
+    def wait_until_safe(self) -> None:
+        """For work already done: if the lease is not safe, wait for a renewal to say
+        whose it is. Raises `LeaseLost` if it is someone else's, or if the lease runs
+        out with no answer. Before new work that costs money, use `check` instead.
+
+        Blocks the calling thread, as `run` does."""
+        with self._gate:
+            runs_out_at = self._renewed_at + self._lease_seconds
+            self._gate.wait_for(lambda: self.safe() or self.lost or not self._open,
+                                timeout=max(0.0, runs_out_at - time.monotonic()))
+        self.check()
 
     def run[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
         """Run `fn` in one transaction on the lease's connection, and wait for it.
@@ -173,10 +188,21 @@ class LeaseThread:
         self, sessions: async_sessionmaker[AsyncSession],
         fn: Callable[[AsyncSession], Awaitable[T]],
     ) -> T:
-        # Renewals and the work share one connection, so neither may keep it for
-        # longer than the time between two renewals.
-        async with asyncio.timeout(self._interval), sessions.begin() as s:
-            return await fn(s)
+        # Renewals and the work share one connection, so neither may keep it for longer
+        # than the time between two renewals, plus the 2 s the driver waits for a
+        # goodbye. Not `sessions.begin()`: it commits, rolls back and closes in a
+        # shielded task, which a timeout stops waiting for but does not stop, and which
+        # then keeps the connection for as long as the server stays silent.
+        s = sessions()
+        try:
+            async with asyncio.timeout(self._interval):
+                result = await fn(s)
+                await s.commit()
+                return result  # a committed session has given its connection back
+        except BaseException:
+            # A rollback could hang too. Closing the connection undoes the same work.
+            await s.invalidate()
+            raise
 
     async def _serve(self) -> None:
         try:
@@ -208,10 +234,14 @@ class LeaseThread:
                 await self._transaction(sessions, self._renew)
             except LeaseLost:
                 log.warning("lease.lost")
-                self.lost = True
+                with self._gate:
+                    self.lost = True
+                    self._gate.notify_all()
                 return
             except Exception as exc:  # noqa: BLE001 -- sent again until the lease is lost
                 log.warning("lease.renew_failed", error=repr(exc))
                 await asyncio.sleep(min(RENEWAL_RETRY_SECONDS, self._interval))
             else:
-                self._renewed_at = sent
+                with self._gate:
+                    self._renewed_at = sent
+                    self._gate.notify_all()

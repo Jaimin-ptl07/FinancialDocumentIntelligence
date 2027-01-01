@@ -28,7 +28,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final, cast
 
@@ -148,10 +148,11 @@ async def execute_body(
     stage: Stage, source: StageInput, *, doc_id: str, run_id: str, correlation_id: str | None,
     session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     services: Mapping[str, object], usage: BodyUsage,
-    before_store: Callable[[], None] = lambda: None,
+    before_store: Callable[[], Awaitable[None]] | None = None,
 ) -> str:
     """Run the stage and store its result; returns the result's hash. `before_store`
-    may raise to keep the result from being stored."""
+    may raise to keep the result from being stored. What the body was charged for is in
+    `usage` even when storing its result fails."""
 
     async def read_artifact(d: str, upstream: str) -> object:
         if d == doc_id and upstream in source.artifacts:
@@ -179,6 +180,10 @@ async def execute_body(
         return await store.get_bytes(document_key(d.checksum))
 
     start = time.perf_counter()
+
+    def elapsed_ms() -> int:
+        return int((time.perf_counter() - start) * 1000)
+
     with _stage_root(stage.name, doc_id, run_id, correlation_id):
         body = await stage.run(
             StageContext(
@@ -186,10 +191,6 @@ async def execute_body(
                 read_source=read_source, services=services,
             )
         )
-    validate_finite(body)
-    before_store()
-    await store.put_json(source.key, body)
-    usage.duration_ms = int((time.perf_counter() - start) * 1000)
     # OCR bills 1 real Azure DI call per stage execution -- page count is
     # already present in the artifact body (fdi.modules.documents.domain.ocr_schema.normalize_
     # ocr's "pages" list), so no change to AzureOcrClient/OcrStage is
@@ -198,6 +199,12 @@ async def execute_body(
     if stage.name == "ocr" and isinstance(body, Mapping):
         pages = body.get("pages")
         usage.ocr_pages = len(pages) if isinstance(pages, list) else 0
+    usage.duration_ms = elapsed_ms()
+    validate_finite(body)
+    if before_store is not None:
+        await before_store()
+    await store.put_json(source.key, body)
+    usage.duration_ms = elapsed_ms()  # with the storing, once that is done
     return output_hash(body)
 
 

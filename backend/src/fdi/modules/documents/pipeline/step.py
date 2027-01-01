@@ -90,25 +90,30 @@ async def run_step(
                                  input_hash=source.input_hash)
         await s.commit()
 
+    async def still_ours() -> None:
+        # The result is made, and may be paid for: worth waiting for the database.
+        # In another thread, because this loop may hold a lock the renewal waits for.
+        await asyncio.to_thread(lease.wait_until_safe)
+
     ending = _Ending(step, token, lease, resolver, usage, azure_model)
     try:
         with lease:
             try:
-                lease.check()
+                lease.check()  # not `still_ours`: no paid work starts in doubt
                 output = await stored_output(store, source.key)
                 if output is None:
                     output = await execute_body(
                         stage, source, doc_id=step.doc_id, run_id=step_id,
                         correlation_id=step.correlation_id or None,
                         session_factory=session_factory, store=store, services=svcs,
-                        usage=usage, before_store=lease.check)
+                        usage=usage, before_store=still_ours)
             except LeaseLost:
                 raise
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
                 return await ending.failed(CODE_ERROR, repr(exc))
-            lease.check()
+            await still_ours()
             return await ending.finished(output, source.key)
     except LeaseLost as exc:
         log.warning("step.lease_lost", step_id=step_id, doc_id=step.doc_id, stage=step.stage,
