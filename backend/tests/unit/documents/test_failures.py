@@ -1,6 +1,8 @@
 """What kind of failure an error is, how long the next attempt waits, and what people are
 told. The errors are the real ones of each library."""
 
+import errno
+import socket
 from types import SimpleNamespace
 from typing import Any
 
@@ -99,7 +101,7 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (from_azure(408), K.UNAVAILABLE, OCR),
     (from_azure(429), K.RATE_LIMITED, OCR),
     (from_azure(503), K.UNAVAILABLE, OCR),
-    (from_azure(200, "InternalServerError"), K.UNAVAILABLE, OCR),
+    (from_azure(200, "InternalServerError"), K.UNAVAILABLE, None),  # it gave this PDF up
     (from_azure(200, "InvalidContent"), K.REFUSED, OCR),
     (azure.ServiceRequestError("x"), K.UNAVAILABLE, OCR),
     (azure.ServiceResponseError("x"), K.UNCERTAIN_CHARGE, OCR),
@@ -112,7 +114,7 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (minio.error.ServerError("x", 502), K.UNAVAILABLE, STORE),
     (minio.error.InvalidResponseError(502, "text/html", "x"), K.UNAVAILABLE, STORE),
     (REFUSED_CONNECTION, K.UNAVAILABLE, STORE),
-    (MilvusException(message="x"), K.UNAVAILABLE, VECTORS),
+    (MilvusException(message="x"), K.UNAVAILABLE, None),  # it answered: not an outage
     (VectorStoreUnreachable("x"), K.UNAVAILABLE, VECTORS),
     (MemoryError(), K.RESOURCE, None),
     (OnnxError("Failed to allocate memory for requested buffer"), K.RESOURCE, None),
@@ -127,6 +129,10 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (from_postgres("42703"), K.CODE_ERROR, None),
     (ConnectionRefusedError(), K.UNAVAILABLE, None),
     (TimeoutError(), K.UNAVAILABLE, None),
+    (socket.gaierror(socket.EAI_NONAME, "Name or service not known"), K.UNAVAILABLE, None),
+    (OSError("Multiple exceptions: [Errno 111] Connect call failed ('::1', 5432, 0, 0), "
+             "[Errno 111] Connect call failed ('127.0.0.1', 5432)"), K.UNAVAILABLE, None),
+    (OSError(errno.EHOSTUNREACH, "No route to host"), K.UNAVAILABLE, None),
     (httpx.ConnectError("x"), K.UNAVAILABLE, None),
     (requests.exceptions.ReadTimeout(), K.UNAVAILABLE, None),
     (ValueError("Could not load model BAAI/bge-small-en-v1.5 from any source."),
@@ -134,7 +140,8 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (StepFailure(K.REFUSED, "x", service=OCR), K.REFUSED, OCR),
     (KeyError("x"), K.CODE_ERROR, None),
     (ValueError("x"), K.CODE_ERROR, None),
-    (FileNotFoundError("x"), K.CODE_ERROR, None),
+    (FileNotFoundError(errno.ENOENT, "No such file"), K.CODE_ERROR, None),
+    (OSError("x"), K.CODE_ERROR, None),
 ])
 def test_each_error_has_its_kind_and_service(
     exc: BaseException, kind: FailureKind, service: Service | None

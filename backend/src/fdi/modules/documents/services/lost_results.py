@@ -40,7 +40,7 @@ async def make_again(
 ) -> None:
     """Have `run` make the `lost` results again, if it may. `settle_run` queues them, and
     then the step that needed them, which has a newer input. `due`: the steps the run would
-    have made without this."""
+    have made without this, besides `noticed_by`, which has failed by now."""
     earlier = await _noted(steps, run.id, _MADE_AGAIN)
     again = set(lost) - earlier
     unsettled = resolver.unsettled(history)
@@ -56,7 +56,8 @@ async def make_again(
     run.plan = resolver.ordered(added.union(run.plan))
     run.requested_steps = resolver.ordered(again.union(run.requested_steps))
     noticed_by.gaps = {_MADE_AGAIN: sorted(again),
-                       _NOT_PAID_AGAIN: sorted((after & PAID_STAGES) - set(due))}
+                       _NOT_PAID_AGAIN: sorted(
+                           (after & PAID_STAGES) - {noticed_by.stage_name, *due})}
 
 
 async def not_paid_again(steps: StepRepository, run_id: str) -> frozenset[str]:

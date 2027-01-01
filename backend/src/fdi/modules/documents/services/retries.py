@@ -73,7 +73,7 @@ async def fail_step(
         await steps.queue_step(
             run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
             attempt=row.attempt, correlation_id=step.correlation_id,
-            owed_since=row.owed_since or row.created_at)
+            owed_since=row.owed_since or row.available_at or row.created_at)
     else:
         wait = await _next_wait(steps, row, failure, rules, rand)
         if wait is not None:

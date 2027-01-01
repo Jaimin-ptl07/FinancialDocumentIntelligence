@@ -153,7 +153,8 @@ class HealthRepository:
                    ServiceHealth.unavailable_since <= latest_start,
                    StageRun.processing_run_id.is_not(None),
                    StageRun.status == StageStatus.QUEUED,
-                   func.coalesce(StageRun.owed_since, StageRun.created_at) <= latest_start)
+                   func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at)
+                   <= latest_start)
             .order_by(StageRun.created_at, StageRun.id, ServiceHealth.service))
         if step_id is not None:
             query = query.where(StageRun.id == step_id)

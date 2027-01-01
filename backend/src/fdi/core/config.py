@@ -389,7 +389,7 @@ class Settings(BaseSettings):
     step_attempts_uncertain_charge: int = Field(default=2, ge=1)  # one repeat: it costs money
     step_attempts_code_error: int = Field(default=2, ge=1)
     # How many times in all, for a step that fails now in one way, now in another.
-    step_max_attempts: int = Field(default=8, ge=1)
+    step_attempts_total: int = Field(default=8, ge=1)
     # The longest wait before the second attempt. Each later one is four times as long, up
     # to the longest.
     step_retry_first_wait_seconds: float = Field(default=30.0, gt=0)

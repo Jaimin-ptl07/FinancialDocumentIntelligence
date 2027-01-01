@@ -175,8 +175,8 @@ class StageRun(Base):
     # Not to be started before this time (a retry waits here, not in a worker).
     available_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # Set when the attempt before it ran into an outage and does not count: since when the
-    # step has been owed, through all such attempts.
+    # When the step was first due, if it could not be started then (`available_at` moves
+    # each time), or if an outage ended the attempt before it, which does not count.
     owed_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # When it read its inputs. None on old rows, which began when created.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

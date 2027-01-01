@@ -1,8 +1,8 @@
 """Circuit breakers shared by all workers (ticket #219)
 
 `service_health` -- whether each outside service is away, since when, and which step is
-trying it now; a service has no row until it fails. `stage_run.owed_since` -- since when a
-step has waited through attempts that an outage ended. Additive.
+trying it now; a service has no row until it fails. `stage_run.owed_since` -- when a
+step was first due that could not start then, or whose attempt an outage ended. Additive.
 
 Revision ID: 0043
 Revises: 0042

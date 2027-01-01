@@ -1,6 +1,8 @@
 """When a service counts as away, which step tries it, and what that leaves of a step's
 attempts, with the breakers in memory (`conftest.Health`)."""
 
+import errno
+import socket
 from types import SimpleNamespace
 from typing import Any
 
@@ -66,6 +68,9 @@ def test_every_step_needs_the_object_store_and_some_one_service_more() -> None:
     (from_openai(401), "semantic", False),
     (given_up("server_error"), "chunks", False),  # which nothing would hold back
     (ConnectionRefusedError(), "semantic", False),  # Postgres, or nobody knows what
+    (socket.gaierror(socket.EAI_NONAME, "postgres"), "index", False),
+    (OSError(errno.EHOSTUNREACH, "No route to host"), "ocr", False),
+    (OSError("Multiple exceptions: [Errno 111] Connect call failed"), "chunks", False),
     (KeyError("x"), "semantic", False),
 ])
 def test_only_a_service_that_is_away_is_counted(

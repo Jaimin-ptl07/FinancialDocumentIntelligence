@@ -12,7 +12,7 @@ def says_away(failure: Failure, stage: str) -> bool:
     others. Nor does a service `stage` is not known to need: nothing would hold the step
     back, so it would be tried again and again without using an attempt."""
     return (failure.kind in (FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE)
-            and not failure.answered and failure.service in needed_services(stage))
+            and failure.service in needed_services(stage))
 
 
 def is_held_back(stage: str, step_id: str, away: Away) -> bool:

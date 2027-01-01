@@ -164,7 +164,7 @@ async def test_it_opens_at_the_third_failure_in_a_row_over_all_reports(
     assert await reports[0].attempts("semantic") == [(1, "failed"), (2, "queued")]
     assert await reports[2].attempts("semantic") == [(1, "failed"), (1, "queued")]
     first, second = await reports[2].steps("semantic")
-    assert second.owed_since == first.created_at
+    assert second.owed_since == first.available_at
     assert second.available_at <= now, "only the breaker holds it back"
     assert (await health(STORE)).state == "closed"
 
@@ -335,7 +335,7 @@ async def test_a_failed_test_doubles_the_wait_and_uses_no_attempt(
     assert {attempt for attempt, _ in await report.attempts("semantic")} == {1}
     assert row.unavailable_since == since
     steps = await report.steps("semantic")
-    assert {s.owed_since for s in steps[1:]} == {steps[0].created_at}
+    assert {s.owed_since for s in steps[1:]} == {steps[0].available_at}
 
 
 async def test_the_next_test_is_another_reports(
@@ -498,7 +498,7 @@ async def test_a_step_asked_for_after_a_day_of_outage_waits_a_day_of_its_own(
     new_report, opened
 ) -> None:
     report = await new_report("semantic")
-    await report.set_step("semantic", created_at=ago(25 * HOUR))
+    await report.set_step("semantic", created_at=ago(25 * HOUR), available_at=ago(25 * HOUR))
     await opened(LLM, unavailable_since=ago(25 * HOUR))
     assert await stop_waiting_steps(report.sf, report.resolver, RULES) == 1
     await report.request("semantic")
@@ -509,7 +509,7 @@ async def test_a_step_asked_for_after_a_day_of_outage_waits_a_day_of_its_own(
 async def test_nothing_stops_once_the_service_is_back(new_report, opened, session_factory
                                                       ) -> None:
     report = await new_report("semantic")
-    await report.set_step("semantic", created_at=ago(25 * HOUR))
+    await report.set_step("semantic", created_at=ago(25 * HOUR), available_at=ago(25 * HOUR))
     await opened(LLM, unavailable_since=ago(25 * HOUR), state="testing", test_step_id="t")
     async with session_factory() as s:
         await HealthRepository(s, RULES).succeeded(LLM, step_id="t")
@@ -524,7 +524,7 @@ async def test_with_the_breakers_off_nothing_is_held_back_or_counted(
     new_report, opened, health, broker: Broker
 ) -> None:
     report = await new_report("semantic")
-    await report.set_step("semantic", created_at=ago(25 * HOUR))
+    await report.set_step("semantic", created_at=ago(25 * HOUR), available_at=ago(25 * HOUR))
     await opened(LLM, unavailable_since=ago(25 * HOUR))
     before = await health(LLM)
     assert await stop_waiting_steps(report.sf, report.resolver, OFF) == 0

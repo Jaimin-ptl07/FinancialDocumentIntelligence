@@ -339,12 +339,13 @@ async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
         assert len(await asyncio.wait_for(claimed.deliver("a", running_limit=2), 20)) == 2
 
 
-@pytest.mark.parametrize(("age", "wait"), [(0, 30), (200, 200), (7200, 900)])
+@pytest.mark.parametrize(("due_for", "wait"), [(0, 30), (200, 200), (7200, 900)])
 async def test_a_step_that_could_not_start_waits_longer_each_time_and_keeps_its_place(
-    report: Report, broker: Broker, age: int, wait: int
+    report: Report, broker: Broker, due_for: int, wait: int
 ) -> None:
     assert await send(report, broker) == 1
-    await report.set_step("a", created_at=ago(age))
+    # Like a retry, it was queued long before it was due.
+    await report.set_step("a", created_at=ago(due_for + 800), available_at=ago(due_for))
     async with report.sf() as s:
         assert await postpone_step(s, (await report.steps("a"))[0].id, "no MinIO")
         await s.commit()
@@ -355,6 +356,16 @@ async def test_a_step_that_could_not_start_waits_longer_each_time_and_keeps_its_
     assert wait - 10 < waits < wait + 10
     assert await send(report, broker) == 0
     assert await report.deliver("a") == (), "an old message does not start it early"
+
+    await report.set_step("a", available_at=ago(0), owed_since=ago(due_for + wait))
+    assert await send(report, broker) == 1
+    async with report.sf() as s:
+        assert await postpone_step(s, step.id, "no MinIO")
+        await s.commit()
+    [step] = await report.steps("a")
+    waits = (step.available_at - await report.database_time()).total_seconds()
+    longer = min(900, max(30, due_for + wait))
+    assert longer - 10 < waits < longer + 10, "from when it was first due"
 
     await report.set_step("a", available_at=ago(0))
     assert await send(report, broker) == 1

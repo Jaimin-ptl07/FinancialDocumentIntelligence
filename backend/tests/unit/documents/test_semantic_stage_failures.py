@@ -12,6 +12,7 @@ from collections.abc import Mapping
 
 import pytest
 
+from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.semantic import ClassifyResult, SectionType
 from fdi.modules.documents.stages.semantic import SemanticClassificationError, SemanticStage
@@ -21,13 +22,17 @@ from fdi.shared.llm.usage import UsageAccumulator
 class _FailingClient:
     """Raises for headings in `failing` (or for every heading when None)."""
 
-    def __init__(self, failing: set[str] | None) -> None:
+    def __init__(self, failing: set[str] | None,
+                 errors: Mapping[str, Exception] | None = None) -> None:
         self._failing = failing
+        self._errors = errors or {}
         self.calls = 0
 
     def classify(self, heading: str, text: str, *,
                  meta: object = None, system: str = "") -> ClassifyResult:
         self.calls += 1
+        if heading in self._errors:
+            raise self._errors[heading]
         if self._failing is None or heading in self._failing:
             raise RuntimeError("simulated provider failure")
         return ClassifyResult(label=SectionType.BALANCE_SHEET.value)
@@ -67,6 +72,16 @@ def test_a_single_section_document_whose_only_call_fails_raises() -> None:
     with pytest.raises(SemanticClassificationError) as raised:
         _run(_ast(1), _FailingClient(failing=None))
     assert isinstance(raised.value.__cause__, RuntimeError), "it says what kind of failure"
+
+
+@pytest.mark.parametrize("sections", [2, 20])
+def test_an_outage_decides_over_a_refused_section_that_failed_after_it(sections: int) -> None:
+    """Both past the tolerance and when every call failed. A refusal is not tried again."""
+    outage = ModelCallFailed("timeout", 4)
+    client = _FailingClient(failing=set(), errors={"S0": outage, "S1": ValueError("400")})
+    with pytest.raises(SemanticClassificationError) as raised:
+        _run(_ast(sections), client)
+    assert raised.value.__cause__ is outage
 
 
 def test_failures_over_five_percent_raise() -> None:

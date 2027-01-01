@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Final, Self
 
 from fdi.core.config import Settings
-from fdi.infrastructure.db.errors import may_pass
+from fdi.infrastructure.db.errors import may_pass, unreachable
 from fdi.infrastructure.llm import model_policy
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, retry_after_seconds
 from fdi.modules.documents.domain.health import LONGEST_RETRY_AFTER as LONGEST_RETRY_AFTER
@@ -48,14 +48,14 @@ class StepFailure(Exception):
 
 @dataclass(frozen=True)
 class Failure:
-    """`detail` is the technical text, for admins only. `answered`: the service was there
-    and turned down or failed this one request, which says nothing about the next."""
+    """`detail` is the technical text, for admins only. `service` is the one
+    that was away or refused. It is None when a service was there and failed this one
+    request, which says nothing about the next: only an outage counts for a breaker."""
 
     kind: FailureKind
     service: Service | None
     retry_after: float | None
     detail: str
-    answered: bool = False
 
 
 # --- how often, and after how long ------------------------------------------------
@@ -95,7 +95,7 @@ class RetryRules:
                 FailureKind.UNCERTAIN_CHARGE: settings.step_attempts_uncertain_charge,
                 FailureKind.CODE_ERROR: settings.step_attempts_code_error,
             },
-            total=settings.step_max_attempts,
+            total=settings.step_attempts_total,
             first_wait=settings.step_retry_first_wait_seconds,
             longest_wait=settings.step_retry_longest_wait_seconds,
             breakers=BreakerRules(
@@ -136,7 +136,6 @@ class _Cause:
     kind: FailureKind
     service: Service | None = None
     retry_after: float | None = None
-    answered: bool = False
 
 
 def classify(exc: BaseException, stage: str) -> Failure:
@@ -145,7 +144,7 @@ def classify(exc: BaseException, stage: str) -> Failure:
     known = (cause for e in _chain(exc) if (cause := _recognise(e, stage)) is not None)
     cause = next(known, _Cause(FailureKind.CODE_ERROR))
     detail = str(exc) if isinstance(exc, StepFailure) else repr(exc)
-    return Failure(cause.kind, cause.service, cause.retry_after, detail, cause.answered)
+    return Failure(cause.kind, cause.service, cause.retry_after, detail)
 
 
 def missing_object(exc: BaseException) -> str | None:
@@ -195,9 +194,11 @@ def _recognise(exc: BaseException, stage: str) -> _Cause | None:
         return _Cause(FailureKind.UNAVAILABLE, Service.OBJECT_STORE)
     if _is_a(exc, "VectorStoreUnreachable"):
         return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE)
-    if _comes_from(exc, "pymilvus"):  # the store's client reports an outage as the above
-        return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE, answered=True)
-    if may_pass(exc) or isinstance(exc, ConnectionError | TimeoutError) or (
+    if _comes_from(exc, "pymilvus"):
+        # Milvus answered, or it would be the one above: too busy, say, or still starting.
+        # So it may pass, but it is no outage of the service.
+        return _Cause(FailureKind.UNAVAILABLE)
+    if may_pass(exc) or unreachable(exc) or (
             _comes_from(exc, "httpx") and _is_a(exc, "TransportError")) or (
             # The embedding model could not be fetched, which happens once per machine.
             _comes_from(exc, "requests") and _is_a(exc, "ConnectionError", "Timeout")) or (
@@ -226,7 +227,10 @@ def _openai(exc: BaseException) -> _Cause | None:
 
 
 def _azure_ocr(exc: BaseException, stage: str) -> _Cause | None:
-    if _is_a(exc, "ServiceRequestError"):  # never sent
+    """Any of these may come from asking for the result of a PDF that Azure has accepted,
+    and charges for. The next attempt submits the PDF again: until #222 it may be paid
+    twice, also where the kind does not say so."""
+    if _is_a(exc, "ServiceRequestError"):  # this request was never sent
         return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR)
     if _is_a(exc, "ServiceResponseError", "DecodeError"):  # sent, and no whole reply
         return _Cause(FailureKind.UNCERTAIN_CHARGE if stage == "ocr"
@@ -240,8 +244,8 @@ def _azure_ocr(exc: BaseException, stage: str) -> _Cause | None:
     gave_up = status < 400 and "internal" in str(
         getattr(getattr(exc, "error", None), "code", "")).lower()
     if gave_up or status == 408 or status >= 500:
-        return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR, retry_after_seconds(exc),
-                      answered=gave_up)
+        return _Cause(FailureKind.UNAVAILABLE, None if gave_up else Service.AZURE_OCR,
+                      retry_after_seconds(exc))
     return _Cause(FailureKind.REFUSED, Service.AZURE_OCR)
 
 
@@ -254,8 +258,9 @@ def _object_store(exc: BaseException) -> _Cause:
     kind = (FailureKind.MISSING_INPUT if code in _NOT_THERE
             else FailureKind.REFUSED if code in _WRONG_KEY else FailureKind.UNAVAILABLE)
     status = getattr(getattr(exc, "response", None), "status", None)
-    return _Cause(kind, Service.OBJECT_STORE,
-                  answered=isinstance(status, int) and 400 <= status < 500)
+    answered = kind is FailureKind.UNAVAILABLE and isinstance(status, int) and (
+        400 <= status < 500)
+    return _Cause(kind, None if answered else Service.OBJECT_STORE)
 
 
 # --- what people are told ---------------------------------------------------------

@@ -585,7 +585,7 @@ what follows (`documents/services/retries.py`), in the same transaction:
 | `error_kind` | For example | Attempts |
 |---|---|---|
 | `rate_limited` | 429 | 5 |
-| `unavailable` | a timeout, a dropped connection, 5xx, MinIO or the vector store down, a deadlock | 5 |
+| `unavailable` | a timeout, no connection, 5xx, MinIO or Milvus down, any error of Milvus, a deadlock | 5 |
 | `worker_lost` | no heartbeat for a lease | 3 |
 | `timed_out` | over the step's time limit | 2 |
 | `resource` | no memory | 3 |
@@ -600,11 +600,17 @@ what follows (`documents/services/retries.py`), in the same transaction:
   that and all of it, and never shorter than the service asked for (`Retry-After`).
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
+- **Each attempt starts the step from its beginning, and pays again.** `semantic` may so be
+  paid for up to eight times (until #220). For `ocr` it is not only `uncertain_charge`: a
+  429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
+  Azure has accepted, and the next attempt submits it again (until #222). Each test of a
+  service that is away (below) is such a start too, beyond the eight.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
 - **A result that has gone is made again once in a Processing run**, if that is free: not
   `ocr`, `semantic` or `fog_mapping`. What was made again is kept in `gaps` of the failed
   row. The steps after it run again and find their stored results. A paid one among them
-  that was not due anyway stops if it finds none, and is paid for only when asked for.
+  that was not due anyway (the step that noticed the loss was) stops if it finds none, and
+  is paid for only when asked for.
 - **`outdated_input` cannot go round**: the step is queued again only when everything it
   needs is current, and each of those steps has a limited number of attempts.
 - **A stopped step holds up only what needs it.** When nothing is left to do the run ends
@@ -612,7 +618,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
   `facts` stored nothing, or never ran), otherwise `with_gaps`. `processing_run.gaps` names
   the steps: `{"stopped": kind}`, `{"not_made": true}`, or what the step itself reported.
 
-Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued.
+Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued,
+and is sent again after as long as it has been due by then, between 30 s and 15 min.
 
 **A service that is away** (#219). Azure OCR, Azure OpenAI, MinIO and Milvus each have a
 circuit breaker: one row in `service_health` that all workers share
@@ -636,7 +643,8 @@ testing --its worker or its message was lost--> another step is sent
   an insert that Milvus turns down. One Report's own fault does not hold up the others.
 - **Attempts.** The failures that lead to the opening use one each, at most 3 for one step.
   The one that opens it, a failed test, and a step that was at work when it opened use
-  none: the new row has the same `attempt`. `owed_since` keeps how long the step is due.
+  none: the new row has the same `attempt`. `owed_since` keeps since when the
+  step is due, as it does for a step that could not start.
 - **When it closes.** As soon as the test has an answer of the service, which the worker
   reports with its next heartbeat. It does not have to finish: `semantic` can take hours.
 - **After 24 hours** without the service, a step that was due all that time stops as
