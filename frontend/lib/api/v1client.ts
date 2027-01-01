@@ -528,8 +528,10 @@ export const getRegistryPromptVersion = (name: string, version: number) =>
  *  just that text, so the screen can show it beside the control. */
 async function refusal(response: Response): Promise<ApiError> {
   let text = response.statusText;
+  let problem: unknown;
   try {
     const body = (await response.json()) as { detail?: unknown };
+    problem = body;
     if (typeof body.detail === "string") text = body.detail;
     else if (body.detail && typeof body.detail === "object" && "message" in body.detail
       && typeof (body.detail as { message: unknown }).message === "string") {
@@ -545,7 +547,7 @@ async function refusal(response: Response): Promise<ApiError> {
   } catch {
     /* not JSON: the status text stands */
   }
-  return new ApiError(text, response.status);
+  return new ApiError(text, response.status, problem);
 }
 
 /** Create the prompt's draft, or replace the text of the one the screen holds. */

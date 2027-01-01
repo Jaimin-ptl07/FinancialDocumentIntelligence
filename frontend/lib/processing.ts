@@ -73,7 +73,7 @@ export interface RetryOffer {
 
 export const offerOf = (p: Processing): RetryOffer => ({ inr: p.retry_cost_inr, basis: p.retry_cost_basis });
 
-export type RetryProblem = "used_up" | "gone" | "failed" | "unknown";
+export type RetryProblem = "used_up" | "gone" | "starting" | "failed" | "unknown";
 
 type RetryOutcome =
   | { kind: "status"; processing: Processing }
@@ -95,6 +95,7 @@ async function sendRetry(
     if (status === 429) return { kind: "problem", problem: "used_up" };
     if (status !== 409) return howItWent(docId);
     const conflict = (error as ApiError).problem as { reason?: string; processing?: Processing } | undefined;
+    if (conflict?.reason === "request_in_progress") return { kind: "problem", problem: "starting" };
     if (conflict?.reason === "cost_not_accepted" && conflict.processing) {
       return { kind: "cost_changed", processing: conflict.processing };
     }

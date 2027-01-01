@@ -12,8 +12,8 @@
  *
  *  So `content` is all that decides what is done, also what the request does
  *  not say: the version a run will use, the attempt a Retry follows. What a
- *  screen cannot know is why a key is kept for some minutes only: a press
- *  long after a lost answer means to start again. */
+ *  screen cannot know is why a key is kept for some minutes only after its
+ *  request failed: a press long after that means to start again. */
 
 import { useCallback, useState } from "react";
 
@@ -30,17 +30,25 @@ const newKey = (): string =>
 /** Whether the server may have started it, or still will. */
 function mayHaveStarted(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.status < 400 || error.status >= 500) return true;
+  // The sign-in ran out, or the request took too long: an earlier one may have got through.
+  if (error.status === 401 || error.status === 408) return true;
   return (error.problem as { reason?: string } | undefined)?.reason === "request_in_progress";
 }
 
+/** A key without an answer. `failedAt`: when a request with it last failed. */
+type Unanswered = { key: string; underWay: number; failedAt: number };
+
+const isTheSameAction = (sent: Unanswered) => sent.underWay > 0 || Date.now() - sent.failedAt < UNANSWERED_FOR_MS;
+
 export function useSendOnce() {
-  const [unanswered] = useState(() => new Map<string, { key: string; since: number }>());
+  const [unanswered] = useState(() => new Map<string, Unanswered>());
   return useCallback(
     async <T>(content: unknown, send: (key: string) => Promise<T>): Promise<T> => {
       const action = JSON.stringify(content);
       const before = unanswered.get(action);
-      const sent = before && Date.now() - before.since < UNANSWERED_FOR_MS ? before : { key: newKey(), since: Date.now() };
+      const sent = before && isTheSameAction(before) ? before : { key: newKey(), underWay: 0, failedAt: 0 };
       unanswered.set(action, sent);
+      sent.underWay += 1;
       const forget = () => {
         if (unanswered.get(action) === sent) unanswered.delete(action);
       };
@@ -49,8 +57,11 @@ export function useSendOnce() {
         forget();
         return answer;
       } catch (error) {
-        if (!mayHaveStarted(error)) forget();
+        if (mayHaveStarted(error)) sent.failedAt = Date.now();
+        else forget();
         throw error;
+      } finally {
+        sent.underWay -= 1;
       }
     },
     [unanswered],

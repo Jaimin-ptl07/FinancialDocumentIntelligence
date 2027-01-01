@@ -1,8 +1,8 @@
 import { renderHook } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/lib/auth";
-import { retryExtraction, startExtraction } from "@/lib/api/v1client";
+import { retryExtraction, startExtraction, startRegistryEval } from "@/lib/api/v1client";
 import { UNANSWERED_FOR_MS, useSendOnce } from "./sendOnce";
 
 const setup = () => renderHook(() => useSendOnce()).result.current;
@@ -68,6 +68,8 @@ describe("useSendOnce", () => {
 
   it.each([
     ["the first is still being worked on", refused(409, "request_in_progress")],
+    ["the session ended", refused(401)],
+    ["the request took too long", refused(408)],
     ["the server failed", refused(502)],
   ])("keeps the key when %s", async (_what, error) => {
     const sendOnce = setup();
@@ -77,7 +79,7 @@ describe("useSendOnce", () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
-  it("forgets a key that was not answered for some minutes: a press then is another action", async () => {
+  it("forgets a key some minutes after it last failed: a press then is another action", async () => {
     vi.useFakeTimers();
     try {
       const sendOnce = setup();
@@ -85,13 +87,47 @@ describe("useSendOnce", () => {
       await expect(sendOnce("run-1", send)).rejects.toThrow();
       vi.advanceTimersByTime(UNANSWERED_FOR_MS - 1);
       await expect(sendOnce("run-1", send)).rejects.toThrow();
-      vi.advanceTimersByTime(1);
+      vi.advanceTimersByTime(UNANSWERED_FOR_MS);
       await sendOnce("run-1", send);
       expect(keys[1]).toBe(keys[0]);
       expect(keys[2]).not.toBe(keys[0]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("when the first request hangs for longer than that", () => {
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    it("counts the minutes from its failure", async () => {
+      const sendOnce = setup();
+      const { keys, send } = server();
+      const hangs = async (key: string) => {
+        keys.push(key);
+        vi.advanceTimersByTime(UNANSWERED_FOR_MS * 2);
+        throw new Error("the connection was silent");
+      };
+      await expect(sendOnce("run-1", hangs)).rejects.toThrow("silent");
+      await sendOnce("run-1", send);
+      expect(keys[1]).toBe(keys[0]);
+    });
+
+    it("keeps the key while it is under way, also after another press failed", async () => {
+      const sendOnce = setup();
+      const { keys, send } = server("lost", "ok");
+      let answer = () => {};
+      const first = sendOnce("run-1", (key) => {
+        keys.push(key);
+        return new Promise<void>((resolve) => { answer = resolve; });
+      });
+      await expect(sendOnce("run-1", send)).rejects.toThrow();
+      vi.advanceTimersByTime(UNANSWERED_FOR_MS * 2);
+      await sendOnce("run-1", send);
+      answer();
+      await first;
+      expect(new Set(keys).size).toBe(1);
+    });
   });
 
   it("works where the page is not served over https", async () => {
@@ -105,6 +141,15 @@ describe("useSendOnce", () => {
 });
 
 describe("the client", () => {
+  it("says why the eval of a draft was refused, so its key is kept while it is worked on", async () => {
+    const problem = { detail: "Send it again in a moment.", reason: "request_in_progress" };
+    vi.stubGlobal("fetch", vi.fn<typeof globalThis.fetch>(async () => Response.json(problem, { status: 409 })));
+    await expect(startRegistryEval("prompt", "research", false, "key-1")).rejects.toMatchObject({
+      status: 409, message: expect.stringContaining(problem.detail), problem,
+    });
+    vi.unstubAllGlobals();
+  });
+
   it("sends the key as a header, beside the others", async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json({ run_id: "r" }));
     vi.stubGlobal("fetch", fetch);

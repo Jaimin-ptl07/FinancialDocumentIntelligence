@@ -947,7 +947,7 @@ table is not read. `modules/jobs/idempotency.py` says how a route takes part.
 - **Locks:** the key comes before every lock of §7.7, and a request takes one, so nobody who holds
   one of those waits for a key. The relay deletes old keys every hour and skips any that is held.
 - **The screens** use `useSendOnce` (`frontend/lib/sendOnce.ts`): one key per press, the same again
-  while its answer is missing (no reply, a 5xx, `request_in_progress`), for 5 minutes at most.
+  while its answer is missing (no reply, a 5xx, 401, 408, `request_in_progress`), until 5 minutes after it last failed.
   After an answer or a refusal, or for other content, such as a cost that is accepted anew, it is
   another one.
 

@@ -336,6 +336,17 @@ describe("Retry", () => {
       expect(keys[1]).toBe(keys[0]);
     });
 
+    it("is the same again when the first press is still being worked on, and that is said", async () => {
+      const keys = keysOf(refused(409, { reason: "request_in_progress" }), accepted);
+      settled(stopped);
+      await press();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "This Retry is still being started. Try again in a moment.");
+      await press();
+      await waitFor(() => expect(keys).toHaveLength(2));
+      expect(keys[1]).toBe(keys[0]);
+    });
+
     it("is another once the Report has stopped again", async () => {
       const keys = keysOf(() => {
         server.use(answers(processingIn("processing")));

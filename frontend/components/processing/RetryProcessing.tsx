@@ -15,6 +15,7 @@ import { type RetryOffer, type RetryProblem, offerOf, useRetry } from "@/lib/pro
 const PROBLEMS: Record<RetryProblem, string> = {
   used_up: "You have used up today's Retries.",
   gone: "This Report no longer exists.",
+  starting: "This Retry is still being started. Try again in a moment.",
   failed: "The Retry could not be started. Try again in a moment.",
   unknown: "No answer came, so the Retry may have started. Look again in a moment.",
 };
