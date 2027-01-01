@@ -233,7 +233,7 @@ class Cluster:
                           limit_inr: float = 10000) -> tuple[str, list[str]]:
         """Upload every (pdf, year) into a Batch and start it, as an admin does; returns its
         id and theirs in order."""
-        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self._email)
+        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self.email)
         created = await self.request(
             "POST", "/api/v1/batches", {"name": "A Batch", "spending_limit_inr": limit_inr})
         batch_id = str(created.json()["id"])
