@@ -16,15 +16,23 @@ from fdi.modules.documents.models import (
     Document,
     OcrOperation,
     PaidAnswer,
+    ProcessingBatch,
     ProcessingRun,
     ServiceHealth,
     StageRun,
 )
 from fdi.modules.documents.pipeline.failures import DEFAULT_RULES
 from fdi.modules.documents.pipeline.run import PAID_STAGES
+from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.status import StatusRepository
-from fdi.modules.documents.services.processing import ReportBusy, ReportGone, request_processing
+from fdi.modules.documents.services import batches
+from fdi.modules.documents.services.processing import (
+    HeldByBatch,
+    ReportBusy,
+    ReportGone,
+    request_processing,
+)
 from fdi.modules.documents.services.report_facts import status_facts, steps_to_retry
 from fdi.modules.documents.services.report_retry import (
     AcceptedCost,
@@ -58,6 +66,14 @@ class Database(AsyncOverSync):
         self.add(ProcessingRun(
             id=run_id, doc_id=doc_id, from_stage="ocr", plan=list(PLAN),
             requested_at=T0 + timedelta(minutes=at), **ended))
+        self.sync.flush()
+
+    def batch(self, batch_id: str, status: str = "finished") -> None:
+        self.add(ProcessingBatch(
+            id=batch_id, name=f"Batch {batch_id}", owner_id="admin", status=status,
+            spending_limit_inr=100,
+            pause_reason="person" if status == "paused" else None,
+            finished_at=T0 if status == "finished" else None))
         self.sync.flush()
 
     def step(self, doc_id: str, stage: str, status: str, at: int, *, run: str | None,
@@ -101,7 +117,7 @@ def db() -> Iterator[Database]:
             "clock_timestamp() + make_interval(", "clock_timestamp_later("), parameters
 
     Base.metadata.create_all(engine, tables=[m.__table__ for m in (  # type: ignore[misc]
-        Document, ProcessingRun, StageRun, PaidAnswer, OcrOperation, ServiceHealth,
+        Document, ProcessingBatch, ProcessingRun, StageRun, PaidAnswer, OcrOperation, ServiceHealth,
         FinancialProjection, LlmUsageEvent, OcrUsageEvent)])
     with engine.begin() as connection:  # SQLite's are over every row: Postgres' partial ones
         connection.exec_driver_sql("DROP INDEX uq_processing_run_open")
@@ -141,6 +157,22 @@ async def test_it_counts_the_reports_ahead(db: Database) -> None:
         db.run(doc_id, f"run-{doc_id}", at=at, **still)
     found = await StatusRepository(db).reports(["a", "b", "c"])  # type: ignore[arg-type]
     assert [found[doc_id].ahead for doc_id in "abc"] == [0, 1, 2]
+
+
+async def test_only_what_goes_first_is_ahead(db: Database) -> None:
+    """Everyday Reports go before Batches, and one that is held back before nobody."""
+    still = {"finished_at": None, "outcome": None}
+    db.batch("held", "paused")
+    db.batch("runs", "running")
+    for at, (doc_id, batch) in enumerate((
+            ("a", "held"), ("b", "runs"), ("c", None), ("d", "runs"), ("e", "runs"), ("f", None))):
+        db.report(doc_id)
+        db.run(doc_id, f"run-{doc_id}", at=3 if doc_id == "e" else at, batch_id=batch, **still)
+    found = await StatusRepository(db).reports(list("abcdef"))  # type: ignore[arg-type]
+    assert {doc_id: found[doc_id].ahead for doc_id in "bcdef"} == {
+        "b": 2, "c": 0, "d": 3, "e": 4, "f": 1}
+    batch = found["a"].runs[0].batch
+    assert batch is not None and (batch.name, batch.held) == ("Batch held", True)
 
 
 async def test_figures_of_an_old_report_are_read_from_where_they_are(db: Database) -> None:
@@ -654,6 +686,98 @@ async def test_what_cannot_be_retried_is_refused(db: Database) -> None:
     db.run("a", "second", at=60, finished_at=None, outcome=None)
     with pytest.raises(ReportBusy):
         await retry(db)
+
+
+# --- a Retry from a Batch --------------------------------------------------------
+
+
+async def from_batch(
+    db: Database, doc_id: str = "a", *, batch_id: str = "b", accepted: AcceptedCost = ANY_COST
+) -> Any:
+    return await batches.retry_report(
+        db, RESOLVER, statuses(), batch_id, doc_id, user_id="admin",  # type: ignore[arg-type]
+        accepted=accepted)
+
+
+def read_in_a_batch(db: Database, doc_id: str = "a") -> None:
+    """Both of its paid steps have gaps, and `quality` stopped. The Batch has finished."""
+    db.batch("b")
+    db.report(doc_id)
+    db.run(doc_id, "first", batch_id="b", batch_doc_id=doc_id, cost_inr=5)
+    db.read(doc_id, "first", but={"semantic": GAPS, "quality": FAILED})
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_retry_from_a_batch_reopens_it(db: Database) -> None:
+    read_in_a_batch(db)
+    with pytest.raises(CostNotAccepted) as refused:
+        await from_batch(db, accepted=AcceptedCost())
+    assert refused.value.processing.can_retry
+    batch = await db.get(ProcessingBatch, "b")
+    assert batch.status == "finished"
+
+    made = await from_batch(db)
+    run = await db.get(ProcessingRun, made.run_id)
+    assert (run.batch_id, run.batch_doc_id, run.retry_of) == ("b", "a", "first")
+    assert (batch.status, batch.finished_at) == ("running", None) and batch.resumed_at
+    assert await queued(db) == ["quality", "semantic"]
+    again = await from_batch(db)
+    assert (again.run_id, again.steps) == (made.run_id, ())
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_retry_of_a_batch_is_joined_by_nobody_else(db: Database) -> None:
+    read_in_a_batch(db)
+    await from_batch(db)
+    with pytest.raises(HeldByBatch, match="Batch b.*is running"):
+        await retry(db)
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_retry_from_the_page_is_not_the_batch_s(db: Database) -> None:
+    read_in_a_batch(db)
+    run = await db.get(ProcessingRun, (await retry(db)).run_id)
+    assert (run.batch_id, run.batch_doc_id) == (None, None)
+    assert (await db.get(ProcessingBatch, "b")).status == "finished"
+    with pytest.raises(ReportBusy):
+        await from_batch(db)
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_retry_in_a_paused_batch_waits_there(db: Database) -> None:
+    read_in_a_batch(db)
+    batch = await db.get(ProcessingBatch, "b")
+    batch.status, batch.pause_reason, batch.finished_at = "paused", "person", None
+    made = await from_batch(db)
+    assert len(made.steps) == 2 and batch.status == "paused"
+    assert (await from_batch(db)).run_id == made.run_id
+    with pytest.raises(HeldByBatch, match="paused"):
+        await retry(db)
+
+
+async def test_only_a_report_of_the_batch_is_retried_from_it(db: Database) -> None:
+    read_in_a_batch(db)
+    db.batch("other")
+    with pytest.raises(batches.NoSuchReport):
+        await from_batch(db, batch_id="other")
+    with pytest.raises(batches.NoSuchBatch):
+        await from_batch(db, batch_id="none")
+
+
+async def test_a_report_counts_once_in_its_batch(db: Database) -> None:
+    """By how its last run there ended, also once it is deleted. Its costs add up."""
+    db.batch("b", "running")
+    for doc_id in "xyz":
+        db.report(doc_id)
+        for n, outcome in enumerate(("stopped", "with_gaps", "complete")[:"xyz".index(doc_id) + 1]):
+            db.run(doc_id, f"{doc_id}{n}", at=n, outcome=outcome, cost_inr=2, batch_id="b",
+                   batch_doc_id=doc_id)
+    for run in await db.scalars(select(ProcessingRun).where(ProcessingRun.doc_id == "z")):
+        run.doc_id = None
+    db.sync.flush()
+    totals = (await BatchRepository(db).totals(["b"]))["b"]  # type: ignore[arg-type]
+    assert totals.outcomes == {"stopped": 1, "with_gaps": 1, "complete": 1}
+    assert totals.spent_inr == 12
 
 
 async def test_an_old_report_is_retried_without_a_run_to_name(db: Database) -> None:

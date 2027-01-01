@@ -246,6 +246,9 @@ A Batch is a named set of Processing runs with an owner and a required spending 
 - **Spending limit:** no new paid call starts once recorded spending reaches it, and OCR does not start if its estimate would pass it. Free steps continue. Raising the limit allows Resume.
 - **Possible overspend:** the model calls already in progress, one per `azure` slot. OCR estimates in progress count as spent.
 - **OCR estimate:** page count × the configured price. The page count is read from the PDF with a small new library (`pypdf`); if unreadable, 500 pages are assumed.
+- **Retry from the Batch** (clarified in #227) is paid for by the Batch, which runs again if it had finished. A cost has to be accepted as on the Report's page, and then it also pays for a gap whose prompt, model or version has changed. A Retry from the Report's page is not the Batch's. While one of the two is open, the other is refused.
+- A Report counts once in its Batch, as its last run there ended; its cost there is that of all of them.
+- "Reports ahead" counts those that go first: for an everyday Report the earlier everyday ones, for one in a running Batch all everyday ones and the earlier ones of running Batches.
 - **One stopped Report never stops the Batch.** A Batch finishes when every Processing run has an outcome.
 
 E2 proves Batches with fake Azure responses. E3 uses them to load real companies.
@@ -266,6 +269,7 @@ E2 proves Batches with fake Azure responses. E3 uses them to load real companies
 | Status | Example |
 |---|---|
 | Waiting | "Waiting to start. 3 Reports ahead" |
+| Waiting, in a Batch that holds it back (added with #227) | "Waiting for the Batch "Ten banks" to start" or "Waiting: the Batch "Ten banks" is paused". Nothing else is given as the reason: not the Reports ahead, a service that is away, or the time of the next attempt |
 | Processing | "Reading sections: 412 of 1,040" |
 | Retrying | "Azure is busy. Trying again at 14:05 (attempt 2 of 5)" |
 | Waiting for a service | "Azure has been unavailable since 13:40. Continues by itself" |

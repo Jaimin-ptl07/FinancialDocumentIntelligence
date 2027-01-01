@@ -843,7 +843,9 @@ The press sends back what the person agreed to: `{"accepted_cost_inr": 412.5}`, 
 `{"accept_unknown_cost": true}` where the cost was null. Without a body only a free Retry
 starts. The cost is worked out again under the Report's lock, and if it is not covered the
 answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
-reasons are `nothing_to_retry` and `being_processed`. What the cost needs from outside the
+reasons are `nothing_to_retry`, `being_processed` and `in_batch` (a run of the Batch that is
+named is open). `POST /api/v1/batches/{id}/reports/{doc_id}/retry` is the same for an admin,
+with the Batch's money (`retry_report` in `services/batches.py`). What the cost needs from outside the
 database (the number of sections, the taxonomy, prompts and models; `services/outside.py`) is
 read before the lock, as a worker may be waiting for it. If the Report changed in between so
 that this does not fit, the answer is `cost_not_accepted` too, with an unknown cost. One thing stays open: a prompt or model

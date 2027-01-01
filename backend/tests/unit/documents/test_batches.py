@@ -323,6 +323,14 @@ async def test_a_step_that_stopped_is_made_with_the_new_prompt(read: Worker) -> 
     assert semantic.calls == tried + 1
 
 
+async def test_a_retry_from_the_batch_gets_the_new_prompt(read: Worker) -> None:
+    """Its price was shown, and accepted."""
+    await read.request("semantic", retry=True)
+    read.runs[-1].batch_id = "batch"
+    await read.drain()
+    assert read.stages["semantic"].calls == 2
+
+
 async def test_a_gap_that_could_not_be_filled_is_still_only_a_gap(read: Worker) -> None:
     """A Batch tried while the old prompt was current. Nobody asked for the new one."""
     semantic = read.stages["semantic"]
@@ -336,16 +344,17 @@ async def test_a_gap_that_could_not_be_filled_is_still_only_a_gap(read: Worker) 
     assert calls(read) == before and read.runs[-1].outcome == "with_gaps"
 
 
-@pytest.mark.parametrize("of_batch", [True, False])
+@pytest.mark.parametrize(("of_batch", "retry", "asked_for"), [
+    (True, False, False), (False, False, True), (True, True, True)])
 async def test_a_step_that_never_began_was_asked_for_only_by_a_person(
-    read: Worker, of_batch: bool
+    read: Worker, of_batch: bool, retry: bool, asked_for: bool
 ) -> None:
-    await read.request("semantic")
+    await read.request("semantic", retry=retry)
     read.runs[-1].batch_id = "batch" if of_batch else None
     read.steps[-1].status, read.steps[-1].error_kind = "failed", "interrupted"
     await read.close_run(read.runs[-1], "stopped")
     await in_a_batch(read, "semantic")
-    assert read.stages["semantic"].calls == (1 if of_batch else 2)
+    assert read.stages["semantic"].calls == (2 if asked_for else 1)
 
 
 async def test_an_earlier_result_of_the_present_prompt_is_used_again(read: Worker) -> None:

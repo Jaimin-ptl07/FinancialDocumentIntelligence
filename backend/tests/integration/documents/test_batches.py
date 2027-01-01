@@ -633,6 +633,24 @@ async def test_a_report_added_while_the_last_one_ends_keeps_the_batch_going(
     assert await batch.status() == "finished"
 
 
+async def test_a_report_added_again_counts_once(new_report, new_batch) -> None:
+    """It stopped while the Batch went on with another."""
+    again, other = [await new_report(request=None) for _ in range(2)]
+    again.stages["a"].during = failing(FailureKind.UNAVAILABLE)
+    batch = await new_batch(again, other, running=True)
+    await finish(again)
+
+    async def work() -> None: ...
+
+    again.stages["a"].during = work
+    assert (await batch.add(again)).doc_ids == (again.id,)
+    assert (await batch.totals())[0] == {None: 2}
+    await finish(again)
+    assert (await batch.totals())[0] == {None: 1, "complete": 1}
+    assert [(r.doc_id, r.outcome, r.failures) for r in await batch.reports()] == [
+        (again.id, "complete", ()), (other.id, None, ())]
+
+
 async def test_deleting_a_report_keeps_what_it_cost(new_report, new_batch) -> None:
     gone, kept = [await new_report(request=None) for _ in range(2)]
     batch = await new_batch(gone, kept, running=True)
@@ -735,9 +753,14 @@ async def test_an_ordinary_request_on_a_held_run_names_the_batch(
         r = await upload(client, company["id"], batch_id=batch["id"])
         doc_id = r.json()["report"]["doc_id"]
         r = await client.post(f"/docs/{doc_id}/reprocess?from=ocr")
+        shown = (await client.get(f"/api/v1/reports/{doc_id}/processing")).json()
+        retried = await client.post(f"/api/v1/reports/{doc_id}/processing/retry")
     assert r.status_code == 409
     assert r.json()["detail"] == (
         'The Report is part of the Batch "Banks of 2025", which has not started')
+    assert shown["message"] == 'Waiting for the Batch "Banks of 2025" to start'
+    assert retried.status_code == 409 and retried.json()["reason"] == "in_batch"
+    assert "Banks of 2025" in retried.json()["detail"]
 
 
 async def test_an_upload_says_whether_it_is_in_the_batch_and_read_now(
@@ -853,6 +876,7 @@ async def test_batches_are_for_admins(make_client, invitee) -> None:
             ("GET", one, None), ("PATCH", one, {"name": "x"}), ("POST", f"{one}/start", None),
             ("POST", f"{one}/pause", None), ("POST", f"{one}/resume", None),
             ("POST", f"{one}/reports", {"doc_ids": ["x"]}), ("DELETE", f"{one}/reports/x", None),
+            ("POST", f"{one}/reports/x/retry", None),
         ):
             r = await client.request(method, url, json=body)
             assert r.status_code == 403, (method, url, r.text)

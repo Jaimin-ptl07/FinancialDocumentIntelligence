@@ -71,6 +71,7 @@ class StepRepository:
             id=str(uuid.uuid4()), doc_id=doc_id, filename=filename, from_stage=from_stage,
             plan=list(plan), requested_by=requested_by, retry_of=retry_of,
             correlation_id=correlation_id or None, batch_id=batch_id,
+            batch_doc_id=doc_id if batch_id is not None else None,
         )
         self._s.add(run)
         await self._s.flush()

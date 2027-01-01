@@ -26,14 +26,22 @@ from fdi.modules.documents.batch_schemas import (
     OutcomesOut,
     RefusedReportOut,
 )
-from fdi.modules.documents.dependencies import DispatcherDep, ResolverDep
+from fdi.modules.documents.dependencies import (
+    DispatcherDep,
+    ReportStatusesDep,
+    ResolverDep,
+)
+from fdi.modules.documents.presenters import no_report, retry_refusals
 from fdi.modules.documents.repositories.batches import (
     BatchReport,
     BatchRepository,
     BatchRow,
     BatchTotals,
 )
+from fdi.modules.documents.schemas import ProcessingOut, RetryIn
 from fdi.modules.documents.services import batches as service
+from fdi.modules.documents.services.report_retry import AcceptedCost
+from fdi.modules.documents.services.report_statuses import ReportStatuses
 from fdi.modules.identity import AdminUserDep
 from fdi.observability.correlation import CorrelationIdDep
 
@@ -55,14 +63,16 @@ def _problems() -> Iterator[None]:
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=BatchDetailOut)
 @audited("batch.created")
-async def create_batch(body: BatchIn, session: SessionDep, user_id: AdminUserDep) -> BatchDetailOut:
+async def create_batch(
+    body: BatchIn, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
+) -> BatchDetailOut:
     """A draft without Reports. Nothing is processed until it is started."""
     batch_id = await service.create_batch(
         session, name=body.name, owner_id=user_id, spending_limit_inr=body.spending_limit_inr)
     _audit(session, "batch.created", batch_id, user_id, f"created the Batch {body.name}",
            {"name": body.name, "spending_limit_inr": str(body.spending_limit_inr)})
     await session.commit()
-    return await _detail(session, batch_id)
+    return await _detail(session, statuses, batch_id)
 
 
 @router.get("", response_model=BatchListOut)
@@ -78,14 +88,17 @@ async def list_batches(
 
 
 @router.get("/{batch_id}", response_model=BatchDetailOut)
-async def get_batch(batch_id: str, session: SessionDep, user_id: AdminUserDep) -> BatchDetailOut:
-    return await _detail(session, batch_id)
+async def get_batch(
+    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
+) -> BatchDetailOut:
+    return await _detail(session, statuses, batch_id)
 
 
 @router.patch("/{batch_id}", response_model=BatchDetailOut)
 @audited("batch.changed")
 async def change_batch(
-    batch_id: str, body: BatchPatchIn, session: SessionDep, user_id: AdminUserDep
+    batch_id: str, body: BatchPatchIn, session: SessionDep, statuses: ReportStatusesDep,
+    user_id: AdminUserDep,
 ) -> BatchDetailOut:
     with _problems():
         await service.change_batch(session, batch_id, name=body.name,
@@ -94,7 +107,7 @@ async def change_batch(
     _audit(session, "batch.changed", batch_id, user_id,
            f"changed {' and '.join(sorted(changed))} of a Batch", changed)
     await session.commit()
-    return await _detail(session, batch_id)
+    return await _detail(session, statuses, batch_id)
 
 
 @router.post("/{batch_id}/reports", response_model=BatchReportsOut)
@@ -137,23 +150,59 @@ async def remove_report(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@router.post(
+    "/{batch_id}/reports/{doc_id}/retry", status_code=status.HTTP_202_ACCEPTED,
+    response_model=ProcessingOut)
+@audited("batch.report_retried")
+async def retry_report(
+    batch_id: str, doc_id: str, session: SessionDep, resolver: ResolverDep,
+    dispatcher: DispatcherDep, statuses: ReportStatusesDep, correlation_id: CorrelationIdDep,
+    user_id: AdminUserDep, body: RetryIn | None = None,
+) -> ProcessingOut:
+    """Ask again for what failed or is missing in a Report of the Batch, with the Batch's
+    money. A finished Batch runs again; a paused one stays paused.
+
+    The cost is accepted, and a 409 gives its `reason`, as for
+    `POST /reports/{id}/processing/retry`. It is none of the day's retries."""
+    agreed = body or RetryIn()
+    with _problems(), retry_refusals(doc_id, passing=(service.NoSuchBatch, service.NoSuchReport)):
+        retry = await service.retry_report(
+            session, resolver, statuses, batch_id, doc_id, user_id=user_id,
+            accepted=AcceptedCost(agreed.accepted_cost_inr, agreed.accept_unknown_cost),
+            correlation_id=correlation_id)
+    if retry.steps:
+        _audit(session, "batch.report_retried", batch_id, user_id,
+               "retried a Report of a Batch",
+               {"doc_id": doc_id, "processing_run_id": retry.run_id,
+                "steps": list(retry.steps), "expected_cost_inr": retry.cost.inr})
+        await session.commit()
+        await dispatcher.flush()
+    else:
+        await session.rollback()  # nothing was written: let go of the Report's lock
+    shown = (await statuses.of(session, [doc_id], for_batch=batch_id)).get(doc_id)
+    if shown is None:  # deleted since
+        raise no_report(doc_id)
+    return shown
+
+
 @router.post("/{batch_id}/start", response_model=BatchDetailOut)
 @audited("batch.started")
 async def start_batch(
-    batch_id: str, session: SessionDep, dispatcher: DispatcherDep, user_id: AdminUserDep
+    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, dispatcher: DispatcherDep,
+    user_id: AdminUserDep,
 ) -> BatchDetailOut:
     with _problems():
         await service.start_batch(session, batch_id)
     _audit(session, "batch.started", batch_id, user_id, "started a Batch")
     await session.commit()
     await dispatcher.flush()
-    return await _detail(session, batch_id)
+    return await _detail(session, statuses, batch_id)
 
 
 @router.post("/{batch_id}/pause", response_model=BatchDetailOut)
 @audited("batch.paused")
 async def pause_batch(
-    batch_id: str, session: SessionDep, user_id: AdminUserDep
+    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
 ) -> BatchDetailOut:
     """No further step starts. What is running finishes, but for a step that asks a model:
     it stops after the call it is in, and goes on from there once the Batch is resumed."""
@@ -161,20 +210,21 @@ async def pause_batch(
         await service.pause_batch(session, batch_id)
     _audit(session, "batch.paused", batch_id, user_id, "paused a Batch")
     await session.commit()
-    return await _detail(session, batch_id)
+    return await _detail(session, statuses, batch_id)
 
 
 @router.post("/{batch_id}/resume", response_model=BatchDetailOut)
 @audited("batch.resumed")
 async def resume_batch(
-    batch_id: str, session: SessionDep, dispatcher: DispatcherDep, user_id: AdminUserDep
+    batch_id: str, session: SessionDep, statuses: ReportStatusesDep, dispatcher: DispatcherDep,
+    user_id: AdminUserDep,
 ) -> BatchDetailOut:
     with _problems():
         await service.resume_batch(session, batch_id)
     _audit(session, "batch.resumed", batch_id, user_id, "resumed a Batch")
     await session.commit()
     await dispatcher.flush()
-    return await _detail(session, batch_id)
+    return await _detail(session, statuses, batch_id)
 
 
 def _audit(
@@ -187,14 +237,19 @@ def _audit(
         details=dict(details or {}))
 
 
-async def _detail(session: AsyncSession, batch_id: str) -> BatchDetailOut:
+async def _detail(
+    session: AsyncSession, statuses: ReportStatuses, batch_id: str
+) -> BatchDetailOut:
     batches = BatchRepository(session)
     batch = await batches.get(batch_id)
     if batch is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no Batch {batch_id}")
     totals = (await batches.totals([batch_id]))[batch_id]
-    return BatchDetailOut(**_fields(batch, totals),
-                          reports=[_report(r) for r in await batches.reports(batch_id)])
+    reports = await batches.reports(batch_id)
+    shown = await statuses.of(
+        session, [r.doc_id for r in reports if r.doc_id is not None], for_batch=batch_id)
+    return BatchDetailOut(**_fields(batch, totals), reports=[
+        _report(r, shown.get(r.doc_id or "")) for r in reports])
 
 
 def _fields(batch: BatchRow, totals: BatchTotals) -> dict[str, Any]:
@@ -209,9 +264,9 @@ def _fields(batch: BatchRow, totals: BatchTotals) -> dict[str, Any]:
         "finished_at": batch.finished_at}
 
 
-def _report(report: BatchReport) -> BatchReportOut:
+def _report(report: BatchReport, processing: ProcessingOut | None) -> BatchReportOut:
     return BatchReportOut.model_validate({
         "doc_id": report.doc_id, "filename": report.filename, "outcome": report.outcome,
         "minutes": round(report.minutes, 1) if report.minutes is not None else None,
-        "cost_inr": float(report.cost_inr),
+        "cost_inr": float(report.cost_inr), "processing": processing,
         "failures": [BatchFailureOut(step=step, kind=kind) for step, kind in report.failures]})

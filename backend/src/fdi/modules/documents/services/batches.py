@@ -34,6 +34,12 @@ from fdi.modules.documents.services.processing import (
     request_processing,
     settle_run,
 )
+from fdi.modules.documents.services.report_retry import (
+    AcceptedCost,
+    Retry,
+    retry_processing,
+)
+from fdi.modules.documents.services.report_statuses import ReportStatuses
 
 _FINISHED: Final = "The Batch has finished and takes no more Reports."
 _IS: Final = {BatchStatus.DRAFT: "has not started", BatchStatus.RUNNING: "is running",
@@ -151,6 +157,28 @@ async def add_reports(
             refused.append(Refused(doc_id, reason))
     running = _is_running(await _locked(s, batch_id))
     return Added(tuple(added), tuple(refused), running)
+
+
+async def retry_report(
+    s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, batch_id: str,
+    doc_id: str, *, user_id: str, accepted: AcceptedCost, correlation_id: str = "",
+) -> Retry:
+    """A Retry that the Batch pays for. One that has finished runs again until it ends, and a
+    paused one stays paused. Unlike what a Batch fills by itself, it also asks a prompt or
+    model that has changed since for all of a step: the person was told what that costs."""
+    batches = BatchRepository(s)
+    if await batches.get(batch_id) is None:
+        raise NoSuchBatch(batch_id)
+    if not await batches.has_report(batch_id, doc_id):
+        raise NoSuchReport(doc_id)
+    retry = await retry_processing(
+        s, resolver, statuses, doc_id=doc_id, user_id=user_id, accepted=accepted,
+        correlation_id=correlation_id, batch_id=batch_id)
+    if retry.steps:
+        batch = await _locked(s, batch_id)
+        if batch.status == BatchStatus.FINISHED:
+            await batches.start_now(batch)
+    return retry
 
 
 async def remove_report(s: AsyncSession, batch_id: str, doc_id: str) -> None:

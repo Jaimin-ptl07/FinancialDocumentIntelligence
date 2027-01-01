@@ -161,6 +161,9 @@ class ProcessingRun(Base):
     # None: an everyday request.
     batch_id: Mapped[str | None] = mapped_column(
         ForeignKey("processing_batch.id"), index=True, nullable=True)
+    # The Report, also once it is deleted: it may have several runs in its Batch, and counts
+    # there as one.
+    batch_doc_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -51,6 +51,7 @@ def upgrade() -> None:
     op.add_column("processing_run", sa.Column(
         "batch_id", sa.String(36),
         sa.ForeignKey("processing_batch.id"), nullable=True))
+    op.add_column("processing_run", sa.Column("batch_doc_id", sa.String(36), nullable=True))
     op.create_index("ix_processing_run_batch_id", "processing_run", ["batch_id"])
 
 

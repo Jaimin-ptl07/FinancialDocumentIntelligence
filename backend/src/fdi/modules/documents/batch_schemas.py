@@ -6,6 +6,8 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
+from fdi.modules.documents.schemas import ProcessingOut
+
 # So many Reports are locked at once while they are added.
 MAX_REPORTS_AT_ONCE: Final = 100
 
@@ -70,8 +72,10 @@ class BatchFailureOut(BaseModel):
 
 
 class BatchReportOut(BaseModel):
-    """`doc_id` is null once the Report is deleted, and `outcome` while it is unfinished.
-    `minutes`: from the start of its first step, a pause included."""
+    """`doc_id` and `processing` are null once the Report is deleted, and `outcome` while it is
+    unfinished. `minutes`: from the start of its first step, a pause included. `outcome`,
+    `minutes`, `cost_inr` and `failures` are of the Batch; `processing` is the Report's status
+    now, whoever asked for it, but a Retry it offers is the Batch's."""
 
     doc_id: str | None
     filename: str | None
@@ -79,6 +83,7 @@ class BatchReportOut(BaseModel):
     minutes: float | None
     cost_inr: float
     failures: list[BatchFailureOut]
+    processing: ProcessingOut | None
 
 
 class BatchDetailOut(BatchOut):

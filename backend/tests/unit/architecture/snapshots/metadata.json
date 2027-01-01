@@ -7625,6 +7625,15 @@
           null
         ],
         [
+          "batch_doc_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
           "correlation_id",
           "VARCHAR(36)",
           true,

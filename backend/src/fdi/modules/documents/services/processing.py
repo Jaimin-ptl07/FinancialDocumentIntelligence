@@ -113,7 +113,8 @@ async def request_processing(
     always a new run, and `ReportBusy` is raised while another is open: that one would
     go on to steps the request must not start, or never count as complete.
 
-    With `batch_id` the run is that Batch's, and a new one too (`services/batches.py`).
+    With `batch_id` the run is that Batch's (`services/batches.py`). It is a new one too, but
+    for a Retry, which belongs to the one the Batch has open.
     `HeldByBatch` is raised while the open run is one that its Batch holds back, whoever
     asks: joining it would look accepted, and start nothing. Also if it is a running Batch's
     and the request adds a step that costs money to what that is still to make."""
@@ -132,14 +133,16 @@ async def request_processing(
             raise NoSuchRun(doc_id, retry_of)
 
     run = await steps.open_run(doc_id)
-    await refuse_if_held(s, run)
-    if run is not None and (only is not None or batch_id is not None
-                            or retry_of is not None and (
-                                run.retry_of is None or run.batch_id is not None)):
+    same_retry = (run is not None and retry_of is not None and run.retry_of is not None
+                  and run.batch_id == batch_id)
+    if not same_retry:
+        await refuse_if_held(s, run)
+    if run is not None and (only is not None or not same_retry and (
+            batch_id is not None or retry_of is not None)):
         raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
-    if run is not None and run.batch_id is not None:
+    if run is not None and run.batch_id is not None and not same_retry:
         await _refuse_to_spend(s, resolver, run, history, plan)
     created = run is None
     if run is None:

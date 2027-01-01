@@ -169,10 +169,11 @@ async def run_step(
         source = await stage_input(
             s, stage, step.doc_id, history, svcs, run_id=step_id,
             retry_run=step.run_id if not only_stored and _fills_gaps(run) else None)
-        if in_batch and stage.name in SAVED_ANSWER_STAGES and (kept := kept_result(
-                history, stage.name, stage.deps, version=stage.version,
-                input_hash=source.input_hash)) is not None and not (
-                await _stopped_since(steps, step, kept)):
+        kept = kept_result(history, stage.name, stage.deps, version=stage.version,
+                           input_hash=source.input_hash)
+        if (kept is not None and in_batch and not _is_retry(run)
+                and stage.name in SAVED_ANSWER_STAGES
+                and not await _stopped_since(steps, step, kept)):
             # Recorded as what it is, so a Retry or a reprocess still sees that it is older.
             await steps.record_input(step_id, token, stage_version=kept.stage_version,
                                      input_hash=kept.input_hash)
@@ -251,6 +252,10 @@ async def run_step(
         return ()
 
 
+def _is_retry(run: ProcessingRun | None) -> bool:
+    return run is not None and run.retry_of is not None
+
+
 def _fills_gaps(run: ProcessingRun | None) -> bool:
     """Whether a step of this run that has a result with gaps asks for what is missing: of a
     Retry, and of a Batch, which is given a Report to complete it (but see `kept_result`)."""
@@ -261,7 +266,7 @@ async def _stopped_since(steps: StepRepository, step: ClaimedStep, kept: Complet
     """Whether the step was asked for with something newer than `kept` was made with, and
     stopped. It then is unfinished, and made with what is current. An attempt to fill the
     gaps of `kept` asked for nothing newer, and neither did a Batch whose attempt never
-    began."""
+    began, unless that was a Retry, whose cost a person accepted."""
     last = await steps.last_attempt_before(step.run_id, step.doc_id, step.stage)
     if (last is None or last.status != StageStatus.FAILED
             or last.error_kind == FailureKind.OUTDATED_INPUT):
@@ -269,7 +274,7 @@ async def _stopped_since(steps: StepRepository, step: ClaimedStep, kept: Complet
     if last.input_hash is not None:
         return (last.stage_version, last.input_hash) != (kept.stage_version, kept.input_hash)
     run = await steps.get_run(last.processing_run_id or "")
-    return run is None or run.batch_id is None
+    return run is None or run.batch_id is None or _is_retry(run)
 
 
 async def _renew(step_id: str, token: str, use: ServiceUse, s: AsyncSession) -> None:

@@ -80,24 +80,30 @@ class ReportStatuses:
     async def one(self, s: AsyncSession, doc_id: str) -> ProcessingOut | None:
         return (await self.of(s, [doc_id])).get(doc_id)
 
-    async def of(self, s: AsyncSession, doc_ids: Collection[str]) -> dict[str, ProcessingOut]:
+    async def of(
+        self, s: AsyncSession, doc_ids: Collection[str], *, for_batch: str | None = None
+    ) -> dict[str, ProcessingOut]:
         """By Report, without those that do not exist. The number of queries does not depend
-        on how many there are."""
+        on how many there are. `for_batch`: as the admin of that Batch sees them, whose Retry
+        is the Batch's."""
         if not doc_ids:
             return {}
-        facts = await self.facts(s, doc_ids)
+        facts = await self.facts(s, doc_ids, for_batch=for_batch)
         now = await self._now(s)
         return {doc_id: report_status(f, now) for doc_id, f in facts.items()}
 
     async def facts(
-        self, s: AsyncSession, doc_ids: Collection[str], outside: Outside | None = None
+        self, s: AsyncSession, doc_ids: Collection[str], outside: Outside | None = None, *,
+        for_batch: str | None = None,
     ) -> dict[str, StatusFacts]:
         """What is known of each, with what a Retry of it would cost now."""
         outside = outside or self.outside()
         statuses, rules = StatusRepository(s), self._settings.rules
         reports = await statuses.reports(doc_ids)
         outages = await statuses.outages() if rules.breakers.enabled else {}
-        facts = {doc_id: status_facts(rows, self._resolver, outages=outages, rules=rules)
+        facts = {doc_id: replace(
+                     status_facts(rows, self._resolver, outages=outages, rules=rules),
+                     for_batch=for_batch)
                  for doc_id, rows in reports.items()}
         progress = await self._progress(statuses, facts, outside)
         facts = {doc_id: replace(f, progress=progress.get(doc_id)) for doc_id, f in facts.items()}
