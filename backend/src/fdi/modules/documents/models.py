@@ -213,3 +213,41 @@ class PaidAnswer(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class OcrOperation(Base):
+    """One PDF sent to Azure OCR, recorded before it is sent (E2 spec §6.2), so that a
+    worker that is lost leaves a trace of what may have been charged.
+
+    `submitting` and `accepted` are open, and a Report has at most one such row. It ends
+    `collected`, `uncertain` (no reply came) or `expired` (accepted, but its result will
+    never come). A submission that Azure refused, or that never left, has no row."""
+
+    __tablename__ = "ocr_operation"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('submitting','accepted','collected','uncertain','expired')",
+            name="ck_ocr_operation_state",
+        ),
+        Index("uq_ocr_operation_open", "doc_id", unique=True,
+              postgresql_where=text("state IN ('submitting','accepted')")),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    doc_id: Mapped[str] = mapped_column(
+        ForeignKey("document.id", ondelete="CASCADE"), index=True, nullable=False)
+    # The attempt that sent it. A later one may collect the result.
+    stage_run_id: Mapped[str] = mapped_column(
+        ForeignKey("stage_run.id", ondelete="CASCADE"), index=True, nullable=False)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    # With the key of FDI it gives access to the result: kept only while `accepted`.
+    token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Counted in the file, or by Azure once the result is there. None: it could not be.
+    pages: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What a charge is made up of, as it was when the PDF was sent.
+    page_price_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    azure_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
