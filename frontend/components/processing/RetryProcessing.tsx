@@ -23,6 +23,9 @@ const PROBLEMS: Record<RetryProblem, string> = {
  *  meant for the old one must not accept it. */
 const READ_FIRST_MS = 1_000;
 
+/** `refused`: how often the API has asked again. `changed`: with another cost. */
+type Question = RetryOffer & { refused: number; changed: boolean };
+
 export function RetryProcessing({
   docId,
   name,
@@ -41,7 +44,7 @@ export function RetryProcessing({
   onLeave: () => void;
 }) {
   const { retry, pending } = useRetry(docId);
-  const [question, setQuestion] = useState<(RetryOffer & { changed: boolean }) | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
   const [problem, setProblem] = useState<RetryProblem | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -71,7 +74,8 @@ export function RetryProcessing({
     const outcome = await retry(offer);
     if (!outcome) return;
     if (outcome.kind === "cost_changed") {
-      setQuestion({ ...offerOf(outcome.processing), changed: true });
+      const next = offerOf(outcome.processing);
+      setQuestion((asked) => ({ ...next, refused: (asked?.refused ?? 0) + 1, changed: next.inr !== offer.inr }));
       onStatus(outcome.processing);
       return;
     }
@@ -93,7 +97,7 @@ export function RetryProcessing({
     if (offer.inr === 0) void send(offer);
     else {
       setProblem(null);
-      setQuestion({ ...offer, changed: false });
+      setQuestion({ ...offer, refused: 0, changed: false });
     }
   };
 
@@ -118,7 +122,7 @@ export function RetryProcessing({
       )}
       {question ? (
         <CostQuestion
-          key={`${question.inr}-${question.changed}`}
+          key={question.refused} // each answer is read anew, also the same one
           {...question}
           pending={pending}
           onAccept={() => void send(question)}
@@ -137,14 +141,15 @@ export function RetryProcessing({
 function CostQuestion({
   inr,
   basis,
+  refused,
   changed,
   pending,
   onAccept,
   onLeave,
-}: RetryOffer & { changed: boolean; pending: boolean; onAccept: () => void; onLeave: () => void }) {
+}: Question & { pending: boolean; onAccept: () => void; onLeave: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
-  const [readable, setReadable] = useState(!changed);
+  const [readable, setReadable] = useState(refused === 0);
   useEffect(() => {
     if (readable) return;
     const timer = setTimeout(() => setReadable(true), READ_FIRST_MS);
@@ -157,7 +162,7 @@ function CostQuestion({
       ref={panel}
       role="group"
       tabIndex={-1}
-      aria-labelledby={changed ? `${id}-changed ${id}-cost` : `${id}-cost`}
+      aria-labelledby={refused ? `${id}-refused ${id}-cost` : `${id}-cost`}
       aria-describedby={basis ? `${id}-basis` : undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -166,10 +171,10 @@ function CostQuestion({
       }}
       className="focus-ring flex max-w-sm flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-xs text-fg"
     >
-      {changed ? (
-        <p id={`${id}-changed`} className="flex items-start gap-1.5 font-medium">
+      {refused ? (
+        <p id={`${id}-refused`} className="flex items-start gap-1.5 font-medium">
           <AlertTriangle aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-warning" />
-          The cost has changed. Nothing has been started.
+          {changed ? "The cost has changed." : "The cost has to be accepted again."} Nothing has been started.
         </p>
       ) : null}
       <p id={`${id}-cost`} className="font-medium">

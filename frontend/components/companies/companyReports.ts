@@ -9,7 +9,7 @@ import { useState } from "react";
 
 import type { CompanyReport, Processing } from "@/lib/api/schema";
 import { listCompanyReports } from "@/lib/api/v1client";
-import { AFTER_FAILURE, listPollInterval } from "@/lib/processing";
+import { AFTER_FAILURE, isGone, listPollInterval } from "@/lib/processing";
 
 type ReportList = { reports: CompanyReport[] };
 
@@ -18,11 +18,14 @@ const FASTEST_POLL = 5_000;
 export const companyReportsKey = (companyId: string) => ["company-reports", companyId] as const;
 
 /** For `refetchInterval`: ask again while a Report of the list moves, and
- *  after a failure, which may pass, less often. */
+ *  after a failure, which may pass, less often. A Company that is gone stays so. */
 export const pollReports =
   (fastest: number) =>
-  (query: { state: { data?: ReportList; status: string } }): number | false =>
-    query.state.status === "error" ? AFTER_FAILURE : listPollInterval((query.state.data?.reports ?? []).map((r) => r.processing), fastest);
+  (query: { state: { data?: ReportList; status: string; error: Error | null } }): number | false => {
+    const { data, status, error } = query.state;
+    if (status === "error") return isGone(error) ? false : AFTER_FAILURE;
+    return listPollInterval((data?.reports ?? []).map((r) => r.processing), fastest);
+  };
 
 export const companyReportsQuery = (companyId: string) => ({
   queryKey: companyReportsKey(companyId),

@@ -13,7 +13,7 @@ const realTimeout = setTimeout;
 
 describe("how often a Company's Reports are asked for", () => {
   let asked = 0;
-  let fails = false;
+  let fails: number | false = false;
 
   beforeEach(() => {
     asked = 0;
@@ -23,7 +23,7 @@ describe("how often a Company's Reports are asked for", () => {
       http.get(`${V1}/companies/c1/reports`, () => {
         asked += 1;
         return fails
-          ? HttpResponse.json({ detail: "down" }, { status: 503 })
+          ? HttpResponse.json({ detail: "down" }, { status: fails })
           : HttpResponse.json({ reports: [companyReport({ processing: processingIn("processing") })] });
       }),
     );
@@ -47,11 +47,11 @@ describe("how often a Company's Reports are asked for", () => {
     await act(() => new Promise<void>((resolve) => realTimeout(resolve, 60)));
   };
 
-  it("every 5 s while one runs, every 15 s once a request has failed", async () => {
+  it("every 5 s while one runs, every 15 s once a request has failed, then every 5 s again", async () => {
     mount();
     await pass(0);
     expect(asked).toBe(1);
-    fails = true;
+    fails = 503;
     await pass(5_000);
     expect(asked).toBe(2);
     await pass(12_000);
@@ -59,10 +59,22 @@ describe("how often a Company's Reports are asked for", () => {
     fails = false;
     await pass(3_000);
     expect(asked).toBe(3);
+    await pass(5_000);
+    expect(asked).toBe(4);
+  });
+
+  it("not any more once the Company is gone", async () => {
+    mount();
+    await pass(0);
+    fails = 404;
+    await pass(5_000);
+    expect(asked).toBe(2);
+    await pass(60_000);
+    expect(asked).toBe(2);
   });
 
   it("every 15 s when the first request failed", async () => {
-    fails = true;
+    fails = 503;
     const { result } = mount();
     await pass(0);
     expect(result.current.isError).toBe(true);

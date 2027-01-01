@@ -37,7 +37,7 @@ export function listPollInterval(list: readonly Processing[], fastest: number): 
 
 const processingKey = (docId: string) => ["processing", docId] as const;
 
-const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
+export const isGone = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /** One Report's status, followed for as long as it moves. For a list, use the
  *  `processing` that each of its Reports carries. A hidden tab asks nothing. */

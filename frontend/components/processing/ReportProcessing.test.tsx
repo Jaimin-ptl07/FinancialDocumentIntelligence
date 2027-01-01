@@ -242,6 +242,25 @@ describe("Retry", () => {
     await waitFor(() => expect(sent).toEqual([{ accepted_cost_inr: 0 }, { accepted_cost_inr: 500 }]));
   });
 
+  it("says again that nothing started when the same cost is refused again", async () => {
+    const unknown = processingIn("update_failed");
+    const sent = retries(refused(409, { reason: "cost_not_accepted", processing: unknown }));
+    settled(unknown);
+    await press();
+    const accept = () => screen.getByRole("button", { name: "Accept the unknown cost and retry" });
+    await question();
+    for (const times of [1, 2]) {
+      await waitFor(() => expect(accept()).toBeEnabled(), { timeout: 2_000 });
+      await userEvent.click(accept());
+      await waitFor(() => expect(sent).toHaveLength(times));
+      await waitFor(async () => expect(await question()).toHaveFocus());
+      expect(await question()).toHaveTextContent("Nothing has been started");
+      // It is the same cost: saying that it changed would be untrue.
+      expect(await question()).not.toHaveTextContent("has changed");
+      expect(accept()).toBeDisabled();
+    }
+  });
+
   it("does not take the second click of a slow double click for a cost nobody has read", async () => {
     const dearer = processingIn("stopped", { retry_cost_inr: 5000 });
     const sent = retries(refused(409, { reason: "cost_not_accepted", processing: dearer }), accepted);
