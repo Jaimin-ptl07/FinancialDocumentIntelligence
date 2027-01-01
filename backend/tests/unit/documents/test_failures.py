@@ -149,6 +149,14 @@ def test_each_error_has_its_kind_and_service(
     assert (failure.kind, failure.service) == (kind, service)
 
 
+@pytest.mark.parametrize(("exc", "no_access"), [
+    (from_openai(401), True), (from_openai(403), True), (from_azure(401), True),
+    (from_azure(403), True), (from_azure(400), False), (from_openai(404), False),
+    (StepFailure(K.REFUSED, "x", service=OCR), False)])
+def test_a_wrong_key_is_told_apart(exc: BaseException, no_access: bool) -> None:
+    assert classify(raised_from(RuntimeError("x"), exc), "ocr").no_access is no_access
+
+
 def test_an_error_raised_from_a_known_one_has_its_kind_and_its_own_text() -> None:
     cause = given_up("connection")
     failure = classify(raised_from(RuntimeError("3 of 40 failed"), cause), "semantic")
