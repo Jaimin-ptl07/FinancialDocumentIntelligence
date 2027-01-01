@@ -64,7 +64,7 @@ sql() { dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; 
    - To drop an unpublished row: `delete from outbox_event where id = '<id>' and published_at is null;`, and end its job or run in the same way.
    - Ask the questions of step 6 again. They must be empty, or hold only what you want to run.
 8. **The new images**, as in the table.
-9. **Storage.** `dc up -d etcd minio redis`, then `dc up -d milvus`, which needs the first two.
+9. **Storage.** `dc up -d etcd minio redis`, then `dc up -d milvus`, which needs the first two. With `compose.laptop.yml` leave `etcd` out.
 10. **Migrate**: `dc run --rm migrate`. It ends without an error, and then
     ```sh
     sql <<'EOT'
@@ -105,7 +105,7 @@ sql() { dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; 
 
 ### Optional, and the owner's choice
 
-Neither is part of the deploy. Both cost nothing, but they **change what is filed and stored**, and there is no preview. Make a dump first.
+None of these is part of the deploy. The two backfills cost nothing, but they **change what is filed and stored**, and there is no preview. Make a dump first.
 
 - `dc exec worker fdi-companies backfill` files every Report whose Company was never settled, and may change the Company or Fiscal year of others. The old release did this just after a step, so a Report that was cut off there can have been left out. Its steps run in the worker; wait for them.
 - `dc exec worker fdi-facts backfill`, after that, stores the figures of every filed Report again where something they are made from has changed. `--dry-run` lists every filed Report and not what would change.
