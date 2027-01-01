@@ -11,7 +11,6 @@ UX2 (#83): a Company is also where Reports are uploaded (`POST
 from datetime import datetime
 from typing import Literal
 
-import structlog
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,12 +19,12 @@ from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.dependencies import BatchUploadDep, EraseServicesDep
 from fdi.modules.companies.presenters import (
     change_out,
     company_out,
     refused,
-    report_out,
+    reports_out,
 )
 from fdi.modules.companies.schemas import (
     ChangeListOut,
@@ -50,12 +49,22 @@ from fdi.modules.companies.services.reports import (
     CompanySummary,
     IdentifierView,
 )
-from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.documents import (
+    BatchRefused,
+    DagResolver,
+    DispatcherDep,
+    DocumentRepository,
+    ReportStatusesDep,
+    ResolverDep,
+    StoreDep,
+    add_reports,
+    add_upload_to_batch,
+    request_processing,
+)
 from fdi.modules.documents.models import Document
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
-    DispatcherDep,
     RateLimitsDep,
     admit_upload,
     refund,
@@ -64,7 +73,6 @@ from fdi.modules.jobs import (
 from fdi.observability.correlation import CorrelationIdDep
 
 router = APIRouter(prefix="/companies", tags=["companies"])
-log = structlog.get_logger(__name__)
 
 
 class CompanySummaryOut(CompanyOut):
@@ -299,13 +307,13 @@ async def get_company(company_id: str, session: SessionDep, store: StoreDep) -> 
 
 @router.get("/{company_id}/reports", response_model=ReportListOut)
 async def company_reports(
-    company_id: str, session: SessionDep, store: StoreDep
+    company_id: str, session: SessionDep, store: StoreDep, statuses: ReportStatusesDep
 ) -> ReportListOut:
     registry = CompanyRegistry(session, store)
     if await registry.get_company(company_id) is None:
         raise HTTPException(status_code=404, detail=f"company {company_id} not found")
     reports = await registry.company_reports(company_id)
-    return ReportListOut(reports=[report_out(r) for r in reports])
+    return ReportListOut(reports=await reports_out(session, statuses, reports))
 
 
 # --- filings inside a Company (UX2, #83) -------------------------------------
@@ -317,9 +325,11 @@ class CompanyUploadOut(BaseModel):
     report: ReportOut
     # False when these bytes were already this Company's Report (200).
     created: bool
-    # Whether its reading was queued; False when nothing new was uploaded,
-    # or the broker refused (re-run it from the Report's stages).
+    # Whether it is read now. False when nothing new was uploaded, or while its Batch has
+    # not started or is paused.
     ingestion_started: bool
+    # Why a Report FDI held already was not added to the Batch `batch_id` names.
+    batch_refused: str | None = None
 
 
 def _upload_refused(exc: CompanyCurationError | FiledElsewhere) -> HTTPException:
@@ -335,17 +345,20 @@ def _upload_refused(exc: CompanyCurationError | FiledElsewhere) -> HTTPException
     response_model=CompanyUploadOut,
     status_code=status.HTTP_201_CREATED,
 )
-@audited("report.uploaded")
+@audited("report.uploaded", "batch.reports_added")
 async def upload_report(
     company_id: str,
     session: SessionDep,
     session_factory: SessionFactoryDep,
     store: StoreDep,
     limits: RateLimitsDep,
+    resolver: ResolverDep,
     dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
     correlation_id: CorrelationIdDep,
     response: Response,
     invitee_id: CurrentUserDep,
+    batch_id: BatchUploadDep,
     file: UploadFile = File(...),
     fiscal_year: str | None = Form(default=None),
     report_type: str = Form(default=REPORT_TYPE_ANNUAL),
@@ -362,6 +375,11 @@ async def upload_report(
     Company's CIN, or a Fiscal year another Report holds, awaits confirmation
     here rather than being re-filed or replacing it.
 
+    With `batch_id`, which is for admins, it is read when that Batch runs, and does not
+    count against the daily upload limit. If FDI holds these bytes already, that Report is
+    added to the Batch as `POST /batches/{id}/reports` does it, or `batch_refused` says why
+    not.
+
     201 with the new Report; 200 when the same bytes were already this
     Company's Report; 404 no such Company; 409 the bytes are a Report filed
     elsewhere, or the Fiscal year already has a Report; 413 too large; 415 not
@@ -374,9 +392,16 @@ async def upload_report(
         raise HTTPException(status_code=413, detail=f"file exceeds {cap_mb} MB")
     fy = fiscal_year.strip() if fiscal_year and fiscal_year.strip() else None
     # Metered only once the upload is acceptable: a 415/413 costs nothing.
-    quota = await admit_upload(limits, invitee_id)
+    quota = await admit_upload(limits, invitee_id) if batch_id is None else None
 
-    async def audit(s: AsyncSession, doc: Document) -> None:
+    async def give_back() -> None:
+        if quota is not None:
+            await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
+
+    started = False
+
+    async def record_and_request(s: AsyncSession, doc: Document) -> None:
+        nonlocal started
         record_audit(
             s, action="report.uploaded", path=AuditPath.FILINGS, subject_type="report",
             subject_id=doc.id, company_id=company_id, user_id=invitee_id,
@@ -386,39 +411,76 @@ async def upload_report(
             details={"filename": doc.filename, "doc_key": doc.doc_key, "version": doc.version,
                      "byte_size": doc.byte_size, "checksum": doc.checksum,
                      "fiscal_year": fy, "report_type": report_type,
-                     "replaces": replaces},
+                     "replaces": replaces} | ({"batch_id": batch_id} if batch_id else {}),
         )
+        # Commits with the Report: none is stored that nobody will read.
+        if batch_id is not None:
+            started = await add_upload_to_batch(
+                s, resolver, batch_id, doc_id=doc.id, requested_by=invitee_id,
+                correlation_id=correlation_id)
+        else:
+            await request_processing(s, resolver, doc_id=doc.id, from_stage="ocr",
+                                     requested_by=invitee_id, correlation_id=correlation_id)
+            started = True
 
     try:
         upload = await upload_into_company(
             pdf=data, filename=file.filename or "upload.pdf", company_id=company_id,
             invitee_id=invitee_id, fiscal_year=fy, report_type=report_type,
             replaces=replaces or None, session_factory=session_factory, store=store,
-            on_created=audit,
+            on_created=record_and_request,
         )
     except (CompanyCurationError, FiledElsewhere) as exc:
-        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
+        await give_back()
         raise _upload_refused(exc) from exc
+    except BatchRefused as exc:  # it finished since `BatchUploadDep` asked
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception:
-        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
+        await give_back()
         raise
-    set_quota_headers(response, quota)
+    if quota is not None:
+        set_quota_headers(response, quota)
 
-    started = False
-    if upload.created:
-        try:
-            dispatcher.dispatch(upload.doc.id, "ocr", correlation_id)
-            started = True
-        except Exception as exc:  # noqa: BLE001 -- the Report is stored either way
-            log.warning("filings.ingest_dispatch_failed", doc_id=upload.doc.id, error=repr(exc))
-    else:
+    not_added = None
+    if not upload.created:
         response.status_code = status.HTTP_200_OK
+        if batch_id is not None:
+            started, not_added = await _add_to_batch(
+                session, resolver, batch_id, upload.doc.id, company_id=company_id,
+                user_id=invitee_id, correlation_id=correlation_id)
+    if started or upload.created:
+        await dispatcher.flush()
     report = await CompanyRegistry(session, store).report(upload.doc.id)
-    if report is None:  # deleted between the upload and this read
+    shown = await reports_out(session, statuses, [report] if report is not None else [])
+    if not shown:  # deleted between the upload and this read
         raise HTTPException(status_code=404, detail=f"report {upload.doc.id} not found")
     return CompanyUploadOut(
-        report=report_out(report), created=upload.created, ingestion_started=started
+        report=shown[0], created=upload.created, ingestion_started=started,
+        batch_refused=not_added,
     )
+
+
+async def _add_to_batch(
+    s: AsyncSession, resolver: DagResolver, batch_id: str, doc_id: str, *, company_id: str,
+    user_id: str, correlation_id: str,
+) -> tuple[bool, str | None]:
+    """Add a Report FDI held already. Whether it is processed now, and why it was not added."""
+    try:
+        added = await add_reports(s, resolver, batch_id, [doc_id], requested_by=user_id,
+                                  correlation_id=correlation_id)
+    except BatchRefused as exc:
+        await s.rollback()
+        return False, str(exc)
+    if added.refused:
+        await s.rollback()
+        return False, added.refused[0].reason
+    record_audit(
+        s, action="batch.reports_added", path=AuditPath.FILINGS, subject_type="processing_batch",
+        subject_id=batch_id, company_id=company_id, user_id=user_id,
+        actor_kind=ActorKind.USER, summary="added 1 Report to a Batch",
+        details={"doc_ids": [doc_id], "refused": []})
+    await s.commit()
+    return added.running, None
 
 
 @router.delete("/{company_id}/reports/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -439,8 +501,8 @@ async def delete_report(
         raise HTTPException(
             status_code=404, detail=f"company {company_id} has no report {doc_id}"
         )
-    filename, doc_key, version, fiscal_year = (
-        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
+    filename, doc_key, version, fiscal_year, checksum = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year, doc.checksum)
     await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
@@ -448,9 +510,9 @@ async def delete_report(
         actor_kind=ActorKind.USER,
         summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
         details={"filename": filename, "doc_key": doc_key, "version": version,
-                 "fiscal_year": fiscal_year},
+                 "fiscal_year": fiscal_year, "checksum": checksum},
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
-                      services=erase_services)
+                      checksum=checksum, services=erase_services)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -286,3 +286,11 @@ def test_half_an_atlas_configuration_is_refused(monkeypatch: pytest.MonkeyPatch)
         Settings()
     monkeypatch.setenv("FDI_ATLAS_API_KEY", "key")
     assert Settings().atlas_endpoint == "https://atlas.example.com"
+
+
+def test_an_unknown_time_zone_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k, v in REQUIRED.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("FDI_DISPLAY_TIME_ZONE", "Asia/Bombay2")
+    with pytest.raises(ValidationError, match="FDI_DISPLAY_TIME_ZONE"):
+        Settings()

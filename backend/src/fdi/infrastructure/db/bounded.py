@@ -9,12 +9,17 @@ and is cancelled second: then there is nothing left to wait for."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Final
 
 import asyncpg
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from fdi.infrastructure.db.engine import make_session_factory
+
+# Postgres ends a transaction that holds a lock others need once it has stood idle for so
+# long. A process that is frozen cannot give up by itself, and its connection stays open.
+IDLE_LIMIT: Final = "60s"
 
 
 class BoundedTransactions:
@@ -25,8 +30,9 @@ class BoundedTransactions:
     Create, use and close it on one event loop."""
 
     def __init__(self, url: str) -> None:
+        # What is written here can be text of a Report, and errors are logged.
         self._engine = create_async_engine(
-            url, poolclass=NullPool, async_creator=self._connect)
+            url, poolclass=NullPool, async_creator=self._connect, hide_parameters=True)
         self._sessions = make_session_factory(self._engine)
         self._connection: asyncpg.Connection | None = None
         self._turn = asyncio.Lock()
@@ -35,6 +41,9 @@ class BoundedTransactions:
         """What SQLAlchemy would do, but keeping hold of the connection: it runs its
         set-up queries on it before anyone else sees it."""
         args, options = self._engine.dialect.create_connect_args(self._engine.url)
+        options["server_settings"] = {
+            **options.get("server_settings", {}),
+            "idle_in_transaction_session_timeout": IDLE_LIMIT}
         self._connection = await asyncpg.connect(*args, **options)
         return self._connection
 

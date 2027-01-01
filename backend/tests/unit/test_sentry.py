@@ -11,7 +11,7 @@ Why the tests below assert on tags rather than the log/`instance` plumbing:
 the id reaches Sentry through the SCOPE, not the structlog contextvar. The
 contextvar is provably empty by capture time on both paths -- the API
 middleware's `finally: clear_correlation_id()` runs while the exception is
-still unwinding past it, and `run_stage_task` clears in its own `finally`
+still unwinding past it, and `run_step_task` clears in its own `finally`
 before Celery's tracer sees the failure. Sentry, uniquely, keeps a per-request
 /per-task scope OBJECT alive across that unwind (asgi.py's `isolation_scope`
 and celery's `_wrap_tracer`), and a tag written to that object survives. The
@@ -146,6 +146,19 @@ def test_empty_dsn_is_a_clean_noop(sentry_off: None) -> None:
 def test_dsn_activates_and_captures(sentry_off: None, transport: _CaptureTransport) -> None:
     assert init_sentry(_DUMMY_DSN, transport=transport) is True
     assert sentry_sdk.get_client().dsn == _DUMMY_DSN
+
+
+def test_local_variables_are_not_sent(sentry_off: None, transport: _CaptureTransport) -> None:
+    """They hold text of Reports, questions and answers (ADR-0024)."""
+    init_sentry(_DUMMY_DSN, transport=transport)
+    answer = " ".join(["text", "of", "the", "Report"])  # the source lines are sent
+    try:
+        raise ValueError(len(answer))
+    except ValueError as exc:
+        sentry_sdk.capture_exception(exc)
+    [error] = transport.events[0]["exception"]["values"]
+    assert all("vars" not in frame for frame in error["stacktrace"]["frames"])
+    assert answer not in repr(transport.events[0])
 
 
 def test_a_typoed_dsn_degrades_to_off_not_an_outage(sentry_off: None) -> None:

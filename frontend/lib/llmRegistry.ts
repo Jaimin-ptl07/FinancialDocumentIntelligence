@@ -100,6 +100,8 @@ export function useRegistryAccess() {
     /** Settled: the user is known to be an admin or not (or the ask failed). */
     known: !context.isPending,
     error: context.error,
+    retrying: context.isFetching,
+    retry: () => void context.refetch(),
   };
 }
 

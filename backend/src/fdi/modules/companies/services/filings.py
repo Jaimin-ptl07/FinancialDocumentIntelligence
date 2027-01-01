@@ -20,14 +20,22 @@ module names neither retrieval nor facts.
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
+import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies.erase import EraseContext, ReportEraseHook, ReportEraseHooks
 from fdi.modules.companies.services.registry import CompanyRegistry, UnknownCompany
-from fdi.modules.documents import DocumentRepository, intake_document
+from fdi.modules.documents import (
+    DocumentRepository,
+    artifact_prefix,
+    delete_source,
+    intake_document,
+)
 from fdi.modules.documents.models import Document
 from fdi.shared.hashing import sha256_hex
+
+log = structlog.get_logger(__name__)
 
 
 class FiledElsewhere(Exception):
@@ -75,7 +83,8 @@ async def upload_into_company(
     anything is stored, and `FiledElsewhere` when
     the bytes are already a Report outside this Company. `on_created(session,
     doc)` runs only for a new row, inside the transaction that creates it and
-    after the assertion is written -- where the Audit event goes."""
+    after the assertion is written -- where the Audit event and the request to read the
+    Report go, so neither can be missing for a stored Report."""
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
         if await registry.get_company(company_id) is None:
@@ -144,23 +153,33 @@ async def erase_report(
     services: Mapping[str, object],
     hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """Erase a Report from every store it can leave data in: the artifact
-    store (its stage artifacts and extraction records), each erase hook's
-    store (Milvus), and its Postgres row with its stage history -- its
-    structure graph goes with the row (graph_node/graph_edge ON DELETE
-    CASCADE, ADR-0026), inside the caller's transaction. The caller records
-    the Audit event, commits and then calls `after_erase`. The two MinIO
-    prefixes go before the row, so a crash mid-way leaves an orphaned prefix
-    (harmless, re-deletable) rather than a row with no artifacts behind it."""
+    """Erase a Report from each erase hook's store (Milvus) and, inside the caller's
+    transaction, its Postgres row with its stage history and structure graph (ON DELETE
+    CASCADE, ADR-0026). The caller records the Audit event, commits and then calls
+    `after_erase`, which deletes its files.
+
+    The files wait for the commit: if this fails, the Report stays, and to make its stored
+    results again would pay for OCR again. Its search entries may then be gone; `index`
+    writes them again for free. MinIO is asked first whether it answers, so that a
+    deletion is refused while the files could not be deleted after it.
+
+    The Report's lock is taken after MinIO and Milvus have answered: they can be slow, and
+    no step could record its end meanwhile. Then the hooks' locks: the Financial facts of a
+    Company go with the Report's Observations, and whoever derives them locks the Company
+    first."""
     registered = _registered(hooks)
-    await store.delete_prefix(f"artifacts/{doc.id}/")
-    await store.delete_prefix(f"extractions/{doc.id}/")
+    await store.has_any(artifact_prefix(doc.id))
     ctx = EraseContext(session=session, store=store, doc_id=doc.id,
                        company_id=doc.company_id, services=services)
     for hook in registered:
         if hook.purge is not None:
             await hook.purge(ctx)
-    await DocumentRepository(session).delete(doc.id)
+    documents = DocumentRepository(session)
+    await documents.lock_for_deletion(doc.id)
+    for hook in registered:
+        if hook.lock is not None:
+            await hook.lock(ctx)
+    await documents.delete(doc.id)
 
 
 async def after_erase(
@@ -169,14 +188,36 @@ async def after_erase(
     doc_id: str,
     store: ArtifactStore,
     company_id: str | None,
+    checksum: str | None,
     services: Mapping[str, object],
     hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """After an erased Report's deletion committed: each erase hook's
-    after-commit step, in registration order (facts re-derives its
-    Company's Financial facts from what remains)."""
+    """After an erased Report's deletion committed: delete its stored results, extraction
+    records and PDF, with what its steps stored until then, then run each erase hook's
+    after-commit step, in registration order (retrieval removes late search entries; facts
+    re-derives the Company's Financial facts from what remains)."""
+    registered = _registered(hooks)
+    await _delete_files(session, store, doc_id=doc_id, checksum=checksum)
     ctx = EraseContext(session=session, store=store, doc_id=doc_id,
                        company_id=company_id, services=services)
-    for hook in _registered(hooks):
+    for hook in registered:
         if hook.after_commit is not None:
             await hook.after_commit(ctx)
+
+
+async def _delete_files(
+    session: AsyncSession, store: ArtifactStore, *, doc_id: str, checksum: str | None
+) -> None:
+    """The Report is deleted by now, so a failure is only logged: with what to delete by
+    hand, as nothing else refers to these files any more. If the process ends before this,
+    only the Audit event `report.deleted` says what they were."""
+    try:
+        await store.delete_prefix(artifact_prefix(doc_id))
+        await store.delete_prefix(f"extractions/{doc_id}/")
+        if checksum is not None:
+            await delete_source(session, store, checksum)
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("report.files_may_be_left", doc_id=doc_id, checksum=checksum,
+                    error=repr(exc))
+        await session.rollback()

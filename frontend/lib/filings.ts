@@ -75,9 +75,6 @@ export function groupByFiscalYear(reports: readonly CompanyReport[]): FiscalYear
     .sort((a, b) => ending(b.fiscalYear) - ending(a.fiscalYear));
 }
 
-/** Is the Report still being read (so its row is worth polling)? */
-export const isReading = (r: Pick<CompanyReport, "processing_status">) => r.processing_status === "processing";
-
 /** A Report an Invitee must look at: its Company or Fiscal year is not
  *  settled. */
 export const needsConfirmation = (r: CompanyReport) => r.link_status === "awaiting_confirmation";

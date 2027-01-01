@@ -1091,6 +1091,476 @@
         "title": "BasisIn",
         "type": "string"
       },
+      "BatchDetailOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "estimated_ocr_inr": {
+            "title": "Estimated Ocr Inr",
+            "type": "number"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "more_needed_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Needed Inr"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/OutcomesOut"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "spending_limit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Reason"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/BatchReportOut"
+            },
+            "title": "Reports",
+            "type": "array"
+          },
+          "spending_limit_inr": {
+            "title": "Spending Limit Inr",
+            "type": "number"
+          },
+          "spent_inr": {
+            "title": "Spent Inr",
+            "type": "number"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "running",
+              "paused",
+              "finished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner_id",
+          "status",
+          "pause_reason",
+          "spending_limit_inr",
+          "spent_inr",
+          "estimated_ocr_inr",
+          "more_needed_inr",
+          "outcomes",
+          "created_at",
+          "started_at",
+          "finished_at",
+          "reports"
+        ],
+        "title": "BatchDetailOut",
+        "type": "object"
+      },
+      "BatchFailureOut": {
+        "description": "A step whose last attempt failed. `kind` is no technical text.",
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step",
+          "kind"
+        ],
+        "title": "BatchFailureOut",
+        "type": "object"
+      },
+      "BatchIn": {
+        "properties": {
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "spending_limit_inr": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,13}0*$)\\d{0,8}\\.\\d{0,4}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Spending Limit Inr"
+          }
+        },
+        "required": [
+          "name",
+          "spending_limit_inr"
+        ],
+        "title": "BatchIn",
+        "type": "object"
+      },
+      "BatchListOut": {
+        "properties": {
+          "batches": {
+            "items": {
+              "$ref": "#/components/schemas/BatchOut"
+            },
+            "title": "Batches",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "batches",
+          "total"
+        ],
+        "title": "BatchListOut",
+        "type": "object"
+      },
+      "BatchOut": {
+        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.\n`more_needed_inr`: by about how much the limit of a paused Batch must be raised before it\ncan pay for its next step, as it is used up or the next PDF does not fit.\nNull if it need not be.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "estimated_ocr_inr": {
+            "title": "Estimated Ocr Inr",
+            "type": "number"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "more_needed_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Needed Inr"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "outcomes": {
+            "$ref": "#/components/schemas/OutcomesOut"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "pause_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "spending_limit"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pause Reason"
+          },
+          "spending_limit_inr": {
+            "title": "Spending Limit Inr",
+            "type": "number"
+          },
+          "spent_inr": {
+            "title": "Spent Inr",
+            "type": "number"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "running",
+              "paused",
+              "finished"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner_id",
+          "status",
+          "pause_reason",
+          "spending_limit_inr",
+          "spent_inr",
+          "estimated_ocr_inr",
+          "more_needed_inr",
+          "outcomes",
+          "created_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "BatchOut",
+        "type": "object"
+      },
+      "BatchPatchIn": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "spending_limit_inr": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,8}|(?=[\\d.]{1,13}0*$)\\d{0,8}\\.\\d{0,4}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spending Limit Inr"
+          }
+        },
+        "title": "BatchPatchIn",
+        "type": "object"
+      },
+      "BatchReportOut": {
+        "description": "`doc_id` and `processing` are null once the Report is deleted, and `outcome` while it is\nunfinished. `minutes`: from the start of its first step, a pause included. `outcome`,\n`minutes`, `cost_inr` and `failures` are of the Batch; `processing` is the Report's status\nnow, whoever asked for it, but a Retry it offers is the Batch's.",
+        "properties": {
+          "cost_inr": {
+            "title": "Cost Inr",
+            "type": "number"
+          },
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/BatchFailureOut"
+            },
+            "title": "Failures",
+            "type": "array"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "with_gaps",
+                  "stopped",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "processing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "doc_id",
+          "filename",
+          "outcome",
+          "minutes",
+          "cost_inr",
+          "failures",
+          "processing"
+        ],
+        "title": "BatchReportOut",
+        "type": "object"
+      },
+      "BatchReportsIn": {
+        "properties": {
+          "doc_ids": {
+            "items": {
+              "maxLength": 36,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Doc Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "doc_ids"
+        ],
+        "title": "BatchReportsIn",
+        "type": "object"
+      },
+      "BatchReportsOut": {
+        "properties": {
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Added",
+            "type": "array"
+          },
+          "refused": {
+            "items": {
+              "$ref": "#/components/schemas/RefusedReportOut"
+            },
+            "title": "Refused",
+            "type": "array"
+          }
+        },
+        "required": [
+          "added",
+          "refused"
+        ],
+        "title": "BatchReportsOut",
+        "type": "object"
+      },
       "Body_upload_document_documents_post": {
         "properties": {
           "doc_key": {
@@ -1118,6 +1588,17 @@
       },
       "Body_upload_report_api_v1_companies__company_id__reports_post": {
         "properties": {
+          "batch_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Id"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "title": "File",
@@ -1687,6 +2168,17 @@
       "CompanyUploadOut": {
         "description": "The Report an upload into a Company made (or found).",
         "properties": {
+          "batch_refused": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Refused"
+          },
           "created": {
             "title": "Created",
             "type": "boolean"
@@ -7852,6 +8344,38 @@
         "title": "OperationOut",
         "type": "object"
       },
+      "OutcomesOut": {
+        "description": "How many Reports of the Batch ended how. `cancelled`: the Report was deleted.",
+        "properties": {
+          "cancelled": {
+            "default": 0,
+            "title": "Cancelled",
+            "type": "integer"
+          },
+          "complete": {
+            "default": 0,
+            "title": "Complete",
+            "type": "integer"
+          },
+          "stopped": {
+            "default": 0,
+            "title": "Stopped",
+            "type": "integer"
+          },
+          "unfinished": {
+            "default": 0,
+            "title": "Unfinished",
+            "type": "integer"
+          },
+          "with_gaps": {
+            "default": 0,
+            "title": "With Gaps",
+            "type": "integer"
+          }
+        },
+        "title": "OutcomesOut",
+        "type": "object"
+      },
       "PathOutcomeOut": {
         "properties": {
           "evidence_count": {
@@ -8026,6 +8550,210 @@
           "job_id"
         ],
         "title": "PostedOut",
+        "type": "object"
+      },
+      "ProcessingOut": {
+        "description": "What happened to a Report, in plain words (E2 spec \u00a79). `search` and `figures` say\nwhat can be used now, also while an update is under way (`updating`) or after one that\nfailed. No text in it is technical: nothing here is for admins only.",
+        "properties": {
+          "ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ahead"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "cost_inr": {
+            "title": "Cost Inr",
+            "type": "number"
+          },
+          "figures": {
+            "enum": [
+              "ready",
+              "incomplete",
+              "needs_confirmation",
+              "not_ready"
+            ],
+            "title": "Figures",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_cost_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Cost Basis"
+          },
+          "retry_cost_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Cost Inr"
+          },
+          "search": {
+            "enum": [
+              "ready",
+              "not_ready"
+            ],
+            "title": "Search",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "processing",
+              "retrying",
+              "waiting_for_service",
+              "finished",
+              "with_gaps",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "steps_done": {
+            "title": "Steps Done",
+            "type": "integer"
+          },
+          "steps_total": {
+            "title": "Steps Total",
+            "type": "integer"
+          },
+          "updating": {
+            "title": "Updating",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "message",
+          "search",
+          "figures",
+          "updating",
+          "steps_done",
+          "steps_total",
+          "ahead",
+          "step",
+          "progress",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "gaps",
+          "can_retry",
+          "retry_cost_inr",
+          "retry_cost_basis",
+          "cost_inr",
+          "steps"
+        ],
+        "title": "ProcessingOut",
+        "type": "object"
+      },
+      "ProgressOut": {
+        "description": "How far the current model step has got, in calls.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "ProgressOut",
         "type": "object"
       },
       "PromptDetailOut": {
@@ -8413,6 +9141,24 @@
         "title": "ReadyView",
         "type": "object"
       },
+      "RefusedReportOut": {
+        "properties": {
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "reason"
+        ],
+        "title": "RefusedReportOut",
+        "type": "object"
+      },
       "RegistryChangeOut": {
         "description": "The version that is live now.",
         "properties": {
@@ -8752,6 +9498,67 @@
         "title": "ResultsOut",
         "type": "object"
       },
+      "RetriedReportOut": {
+        "description": "A Retry of it was open already in `added`, which put more steps into it, and in\n`joined`, which had nothing to add. `in_batch`: it is open in a Batch.\n`cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error\nof FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:\nexpected, of what was asked for; null if unknown.",
+        "properties": {
+          "cost_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Inr"
+          },
+          "doc_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "outcome": {
+            "enum": [
+              "started",
+              "added",
+              "joined",
+              "nothing_to_retry",
+              "being_processed",
+              "in_batch",
+              "cost_not_accepted",
+              "gone",
+              "failed"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "filename",
+          "outcome",
+          "cost_inr"
+        ],
+        "title": "RetriedReportOut",
+        "type": "object"
+      },
       "RetrievalPath": {
         "enum": [
           "structured",
@@ -8839,6 +9646,141 @@
           }
         },
         "title": "RetrievalRequest",
+        "type": "object"
+      },
+      "RetryCostOut": {
+        "description": "What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask\nsomething of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is\nnot. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those\npast the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to\nsend with the Retry. `from_batch`: how many of these were last processed in a Batch, whose\nspending limit does not hold this Retry.",
+        "properties": {
+          "beyond_limit": {
+            "title": "Beyond Limit",
+            "type": "integer"
+          },
+          "cost_inr": {
+            "title": "Cost Inr",
+            "type": "number"
+          },
+          "from_batch": {
+            "title": "From Batch",
+            "type": "integer"
+          },
+          "not_now": {
+            "title": "Not Now",
+            "type": "integer"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "step_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Step Ids",
+            "type": "array"
+          },
+          "unknown_cost": {
+            "title": "Unknown Cost",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "reports",
+          "cost_inr",
+          "unknown_cost",
+          "not_now",
+          "beyond_limit",
+          "step_ids",
+          "from_batch"
+        ],
+        "title": "RetryCostOut",
+        "type": "object"
+      },
+      "RetryIn": {
+        "description": "What the person agreed to pay, as it was shown. Without it, only what is free.\n`accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.",
+        "properties": {
+          "accept_unknown_cost": {
+            "default": false,
+            "title": "Accept Unknown Cost",
+            "type": "boolean"
+          },
+          "accepted_cost_inr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Accepted Cost Inr",
+            "type": "number"
+          }
+        },
+        "title": "RetryIn",
+        "type": "object"
+      },
+      "RetryStoppedIn": {
+        "description": "Either `step_ids` or a `kind`. The cost is accepted for all of them together:\n`accepted_cost_inr` is the sum that was shown, `accepted_unknown_cost` the number of\nReports whose cost could not be told. Without them only what is free is started.",
+        "properties": {
+          "accepted_cost_inr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Accepted Cost Inr",
+            "type": "number"
+          },
+          "accepted_unknown_cost": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Accepted Unknown Cost",
+            "type": "integer"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
+          "step_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Ids"
+          }
+        },
+        "title": "RetryStoppedIn",
+        "type": "object"
+      },
+      "RetryStoppedOut": {
+        "description": "One entry for each Report. `beyond_limit`: how many were not looked at.",
+        "properties": {
+          "beyond_limit": {
+            "title": "Beyond Limit",
+            "type": "integer"
+          },
+          "reports": {
+            "items": {
+              "$ref": "#/components/schemas/RetriedReportOut"
+            },
+            "title": "Reports",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reports",
+          "beyond_limit"
+        ],
+        "title": "RetryStoppedOut",
         "type": "object"
       },
       "ReviewIn": {
@@ -9841,6 +10783,106 @@
         "title": "SemanticTriggerView",
         "type": "object"
       },
+      "ServiceStateOut": {
+        "description": "`unavailable_since` and `retry_at` come together, and only while `unavailable`. In\n`not_tried` it was away when a step last needed it, and nothing has tried it since.\n`error`: the technical text of the last failure, while it is not `available`.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_cut": {
+            "title": "Error Cut",
+            "type": "boolean"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "service": {
+            "title": "Service",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "available",
+              "unavailable",
+              "being_tried",
+              "not_tried",
+              "not_watched"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "steps_waiting": {
+            "title": "Steps Waiting",
+            "type": "integer"
+          },
+          "unavailable_since": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Since"
+          }
+        },
+        "required": [
+          "service",
+          "name",
+          "state",
+          "message",
+          "unavailable_since",
+          "retry_at",
+          "steps_waiting",
+          "error",
+          "error_cut"
+        ],
+        "title": "ServiceStateOut",
+        "type": "object"
+      },
+      "ServiceStatesOut": {
+        "properties": {
+          "services": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceStateOut"
+            },
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "required": [
+          "services"
+        ],
+        "title": "ServiceStatesOut",
+        "type": "object"
+      },
       "SessionIn": {
         "properties": {
           "company_id": {
@@ -10347,6 +11389,221 @@
           "stale"
         ],
         "title": "StaleView",
+        "type": "object"
+      },
+      "StepOut": {
+        "description": "One processing step of a Report. `problem`: why it stopped, in plain words.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "status": {
+            "enum": [
+              "done",
+              "running",
+              "queued",
+              "failed",
+              "not_done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "status"
+        ],
+        "title": "StepOut",
+        "type": "object"
+      },
+      "StoppedKindOut": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "reports": {
+            "title": "Reports",
+            "type": "integer"
+          },
+          "steps": {
+            "title": "Steps",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "steps",
+          "reports"
+        ],
+        "title": "StoppedKindOut",
+        "type": "object"
+      },
+      "StoppedStepOut": {
+        "description": "`error`: the technical text, without the keys and passwords found in it. `error_cut`:\nit was longer. `being_processed`: other steps of the Report are still at work, so it\ncannot be retried yet.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "being_processed": {
+            "title": "Being Processed",
+            "type": "boolean"
+          },
+          "company": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "error_cut": {
+            "title": "Error Cut",
+            "type": "boolean"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "fiscal_year": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fiscal Year"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          },
+          "step": {
+            "title": "Step",
+            "type": "string"
+          },
+          "stopped_at": {
+            "format": "date-time",
+            "title": "Stopped At",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "doc_id",
+          "filename",
+          "company",
+          "fiscal_year",
+          "step",
+          "title",
+          "kind",
+          "problem",
+          "attempts",
+          "stopped_at",
+          "error",
+          "error_cut",
+          "being_processed"
+        ],
+        "title": "StoppedStepOut",
+        "type": "object"
+      },
+      "StoppedStepsOut": {
+        "description": "`kinds` counts everything that has stopped, whatever `kind` was asked for.",
+        "properties": {
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/StoppedKindOut"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StoppedStepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "steps",
+          "next_cursor",
+          "kinds"
+        ],
+        "title": "StoppedStepsOut",
         "type": "object"
       },
       "StructuralTarget": {
@@ -11747,6 +13004,9 @@
             ],
             "title": "Period Start"
           },
+          "processing": {
+            "$ref": "#/components/schemas/ProcessingOut"
+          },
           "processing_status": {
             "title": "Processing Status",
             "type": "string"
@@ -11815,7 +13075,8 @@
           "candidates",
           "last_change",
           "bases_present",
-          "processing_status"
+          "processing_status",
+          "processing"
         ],
         "title": "ReportOut",
         "type": "object"
@@ -13788,6 +15049,490 @@
         ]
       }
     },
+    "/api/v1/batches": {
+      "get": {
+        "description": "Newest first.",
+        "operationId": "list_batches_api_v1_batches_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Batches",
+        "tags": [
+          "batches"
+        ]
+      },
+      "post": {
+        "description": "A draft without Reports. Nothing is processed until it is started.",
+        "operationId": "create_batch_api_v1_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Batch",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}": {
+      "get": {
+        "operationId": "get_batch_api_v1_batches__batch_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Batch",
+        "tags": [
+          "batches"
+        ]
+      },
+      "patch": {
+        "operationId": "change_batch_api_v1_batches__batch_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchPatchIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change Batch",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/pause": {
+      "post": {
+        "description": "No further step starts. What is running finishes, but for a step that asks a model:\nit stops after the call it is in, and goes on from there once the Batch is resumed. Of a\nBatch at its spending limit this also holds back what costs nothing.",
+        "operationId": "pause_batch_api_v1_batches__batch_id__pause_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pause Batch",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/reports": {
+      "post": {
+        "description": "Add Reports FDI holds already: the Batch makes only what they lack. A Report that\nlacks nothing or is being processed is refused with the reason, and the others are\nadded; 409 if that leaves none.",
+        "operationId": "add_reports_api_v1_batches__batch_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchReportsIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchReportsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add Reports",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/reports/{doc_id}": {
+      "delete": {
+        "description": "Take a Report out of a Batch that has not started. The Report itself stays.",
+        "operationId": "remove_report_api_v1_batches__batch_id__reports__doc_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Report",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/reports/{doc_id}/retry": {
+      "post": {
+        "description": "Ask again for what failed or is missing in a Report of the Batch, with the Batch's\nmoney. A finished Batch runs again; a paused one stays paused.\n\nThe cost is accepted, and a 409 gives its `reason`, as for\n`POST /reports/{id}/processing/retry`. It is none of the day's retries. A finished Batch\nat its spending limit is not opened again for what costs money: `spending_limit`.",
+        "operationId": "retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Report",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/resume": {
+      "post": {
+        "description": "409 with the reason `spending_limit` while the limit leaves no money to go on with, or\nnot enough for the next PDF. `more_needed_inr` says how much is missing.\nA Batch that a person had paused is not refused then: it stays `paused`, with the reason\n`spending_limit`, and what costs nothing goes on.",
+        "operationId": "resume_batch_api_v1_batches__batch_id__resume_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Batch",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
+    "/api/v1/batches/{batch_id}/start": {
+      "post": {
+        "operationId": "start_batch_api_v1_batches__batch_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Batch",
+        "tags": [
+          "batches"
+        ]
+      }
+    },
     "/api/v1/companies": {
       "get": {
         "description": "Every Company, or with `q` those found by name, alias, exchange\nidentifier or CIN (\"RIL\", \"Reliance Industries Ltd.\"); each with its\nReport count, newest Fiscal year and last activity (one query for all).",
@@ -14437,7 +16182,7 @@
         ]
       },
       "post": {
-        "description": "Upload an annual report PDF into this Company and start reading it.\n\nIt wraps the same intake as `POST /documents` (dedup by checksum, next\nversion of a key) and files the Report under this Company as the\nInvitee's assertion. Naming the Report it `replaces` adds the next version\nof that Report (S2.6). Stating a Fiscal year that already has a Report,\nwithout naming it, is refused with that Report in `existing_report`: ask,\nthen send it again with `replaces`. Once read, a Report printing another\nCompany's CIN, or a Fiscal year another Report holds, awaits confirmation\nhere rather than being re-filed or replacing it.\n\n201 with the new Report; 200 when the same bytes were already this\nCompany's Report; 404 no such Company; 409 the bytes are a Report filed\nelsewhere, or the Fiscal year already has a Report; 413 too large; 415 not\na PDF; 422 a malformed Fiscal year, report type or `replaces`.",
+        "description": "Upload an annual report PDF into this Company and start reading it.\n\nIt wraps the same intake as `POST /documents` (dedup by checksum, next\nversion of a key) and files the Report under this Company as the\nInvitee's assertion. Naming the Report it `replaces` adds the next version\nof that Report (S2.6). Stating a Fiscal year that already has a Report,\nwithout naming it, is refused with that Report in `existing_report`: ask,\nthen send it again with `replaces`. Once read, a Report printing another\nCompany's CIN, or a Fiscal year another Report holds, awaits confirmation\nhere rather than being re-filed or replacing it.\n\nWith `batch_id`, which is for admins, it is read when that Batch runs, and does not\ncount against the daily upload limit. If FDI holds these bytes already, that Report is\nadded to the Batch as `POST /batches/{id}/reports` does it, or `batch_refused` says why\nnot.\n\n201 with the new Report; 200 when the same bytes were already this\nCompany's Report; 404 no such Company; 409 the bytes are a Report filed\nelsewhere, or the Fiscal year already has a Report; 413 too large; 415 not\na PDF; 422 a malformed Fiscal year, report type or `replaces`.",
         "operationId": "upload_report_api_v1_companies__company_id__reports_post",
         "parameters": [
           {
@@ -16642,6 +18387,223 @@
         ]
       }
     },
+    "/api/v1/processing/services": {
+      "get": {
+        "operationId": "list_service_states_api_v1_processing_services_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStatesOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Service States",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped": {
+      "get": {
+        "description": "Every step that stopped and has neither succeeded nor been asked for again since, the\nlast to stop first.",
+        "operationId": "list_stopped_steps_api_v1_processing_stopped_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoppedStepsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Stopped Steps",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped/retry": {
+      "post": {
+        "description": "Retry the Reports of these steps, or of every step that stopped in this way, 100 at\nmost. Each is retried as a whole and by itself, and the answer says what came of it.\n\nSend the cost that `retry-cost` showed. No more than that is started: a Report that no\nlonger fits in it is `cost_not_accepted`. It counts as one of the admin's Retries of the\nday, and as none if nothing was asked for.",
+        "operationId": "retry_stopped_steps_api_v1_processing_stopped_retry_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryStoppedIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryStoppedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Stopped Steps",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing/stopped/retry-cost": {
+      "get": {
+        "description": "What the Retry of these would cost, to be shown before it is asked for. Send either\n`step_id`, once for each, or `kind`. To retry no Report but those counted here, send its\n`step_ids` then, also for a `kind`: another may have stopped meanwhile.",
+        "operationId": "stopped_retry_cost_api_v1_processing_stopped_retry_cost_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "step_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Step Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetryCostOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stopped Retry Cost",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
     "/api/v1/reports/awaiting-confirmation": {
       "get": {
         "description": "Every Report waiting for an Invitee, newest upload first.",
@@ -16919,6 +18881,108 @@
           }
         },
         "summary": "Correct Fiscal Year",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{doc_id}/processing": {
+      "get": {
+        "operationId": "report_processing_api_v1_reports__doc_id__processing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Processing",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{doc_id}/processing/retry": {
+      "post": {
+        "description": "Ask again for what failed or is missing. What is saved is not paid for again.\n\nSend the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it\nwas null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be\ntold; `processing` has the new status), `nothing_to_retry`, `being_processed`, or\n`in_batch` (it is being processed in the Batch that `message` names). What is refused\nuses up none of the day's retries, nor does a press that finds all of it asked for\nalready.",
+        "operationId": "retry_report_processing_api_v1_reports__doc_id__processing_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Report Processing",
         "tags": [
           "reports"
         ]
@@ -18120,7 +20184,7 @@
     },
     "/docs/{doc_id}/reprocess": {
       "post": {
-        "description": "Dispatch `from_stage`; its successors chain themselves once it finishes.\n\nA thin slice of `resolver.plan(from_stage)`: only the requested stage is\npublished here, not its whole downstream plan.",
+        "description": "Run `from` again and then everything after it, in the Report's open Processing\nrun or a new one. 422 for a stage that does not exist.",
         "operationId": "reprocess_docs__doc_id__reprocess_post",
         "parameters": [
           {
@@ -18313,7 +20377,7 @@
     },
     "/documents/{doc_id}": {
       "delete": {
-        "description": "Erase a filing so the same file can be re-uploaded and re-run from\nscratch -- Document.checksum is unique, so without this a re-upload of\nthe same PDF just 404s into the old row instead of starting fresh.\n\nFans out to every store a document can leave data in: Postgres (this\nrow + its stage_run history), the artifact store (both the DAG-stage\nartifacts and any persisted extraction records), and Milvus; the\nstructure graph goes with the row (ON DELETE CASCADE, ADR-0026). The\ntwo doc-scoped MinIO prefixes are deleted before the Postgres row, so a\ncrash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)\nrather than a Postgres row with no artifacts behind it.",
+        "description": "Erase a filing so the same file can be re-uploaded and re-run from\nscratch -- Document.checksum is unique, so without this a re-upload of\nthe same PDF just 404s into the old row instead of starting fresh.\n\nFans out to every store a document can leave data in: Postgres (this\nrow + its stage_run history), the artifact store (both the DAG-stage\nartifacts and any persisted extraction records), and Milvus; the\nstructure graph goes with the row (ON DELETE CASCADE, ADR-0026). The\nfiles are deleted once the row's deletion has committed, so a deletion\nthat fails loses nothing that was paid for; a crash between the two\nleaves files that the Audit event names.",
         "operationId": "delete_document_documents__doc_id__delete",
         "parameters": [
           {
@@ -18831,6 +20895,7 @@
     },
     "/documents/{doc_id}/stages": {
       "get": {
+        "description": "`error` is the technical text for an admin, and a plain sentence for others.",
         "operationId": "document_stages_documents__doc_id__stages_get",
         "parameters": [
           {
@@ -19327,7 +21392,7 @@
     },
     "/ping-job": {
       "post": {
-        "description": "Persist the document, publish a \"ping\" stage run. The worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.\n\nPublishing goes through an injected `StageDispatcher` rather than an inline\n`from fdi.<module> import run_stage_task`. That import was a real\nlayering violation, not a formality: `api` and `workers` are independent\nsiblings, and a function-local import evades the eye but not the import\ngraph -- lint-imports reported it at this line. The seam lives in\n`fdi.<module>`, below both, and the concrete task is chosen in\n`api/app.py`'s lifespan.",
+        "description": "Persist the document and its \"ping\" step together. A worker picks it up.\n\nThe id arrives already bound and already validated from\n`CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's\nvarchar(36) once the worker records a `stage_run`. Reading the header here\ninstead -- which is where it started -- put an unvalidated client string into\nthat column, and PostgreSQL raises rather than truncates: a 37-character\n`X-Request-ID` returned a 500.",
         "operationId": "create_ping_job_ping_job_post",
         "responses": {
           "202": {
