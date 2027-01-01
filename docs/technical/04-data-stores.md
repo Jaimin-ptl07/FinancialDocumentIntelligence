@@ -292,7 +292,7 @@ one fixed-window counter per (bucket, user, window), aligned to the epoch (defau
 86400 s, so quotas reset at 00:00 UTC) and timed by the database, spent with one
 `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit`. The relay's hourly purge drops
 windows older than 7 days. Settings: `FDI_RATE_LIMIT_JOBS_PER_DAY`,
-`FDI_RATE_LIMIT_UPLOADS_PER_DAY`. The in-flight job cap is counted from `api_job` and the
+`FDI_RATE_LIMIT_UPLOADS_PER_DAY`, `FDI_RATE_LIMIT_RETRIES_PER_DAY`. The in-flight job cap is counted from `api_job` and the
 daily spend cap from `llm_usage_event`.
 
 ---
