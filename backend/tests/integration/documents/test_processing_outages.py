@@ -226,7 +226,6 @@ async def test_f9b_azure_refuses_the_key(c, azure, scenario) -> None:
 # --- Redis --------------------------------------------------------------------
 
 
-@fails_today(19)
 async def test_f16_redis_down(c, azure, scenario) -> None:
     scenario.row("F16", fault="Redis down during processing and for an upload",
                  expected="no effect on uploads or processing", epic="E2")

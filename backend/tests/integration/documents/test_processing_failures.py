@@ -484,7 +484,7 @@ async def test_f21_the_company_corrected_after_it_was_read(c, azure, scenario) -
         with setting_up():
             await hold_still(lambda: c.stores.rows(
                 "SELECT 1 FROM financial_projection WHERE doc_id = $1 AND company_id = $2 "
-                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=REPORT)
+                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=LOST_STEP)
             prove("the corrected facts are stored",
                   set(await _facts_by_company(c, doc)) == {other})
             prove("the late projection is still open", await _are_connected(c, late))
