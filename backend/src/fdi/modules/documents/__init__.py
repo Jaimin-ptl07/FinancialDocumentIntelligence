@@ -82,6 +82,11 @@ if TYPE_CHECKING:
         RequestedRun,
         request_processing,
     )
+    from fdi.modules.documents.services.processing_health import (
+        processing_backlog,
+        services_away,
+        stopped_lately,
+    )
     from fdi.modules.documents.services.report_facts import steps_of_report
     from fdi.modules.documents.services.report_retry import NothingToRetry, retry_processing
     from fdi.modules.documents.services.report_statuses import ReportStatuses, StatusSettings
@@ -121,6 +126,9 @@ _EXPORTS: dict[str, str] = {
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
     "stop_waiting_steps": "fdi.modules.documents.services.outages",
+    "processing_backlog": "fdi.modules.documents.services.processing_health",
+    "services_away": "fdi.modules.documents.services.processing_health",
+    "stopped_lately": "fdi.modules.documents.services.processing_health",
     "NoSuchRun": "fdi.modules.documents.services.processing",
     "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
@@ -193,6 +201,10 @@ __all__ = [
     "request_processing",
     "stop_waiting_steps",
     "sweep_lost_steps",
+    # what an operator is alerted to
+    "processing_backlog",
+    "services_away",
+    "stopped_lately",
     # a Report's status and its Retry
     "NothingToRetry",
     "ProcessingOut",

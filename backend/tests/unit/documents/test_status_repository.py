@@ -10,6 +10,7 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 
 from fdi.infrastructure.db.base import Base
+from fdi.modules.companies.models import Company
 from fdi.modules.documents import REGISTRY
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import (
@@ -50,14 +51,20 @@ class Database(AsyncOverSync):
     async def scalars(self, *args: Any, **kw: Any) -> Any:
         return self.sync.scalars(*args, **kw)
 
+    async def commit(self) -> None:
+        self.sync.commit()
+
+    async def rollback(self) -> None:
+        self.sync.rollback()
+
     def report(self, doc_id: str, **columns: object) -> None:
         self.add(Document(id=doc_id, checksum=doc_id, filename=f"{doc_id}.pdf", **columns))
         self.sync.flush()
 
     def run(self, doc_id: str, run_id: str, at: int = 0, **columns: object) -> None:
-        ended = {"finished_at": T0, "outcome": "with_gaps"} | columns
+        ended = {"finished_at": T0, "outcome": "with_gaps", "plan": list(PLAN)} | columns
         self.add(ProcessingRun(
-            id=run_id, doc_id=doc_id, from_stage="ocr", plan=list(PLAN),
+            id=run_id, doc_id=doc_id, from_stage="ocr",
             requested_at=T0 + timedelta(minutes=at), **ended))
         self.sync.flush()
 
@@ -90,6 +97,8 @@ def db() -> Iterator[Database]:
             "clock_timestamp", 0, lambda: datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"))
         connection.create_function("clock_timestamp_later", 7, lambda *interval: (
             datetime.now(UTC) + timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
+        connection.create_function("clock_timestamp_before", 7, lambda *interval: (
+            datetime.now(UTC) - timedelta(seconds=interval[-1])).strftime("%Y-%m-%d %H:%M:%S.%f"))
         connection.create_function("hashtextextended", 2, lambda text, seed: 0)
         connection.create_function("pg_advisory_xact_lock", 1, lambda key: None)
         connection.create_function("set_config", 3, lambda name, value, is_local: value)
@@ -98,11 +107,13 @@ def db() -> Iterator[Database]:
     def _intervals(conn: object, cursor: object, statement: str, parameters: object,
                    context: object, many: bool) -> tuple[str, object]:
         """SQLite cannot add an interval to a time."""
-        return statement.replace(
-            "clock_timestamp() + make_interval(", "clock_timestamp_later("), parameters
+        for sign, name in (("+", "later"), ("-", "before")):
+            statement = statement.replace(
+                f"clock_timestamp() {sign} make_interval(", f"clock_timestamp_{name}(")
+        return statement, parameters
 
     Base.metadata.create_all(engine, tables=[m.__table__ for m in (  # type: ignore[misc]
-        Document, ProcessingRun, StageRun, PaidAnswer, OcrOperation, ServiceHealth,
+        Company, Document, ProcessingRun, StageRun, PaidAnswer, OcrOperation, ServiceHealth,
         FinancialProjection, LlmUsageEvent, OcrUsageEvent)])
     with engine.begin() as connection:  # SQLite's are over every row: Postgres' partial ones
         connection.exec_driver_sql("DROP INDEX uq_processing_run_open")

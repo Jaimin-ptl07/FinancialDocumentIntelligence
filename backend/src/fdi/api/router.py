@@ -33,6 +33,7 @@ from fdi.modules.documents.router import (
     staleness_router,
 )
 from fdi.modules.documents.router import router as documents_router
+from fdi.modules.documents.stopped_router import router as stopped_router
 from fdi.modules.evaluation.routers.evals import router as evals_router
 from fdi.modules.evaluation.routers.registry_eval import router as llm_registry_eval_router
 from fdi.modules.extraction.routers.extractions import router as extractions_router
@@ -57,6 +58,7 @@ v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(companies_router)
 v1_router.include_router(reports_router)
 v1_router.include_router(processing_router)
+v1_router.include_router(stopped_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(extraction_schemas_router)
 v1_router.include_router(extractions_router)

@@ -1462,6 +1462,90 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/processing/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Service States */
+        get: operations["list_service_states_api_v1_processing_services_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Stopped Steps
+         * @description Every step that stopped and has neither succeeded nor been asked for again since, the
+         *     last to stop first.
+         */
+        get: operations["list_stopped_steps_api_v1_processing_stopped_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Stopped Steps
+         * @description Retry the Reports of these steps, or of every step that stopped in this way, 100 at
+         *     most. Each is retried as a whole and by itself, and the answer says what came of it.
+         *
+         *     Send the cost that `retry-cost` showed. No more than that is started: a Report that no
+         *     longer fits in it is `cost_not_accepted`. It counts as one of the admin's Retries of the
+         *     day, and as none if nothing was asked for.
+         */
+        post: operations["retry_stopped_steps_api_v1_processing_stopped_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/processing/stopped/retry-cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stopped Retry Cost
+         * @description What the Retry of these would cost, to be shown before it is asked for. Send either
+         *     `step_id`, once for each, or `kind`.
+         */
+        get: operations["stopped_retry_cost_api_v1_processing_stopped_retry_cost_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reports/awaiting-confirmation": {
         parameters: {
             query?: never;
@@ -4186,6 +4270,25 @@ export interface components {
             research_session_id: string;
         };
         /**
+         * RetriedReportOut
+         * @description `joined`: a Retry of it was open already. `cost_not_accepted`: it costs more than is
+         *     left of what was accepted. `failed`: an error of FDI's. `doc_id` is null if only the
+         *     step's id was known. `cost_inr`: expected, of what was asked for; null if unknown.
+         */
+        RetriedReportOut: {
+            /** Cost Inr */
+            cost_inr: number | null;
+            /** Doc Id */
+            doc_id: string | null;
+            /** Filename */
+            filename: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "started" | "joined" | "nothing_to_retry" | "being_processed" | "cost_not_accepted" | "gone" | "failed";
+        };
+        /**
          * RetrievalPath
          * @enum {string}
          */
@@ -4233,6 +4336,25 @@ export interface components {
             targets: components["schemas"]["StructuralTarget"][];
         };
         /**
+         * RetryCostOut
+         * @description What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask
+         *     something of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is
+         *     not. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those
+         *     past the 100 that are retried at once.
+         */
+        RetryCostOut: {
+            /** Beyond Limit */
+            beyond_limit: number;
+            /** Cost Inr */
+            cost_inr: number;
+            /** Not Now */
+            not_now: number;
+            /** Reports */
+            reports: number;
+            /** Unknown Cost */
+            unknown_cost: number;
+        };
+        /**
          * RetryIn
          * @description What the person agreed to pay, as it was shown. Without it, only what is free.
          *     `accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.
@@ -4248,6 +4370,38 @@ export interface components {
              * @default 0
              */
             accepted_cost_inr: number;
+        };
+        /**
+         * RetryStoppedIn
+         * @description Either `step_ids` or a `kind`. The cost is accepted for all of them together:
+         *     `accepted_cost_inr` is the sum that was shown, `accepted_unknown_cost` the number of
+         *     Reports whose cost could not be told. Without them only what is free is started.
+         */
+        RetryStoppedIn: {
+            /**
+             * Accepted Cost Inr
+             * @default 0
+             */
+            accepted_cost_inr: number;
+            /**
+             * Accepted Unknown Cost
+             * @default 0
+             */
+            accepted_unknown_cost: number;
+            /** Kind */
+            kind?: string | null;
+            /** Step Ids */
+            step_ids?: string[] | null;
+        };
+        /**
+         * RetryStoppedOut
+         * @description One entry for each Report. `beyond_limit`: how many were not looked at.
+         */
+        RetryStoppedOut: {
+            /** Beyond Limit */
+            beyond_limit: number;
+            /** Reports */
+            reports: components["schemas"]["RetriedReportOut"][];
         };
         /** ReviewIn */
         ReviewIn: {
@@ -4563,6 +4717,40 @@ export interface components {
          * @enum {string}
          */
         SectionType: "BALANCE_SHEET" | "INCOME_STATEMENT" | "CASH_FLOW" | "NOTES" | "MDNA" | "AUDITORS_REPORT" | "DIRECTORS_REPORT" | "OTHER";
+        /**
+         * ServiceStateOut
+         * @description `unavailable_since` and `retry_at` come together, and only while `unavailable`. In
+         *     `not_tried` it was away when a step last needed it, and nothing has tried it since.
+         *     `error`: the technical text of the last failure, while it is not `available`.
+         */
+        ServiceStateOut: {
+            /** Error */
+            error: string | null;
+            /** Error Cut */
+            error_cut: boolean;
+            /** Message */
+            message: string;
+            /** Name */
+            name: string;
+            /** Retry At */
+            retry_at: string | null;
+            /** Service */
+            service: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "available" | "unavailable" | "being_tried" | "not_tried" | "not_watched";
+            /** Steps Waiting */
+            steps_waiting: number;
+            /** Unavailable Since */
+            unavailable_since: string | null;
+        };
+        /** ServiceStatesOut */
+        ServiceStatesOut: {
+            /** Services */
+            services: components["schemas"]["ServiceStateOut"][];
+        };
         /** SessionIn */
         SessionIn: {
             /** Company Id */
@@ -4699,6 +4887,68 @@ export interface components {
             status: "done" | "running" | "queued" | "failed" | "not_done";
             /** Title */
             title: string;
+        };
+        /** StoppedKindOut */
+        StoppedKindOut: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Reports */
+            reports: number;
+            /** Steps */
+            steps: number;
+        };
+        /**
+         * StoppedStepOut
+         * @description `error`: the technical text, without the keys and passwords found in it. `error_cut`:
+         *     it was longer. `being_processed`: other steps of the Report are still at work, so it
+         *     cannot be retried yet.
+         */
+        StoppedStepOut: {
+            /** Attempts */
+            attempts: number;
+            /** Being Processed */
+            being_processed: boolean;
+            /** Company */
+            company: string | null;
+            /** Doc Id */
+            doc_id: string;
+            /** Error */
+            error: string | null;
+            /** Error Cut */
+            error_cut: boolean;
+            /** Filename */
+            filename: string | null;
+            /** Fiscal Year */
+            fiscal_year: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Problem */
+            problem: string;
+            /** Step */
+            step: string;
+            /**
+             * Stopped At
+             * Format: date-time
+             */
+            stopped_at: string;
+            /** Title */
+            title: string;
+        };
+        /**
+         * StoppedStepsOut
+         * @description `kinds` counts everything that has stopped, whatever `kind` was asked for.
+         */
+        StoppedStepsOut: {
+            /** Kinds */
+            kinds: components["schemas"]["StoppedKindOut"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Steps */
+            steps: components["schemas"]["StoppedStepOut"][];
         };
         /**
          * StructuralTarget
@@ -7916,6 +8166,124 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RunAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_service_states_api_v1_processing_services_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServiceStatesOut"];
+                };
+            };
+        };
+    };
+    list_stopped_steps_api_v1_processing_stopped_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoppedStepsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_stopped_steps_api_v1_processing_stopped_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetryStoppedIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryStoppedOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stopped_retry_cost_api_v1_processing_stopped_retry_cost_get: {
+        parameters: {
+            query?: {
+                kind?: string | null;
+                step_id?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetryCostOut"];
                 };
             };
             /** @description Validation Error */
