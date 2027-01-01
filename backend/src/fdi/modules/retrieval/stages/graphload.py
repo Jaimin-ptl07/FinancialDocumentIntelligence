@@ -18,7 +18,7 @@ the bump makes every Report's old receipt a cache miss, so its next
 always loads (`reuses_result`): the receipt of an earlier, equal graph does not
 say that no other was loaded since."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import cast
 
 from fdi.modules.documents import REGISTRY, StageContext
@@ -70,6 +70,9 @@ class GraphLoadStage:
             _namespace_edge(ctx.doc_id, e) for e in _list_of_dicts(graph.get("edges"))
         ]
 
+        # A worker that was overtaken must not put an older graph in place of a newer.
+        if (still_ours := ctx.services.get("still_ours")) is not None:
+            cast(Callable[[], None], still_ours)()
         receipt = await store.load(nodes, edges)
         return {
             "schema_version": 1,

@@ -876,10 +876,12 @@ Everything else goes, also while a step is at work
 
 A step at work finds no row to end, as if it had lost its lease. It writes no row, and if the
 Report is really gone it removes what it may have stored since (`pipeline/leavings.py`). That
-can never touch the same PDF uploaded again, which is a Report with another id. 
+can never touch the same PDF uploaded again, which is a Report with another id.
+
 Something stays behind without a log line in two cases: the API is killed between the commit
-and the deletion of the files, which leaves all of them, and a worker is killed between storing
-something and looking. Nothing of an existing Report refers to it. The audit event
+and the deletion of the files, or the reply to the commit is lost, which leaves all of them;
+and a worker is killed between storing something and looking. Nothing of an existing Report
+refers to it. The audit event
 `report.deleted` has the id and the `checksum` of each deleted Report, from which the
 [runbook](../operations/deploy-day-runbook.md) finds such files.
 
