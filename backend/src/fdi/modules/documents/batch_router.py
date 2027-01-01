@@ -252,10 +252,18 @@ async def resume_batch(
     user_id: AdminUserDep,
 ) -> BatchDetailOut:
     """409 with the reason `spending_limit` while the limit leaves no money to go on with, or
-    not enough for the next PDF. `more_needed_inr` says how much is missing."""
+    not enough for the next PDF. `more_needed_inr` says how much is missing.
+    A Batch that a person had paused is not refused then: it stays `paused`, with the reason
+    `spending_limit`, and what costs nothing goes on."""
     with _problems():
-        await service.resume_batch(session, batch_id)
-    _audit(session, "batch.resumed", batch_id, user_id, "resumed a Batch")
+        missing = await service.resume_batch(session, batch_id)
+    if missing is None:
+        _audit(session, "batch.resumed", batch_id, user_id, "resumed a Batch")
+    else:
+        _audit(session, "batch.resumed", batch_id, user_id,
+               "ended the pause of a Batch, which now waits at its spending limit",
+               {"pause_reason": PauseReason.SPENDING_LIMIT.value,
+                "more_needed_inr": str(missing)})
     await session.commit()
     await dispatcher.flush()
     return await _detail(session, statuses, batch_id)

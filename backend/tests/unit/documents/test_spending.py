@@ -226,11 +226,10 @@ async def test_what_is_free_in_a_batch_at_its_limit_goes_first(db: Database) -> 
 # --- going on ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("reason", ["person", "spending_limit"])
-async def test_a_batch_without_room_is_not_resumed(db: Database, reason: str) -> None:
+async def test_a_batch_without_room_is_not_resumed(db: Database) -> None:
     db.batch("b", "paused")
     batch = await db.get(ProcessingBatch, "b")
-    batch.pause_reason = reason
+    batch.pause_reason = "spending_limit"
     sent(db, "one", reading(db, "one", batch="b", cost="90.5"), pages=10)
     with pytest.raises(batches.LimitReached, match=r"INR 100\.50 of its limit of INR 100\.00"):
         await batches.resume_batch(db, "b")  # type: ignore[arg-type]
@@ -248,7 +247,7 @@ def waits_for_the_limit(db: Database, doc_id: str, needs: str | None, *, at: int
                         stage: str = "ocr") -> None:
     """Its step was tried and had to pay: a PDF, so much."""
     db.report(doc_id)
-    db.run(doc_id, f"run-{doc_id}", batch_id="b", batch_doc_id=doc_id, **STILL)
+    db.run(doc_id, f"run-{doc_id}", at=at, batch_id="b", batch_doc_id=doc_id, **STILL)
     db.step(doc_id, stage, "queued", at, run=f"run-{doc_id}", error_kind="spending_limit",
             gaps={"needs_inr": needs} if needs else None)
 
@@ -257,28 +256,52 @@ async def missing(db: Database) -> Decimal | None:
     return (await spending.missing_inr(db, ["b"])).get("b")  # type: ignore[arg-type]
 
 
-@pytest.mark.parametrize("reason", ["person", "spending_limit"])
-async def test_a_batch_is_not_resumed_for_a_pdf_that_does_not_fit(
-    db: Database, reason: str
-) -> None:
+async def test_a_batch_is_not_resumed_for_a_pdf_that_does_not_fit(db: Database) -> None:
+    """It is the next to be sent. That a later one fits is no help."""
     db.batch("b", "paused")
     batch = await db.get(ProcessingBatch, "b")
-    batch.pause_reason = reason
+    batch.pause_reason = "spending_limit"
     db.report("old")
-    db.run("old", "ended", batch_id="b", cost_inr=Decimal("97.005"))
-    waits_for_the_limit(db, "large", "40.0000")
-    waits_for_the_limit(db, "small", "6.0000")
-    waits_for_the_limit(db, "asks", None, stage="semantic")
-    assert await missing(db) == Decimal("3.01"), "for the smallest, rounded up"
+    db.run("old", "ended", batch_id="b", cost_inr=Decimal("90.005"))
+    waits_for_the_limit(db, "small", "6.0000", at=2)
+    waits_for_the_limit(db, "large", "40.0000", at=1)
+    assert await missing(db) == Decimal("30.01"), "rounded up"
     with pytest.raises(batches.LimitReached, match=(
-            r"cost INR 6\.00.*INR 2\.99 left.*to INR 103\.01 to resume it")) as refused:
+            r"cost INR 40\.00.*INR 9\.99 left.*to INR 130\.01 to resume it")) as refused:
         await batches.resume_batch(db, "b")  # type: ignore[arg-type]
-    assert refused.value.missing_inr == Decimal("3.01")
+    assert refused.value.missing_inr == Decimal("30.01")
     await batches.change_batch(  # type: ignore[arg-type]
-        db, "b", name=None, spending_limit_inr=Decimal("103.01"))
+        db, "b", name=None, spending_limit_inr=Decimal("130.01"))
     assert await missing(db) is None
     await batches.resume_batch(db, "b")  # type: ignore[arg-type]
     assert batch.status == "running"
+
+
+async def test_a_large_pdf_waits_for_the_questions_before_it(db: Database) -> None:
+    """Those cost little, and go first."""
+    db.batch("b", "paused")
+    batch = await db.get(ProcessingBatch, "b")
+    batch.pause_reason = "spending_limit"
+    waits_for_the_limit(db, "large", "400.0000", at=2)
+    waits_for_the_limit(db, "asks", None, at=1, stage="semantic")
+    assert await missing(db) is None
+    await batches.resume_batch(db, "b")  # type: ignore[arg-type]
+    assert batch.status == "running"
+
+
+async def test_a_person_s_pause_without_room_ends_at_the_limit(db: Database) -> None:
+    """What is free goes on; what it held back did not wait for anything meanwhile."""
+    db.batch("b", "paused")
+    batch = await db.get(ProcessingBatch, "b")
+    waits_for_the_limit(db, "large", "400.0000")
+    free = db.step("large", "quality", "queued", 1, run="run-large")
+    repository = BatchRepository(db)  # type: ignore[arg-type]
+    assert await repository.holds(free)
+    assert await batches.resume_batch(db, "b") == 300  # type: ignore[arg-type]
+    assert (batch.status, batch.pause_reason) == ("paused", "spending_limit")
+    assert batch.resumed_at is not None and not await repository.holds(free)
+    with pytest.raises(batches.LimitReached):
+        await batches.resume_batch(db, "b")  # type: ignore[arg-type]
 
 
 async def test_what_is_missing_when_only_questions_wait(db: Database) -> None:

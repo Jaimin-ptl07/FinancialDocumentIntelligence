@@ -1282,7 +1282,7 @@
         "type": "object"
       },
       "BatchOut": {
-        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.\n`more_needed_inr`: by about how much the limit of a paused Batch must be raised before it\ncan be resumed, as it is used up or the next PDF does not fit. Null if it need not be.",
+        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.\n`more_needed_inr`: by about how much the limit of a paused Batch must be raised before it\ncan pay for its next step, as it is used up or the next PDF does not fit.\nNull if it need not be.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -15536,7 +15536,7 @@
     },
     "/api/v1/batches/{batch_id}/resume": {
       "post": {
-        "description": "409 with the reason `spending_limit` while the limit leaves no money to go on with, or\nnot enough for the next PDF. `more_needed_inr` says how much is missing.",
+        "description": "409 with the reason `spending_limit` while the limit leaves no money to go on with, or\nnot enough for the next PDF. `more_needed_inr` says how much is missing.\nA Batch that a person had paused is not refused then: it stays `paused`, with the reason\n`spending_limit`, and what costs nothing goes on.",
         "operationId": "resume_batch_api_v1_batches__batch_id__resume_post",
         "parameters": [
           {
