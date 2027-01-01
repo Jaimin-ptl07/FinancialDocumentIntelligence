@@ -1,0 +1,542 @@
+{
+  "generated_at": "2027-01-01T10:29:36.778737+00:00",
+  "parts": [
+    {
+      "part": "load",
+      "started_at": "2027-01-01T09:16:44+00:00",
+      "ended_at": "2027-01-01T09:41:04.523121+00:00",
+      "scenarios": 2
+    },
+    {
+      "part": "cluster",
+      "started_at": "2027-01-01T09:41:11+00:00",
+      "ended_at": "2027-01-01T09:43:33.616150+00:00",
+      "scenarios": 1
+    },
+    {
+      "part": "outages",
+      "started_at": "2027-01-01T09:43:36+00:00",
+      "ended_at": "2027-01-01T10:01:11.452558+00:00",
+      "scenarios": 11
+    },
+    {
+      "part": "failures",
+      "started_at": "2027-01-01T10:01:14+00:00",
+      "ended_at": "2027-01-01T10:29:36.778737+00:00",
+      "scenarios": 18
+    },
+    {
+      "part": "f11a",
+      "started_at": "2027-01-01T10:30:34+00:00",
+      "ended_at": "2027-01-01T10:33:34.353703+00:00",
+      "scenarios": 1,
+      "note": "replaces the row F11a of the part 'failures'"
+    }
+  ],
+  "scenarios": [
+    {
+      "test": "tests/integration/documents/test_processing_load.py::test_p1_ten_reports_without_faults",
+      "id": "P1",
+      "fault": "none: 10 Reports at once, median of 3 runs",
+      "expected": "all finish",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 916.134,
+      "notes": [
+        "run 1: 3.25 Reports per minute, p95 183.5 s",
+        "run 2: 2.94 Reports per minute, p95 203.5 s",
+        "run 3: 2.62 Reports per minute, p95 228.3 s",
+        "the runs lie 21% of the median apart"
+      ],
+      "measures": {
+        "reports_per_minute": 2.945,
+        "p95_report_seconds": 203.5
+      },
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_load.py::test_f13a_twenty_uploads_at_once",
+      "id": "F13a",
+      "fault": "20 uploads at once",
+      "expected": "all finish",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 512.341,
+      "notes": [
+        "2.98 Reports per minute, p95 401.4 s"
+      ],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_cluster.py::test_a_report_is_processed_by_real_workers",
+      "id": "P0",
+      "fault": "none",
+      "expected": "every step done",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 109.916,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f6a_postgres_down_during_a_step",
+      "id": "F6a",
+      "fault": "Postgres restarted while `semantic` waits for Azure",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 132.717,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 18 of 22 steps done; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f6b_postgres_down_when_a_step_finishes",
+      "id": "F6b",
+      "fault": "Postgres down when `semantic` finishes, back 15 s later",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 104.64,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 16 of 22 steps done; running: semantic, fog_mapping; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f7a_minio_down",
+      "id": "F7a",
+      "fault": "MinIO down when `ocr` stores its result, back 60 s later",
+      "expected": "recovered without using up attempts",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 127.34,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 0 of 22 steps done; failed: ocr; never started: linking, normalize, structure, ast, graph, ontology, semantic, graph_load, provenance, quality, basis, issuer, knowledge, chunks, note_index, statement_index, embedding, fog_objects, fog_mapping, index, fog_reason",
+      "expected_failure": "E2 Task 8"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f7b_the_vector_store_down",
+      "id": "F7b",
+      "fault": "vector store down when `index` writes to it, back 20 s later",
+      "expected": "recovered without using up attempts",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 46.205,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 21 of 22 steps done; failed: index",
+      "expected_failure": "E2 Task 8"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8_short_faults_of_azure",
+      "id": "F8-short",
+      "fault": "one 429 asking for 2 s, one dropped connection and one 503, each on a model call; one 503 on OCR",
+      "expected": "recovered within the step, by the quick attempts of each call",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 31.705,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8a_azure_rate_limits",
+      "id": "F8a",
+      "fault": "429 on section labels, asking for 90 s: longer than a call waits",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 27.114,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 17 of 22 steps done; failed: semantic; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Task 7"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8b_azure_times_out",
+      "id": "F8b",
+      "fault": "two sections time out in all 4 quick attempts (timeout set to 5 s; the default is 60 s)",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 156.249,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 17 of 22 steps done; failed: semantic; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Task 7"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f8c_azure_down_for_longer_than_the_quick_attempts",
+      "id": "F8c",
+      "fault": "Azure OpenAI answers 503 for 60 s",
+      "expected": "recovered; the breaker opens and closes",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 163.763,
+      "notes": [
+        "missing in steps recorded as done: {'fog_mapping': 3}"
+      ],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 17 of 22 steps done; failed: semantic; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Tasks 8 and 10"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f9a_ocr_refuses_the_pdf",
+      "id": "F9a",
+      "fault": "Azure refuses the PDF (400)",
+      "expected": "stopped with a reason, no retry",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 21.279,
+      "notes": [
+        "the reason recorded: \"HttpResponseError('(400) scripted by the test\\\\nCode: 400\\\\nMessage: scripted by the test')\""
+      ],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f9b_azure_refuses_the_key",
+      "id": "F9b",
+      "fault": "Azure OpenAI refuses the key (401)",
+      "expected": "stopped with a reason, no retry; what is missing is reported",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 40.921,
+      "notes": [
+        "the reason recorded: 'SemanticClassificationError(\\'2 of 8 sections failed to classify (tolerance 1); last error: AuthenticationError(\"Error code: 401 - {\\\\\\'error\\\\\\': {\\\\\\'code\\\\\\': \\\\\\'401\\\\\\''"
+      ],
+      "measures": {},
+      "failure": "AssertionError: recorded as done, though failed calls left out: {'fog_mapping': 3}",
+      "expected_failure": "E2 Task 10"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_outages.py::test_f16_redis_down",
+      "id": "F16",
+      "fault": "Redis down during processing and for an upload",
+      "expected": "no effect on uploads or processing",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 183.026,
+      "notes": [
+        "upload while Redis is down: Refused: POST http://localhost:45360/api/v1/companies/6276377c-51b5-41b2-bed4-a7f81af6d7b6/reports answered 500: {\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"An internal error o",
+        "processing while Redis is down: processing came to rest unfinished: 1 of 22 steps done; never started: linking, normalize, structure, ast, graph, ontology, semantic, graph_load, provenance, quality, basis, issuer, knowledge, chunks, note_index, statement_index, embedding, fog_objects, fog_mapping, index, fog_reason"
+      ],
+      "measures": {},
+      "failure": "AssertionError: the upload failed: Refused: POST http://localhost:45360/api/v1/companies/6276377c-51b5-41b2-bed4-a7f81af6d7b6/reports answered 500: {\"type\":\"about:blank\",\"title\":\"Internal Server Error\",\"status\":500,\"detail\":\"An internal error o; processing: processing came to rest unfinished: 1 of 22 steps done; never started: linking, normalize, structure, ast, graph, ontology, semantic, graph_load, provenance, quality, basis, issuer, knowledge, chunks, note_index, statement_index, embedding, fog_objects, fog_mapping, index, fog_reason",
+      "expected_failure": "E2 Task 19"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f1_a_worker_killed_during_a_local_step",
+      "id": "F1",
+      "fault": "worker killed during a local step (`index`)",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": 12.873,
+      "duration_seconds": 132.007,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0,
+        "next_attempt_seconds": 17.1
+      },
+      "failure": "AssertionError: 1 step(s) no worker has are still recorded as running: index",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f2_a_worker_killed_during_semantic",
+      "id": "F2",
+      "fault": "worker killed during `semantic`, in its 5th call",
+      "expected": "recovered; at most 1 call repeated",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": 12.966,
+      "duration_seconds": 73.227,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 5,
+        "next_attempt_seconds": 36.8
+      },
+      "failure": "AssertionError: 5 model calls were paid for twice",
+      "expected_failure": "E2 Task 9"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f3_a_worker_killed_after_ocr_was_accepted",
+      "id": "F3",
+      "fault": "worker killed after Azure accepted the OCR",
+      "expected": "recovered; no second OCR charge",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": 51.489,
+      "duration_seconds": 75.221,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 1,
+        "next_attempt_seconds": 18.3
+      },
+      "failure": "AssertionError: OCR was paid for 2 times",
+      "expected_failure": "E2 Task 11"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f4_a_worker_killed_while_ocr_was_being_sent",
+      "id": "F4",
+      "fault": "worker killed while the OCR was being sent: Azure has it, its reply is lost",
+      "expected": "one repeat, both charges counted",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": 28.265,
+      "duration_seconds": 61.604,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 1,
+        "next_attempt_seconds": 27.5,
+        "charges_counted": 1
+      },
+      "failure": "AssertionError: 1 of the 2 OCR charges is counted",
+      "expected_failure": "E2 Task 11"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f5a_rabbitmq_restarted",
+      "id": "F5a",
+      "fault": "RabbitMQ restarted while a step runs",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": 15.609,
+      "duration_seconds": 57.335,
+      "notes": [
+        "2 message(s) were held by the worker when RabbitMQ stopped"
+      ],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f5b_the_queue_emptied",
+      "id": "F5b",
+      "fault": "RabbitMQ loses the messages it holds",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 39.862,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 0 of 22 steps done; never started: ocr, linking, normalize, structure, ast, graph, ontology, semantic, graph_load, provenance, quality, basis, issuer, knowledge, chunks, note_index, statement_index, embedding, fog_objects, fog_mapping, index, fog_reason",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f10_the_same_message_delivered_five_times",
+      "id": "F10",
+      "fault": "the same message delivered 5 times",
+      "expected": "one execution, no duplicates",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 46.387,
+      "notes": [
+        "1 `ocr` record(s), 1 OCR sent to Azure"
+      ],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f12_the_last_of_several_inputs_lost",
+      "id": "F12",
+      "fault": "`semantic`, the last input `chunks` and `knowledge` wait for, is lost with its worker and its message",
+      "expected": "recovered",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 94.861,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 0
+      },
+      "failure": "AssertionError: processing came to rest unfinished: 17 of 22 steps done; running: semantic; never started: knowledge, chunks, embedding, index",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f11a_a_step_that_always_raises",
+      "id": "F11a",
+      "fault": "`index` always raises: the vector store refuses the entries (422)",
+      "expected": "stopped with a reason",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 147.383,
+      "notes": [
+        "the reason recorded: HTTPStatusError(\"Client error '422 Unprocessable Content' for url 'http://host.docker.internal:2011/vectors'\\nFor more information check: https://developer.mozi"
+      ],
+      "measures": {
+        "attempts": 7
+      },
+      "failure": "AssertionError: 7 attempts at a step that cannot succeed",
+      "expected_failure": "E2 Task 7"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f11b_a_step_that_kills_its_worker",
+      "id": "F11b",
+      "fault": "`index` kills the process that runs it, every time",
+      "expected": "stopped with a reason",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 31.423,
+      "notes": [
+        "5 processes killed when the scenario ended"
+      ],
+      "measures": {},
+      "failure": "AssertionError: 4 attempts at index, and it goes on",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_of_a_local_step",
+      "id": "F14-free",
+      "fault": "the stored result of `chunks` is deleted, then `embedding` needs it",
+      "expected": "rebuilt at no cost",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 39.532,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 21 of 22 steps done; failed: embedding",
+      "expected_failure": "E2 Task 7"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_of_a_paid_step",
+      "id": "F14-paid",
+      "fault": "the stored result of `semantic` is deleted, then `chunks` needs it",
+      "expected": "rebuilt from the saved answers at no cost",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 56.035,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: processing came to rest unfinished: 21 of 22 steps done; failed: chunks",
+      "expected_failure": "E2 Task 9"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f14_a_lost_result_that_must_be_paid_for_again",
+      "id": "F14-ocr",
+      "fault": "the stored result of `ocr` is deleted, then `normalize` needs it",
+      "expected": "stopped with a reason; nothing paid, and the cost of a repeat is shown",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 41.928,
+      "notes": [
+        "the reason recorded: S3Error(code='NoSuchKey', message='The specified key does not exist.', resource='/artifacts/artifacts/34078a5b-f1c1-4c5e-b682-ff8c723f0660/ocr/v5/ec3771e9aad200"
+      ],
+      "measures": {},
+      "failure": "AssertionError: nothing shows what repeating the OCR costs: GET http://localhost:16255/api/v1/reports/34078a5b-f1c1-4c5e-b682-ff8c723f0660/processing answered 404: {\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404,\"detail\":\"Not Found\",\"instance\":\"urn:uuid:4fa52f55-9838-40ce-ab9d-a939f773431f\"}",
+      "expected_failure": "E2 Task 13"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f20_a_report_deleted_during_processing",
+      "id": "F20",
+      "fault": "Report deleted while `semantic` waits for Azure",
+      "expected": "run cancelled and its cost kept; no rows, files or search entries of the Report remain",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 24.084,
+      "notes": [
+        "results left in MinIO, of: ['semantic']",
+        "0 of its usage records are left; no Processing run keeps its cost"
+      ],
+      "measures": {},
+      "failure": "AssertionError: left behind: {'stored results': 1, 'source PDF': 1}",
+      "expected_failure": "E2 Task 12"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f21_the_company_corrected_while_facts_are_stored",
+      "id": "F21a",
+      "fault": "Company corrected while the step waits to store the facts",
+      "expected": "facts end under the corrected Company",
+      "epic": "E2",
+      "outcome": "passed",
+      "recovery_seconds": null,
+      "duration_seconds": 60.768,
+      "notes": [],
+      "measures": {},
+      "failure": null,
+      "expected_failure": null
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f21_the_company_corrected_after_it_was_read",
+      "id": "F21b",
+      "fault": "Company corrected, and the correction's facts stored by another process, after the step had read the earlier Company",
+      "expected": "facts end under the corrected Company",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 35.489,
+      "notes": [],
+      "measures": {},
+      "failure": "AssertionError: 0 facts under the corrected Company, 38 under the earlier one",
+      "expected_failure": "E2 Task 6"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f17_one_of_two_apis_relays_and_workers_killed",
+      "id": "F17",
+      "fault": "two APIs, relays and workers; one of each killed",
+      "expected": "no loss, no duplicates",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": 152.574,
+      "duration_seconds": 472.112,
+      "notes": [],
+      "measures": {
+        "repeated_paid_calls": 2,
+        "next_attempt_seconds": 29.9
+      },
+      "failure": "AssertionError: 1 step(s) no worker has are still recorded as running: ocr",
+      "expected_failure": "E2 Task 5"
+    },
+    {
+      "test": "tests/integration/documents/test_processing_failures.py::test_f15_a_worker_that_wakes_after_losing_its_lease",
+      "id": "F15",
+      "fault": "a worker frozen in `semantic` for longer than a lease (120 s), then resumed",
+      "expected": "another worker took over; the late one writes nothing",
+      "epic": "E2",
+      "outcome": "failed",
+      "recovery_seconds": null,
+      "duration_seconds": 286.797,
+      "notes": [
+        "another worker finished the step while the first was frozen: False; the frozen worker's own run ended as done"
+      ],
+      "measures": {
+        "repeated_paid_calls": 0
+      },
+      "failure": "AssertionError: no other worker took the step over in 240 s",
+      "expected_failure": "E2 Task 5"
+    }
+  ]
+}
