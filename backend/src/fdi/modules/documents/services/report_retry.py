@@ -85,8 +85,9 @@ async def retry_processing(
     `services/batches.py`). One asked for there and one asked for on the Report's page do not
     join each other.
 
-    Raises `ReportGone`, `HeldByBatch` while a run of a Batch is open that this cannot join,
-    `ReportBusy` while another is, `NothingToRetry` and `CostNotAccepted`."""
+    Raises `ReportGone`, `HeldByBatch` while a run is open that waits in its Batch or belongs
+    to one that is not asking, `ReportBusy` while another is, `NothingToRetry` and
+    `CostNotAccepted`."""
     outside = statuses.outside()
     await statuses.facts(s, [doc_id], outside, for_batch=batch_id)
     outside.close()
@@ -96,7 +97,7 @@ async def retry_processing(
         raise ReportGone(doc_id)
     run, free = facts.open_run, RetryCost(0.0, None)
     if run is not None and not facts.joins_open_run:
-        if run.batch is not None and run.batch.id != batch_id:
+        if run.batch is not None and (run.batch.id != batch_id or run.batch.held):
             raise HeldByBatch(run.batch.name, run.batch.status)
         raise ReportBusy(doc_id)
     steps = steps_to_retry(facts)

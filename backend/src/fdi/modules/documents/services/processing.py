@@ -51,7 +51,7 @@ class ReportBusy(ValueError):
 
 _WHY: Final = {
     BatchStatus.DRAFT: "has not started", BatchStatus.PAUSED: "is paused",
-    BatchStatus.RUNNING: "is running and would have to pay for this",
+    BatchStatus.RUNNING: "is running",
     BatchStatus.FINISHED: "has just finished"}
 
 
@@ -60,9 +60,10 @@ class HeldByBatch(ValueError):
     Batch has not started or is paused, or the request would spend the Batch's money. The
     text is for everyone."""
 
-    def __init__(self, name: str, status: BatchStatus) -> None:
+    def __init__(self, name: str, status: BatchStatus, *, would_pay: bool = False) -> None:
         self.name = name
-        super().__init__(f'The Report is part of the Batch "{name}", which {_WHY[status]}')
+        super().__init__(f'The Report is part of the Batch "{name}", which {_WHY[status]}'
+                         + (" and would have to pay for this" if would_pay else ""))
 
 
 class NoSuchRun(ValueError):
@@ -203,7 +204,7 @@ async def _refuse_to_spend(
     if PAID_STAGES.intersection(asked) - pays_for:
         batch = await BatchRepository(s).get(run.batch_id or "")
         assert batch is not None  # a run refers to it
-        raise HeldByBatch(batch.name, batch.status)
+        raise HeldByBatch(batch.name, batch.status, would_pay=True)
 
 
 async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tuple[str, ...]:

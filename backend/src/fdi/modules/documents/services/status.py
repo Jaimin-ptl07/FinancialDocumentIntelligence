@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final, Literal, cast
 
-from fdi.modules.documents.domain.batch import BatchStatus
+from fdi.modules.documents.domain.batch import HELD, BatchStatus
 from fdi.modules.documents.domain.health import Service, needed_services
 from fdi.modules.documents.domain.step_titles import step_title
 from fdi.modules.documents.models import StageRun, StageStatus
@@ -85,10 +85,7 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
 def _held_by(facts: StatusFacts) -> BatchRef | None:
     """The Batch, if it keeps every step of the Report that is queued from starting."""
     batch = facts.open_run.batch if facts.open_run is not None else None
-    if batch is None or batch.held:
-        return batch
-    queued = [row.stage for _, row in _queued(facts)]
-    return batch if batch.at_limit and queued and PAID_STAGES.issuperset(queued) else None
+    return batch if batch is not None and batch.held else None
 
 
 def _of_run(facts: StatusFacts) -> list[tuple[StepFacts, StepRow]]:
@@ -98,8 +95,18 @@ def _of_run(facts: StatusFacts) -> list[tuple[StepFacts, StepRow]]:
             if step.latest is not None and run is not None and step.latest.run_id == run.id]
 
 
-def _queued(facts: StatusFacts) -> list[tuple[StepFacts, StepRow]]:
-    return [(step, row) for step, row in _of_run(facts) if row.status == StageStatus.QUEUED]
+def _let_through(
+    facts: StatusFacts, queued: list[tuple[StepFacts, StepRow]]
+) -> list[tuple[StepFacts, StepRow]]:
+    """Of the queued steps of a run that its Batch does not hold: those that may start. In a
+    paused Batch that is what costs nothing, if it paused at its limit, or else an `ocr` that
+    only collects what Azure has read (`held_back`)."""
+    batch = facts.open_run.batch if facts.open_run is not None else None
+    if batch is None or batch.status not in HELD:
+        return queued
+    free = [(step, row) for step, row in queued
+            if batch.at_limit and row.stage not in PAID_STAGES]
+    return free or [(step, row) for step, row in queued if row.stage == "ocr"]
 
 
 def _updating(facts: StatusFacts) -> bool:
@@ -117,16 +124,15 @@ def _updating(facts: StatusFacts) -> bool:
 
 
 def _at_work(facts: StatusFacts, now: datetime) -> _Now:
-    of_run, queued = _of_run(facts), _queued(facts)
+    of_run = _of_run(facts)
+    queued = [(step, row) for step, row in of_run if row.status == StageStatus.QUEUED]
     for _, row in of_run:
         if row.status == StageStatus.RUNNING:
             return _processing(facts, row)
     if (batch := _held_by(facts)) is not None:
         return _held(facts, batch)
     started = len(queued) < len(of_run) or any(row.attempt > 1 for _, row in queued)
-    batch = facts.open_run.batch if facts.open_run is not None else None
-    if batch is not None and batch.at_limit:  # the others wait for the limit
-        queued = [(step, row) for step, row in queued if row.stage not in PAID_STAGES]
+    queued = _let_through(facts, queued)
     held = [(row, service) for _, row in queued if (service := _away(facts, row)) is not None]
     free = [(step, row) for step, row in queued if _away(facts, row) is None]
     due = [row for _, row in free if row.available_at is None or row.available_at <= now]

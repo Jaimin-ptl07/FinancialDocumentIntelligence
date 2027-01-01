@@ -912,7 +912,8 @@ Inspect any of it: `GET /documents/{doc_id}/stages`,
 ### 8.1 What deleting a Report leaves behind (#223)
 
 Its Processing runs, without the Report's id but with the file name and the cost, an open one
-closed as `cancelled`; its audit events; and its usage rows, which name neither the Report nor
+closed as `cancelled` (a Batch's run keeps the id as plain text in `batch_doc_id`, so that
+its Batch still counts the Report once); its audit events; and its usage rows, which name neither the Report nor
 a step any more. The admins' totals and an Invitee's daily spend therefore never shrink. In
 the cost by document a deleted Report no longer appears.
 

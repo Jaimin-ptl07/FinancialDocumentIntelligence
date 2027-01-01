@@ -755,6 +755,47 @@ async def test_a_retry_in_a_paused_batch_waits_there(db: Database) -> None:
         await retry(db)
 
 
+@pytest.mark.usefixtures("no_clock")
+async def test_a_refused_retry_says_what_is_true(db: Database) -> None:
+    """Nothing of a held run is being processed, and no other Batch is asked to pay."""
+    read_in_a_batch(db)
+    db.batch("other", "running")
+    still = {"finished_at": None, "outcome": None}
+    db.run("a", "again", at=60, batch_id="b", batch_doc_id="a", **still)
+    batch = await db.get(ProcessingBatch, "b")
+    batch.status, batch.pause_reason, batch.finished_at = "paused", "person", None
+    with pytest.raises(HeldByBatch, match="Batch b.*is paused"):
+        await from_batch(db)
+    (await db.get(ProcessingRun, "again")).batch_id = "other"
+    with pytest.raises(HeldByBatch, match="Batch other.*is running$"):
+        await from_batch(db)
+
+
+@pytest.mark.parametrize("why", ["person", "spending_limit", None])
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_a_paused_batch_does_not_hold_what_azure_has_accepted(
+    db: Database, accepted: bool, why: str | None
+) -> None:
+    """It also goes before a Report that was added later. A draft (None) holds everything."""
+    db.batch("b", "paused" if why else "draft")
+    (await db.get(ProcessingBatch, "b")).pause_reason = why
+    db.batch("later", "running")
+    db.report("z")
+    db.run("z", "last", at=9, batch_id="later", finished_at=None, outcome=None)
+    db.report("a")
+    db.run("a", "first", batch_id="b", finished_at=None, outcome=None)
+    step = db.step("a", "ocr", "queued", 1, run="first")
+    if accepted:
+        db.add(OcrOperation(
+            id="o", doc_id="a", stage_run_id=step, state="accepted", token="t", pages=3,
+            page_price_inr=1, azure_model="m", submitted_at=datetime.now(UTC)))
+        db.sync.flush()
+    found = await StatusRepository(db).reports(["a", "z"])  # type: ignore[arg-type]
+    [run], goes_on = found["a"].runs, accepted and why is not None
+    assert run.batch is not None and run.batch.held is not goes_on
+    assert found["z"].ahead == goes_on
+
+
 async def test_only_a_report_of_the_batch_is_retried_from_it(db: Database) -> None:
     read_in_a_batch(db)
     db.batch("other")

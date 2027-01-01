@@ -7,12 +7,12 @@ from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sqlalchemy import and_, case, func, literal, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from fdi.modules.documents.domain.attempts import counted
-from fdi.modules.documents.domain.batch import BatchStatus, PauseReason
+from fdi.modules.documents.domain.batch import HELD, BatchStatus, PauseReason
 from fdi.modules.documents.domain.health import BreakerState, Service
 from fdi.modules.documents.models import (
     Document,
@@ -62,11 +62,13 @@ class StepRows:
 
 @dataclass(frozen=True)
 class BatchRef:
-    """The Batch a Processing run belongs to."""
+    """The Batch a Processing run belongs to. `held`: it keeps what the run has queued from
+    starting, which is not so for all of it (`held_back`)."""
 
     id: str
     name: str
     status: BatchStatus
+    held: bool
     pause_reason: str | None = None
 
     @property
@@ -74,12 +76,6 @@ class BatchRef:
         """It has reached its spending limit, and holds back what has to pay."""
         return (self.status == BatchStatus.PAUSED
                 and self.pause_reason == PauseReason.SPENDING_LIMIT)
-
-    @property
-    def held(self) -> bool:
-        """It holds all of its Reports back."""
-        return (self.status == BatchStatus.DRAFT
-                or self.status == BatchStatus.PAUSED and not self.at_limit)
 
 
 @dataclass(frozen=True)
@@ -120,6 +116,15 @@ class Outage:
 class _Attempt:
     attempt: int
     error_kind: str | None
+
+
+def _goes_on(run: type[ProcessingRun], *statuses: StageStatus) -> ColumnElement[bool]:
+    """Whether the run has a step in one of these that its Batch lets start. One that may have
+    to pay does not count while the Batch is at its spending limit."""
+    return (select(StageRun.id)
+            .where(StageRun.processing_run_id == run.id, StageRun.status.in_(statuses),
+                   ~held_back(or_may_pay=True))
+            .correlate(run).exists())
 
 
 class StatusRepository:
@@ -207,16 +212,11 @@ class StatusRepository:
             and_(earlier.requested_at == ProcessingRun.requested_at,
                  earlier.id < ProcessingRun.id))
         # As `DispatchRepository.open_steps` sends them: everyday Reports before Batches.
-        # Of a Batch at its spending limit, those that go on with a step that costs nothing.
-        goes_on = (select(StageRun.id)
-                   .where(StageRun.processing_run_id == earlier.id,
-                          StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)),
-                          ~held_back(or_may_pay=True))
-                   .correlate(earlier).exists())
+        # Of a paused Batch, those that go on with what it does not hold back.
         takes_part = or_(
             its_batch.status == BatchStatus.RUNNING,
             and_(its_batch.status == BatchStatus.PAUSED,
-                 its_batch.pause_reason == PauseReason.SPENDING_LIMIT, goes_on))
+                 _goes_on(earlier, StageStatus.QUEUED, StageStatus.RUNNING)))
         before = (select(func.count()).select_from(earlier)
                   .outerjoin(its_batch, its_batch.id == earlier.batch_id)
                   .where(earlier.finished_at.is_(None), earlier.doc_id.is_not(None),
@@ -224,14 +224,15 @@ class StatusRepository:
                              and_(takes_part,
                                   ProcessingRun.batch_id.is_not(None), sooner)))
                   .correlate(ProcessingRun).scalar_subquery())
+        goes_on = _goes_on(ProcessingRun, StageStatus.QUEUED)
         runs: dict[str, list[RunRow]] = {}
         costs: dict[str, float] = {}
         ahead: dict[str, int] = {}
-        for run, count, batch_name, batch_status, pause_reason in await self._s.execute(
+        for run, count, batch_name, batch_status, pause_reason, free in await self._s.execute(
                 select(ProcessingRun,
                        case((ProcessingRun.finished_at.is_(None), before), else_=None),
                        ProcessingBatch.name, ProcessingBatch.status,
-                       ProcessingBatch.pause_reason)
+                       ProcessingBatch.pause_reason, goes_on)
                 .outerjoin(ProcessingBatch, ProcessingBatch.id == ProcessingRun.batch_id)
                 .where(ProcessingRun.doc_id.in_(list(doc_ids)))
                 .order_by(ProcessingRun.requested_at, ProcessingRun.id)
@@ -241,7 +242,8 @@ class StatusRepository:
                 retry_of=run.retry_of, requested_at=run.requested_at,
                 open=run.finished_at is None,
                 batch=(BatchRef(run.batch_id, batch_name, BatchStatus(batch_status),
-                                pause_reason)
+                                held=batch_status in HELD and not free,
+                                pause_reason=pause_reason)
                        if run.batch_id is not None else None)))
             costs[run.doc_id] = costs.get(run.doc_id, 0.0) + float(run.cost_inr)
             if count is not None:

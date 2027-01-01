@@ -70,7 +70,8 @@ def test_waiting_in_a_batch_at_its_spending_limit() -> None:
 
 def test_what_is_free_goes_on_at_the_spending_limit() -> None:
     """The step that has to pay is not spoken of, nor the service it would need."""
-    report = (Report(None).run(-40, ended=False, batch="paused", pause_reason="spending_limit")
+    report = (Report(None)
+              .run(-40, ended=False, batch="paused", pause_reason="spending_limit", held=False)
               .step("ocr", at=-30).step("semantic", "queued", -20).step("chunks", "queued", -1)
               .away(Service.AZURE_OPENAI, -20))
     out = shown(report)
@@ -81,6 +82,16 @@ def test_waiting_in_a_batch_that_runs() -> None:
     report = Report(None).run(-1, ended=False, batch="running").step("ocr", "queued", -1)
     report.ahead = 3
     assert shown(report).message == "Waiting to start. 3 Reports ahead"
+
+
+@pytest.mark.parametrize("why", ["person", "spending_limit"])
+def test_what_azure_has_read_is_collected_during_a_pause(why: str) -> None:
+    """A step that waits for the Batch is not spoken of."""
+    report = (Report(None).run(-9, ended=False, batch="paused", pause_reason=why, held=False)
+              .step("semantic", "queued", -9)
+              .step("ocr", "failed", -9, kind="unavailable")
+              .step("ocr", "queued", -8, attempt=2, due=5))
+    assert "Trying again at 14:05" in shown(report).message
 
 
 def test_a_step_that_ends_during_a_pause_is_at_work() -> None:
