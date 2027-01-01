@@ -407,6 +407,8 @@ path from step 5.
   limit starts nothing. Every tick the relay (`fdi-agent relay`) sends what is
   due, a step whose worker was lost is ended and queued again (`sweep_lost_steps`),
   and every five minutes a Processing run with nothing open is settled (`repair_runs`).
+  A transaction that holds a Report's lock is ended by Postgres after standing idle for
+  60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.
 - **Filing and Financial facts.** Two of those steps write to Postgres instead of making
   an artifact (`modules/documents/pipeline/effects.py`): `company_link`
   (`modules/companies/stages/`) files the Report under its Company, and `facts`
