@@ -185,7 +185,7 @@ class Cluster:
         self._paused: set[tuple[str, int]] = set()
         self._stopped: set[str] = set()
         self.company_id = ""  # the Company the report names
-        self._email = f"invitee-{self.id}@example.test"
+        self.email = f"invitee-{self.id}@example.test"
 
     async def __aenter__(self) -> Self:
         starting = asyncio.ensure_future(asyncio.to_thread(self._start))
@@ -384,11 +384,16 @@ class Cluster:
 
     # --- the API and the database, from the host -----------------------------
 
+    @property
+    def api_port(self) -> int:
+        """Where the first API answers on this machine."""
+        return host_port(self._replicas["api"][0].get_wrapped_container(), _API_PORT)
+
     def _api(self) -> "_LoggedIn":
         alive = next((c for c in self._replicas["api"] if _is_running(c)), None)
         if alive is None:
             raise RuntimeError("no API container is running")
-        return _LoggedIn(alive, self._email)
+        return _LoggedIn(alive, self.email)
 
     def _address_of(self, service: str, port: int) -> tuple[str, int]:
         container = self._services[service]
@@ -462,7 +467,7 @@ class Cluster:
 
     def _migrate(self) -> None:
         container = self._product_container("migrate", "migrate", (
-            "python", "-m", "tests.harness.processing.migrate", self._email, INVITEE_PASSWORD,
+            "python", "-m", "tests.harness.processing.migrate", self.email, INVITEE_PASSWORD,
         )).start()
         wrapped = container.get_wrapped_container()
         if wrapped.wait(timeout=READY_SECONDS)["StatusCode"] != 0:
