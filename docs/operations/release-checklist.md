@@ -32,21 +32,24 @@ From this release a Report's work is rows in `stage_run` (`queued`), not message
      "select status, count(*), min(created_at) from stage_run where processing_run_id is not null group by 1"'
    ```
    shows at most `FDI_STEP_LIMIT_TOTAL` (2) `running`.
-5. A step that was running at step 2 was marked `interrupted` by migration 0041. Its message normally goes back to RabbitMQ when the old worker stops, and then becomes a request. Check that none was left behind:
+5. A step that was running at step 2 was marked `interrupted` if this deploy ran migration 0041; if an earlier deploy ran it, the step still says `running`. Its message normally goes back to RabbitMQ when the old worker stops, and then becomes a request. Check that none was left behind:
    ```sql
    select old.doc_id, old.stage_name from stage_run old
-   where old.error_kind = 'interrupted' and old.processing_run_id is null
+   where old.processing_run_id is null
+     and (old.status = 'running' or old.error_kind = 'interrupted')
      and not exists (select 1 from processing_run r where r.doc_id = old.doc_id);
    ```
    For each row, once the workers are idle: `POST /docs/<doc_id>/reprocess?from=<stage_name>`.
 
+**What can still be missed until #217.** A Report is filed under its Company, and its figures are stored, just after the `issuer` or `fog_reason` step is recorded. A worker killed in between makes up for it, because RabbitMQ delivers the message again. Not covered: that message is lost as well (RabbitMQ lost its data), the step's time limit ends the worker at that moment, or filing itself fails (`company.resolve_failed` or `facts.project_failed` in `dc logs worker`; Postgres was away, say). The step then says `done`, the Report is not under its Company or has no figures, and nothing tries again. To repair it, which costs nothing: `dc exec worker fdi-companies backfill`, then `dc exec worker fdi-facts backfill`.
+
 **Roll back.** The old release does not know queued steps and would leave them, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`
-2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints the id of every Report that was not finished.
+2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints a line `<doc_id> <stage>` for each stage an unfinished Report has to start again from: its topmost steps that had not finished.
 3. Only if the older release comes before migration 0041: `dc run --rm --no-deps api alembic downgrade 0040`. This drops the Processing runs, and the daily quota counters with them. The old `migrate` does not start on a schema it does not know.
 4. Check out the previous SHA, set its `IMAGE_TAG`, `dc pull && dc up -d`. Its workers log `Received unregistered task` for each `fdi.run_step` message left in RabbitMQ and drop it: expected.
-5. For each id in the file: `POST /docs/<doc_id>/reprocess?from=ocr`. Results that were stored are found and reused, not paid for again.
+5. For each line in the file: `POST /docs/<doc_id>/reprocess?from=<stage>`. Do not start from `ocr` instead. A stored result is reused only if the older release would make it from the same inputs with the same stage version, prompt, model and taxonomy; otherwise it is made again, and `ocr`, `semantic` and `fog_mapping` are paid for. That also holds for the listed stages and those after them, which are still owed in any case.
 
 ## One-time notes
 

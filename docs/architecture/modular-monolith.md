@@ -403,7 +403,8 @@ path from step 5.
   content-addressed in object storage (`modules/documents/domain/keys.py`). The end of
   a step and the steps it makes due are one transaction, and the worker then sends
   what is due. Whoever commits a step sends it at once (`StepDispatcher.flush`), but
-  nothing depends on that: every tick the relay (`fdi-agent relay`) sends what is
+  nothing depends on that: a message that finds its step finished, running or over the
+  limit starts nothing. Every tick the relay (`fdi-agent relay`) sends what is
   due, a step whose worker was lost is ended and queued again (`sweep_lost_steps`),
   and every five minutes a Processing run with nothing open is settled (`repair_runs`).
 - **Financial facts.** Facts are projected from FOG artifacts by
