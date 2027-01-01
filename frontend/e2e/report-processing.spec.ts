@@ -63,7 +63,7 @@ test.describe.serial("a Report's processing on screen", () => {
   });
 
   test("an uploaded Report is processed and finished", async ({ page }) => {
-    const report = await upload(page, "meridian-2023-24.pdf");
+    const report = await upload(page, "meridian-2022-23.pdf");
     await expect(report.getByText("Processing", { exact: true })).toBeVisible({ timeout: PROCESSED });
     await expect(report.getByText("Finished", { exact: true })).toBeVisible({ timeout: PROCESSED });
     await expect(report.getByText("Search ready", { exact: true })).toBeVisible();

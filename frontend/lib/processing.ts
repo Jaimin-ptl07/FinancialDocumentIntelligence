@@ -12,6 +12,8 @@ import { ApiError } from "./auth";
 
 const WHILE_RUNNING = 2_000;
 const WHILE_WAITING = 15_000;
+/** After a request that failed. */
+export const AFTER_FAILURE = WHILE_WAITING;
 
 /** Nobody has asked for this Report to be processed: it waits for no one. */
 export const neverStarted = (p: Processing) => p.state === "waiting" && p.step === null;
@@ -46,7 +48,7 @@ export function useProcessing(docId: string, { enabled = true }: { enabled?: boo
     enabled,
     refetchInterval: ({ state }) => {
       const interval = state.data && !isGone(state.error) ? pollInterval(state.data) : false;
-      return interval && state.status === "error" ? WHILE_WAITING : interval;
+      return interval && state.status === "error" ? AFTER_FAILURE : interval;
     },
   });
   return { ...query, gone: isGone(query.error) };
@@ -70,7 +72,7 @@ export interface RetryOffer {
 
 export const offerOf = (p: Processing): RetryOffer => ({ inr: p.retry_cost_inr, basis: p.retry_cost_basis });
 
-export type RetryProblem = "used_up" | "gone" | "failed";
+export type RetryProblem = "used_up" | "gone" | "failed" | "unknown";
 
 type RetryOutcome =
   | { kind: "status"; processing: Processing }
@@ -84,10 +86,10 @@ async function sendRetry(docId: string, offer: RetryOffer): Promise<RetryOutcome
     return { kind: "status", processing: await retryProcessing(docId, agreed) };
   } catch (error) {
     if (isGone(error)) return { kind: "problem", problem: "gone" };
-    if (!(error instanceof ApiError)) return { kind: "problem", problem: "failed" };
-    if (error.status === 429) return { kind: "problem", problem: "used_up" };
-    if (error.status !== 409) return { kind: "problem", problem: "failed" };
-    const conflict = error.problem as { reason?: string; processing?: Processing } | undefined;
+    const status = error instanceof ApiError ? error.status : null;
+    if (status === 429) return { kind: "problem", problem: "used_up" };
+    if (status !== 409) return howItWent(docId);
+    const conflict = (error as ApiError).problem as { reason?: string; processing?: Processing } | undefined;
     if (conflict?.reason === "cost_not_accepted" && conflict.processing) {
       return { kind: "cost_changed", processing: conflict.processing };
     }
@@ -97,6 +99,16 @@ async function sendRetry(docId: string, offer: RetryOffer): Promise<RetryOutcome
     return { kind: "status", processing: await getProcessing(docId) };
   } catch (error) {
     return { kind: "problem", problem: isGone(error) ? "gone" : "failed" };
+  }
+}
+
+/** The Retry failed, or only its answer was lost: the status tells which. */
+async function howItWent(docId: string): Promise<RetryOutcome> {
+  try {
+    const processing = await getProcessing(docId);
+    return processing.can_retry ? { kind: "problem", problem: "failed" } : { kind: "status", processing };
+  } catch (error) {
+    return { kind: "problem", problem: isGone(error) ? "gone" : "unknown" };
   }
 }
 

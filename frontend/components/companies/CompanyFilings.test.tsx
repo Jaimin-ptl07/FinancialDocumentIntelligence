@@ -253,6 +253,17 @@ describe("CompanyFilings (the Reports tab)", () => {
     expect(await screen.findByRole("link", { name: "acme-2026.pdf" })).toBeInTheDocument();
   });
 
+  it("keeps its rows and an open question when a later request fails, and says so", async () => {
+    server.use(reports([companyReport({ processing: processingIn("stopped") })]));
+    const { client } = mount();
+    await userEvent.click(await screen.findByRole("button", { name: "Retry acme-2026.pdf" }));
+    server.use(http.get(`${V1}/companies/c1/reports`, () => HttpResponse.json({ detail: "down" }, { status: 503 })));
+    await client.refetchQueries({ queryKey: ["company-reports", "c1"] });
+    expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Accept the cost and retry" })).toBeInTheDocument();
+  });
+
   it("uploads a Report's next version from the actions menu", async () => {
     let form: FormData | null = null;
     server.use(

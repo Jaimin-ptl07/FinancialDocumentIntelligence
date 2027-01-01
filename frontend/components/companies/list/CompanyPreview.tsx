@@ -9,8 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useRef } from "react";
 
-import { useReportChanged } from "@/components/companies/companyReports";
-import { ReportProcessing } from "@/components/processing/ReportProcessing";
+import { useListState, useReportChanged } from "@/components/companies/companyReports";
+import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Identifier } from "@/components/ui/CopyButton";
 import { ErrorState } from "@/components/ui/Feedback";
@@ -265,17 +265,18 @@ function FilingRow({ companyId, report }: { companyId: string; report: CompanyRe
 
 function Filings({ companyId }: { companyId: string }) {
   const reports = useQuery(reportsQuery(companyId));
-  if (reports.isPending) {
+  const state = useListState(reports);
+  if (state.loading) {
     return (
       <Section title="Filings">
         <SkeletonText lines={3} />
       </Section>
     );
   }
-  if (reports.isError) {
+  if (!reports.data) {
     return (
       <Section title="Filings">
-        <ErrorState compact title="The filings did not load" onRetry={() => void reports.refetch()} />
+        <ErrorState compact title="The filings did not load" onRetry={state.retry} retrying={state.retrying} />
       </Section>
     );
   }
@@ -291,6 +292,7 @@ function Filings({ companyId }: { companyId: string }) {
   }
   return (
     <Section title="Filings" aside={<span className="tabular">{all.length}</span>}>
+      {state.outdated ? <Outdated /> : null}
       <ul className="flex flex-col rounded-md border border-line">
         {all.slice(0, FILINGS_SHOWN).map((r) => (
           <FilingRow key={r.doc_id} companyId={companyId} report={r} />

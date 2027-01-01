@@ -13,10 +13,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
-import { companyReportsKey, companyReportsQuery, useReportChanged } from "@/components/companies/companyReports";
-import { ReportProcessing } from "@/components/processing/ReportProcessing";
+import { companyReportsKey, companyReportsQuery, useListState, useReportChanged } from "@/components/companies/companyReports";
+import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
+import { ErrorState } from "@/components/ui/Feedback";
 import { FileDrop } from "@/components/ui/FileDrop";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -264,6 +265,7 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
     ...companyReportsQuery(uploads.companyId),
     enabled: uploads.items.some((i) => i.status === "uploaded"),
   });
+  const state = useListState(reports);
   const reportChanged = useReportChanged(uploads.companyId);
   if (uploads.items.length === 0) return null;
   // One request follows them all. A Report that has left the Company (it was
@@ -279,6 +281,10 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
           </Button>
         ) : null}
       </div>
+      {state.failed ? (
+        <ErrorState compact title="The status did not load" onRetry={state.retry} retrying={state.retrying} />
+      ) : null}
+      {state.outdated ? <Outdated /> : null}
       <ul className="flex flex-col gap-2">
         {uploads.items.map((item) => (
           <li key={item.key} aria-label={item.filename} className="rounded-md border border-line bg-surface-1 p-3">
@@ -316,7 +322,9 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
               {item.status === "uploaded" && item.docId ? (
                 item.created === false ? (
                   <StatusPill tone="neutral">Already filed here: the same file</StatusPill>
-                ) : reports.isPending ? (
+                ) : state.failed ? (
+                  <StatusPill tone="neutral">Uploaded</StatusPill>
+                ) : state.loading ? (
                   <Skeleton width="8rem" height="1.25rem" />
                 ) : (
                   <ReportProcessing

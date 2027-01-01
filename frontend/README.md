@@ -21,6 +21,7 @@ The sidebar groups the screens by what the analyst is doing (ADR-0028, `lib/navi
 - `/design-system` shows every token and primitive in both themes. It exists in development only; a production build answers 404.
 - `/documents/[docId]` opens a Report that is not filed under a Company; a filed one redirects to its Company.
 - Routes from older versions of the app redirect to their new place (`next.config.ts`). `/companies/[id]/extraction` forwards to the schema's Extraction tab, and `/companies/[id]/research-reports` still answers at its address but is no longer a tab.
+- A settled Report is not asked about again, so one that someone else retries shows that only when the window is focused again or the page is opened anew.
 - There is no Quality or Costing screen.
 
 ## Shell
@@ -119,6 +120,8 @@ $env:NEXT_PUBLIC_API_URL="http://localhost:<port>"; pnpm dev --port 3100   # in 
 $env:E2E_BASE_URL="http://localhost:3100"; $env:E2E_EMAIL="..."; $env:E2E_PASSWORD="..."
 pnpm e2e report-processing                                            # a fresh harness for each run
 ```
+
+It is for short tests only: its password is fixed, and the fake Azure listens on every interface.
 
 With `E2E_MOCK_API=1` and only `E2E_BASE_URL` it runs against made-up answers, without a backend. `PW_CHANNEL=msedge` uses the installed Edge.
 

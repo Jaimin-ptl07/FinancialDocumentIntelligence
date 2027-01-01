@@ -150,6 +150,16 @@ describe("CompanyOverview", () => {
     expect(card("Latest reports").getByText("Reading sections: 412 of 1,040")).toBeInTheDocument();
   });
 
+  it("keeps the latest Reports when a later request fails, and says so", async () => {
+    world({ consolidated: { RFOGRS: {}, RFONET: {}, PATR: {} } });
+    const { client } = mount();
+    expect(await card("Latest reports").findByText("Finished")).toBeInTheDocument();
+    server.use(http.get(`${V1}/companies/c1/reports`, () => HttpResponse.json({ detail: "down" }, { status: 503 })));
+    await client.refetchQueries({ queryKey: ["company-reports", "c1"] });
+    expect(await card("Latest reports").findByText(/may be out of date/)).toBeInTheDocument();
+    expect(card("Latest reports").getByText("Finished")).toBeInTheDocument();
+  });
+
   it("falls back to standalone figures for a Company that reports no consolidated ones, and says so", async () => {
     world({
       consolidated: { RFOGRS: { "FY2025-26": null }, RFONET: { "FY2025-26": null }, PATR: { "FY2025-26": null } },

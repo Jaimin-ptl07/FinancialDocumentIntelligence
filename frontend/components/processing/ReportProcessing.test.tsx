@@ -8,6 +8,7 @@ import type { Processing } from "@/lib/api/schema";
 import { processingIn } from "@/test/fixtures";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
+import { Announcements } from "./Announcements";
 import { ReportProcessing } from "./ReportProcessing";
 
 const NAME = "acme-2026.pdf";
@@ -84,8 +85,9 @@ describe("what a person sees of a Report's processing", () => {
     expect(shown()).toHaveTextContent("Figures ready");
     unmount();
     renderWithQuery(<ReportProcessing docId="d1" name={NAME} processing={processingIn("update_failed")} />);
-    expect(pill()).toHaveTextContent("Ready to use");
-    expect(pill()).toHaveAttribute("data-tone", "positive");
+    expect(pill()).toHaveTextContent("Finished with gaps");
+    expect(shown()).toHaveTextContent("Search ready");
+    expect(shown()).toHaveTextContent("Figures ready");
     expect(shown()).toHaveTextContent("Update failed. Earlier results are still in use");
     expect(screen.getByRole("button", { name: `Retry ${NAME}` })).toBeInTheDocument();
   });
@@ -111,17 +113,40 @@ describe("what a person sees of a Report's processing", () => {
   });
 
   it("announces a changed status once, and not its progress", () => {
-    const view = renderWithQuery(<ReportProcessing docId="d1" name={NAME} processing={processingIn("processing")} />);
-    const again = (processing: Processing) =>
-      view.rerender(wrap(view.client, <ReportProcessing docId="d1" name={NAME} processing={processing} />));
+    // The upload drawer and the row behind it follow the same Report.
+    const twice = (processing: Processing) => (
+      <>
+        <ReportProcessing docId="d1" name={NAME} processing={processing} />
+        <ReportProcessing docId="d1" name={NAME} processing={processing} />
+        <ReportProcessing docId="d2" name="other.pdf" processing={processing} />
+        <Announcements />
+      </>
+    );
+    const view = renderWithQuery(twice(processingIn("processing")));
+    const again = (processing: Processing) => view.rerender(wrap(view.client, twice(processing)));
     const announced = screen.getByRole("status");
     expect(announced).toBeEmptyDOMElement();
     again(processingIn("processing", { message: "Reading sections: 413 of 1,040" }));
     expect(announced).toBeEmptyDOMElement();
     again(processingIn("retrying"));
-    expect(announced).toHaveTextContent(`${NAME}: Azure is busy. Trying again at 14:05 (attempt 2 of 5)`);
+    expect([...announced.children].map((c) => c.textContent)).toEqual([
+      `${NAME}: Azure is busy. Trying again at 14:05 (attempt 2 of 5)`,
+      "other.pdf: Azure is busy. Trying again at 14:05 (attempt 2 of 5)",
+    ]);
     again(processingIn("retrying", { message: "Azure is busy. Trying again at 14:09 (attempt 3 of 5)" }));
     expect(announced).toHaveTextContent("14:05");
+  });
+});
+
+describe("a status from a newer API", () => {
+  it("shows its message in a neutral pill, and leaves out a part it does not know", () => {
+    const newer = processingIn("finished", { state: "paused", message: "Paused by an admin", figures: "checking" } as never);
+    renderWithQuery(<ReportProcessing docId="d1" name={NAME} processing={newer} />);
+    expect(pill()).toHaveTextContent("Paused by an admin");
+    expect(pill()).toHaveAttribute("data-tone", "neutral");
+    expect(screen.getAllByText("Paused by an admin")).toHaveLength(1);
+    expect(shown()).toHaveTextContent("Search ready");
+    expect(shown()).not.toHaveTextContent("Figures");
   });
 });
 
@@ -211,8 +236,84 @@ describe("Retry", () => {
     expect(asked).toHaveTextContent("₹500.00");
     expect(asked).toHaveFocus();
     expect(screen.queryByRole("alert")).toBeNull();
-    await userEvent.click(within(asked).getByRole("button", { name: "Accept the cost and retry" }));
+    const accept = within(asked).getByRole("button", { name: "Accept the cost and retry" });
+    await waitFor(() => expect(accept).toBeEnabled(), { timeout: 2_000 });
+    await userEvent.click(accept);
     await waitFor(() => expect(sent).toEqual([{ accepted_cost_inr: 0 }, { accepted_cost_inr: 500 }]));
+  });
+
+  it("does not take the second click of a slow double click for a cost nobody has read", async () => {
+    const dearer = processingIn("stopped", { retry_cost_inr: 5000 });
+    const sent = retries(refused(409, { reason: "cost_not_accepted", processing: dearer }), accepted);
+    settled(processingIn("stopped"));
+    await press();
+    const accept = () => screen.getByRole("button", { name: "Accept the cost and retry" });
+    await question();
+    await userEvent.click(accept());
+    await screen.findByText(/₹5,000.00/);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await userEvent.click(accept());
+    expect(accept()).toBeDisabled();
+    expect(sent).toEqual([{ accepted_cost_inr: 336 }]);
+  });
+
+  it("keeps the question open for a double click on Retry", async () => {
+    settled(processingIn("stopped"));
+    await userEvent.dblClick(await screen.findByRole("button", { name: `Retry ${NAME}` }));
+    expect(await question()).toBeInTheDocument();
+  });
+
+  it("sends the cost it showed, also when the status has changed since", async () => {
+    const sent = retries(accepted);
+    const at = (inr: number) => <ReportProcessing docId="d1" name={NAME} processing={processingIn("stopped", { retry_cost_inr: inr })} />;
+    const view = renderWithQuery(at(336));
+    await press();
+    view.rerender(wrap(view.client, at(5000)));
+    expect(await question()).toHaveTextContent("₹336.00");
+    await userEvent.click(screen.getByRole("button", { name: "Accept the cost and retry" }));
+    await waitFor(() => expect(sent).toEqual([{ accepted_cost_inr: 336 }]));
+  });
+
+  it("closes the question when there is nothing to retry any more, and keeps the keyboard's place", async () => {
+    const at = (processing: Processing) => <ReportProcessing docId="d1" name={NAME} processing={processing} />;
+    const view = renderWithQuery(at(processingIn("stopped")));
+    await press();
+    await question();
+    view.rerender(wrap(view.client, at(processingIn("processing"))));
+    expect(screen.queryByRole("group", { name: /cost of this Retry/i })).toBeNull();
+    expect(shown()).toHaveFocus();
+  });
+
+  it("follows the Report again once it is retried", async () => {
+    retries(() => {
+      server.use(answers(processingIn("finished")));
+      return accepted();
+    });
+    settled(processingIn("stopped", { retry_cost_inr: 0 }));
+    await press();
+    await waitFor(() => expect(pill()).toHaveTextContent("Waiting"));
+    await waitFor(() => expect(pill()).toHaveTextContent("Finished"), { timeout: 4_000 });
+  });
+
+  it("shows a Retry that did start though its answer was lost", async () => {
+    retries(() => {
+      server.use(answers(processingIn("processing")));
+      return HttpResponse.error();
+    });
+    settled(processingIn("stopped", { retry_cost_inr: 0 }));
+    await press();
+    await waitFor(() => expect(pill()).toHaveTextContent("Processing"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not claim that nothing started when it cannot tell", async () => {
+    retries(() => {
+      server.use(http.get(`${V1}/reports/d1/processing`, () => HttpResponse.error()));
+      return HttpResponse.error();
+    });
+    settled(processingIn("stopped", { retry_cost_inr: 0 }));
+    await press();
+    expect(await screen.findByRole("alert")).toHaveTextContent("No answer came, so the Retry may have started.");
   });
 
   it("shows how things are when the Report is being processed already, as no error", async () => {
@@ -237,5 +338,7 @@ describe("Retry", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(text);
     expect(alert).not.toHaveTextContent("POST");
+    const retry = screen.queryByRole("button", { name: `Retry ${NAME}` });
+    await waitFor(() => expect(retry ?? shown()).toHaveFocus());
   });
 });

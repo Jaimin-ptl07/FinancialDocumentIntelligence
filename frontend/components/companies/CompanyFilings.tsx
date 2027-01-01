@@ -15,9 +15,9 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { ConfirmLink } from "@/components/companies/ConfirmLink";
-import { companyReportsKey, companyReportsQuery, useReportChanged } from "@/components/companies/companyReports";
+import { companyReportsKey, companyReportsQuery, useListState, useReportChanged } from "@/components/companies/companyReports";
 import { useFilingUploadDrawer } from "@/components/companies/FilingUploads";
-import { ReportProcessing } from "@/components/processing/ReportProcessing";
+import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, IconButton, buttonClass } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
 import { Dialog } from "@/components/ui/Dialog";
@@ -41,6 +41,17 @@ export const reportName = (r: CompanyReport) => r.filename ?? r.doc_key ?? r.doc
 
 const basisLabel = (basis: string) => basis.charAt(0).toUpperCase() + basis.slice(1);
 
+/** What the columns left out on a phone say, in one line. */
+const phoneDetails = (r: CompanyReport) =>
+  [
+    reportTypeLabel(r.report_type),
+    r.bases_present.map(basisLabel).join(", "),
+    r.page_count ? `${r.page_count} pages` : "",
+    formatRelative(r.uploaded_at),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
 export function CompanyFilings({ companyId }: { companyId: string }) {
   const confirmParam = useSearchParams().get("confirm");
   const router = useRouter();
@@ -51,6 +62,7 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
 
   const reports = useQuery(companyReportsQuery(companyId));
   const reportChanged = useReportChanged(companyId);
+  const state = useListState(reports);
   const list = reports.data?.reports ?? [];
   const groups = groupByFiscalYear(list);
   const awaiting = list.filter(needsConfirmation);
@@ -100,16 +112,17 @@ export function CompanyFilings({ companyId }: { companyId: string }) {
         </section>
       ) : null}
 
-      {reports.isError ? (
+      {state.outdated ? <Outdated /> : null}
+      {state.failed ? (
         <ErrorState
           title="The reports did not load"
-          error={reports.error}
-          onRetry={() => void reports.refetch()}
-          retrying={reports.isRefetching}
+          error={state.error}
+          onRetry={state.retry}
+          retrying={state.retrying}
         />
       ) : null}
-      {reports.isPending ? <ReportsSkeleton /> : null}
-      {reports.isSuccess && list.length === 0 ? (
+      {state.loading ? <ReportsSkeleton /> : null}
+      {reports.data && list.length === 0 ? (
         <EmptyState
           title="No reports yet"
           description="Upload this company's annual reports, several years at once if you have them. Each is read and filed under its fiscal year."
@@ -222,6 +235,7 @@ function ReportRow({
           {r.version && r.version > 1 ? (
             <span className="tabular ml-2 text-xs text-fg-subtle">v{r.version}</span>
           ) : null}
+          <p className="mt-0.5 text-xs text-fg-muted md:hidden">{phoneDetails(r)}</p>
         </td>
         <td className={cn(TD, WIDE, "whitespace-nowrap text-fg-muted")}>{reportTypeLabel(r.report_type)}</td>
         <td className={cn(TD, WIDE, "text-fg-muted")}>

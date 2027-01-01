@@ -8,7 +8,7 @@
  *  status itself and follows it while it moves. */
 
 import { AlertTriangle, Check, ChevronDown, CircleDashed, Clock, type LucideIcon } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
@@ -17,6 +17,7 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { type PillTone, StatusPill } from "@/components/ui/StatusPill";
 import type { Processing } from "@/lib/api/schema";
 import { isMoving, useProcessing, useSetProcessing } from "@/lib/processing";
+import { announce } from "./Announcements";
 import { RetryProcessing } from "./RetryProcessing";
 
 interface Props {
@@ -76,13 +77,17 @@ const PILLS: Record<Processing["state"], { label: string; tone: PillTone; icon?:
   stopped: { label: "Stopped", tone: "negative" },
 };
 
-function pillOf(p: Processing): (typeof PILLS)[Processing["state"]] {
-  if (p.updating) return { ...PILLS[p.state], label: "Updating" };
-  // A failed update, say: what is missing takes nothing from what is in use.
-  if (p.state === "with_gaps" && p.search === "ready" && p.figures === "ready") {
-    return { label: "Ready to use", tone: "positive" };
-  }
-  return PILLS[p.state];
+type Pill = (typeof PILLS)[Processing["state"]];
+
+/** Null: a state this version does not know, from a newer API. */
+function pillOf(p: Processing): Pill | null {
+  const pill = (PILLS as Partial<typeof PILLS>)[p.state] ?? null;
+  return pill && p.updating ? { ...pill, label: "Updating" } : pill;
+}
+
+/** Said of a status or a list whose last check failed. */
+export function Outdated() {
+  return <p className="text-xs text-fg-muted">This may be out of date: the last check got no answer.</p>;
 }
 
 function Status({
@@ -99,11 +104,14 @@ function Status({
   const group = useRef<HTMLDivElement>(null);
   const pill = pillOf(p);
 
-  // Said once when the state changes: a live region that followed the message
-  // would read out every count.
+  // Said when the state changes, not when the message does: that has every count.
   const state = `${p.state}${p.updating ? " updating" : ""}`;
-  const [announced, setAnnounced] = useState({ state, text: "" });
-  if (announced.state !== state) setAnnounced({ state, text: `${name}: ${p.message}` });
+  const last = useRef(state);
+  useEffect(() => {
+    if (last.current === state) return;
+    last.current = state;
+    announce(docId, `${name}: ${p.message}`);
+  }, [docId, name, state, p.message]);
 
   const retried = (next: Processing) => {
     onChange(next);
@@ -120,18 +128,17 @@ function Status({
       tabIndex={-1}
       className="focus-ring flex min-w-0 flex-col items-start gap-1.5 rounded-sm"
     >
-      <span role="status" className="sr-only">
-        {announced.text}
-      </span>
-      <StatusPill tone={pill.tone} icon={pill.icon}>
-        {pill.label}
-      </StatusPill>
+      {pill ? (
+        <StatusPill tone={pill.tone} icon={pill.icon}>
+          {pill.label}
+        </StatusPill>
+      ) : (
+        <StatusPill className="h-auto whitespace-normal">{p.message}</StatusPill>
+      )}
       {/* When finished, the two parts below say the message word for word. */}
-      {p.state === "finished" ? null : <p className="tabular text-xs text-fg">{p.message}</p>}
+      {!pill || p.state === "finished" ? null : <p className="tabular text-xs text-fg">{p.message}</p>}
       <Parts processing={p} />
-      {outdated ? (
-        <p className="text-xs text-fg-muted">This may be out of date: the last check got no answer.</p>
-      ) : null}
+      {outdated ? <Outdated /> : null}
       {p.can_retry ? (
         <RetryProcessing
           docId={docId}
@@ -139,6 +146,7 @@ function Status({
           processing={p}
           onStatus={retried}
           onGone={() => onChange(null)}
+          onLeave={() => group.current?.focus()}
         />
       ) : null}
       {compact ? null : <Steps name={name} processing={p} />}
@@ -150,11 +158,14 @@ const NOT_YET = { icon: CircleDashed, className: "text-fg-muted" };
 const READY = { icon: Check, className: "text-positive" };
 const ATTENTION = { icon: AlertTriangle, className: "text-warning" };
 
-const SEARCH = {
+type Part = { text: string; icon: LucideIcon; className: string };
+
+// Partial: a newer API may say something else, which is then left out.
+const SEARCH: Partial<Record<Processing["search"], Part>> = {
   ready: { text: "Search ready", ...READY },
   not_ready: { text: "Search not ready", ...NOT_YET },
 };
-const FIGURES = {
+const FIGURES: Partial<Record<Processing["figures"], Part>> = {
   ready: { text: "Figures ready", ...READY },
   incomplete: { text: "Figures incomplete", ...ATTENTION },
   needs_confirmation: { text: "Figures need confirmation", ...ATTENTION },
@@ -165,7 +176,7 @@ const FIGURES = {
 function Parts({ processing: p }: { processing: Processing }) {
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-muted">
-      {[SEARCH[p.search], FIGURES[p.figures]].map(({ text, icon: Icon, className }) => (
+      {[SEARCH[p.search], FIGURES[p.figures]].filter((part) => part !== undefined).map(({ text, icon: Icon, className }) => (
         <li key={text} className="flex items-center gap-1 whitespace-nowrap">
           <Icon aria-hidden="true" className={cn("size-3", className)} />
           {text}

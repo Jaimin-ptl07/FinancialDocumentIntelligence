@@ -126,6 +126,22 @@ describe("AddFilingDrawer", () => {
     expect(await screen.findByText("Figures ready")).toBeInTheDocument();
   });
 
+  it("does not ask for each Report when the list fails", async () => {
+    server.use(
+      http.post(`${V1}/companies/c1/reports`, () =>
+        HttpResponse.json({ report: companyReport({ doc_id: "doc-1" }), created: true, ingestion_started: true }, { status: 201 }),
+      ),
+      http.get(`${V1}/companies/c1/reports`, () => HttpResponse.json({ detail: "down" }, { status: 503 })),
+    );
+    let single = 0;
+    server.use(http.get(`${V1}/reports/doc-1/processing`, () => ((single += 1), HttpResponse.json(processingIn("finished")))));
+    renderWithQuery(<Harness />);
+    await userEvent.upload(screen.getByLabelText("Annual report PDFs"), pdf("ar-2024-25.pdf"));
+    await userEvent.click(screen.getByRole("button", { name: "Upload filing" }));
+    expect(await screen.findByText("The status did not load")).toBeInTheDocument();
+    expect(single).toBe(0);
+  });
+
   it("refuses a Fiscal year it cannot read, and says why an upload failed", async () => {
     server.use(
       http.post(`${V1}/companies/c1/reports`, () =>

@@ -57,12 +57,12 @@
     "state": "with_gaps", "message": "Search ready. Figures incomplete: 3 groups of lines could not be read",
     "figures": "incomplete",
     "gaps": ["3 groups of lines could not be read: Balance Sheet (standalone), Other expenses (standalone), Borrowings (consolidated)"],
-    "can_retry": true, "retry_cost_inr": 4.2, "retry_cost_basis": "About. reading the lines: 3 missing answers at their average price"
+    "can_retry": true, "retry_cost_inr": 4.2, "retry_cost_basis": "About. Reading the lines: 3 missing answers at their average price"
   },
   "stopped": {
     "state": "stopped", "message": "This PDF could not be read. Upload another copy", "search": "not_ready",
     "figures": "not_ready", "steps_done": 0, "step": "ocr", "attempt": 1, "can_retry": true, "retry_cost_inr": 336,
-    "retry_cost_basis": "At most. reading the PDF: 168 pages, sent up to 2 times as Azure may charge without giving a result",
+    "retry_cost_basis": "At most. Reading the PDF: 168 pages, sent up to 2 times as Azure may charge without giving a result",
     "cost_inr": 0,
     "steps": [
       { "name": "ocr", "title": "Reading the PDF", "status": "failed", "problem": "This PDF could not be read. Upload another copy. If that fails too, tell an admin." },

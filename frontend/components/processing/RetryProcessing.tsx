@@ -4,7 +4,8 @@
  *  says so first and sends the cost it showed. The question opens in place, so
  *  it works inside a drawer or a table row. */
 
-import { useEffect, useId, useRef, useState } from "react";
+import { AlertTriangle } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/Button";
 import type { Processing } from "@/lib/api/schema";
@@ -15,7 +16,12 @@ const PROBLEMS: Record<RetryProblem, string> = {
   used_up: "You have used up today's Retries.",
   gone: "This Report no longer exists.",
   failed: "The Retry could not be started. Try again in a moment.",
+  unknown: "No answer came, so the Retry may have started. Look again in a moment.",
 };
+
+/** How long a changed cost is shown before it can be accepted: a second click
+ *  meant for the old one must not accept it. */
+const READ_FIRST_MS = 1_000;
 
 export function RetryProcessing({
   docId,
@@ -23,6 +29,7 @@ export function RetryProcessing({
   processing,
   onStatus,
   onGone,
+  onLeave,
 }: {
   docId: string;
   name: string;
@@ -30,11 +37,34 @@ export function RetryProcessing({
   /** The API answered with a newer status. */
   onStatus: (processing: Processing) => void;
   onGone: () => void;
+  /** This goes away, or has no button left, while the keyboard is in it. */
+  onLeave: () => void;
 }) {
   const { retry, pending } = useRetry(docId);
   const [question, setQuestion] = useState<(RetryOffer & { changed: boolean }) | null>(null);
   const [problem, setProblem] = useState<RetryProblem | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const leaving = useRef(onLeave);
+  useEffect(() => {
+    leaving.current = onLeave;
+  }, [onLeave]);
+
+  useLayoutEffect(() => {
+    const node = root.current;
+    return () => {
+      if (node?.contains(document.activeElement)) leaving.current();
+    };
+  }, []);
+
+  // A button that was busy has lost the focus; give it back with the answer.
+  useEffect(() => {
+    if (!problem) return;
+    const at = document.activeElement;
+    if (at !== document.body && !root.current?.contains(at)) return;
+    if (button.current) button.current.focus();
+    else leaving.current();
+  }, [problem]);
 
   const send = async (offer: RetryOffer) => {
     setProblem(null);
@@ -53,7 +83,12 @@ export function RetryProcessing({
     }
   };
 
-  const press = () => {
+  const press = (clicks: number) => {
+    if (clicks > 1) return; // the rest of a double click
+    if (question) {
+      leave();
+      return;
+    }
     const offer = offerOf(processing);
     if (offer.inr === 0) void send(offer);
     else {
@@ -68,7 +103,7 @@ export function RetryProcessing({
   };
 
   return (
-    <div className="flex max-w-full flex-col items-start gap-2">
+    <div ref={root} className="flex max-w-full flex-col items-start gap-2">
       {problem === "gone" ? null : (
         <Button
           ref={button}
@@ -76,7 +111,7 @@ export function RetryProcessing({
           aria-label={`Retry ${name}`}
           aria-expanded={question !== null}
           busy={pending && !question}
-          onClick={question ? leave : press}
+          onClick={(event) => press(event.detail)}
         >
           Retry
         </Button>
@@ -109,6 +144,12 @@ function CostQuestion({
 }: RetryOffer & { changed: boolean; pending: boolean; onAccept: () => void; onLeave: () => void }) {
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  const [readable, setReadable] = useState(!changed);
+  useEffect(() => {
+    if (readable) return;
+    const timer = setTimeout(() => setReadable(true), READ_FIRST_MS);
+    return () => clearTimeout(timer);
+  }, [readable]);
   // The question is read out, and Tab goes on to its answers.
   useEffect(() => panel.current?.focus(), []);
   return (
@@ -116,7 +157,7 @@ function CostQuestion({
       ref={panel}
       role="group"
       tabIndex={-1}
-      aria-labelledby={`${id}-cost`}
+      aria-labelledby={changed ? `${id}-changed ${id}-cost` : `${id}-cost`}
       aria-describedby={basis ? `${id}-basis` : undefined}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -125,8 +166,13 @@ function CostQuestion({
       }}
       className="focus-ring flex max-w-sm flex-col gap-2 rounded-md border border-line bg-surface-2 p-3 text-xs text-fg"
     >
+      {changed ? (
+        <p id={`${id}-changed`} className="flex items-start gap-1.5 font-medium">
+          <AlertTriangle aria-hidden="true" className="mt-0.5 size-3 shrink-0 text-warning" />
+          The cost has changed. Nothing has been started.
+        </p>
+      ) : null}
       <p id={`${id}-cost`} className="font-medium">
-        {changed ? "The cost has changed. " : ""}
         {inr === null ? (
           "The cost of this Retry is not known."
         ) : (
@@ -141,7 +187,7 @@ function CostQuestion({
         </p>
       ) : null}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" busy={pending} busyLabel="Starting" onClick={onAccept}>
+        <Button size="sm" busy={pending} busyLabel="Starting" disabled={!readable} onClick={onAccept}>
           {inr === null ? "Accept the unknown cost and retry" : "Accept the cost and retry"}
         </Button>
         <Button size="sm" variant="ghost" disabled={pending} onClick={onLeave}>

@@ -15,13 +15,13 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { reportName } from "@/components/companies/CompanyFilings";
-import { companyReportsQuery, useReportChanged } from "@/components/companies/companyReports";
+import { companyReportsQuery, useListState, useReportChanged } from "@/components/companies/companyReports";
 import { EvidenceSheet } from "@/components/companies/EvidenceSheet";
 import { useFilingUploadDrawer } from "@/components/companies/FilingUploads";
 import { BASES, factTarget } from "@/components/companies/FinancialHistory";
 import { Segmented } from "@/components/companies/Segmented";
 import { SourceButton } from "@/components/companies/SourceButton";
-import { ReportProcessing } from "@/components/processing/ReportProcessing";
+import { Outdated, ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/Feedback";
@@ -87,7 +87,7 @@ export function CompanyOverview({ companyId }: { companyId: string }) {
   const history = basis === "standalone" ? standalone : consolidated;
   const years = history.data?.fiscal_years ?? [];
 
-  if (reports.isSuccess && reportList.length === 0) {
+  if (reports.data && reportList.length === 0) {
     return (
       <div className="flex flex-col gap-6 p-6 lg:p-8">
         <EmptyState
@@ -319,6 +319,7 @@ function LatestReports({
   reports: UseQueryResult<{ reports: CompanyReport[] }>;
 }) {
   const reportChanged = useReportChanged(companyId);
+  const state = useListState(reports);
   const newest = groupByFiscalYear(reports.data?.reports ?? [])
     .flatMap((g) => g.reports)
     .slice(0, 4);
@@ -332,20 +333,25 @@ function LatestReports({
           All reports
         </Link>
       </div>
-      {reports.isPending ? (
+      {state.loading ? (
         <ListSkeleton />
-      ) : reports.isError ? (
+      ) : state.failed ? (
         <div className="p-4">
           <ErrorState
             compact
             title="The reports did not load"
-            error={reports.error}
-            onRetry={() => void reports.refetch()}
-            retrying={reports.isRefetching}
+            error={state.error}
+            onRetry={state.retry}
+            retrying={state.retrying}
           />
         </div>
       ) : (
         <ul>
+          {state.outdated ? (
+            <li className="border-b border-line px-4 py-2.5">
+              <Outdated />
+            </li>
+          ) : null}
           {newest.map((r) => (
             <li key={r.doc_id} className="flex flex-col gap-1.5 border-b border-line px-4 py-2.5 last:border-b-0">
               <span className="flex items-center gap-3">
