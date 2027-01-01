@@ -308,7 +308,8 @@ PDF is one large charge, so each submission has a row in `ocr_operation`:
   joins an open Retry. A Retry of a later step or an ordinary reprocess does not.
 - **When Azure is away** (§7.7). An uncertain charge after a server error or without a reply
   counts for the breaker, so that other Reports wait and do not risk the same. It still uses
-  one of the two. A failure while waiting for a result uses no attempt once the breaker is
+  one of the two, and the other waits 15 minutes (`FDI_STEP_RETRY_LONGEST_WAIT_SECONDS`), so
+  that a short outage does not use up both. A failure while waiting for a result uses no attempt once the breaker is
   open, and asking again waits with the other steps. A PDF that Azure is still reading when
   the time is up is no outage. If the step stops after 24 hours of outage, what Azure
   accepted is counted as below. Its result is then gone, or nearly: the next request finds

@@ -135,6 +135,19 @@ def test_an_accepted_pdf_is_collected_whatever_the_body_is(body: str) -> None:
         assert server.pdfs == 1
 
 
+def test_an_accepted_pdf_whose_token_cannot_be_made_is_uncertain(
+    azure: FakeAzure, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After an update of the SDK, say. Taken for a refusal it would be sent again."""
+    def changed(accepted: object) -> str:
+        raise AttributeError("the SDK has changed")
+
+    monkeypatch.setattr(ocr, "_token", changed)
+    with pytest.raises(OcrUncertain) as raised:
+        client(azure.port).submit(REPORT_PDF)
+    assert azure.ocr_submits == 1 and not raised.value.azure_away
+
+
 @pytest.mark.parametrize("status", [307, 308])
 def test_a_redirect_does_not_send_the_pdf_twice(status: int) -> None:
     with Raw(f"HTTP/1.1 {status} X\nLocation: HERE/there\nContent-Length: 0\n\n") as server:
@@ -206,6 +219,32 @@ def test_an_azure_that_hangs_is_not_taken_for_one_that_still_reads(azure: FakeAz
     azure.down("ocr", Reply(wait=3))
     with pytest.raises(ServiceResponseError):
         client(azure.port).collect(token, timeout_s=1.2)
+
+
+@pytest.mark.parametrize("last", [Reply(status=503, retry_after="5"), Reply(wait=5)])
+def test_one_failure_at_the_end_does_not_hide_that_azure_still_reads(
+    azure: FakeAzure, last: Reply
+) -> None:
+    azure.delay("ocr", 60)
+    token = client(azure.port).submit(REPORT_PDF)
+    fails = threading.Timer(1.0, azure.down, ("ocr", last))
+    fails.start()
+    with pytest.raises(TimeoutError):
+        client(azure.port).collect(token, timeout_s=2.5)
+    fails.join()
+    assert azure.ocr_polls >= 1
+
+
+def test_an_azure_that_goes_away_while_it_reads_is_not_taken_for_slow(
+    azure: FakeAzure,
+) -> None:
+    azure.delay("ocr", 60)
+    token = client(azure.port).submit(REPORT_PDF)
+    fails = threading.Timer(0.5, azure.down, ("ocr", Reply(status=503)))
+    fails.start()
+    with pytest.raises(HttpResponseError):
+        client(azure.port).collect(token, timeout_s=20)
+    fails.join()
 
 
 def test_collect_survives_short_faults(azure: FakeAzure) -> None:
