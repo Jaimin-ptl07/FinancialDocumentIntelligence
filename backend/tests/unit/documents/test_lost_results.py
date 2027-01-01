@@ -88,8 +88,19 @@ class Processed(Worker):
         return [s.error_kind for s in self.steps if s.stage_name == stage][-1]
 
 
+class NoOperations:
+    """This `ocr` is not the real one, and sends nothing to Azure."""
+
+    def __init__(self, session: object) -> None: ...
+
+    async def charge_unfinished(self, doc_id: str, **charged_to: object) -> None: ...
+
+
 @pytest.fixture
-async def report(worker: Worker) -> Processed:  # noqa: F811  -- for its patches
+async def report(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch  # noqa: F811  -- for its patches
+) -> Processed:
+    monkeypatch.setattr(retries, "OcrOperationRepository", NoOperations)
     processed = Processed()
     worker.lease.worker = processed
     processed.lease = worker.lease

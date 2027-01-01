@@ -22,8 +22,10 @@ from fdi.modules.documents.pipeline.failures import (
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.run import BodyUsage, StageOutput
 from fdi.modules.documents.repositories.health import HealthRepository
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.documents.services.ocr_operations import OcrOperations
 from fdi.modules.documents.services.paid_calls import PaidCalls
 from fdi.modules.documents.services.processing import settle_run
 
@@ -60,7 +62,7 @@ async def record_failure(
 
     Not so if that service is among those that `served` the step before it failed. It
     counts as away all the same, but such a step was paid for, and could go on so for ever
-    if that used no attempt."""
+    if that used no attempt. Nor for an uncertain charge, of which a Report has few."""
     if not rules.enabled:
         return False
     health, away = HealthRepository(s, rules), False
@@ -72,7 +74,8 @@ async def record_failure(
             await health.passed(service, step_id)
         else:
             await health.unproved(service, step_id)
-    return away and failure.service not in served
+    return (away and failure.service not in served
+            and failure.kind is not FailureKind.UNCERTAIN_CHARGE)
 
 
 class ServiceUse:
@@ -85,6 +88,7 @@ class ServiceUse:
         self.store_answered = False
         # Keeps the usage of its calls to itself, as it records them one by one.
         self.paid_calls: PaidCalls | None = None
+        self.ocr: OcrOperations | None = None  # the same
 
     def served(self, made: StageOutput | None = None) -> frozenset[Service]:
         """`made`: the result, if the step made one."""
@@ -92,6 +96,7 @@ class ServiceUse:
         own = STEP_SERVICE.get(self._stage)
         if own is not None and (
                 own is Service.AZURE_OCR and self._usage.ocr_pages is not None
+                or own is Service.AZURE_OCR and self.ocr is not None and self.ocr.answered
                 or own is Service.AZURE_OPENAI and self.paid_calls is not None
                 and self.paid_calls.answered
                 or own is Service.AZURE_OPENAI and any(
@@ -156,6 +161,9 @@ async def _stop_waiting(
         return False  # the service came back
     [(_, _, why)] = still
     await steps.stop_queued(step_id, kind=FailureKind.UNAVAILABLE, error=why)
+    if step.stage_name == "ocr":
+        await OcrOperationRepository(s).charge_unfinished(
+            doc_id, run_id=step.processing_run_id, correlation_id=step.correlation_id)
     await settle_run(s, resolver, step.processing_run_id)
     log.warning("step.outage_too_long", step_id=step_id, doc_id=doc_id,
                 stage=step.stage_name, error=why)

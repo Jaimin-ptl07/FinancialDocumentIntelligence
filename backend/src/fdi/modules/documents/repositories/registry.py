@@ -158,7 +158,8 @@ class RegistryRepository:
         since a forced re-read records another event for the same pages.
         None before OCR has run (or when every read was a cache hit)."""
         count: int | None = await self._s.scalar(
-            select(func.max(OcrUsageEvent.page_count)).where(OcrUsageEvent.doc_id == doc_id)
+            select(func.max(OcrUsageEvent.page_count)).where(
+                OcrUsageEvent.doc_id == doc_id, OcrUsageEvent.uncertain.is_(False))
         )
         return count
 

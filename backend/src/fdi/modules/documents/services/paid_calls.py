@@ -26,7 +26,11 @@ from fdi.infrastructure.llm.model_policy import before_each_send, effective_mode
 from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure, classify
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository, SavedAnswer
 from fdi.modules.documents.repositories.registry import RegistryRepository
-from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
+from fdi.modules.documents.repositories.steps import (
+    INR_PLACES,
+    ClaimedStep,
+    StepRepository,
+)
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import CallMeta
@@ -37,7 +41,6 @@ from fdi.shared.serialization import canonical_json_bytes
 log = structlog.get_logger(__name__)
 
 SAVE_RETRY_SECONDS: Final = 1.0
-INR_PLACES: Final = Decimal("0.0001")  # processing_run.cost_inr is numeric(12,4)
 
 
 @dataclass(frozen=True)
@@ -76,6 +79,32 @@ class PaidCallSettings:
 
 
 DEFAULT_SETTINGS: Final = PaidCallSettings()
+
+
+def save_in_time[T](
+    lease: LeaseThread, step_id: str, fn: Callable[[AsyncSession], Awaitable[T]]
+) -> T:
+    """Run `fn` on the lease's thread, again while Postgres is away, until the lease has
+    run out without a renewal and once after that: the row decides whose the step is."""
+    last_try = False
+    while True:
+        try:
+            return lease.run(fn)
+        except Exception as exc:
+            if last_try or not connection_failed(exc):
+                raise
+            log.warning("step.save_retry", step_id=step_id, error=type(exc).__name__)
+            time.sleep(SAVE_RETRY_SECONDS)
+            last_try = not _still_ours(lease)
+
+
+def _still_ours(lease: LeaseThread) -> bool:
+    """Waits for the next renewal if the lease is not safe: this is work already done."""
+    try:
+        lease.wait_until_safe()
+    except LeaseLost:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -239,24 +268,4 @@ class PaidCalls:
             raise
 
     def _in_time[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
-        """Run `fn` on the lease's thread, again while Postgres is away, until the lease has
-        run out without a renewal and once after that: the row decides whose the step is."""
-        last_try = False
-        while True:
-            try:
-                return self._lease.run(fn)
-            except Exception as exc:
-                if last_try or not connection_failed(exc):
-                    raise
-                log.warning("paid_call.save_retry", step_id=self._step.id,
-                            error=type(exc).__name__)
-                time.sleep(SAVE_RETRY_SECONDS)
-                last_try = not self._still_ours()
-
-    def _still_ours(self) -> bool:
-        """Waits for the next renewal if the lease is not safe: this is work already done."""
-        try:
-            self._lease.wait_until_safe()
-        except LeaseLost:
-            return False
-        return True
+        return save_in_time(self._lease, self._step.id, fn)

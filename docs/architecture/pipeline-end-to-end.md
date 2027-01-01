@@ -179,7 +179,8 @@ ends it. `run_stage` itself is now called only by tests.
    second run with identical inputs.
 5. **Cache miss** → `stage.run(ctx)` → `validate_finite(body)` (rejects NaN/Inf,
    which are not valid JSON) → `store.put_json(key, body)`.
-6. **Usage accounting.** OCR records one `ocr_usage_event` with the page count;
+6. **Usage accounting.** OCR records one `ocr_usage_event` with the page count (in a
+   Processing run, with its operation: §4);
    any LLM calls the stage reported to `ctx.services["usage"]` become
    `llm_usage_event` rows. Flushed on **both** the success and failure paths —
    a stage that made 3 calls before erroring on the 4th still billed for 3.
@@ -260,7 +261,8 @@ from there. (The Company upload queues `ocr` for you.)
 ## 4. Step 2 — `ocr` (root stage, v5)
 
 **Service:** Azure Document Intelligence, model `prebuilt-layout`, sync SDK call
-run via `asyncio.to_thread`, polling timeout 300 s.
+run via `asyncio.to_thread`. One attempt waits `FDI_AZURE_DI_POLLING_TIMEOUT_S`
+(600 s) for the result.
 **Input:** the source PDF bytes. **Output:** `normalize_ocr(raw AnalyzeResult)`.
 
 The artifact is a *stable subset* of Azure's `AnalyzeResult` — schema_version 5:
@@ -281,6 +283,51 @@ Page granularity is provably too coarse.
 
 **Version rule:** bump `OcrStage.version` when `FDI_AZURE_DI_MODEL`, the API
 version, or `normalize_ocr`'s schema changes — those define the output.
+
+**What is sent is recorded first** (#222, `documents/services/ocr_operations.py`). Reading a
+PDF is one large charge, so each submission has a row in `ocr_operation`:
+
+| `state` | Written | What the next attempt does |
+|---|---|---|
+| `submitting` | before the PDF is sent | the charge is uncertain: counts it, and sends the PDF once more |
+| `accepted` | when Azure has replied, with its token | collects the result; no new charge |
+| `collected` | with the end of the step, its usage row and its cost | finds the stored result |
+| `uncertain` | when no reply came | — |
+| `expired` | when the result is gone: 24 hours after it was sent, deleted, or the reading failed at Azure | — |
+
+- A 429, a 5xx, a lost connection or a timeout **while waiting for the result** never leads
+  to a second submission.
+- **While sending, the status decides.** 503, 429 and every 4xx mean that Azure did not
+  take the PDF, as does a connection that was never made: nothing is charged, and the row is
+  deleted. After a 500, 502 or 504, or without a reply, Azure may have taken it: the charge
+  is uncertain. A 202 that names its operation is enough, whatever its body. The SDK's own
+  resending is switched off, also after a redirect.
+- **Once per Report.** `uncertain` and `expired` are counted over the Report's rows. At two
+  (`FDI_STEP_ATTEMPTS_UNCERTAIN_CHARGE`) the step stops with `uncertain_charge`. Only a
+  person's Retry of `ocr` itself starts the count again (`repeat_allowed`), also one that
+  joins an open Retry. A Retry of a later step or an ordinary reprocess does not.
+- **When Azure is away** (§7.7). An uncertain charge after a server error or without a reply
+  counts for the breaker, so that other Reports wait and do not risk the same. It still uses
+  one of the two, and the other waits 15 minutes (`FDI_STEP_RETRY_LONGEST_WAIT_SECONDS`), so
+  that a short outage does not use up both. A failure while waiting for a result uses no attempt once the breaker is
+  open, and asking again waits with the other steps. A PDF that Azure is still reading when
+  the time is up is no outage. If the step stops after 24 hours of outage, what Azure
+  accepted is counted as below. Its result is then gone, or nearly: the next request finds
+  it `expired`, counts no second charge, and sends the PDF once more.
+- **Each charge is counted once**, in `ocr_usage_event` (its id is the operation's) and in
+  `processing_run.cost_inr`, in one transaction. Without a result it is an estimate and
+  marked `uncertain`: the pages counted in the file, or 500 if that is not possible. It is
+  also counted when the step stops with a reading still unfinished at Azure. If that is
+  collected later it costs nothing more, and the usage row gets the real pages and is no
+  longer `uncertain`. The cost of the run that had stopped keeps the estimate.
+- **Two attempts cannot both send.** A Report has one `ocr` step under one lease, which is
+  checked just before sending, and a unique index allows one open row.
+- The token gives access to the result together with FDI's key. It is not logged or shown,
+  and is cleared when the operation ends. If the step stopped while Azure was reading, it
+  stays until `ocr` is asked for again or the Report is deleted; after 24 hours it is of no
+  use.
+- The pages are counted in a process of its own with a limit on time and memory
+  (`infrastructure/ocr/page_count.py`), as the file may be made to harm.
 
 ---
 
@@ -456,8 +503,7 @@ temperature, heading and snippet. So:
 - Answers are deleted with their Report. They hold text of it and are never logged.
 
 `fog_mapping` saves its answers in the same way (#221), and tells an outage from a gap in the
-same way (`documents/pipeline/failed_calls.py`); its short question is `CHECK_QUESTION`. The
-cost of `ocr` is not in `processing_run.cost_inr` yet.
+same way (`documents/pipeline/failed_calls.py`); its short question is `CHECK_QUESTION`.
 
 **A Retry fills gaps** (#221, `documents/pipeline/filling.py`). A Processing run with
 `retry_of` set is a Retry. If it covers `semantic` or `fog_mapping`, and the latest result made
@@ -643,7 +689,7 @@ what follows (`documents/services/retries.py`), in the same transaction:
 | `worker_lost` | no heartbeat for a lease | 3 |
 | `timed_out` | over the step's time limit | 2 |
 | `resource` | no memory | 3 |
-| `uncertain_charge` | Azure took the PDF and its reply was lost | 2 |
+| `uncertain_charge` | Azure may have taken the PDF, and no result will come (§4) | 2 per Report |
 | `code_error` | anything else | 2 |
 | `refused` | 400, 401, 403, 404 | 1 |
 | `missing_input` | a stored result has gone, or was never made | 1, after making it again |
@@ -655,10 +701,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
 - **Each attempt starts the step from its beginning.** `semantic` then finds the answers it
-  has saved, and pays only for the rest. So does `fog_mapping`. `ocr` may be paid for up to
-  eight times (until #222). For `ocr` it is not only `uncertain_charge`: a
-  429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
-  Azure has accepted, and the next attempt submits it again. Each test of a service that
+  has saved, and pays only for the rest. So does `fog_mapping`. `ocr` collects what Azure has
+  accepted, and is paid for twice at most without a person (§4). Each test of a service that
   is away (below) is such a start too, beyond the eight.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
 - **New answers start the count of a lost worker again.** If a step that lost its worker
@@ -751,7 +795,7 @@ MinIO   documents/{checksum}.pdf
 Postgres  document row (id, checksum, doc_key, version, filename, byte_size)
           stage_run rows (stage, version, input_hash, output_hash,
                           artifact_key, status, error, correlation_id)
-          ocr_usage_event / llm_usage_event rows
+          ocr_usage_event / llm_usage_event rows, ocr_operation and paid_answer rows
           graph_node / graph_edge: the structure graph, namespaced ids
             (ON DELETE CASCADE from document, ADR-0026)
           the Report's Company link (from `issuer`) and, once `fog_reason`

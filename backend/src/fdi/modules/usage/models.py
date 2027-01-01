@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -14,6 +15,7 @@ from sqlalchemy import (
     Numeric,
     String,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -21,10 +23,10 @@ from fdi.infrastructure.db.base import Base
 
 
 class OcrUsageEvent(Base):
-    """One real (cache-miss) Azure Document Intelligence `analyze()` call.
-    Always doc- and stage_run-scoped: OCR only ever runs inside `run_stage`
-    for one document. Costing feature (docs/superpowers/specs/2026-07-28-
-    costing-feature-design.md); INR cost is computed at read time from
+    """One PDF that Azure Document Intelligence was sent. Its id is that of its
+    `ocr_operation`, so a charge is counted once. Always doc- and stage_run-scoped: OCR
+    only ever runs inside a step of one document. Costing feature (docs/superpowers/
+    specs/2026-07-28-costing-feature-design.md); INR cost is computed at read time from
     `page_count`, never stored here."""
 
     __tablename__ = "ocr_usage_event"
@@ -38,6 +40,10 @@ class OcrUsageEvent(Base):
     page_count: Mapped[int] = mapped_column(nullable=False)
     azure_model: Mapped[str] = mapped_column(String(64), nullable=False)
     duration_ms: Mapped[int] = mapped_column(nullable=False)
+    # No result came of it: Azure may have charged, and `page_count` is an estimate.
+    uncertain: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

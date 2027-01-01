@@ -27,7 +27,7 @@ class FailureKind(StrEnum):
     # A stored result has gone, or was never made.
     MISSING_INPUT = "missing_input"
     REFUSED = "refused"
-    # Azure was sent a PDF and did not reply: it may have charged for it.
+    # Azure was sent a PDF and no result will come: it may have charged for it.
     UNCERTAIN_CHARGE = "uncertain_charge"
     CODE_ERROR = "code_error"
     # Ended by an admin or a deploy.
@@ -141,7 +141,7 @@ class _Cause:
 def classify(exc: BaseException, stage: str) -> Failure:
     """The kind of the outermost error that is known, looking through those that were
     raised `from` another. Anything else is a fault in the code."""
-    known = (cause for e in _chain(exc) if (cause := _recognise(e, stage)) is not None)
+    known = (cause for e in _chain(exc) if (cause := _recognise(e)) is not None)
     cause = next(known, _Cause(FailureKind.CODE_ERROR))
     detail = str(exc) if isinstance(exc, StepFailure) else repr(exc)
     return Failure(cause.kind, cause.service, cause.retry_after, detail)
@@ -176,7 +176,7 @@ def _is_a(exc: BaseException, *names: str) -> bool:
     return any(c.__name__ in names for c in type(exc).__mro__)
 
 
-def _recognise(exc: BaseException, stage: str) -> _Cause | None:
+def _recognise(exc: BaseException) -> _Cause | None:
     if isinstance(exc, StepFailure):
         return _Cause(exc.kind, exc.service, exc.retry_after)
     if isinstance(exc, MemoryError) or (
@@ -187,7 +187,7 @@ def _recognise(exc: BaseException, stage: str) -> _Cause | None:
     if _comes_from(exc, "openai"):
         return _openai(exc)
     if _comes_from(exc, "azure"):
-        return _azure_ocr(exc, stage)
+        return _azure_ocr(exc)
     if _comes_from(exc, "minio"):
         return _object_store(exc)
     if _comes_from(exc, "urllib3"):  # which only the store's client lets through
@@ -226,26 +226,19 @@ def _openai(exc: BaseException) -> _Cause | None:
     return _Cause(FailureKind.REFUSED, Service.AZURE_OPENAI)
 
 
-def _azure_ocr(exc: BaseException, stage: str) -> _Cause | None:
-    """Any of these may come from asking for the result of a PDF that Azure has accepted,
-    and charges for. The next attempt submits the PDF again: until #222 it may be paid
-    twice, also where the kind does not say so."""
-    if _is_a(exc, "ServiceRequestError"):  # this request was never sent
+def _azure_ocr(exc: BaseException) -> _Cause | None:
+    """None of these is an uncertain charge: either the PDF was not accepted, or it was, and
+    the next attempt asks for the same result. A submission whose reply was lost comes as a
+    `StepFailure` (`services/ocr_operations.py`)."""
+    if _is_a(exc, "ServiceRequestError", "ServiceResponseError", "DecodeError"):
         return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR)
-    if _is_a(exc, "ServiceResponseError", "DecodeError"):  # sent, and no whole reply
-        return _Cause(FailureKind.UNCERTAIN_CHARGE if stage == "ocr"
-                      else FailureKind.UNAVAILABLE, Service.AZURE_OCR)
     status = getattr(exc, "status_code", None)
     if not isinstance(status, int):
         return None
     if status == 429:
         return _Cause(FailureKind.RATE_LIMITED, Service.AZURE_OCR, retry_after_seconds(exc))
-    # A reading that Azure accepted and then gave up is reported with status 200.
-    gave_up = status < 400 and "internal" in str(
-        getattr(getattr(exc, "error", None), "code", "")).lower()
-    if gave_up or status == 408 or status >= 500:
-        return _Cause(FailureKind.UNAVAILABLE, None if gave_up else Service.AZURE_OCR,
-                      retry_after_seconds(exc))
+    if status == 408 or status >= 500:
+        return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR, retry_after_seconds(exc))
     return _Cause(FailureKind.REFUSED, Service.AZURE_OCR)
 
 
@@ -283,7 +276,7 @@ _WHY: Final = {
     FailureKind.RESOURCE: "There was not enough memory.",
     FailureKind.MISSING_INPUT: "A stored result it needs is missing.",
     FailureKind.REFUSED: "A service refused the request. An admin has to look at it.",
-    FailureKind.UNCERTAIN_CHARGE: "Azure did not reply and may have charged for the PDF, so "
+    FailureKind.UNCERTAIN_CHARGE: "Azure gave no result and may have charged for the PDF, so "
                                   "it is not sent again automatically.",
     FailureKind.CODE_ERROR: "Something went wrong in FDI.",
     FailureKind.INTERRUPTED: "It was ended by an admin.",

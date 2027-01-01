@@ -116,7 +116,9 @@ class BodyUsage:
     """What one run of a body was charged for."""
 
     llm: UsageAccumulator = field(default_factory=UsageAccumulator)
-    ocr_pages: int | None = None  # None: no OCR was done
+    # None: no OCR was done, or its charge is counted with its operation (`run_step`).
+    ocr_pages: int | None = None
+    counts_ocr: bool = True
     duration_ms: int = 0
 
 
@@ -226,7 +228,7 @@ async def execute_body(
     # ocr's "pages" list), so no change to AzureOcrClient/OcrStage is
     # needed. Costing feature (docs/superpowers/specs/2026-07-28-costing-
     # feature-design.md sec 3.3).
-    if stage.name == "ocr" and isinstance(body, Mapping):
+    if stage.name == "ocr" and usage.counts_ocr and isinstance(body, Mapping):
         pages = body.get("pages")
         usage.ocr_pages = len(pages) if isinstance(pages, list) else 0
     usage.duration_ms = elapsed_ms()

@@ -21,6 +21,7 @@ from fdi.modules.documents.pipeline.planning import (
     with_effects,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.lost_results import allow_paying, not_paid_again
@@ -84,6 +85,9 @@ async def request_processing(
     raised while another run is open, as that one would not fill anything, and `NoSuchRun`
     if `retry_of` is no run of this Report.
 
+    If such a request is for `ocr`, the PDF may be sent to Azure again although that was paid
+    for without a result: only then, so the person must have seen the cost.
+
     With `only`, the run covers exactly those steps: nothing after them, and no repair of
     what they need, so the caller checks first that their inputs are current. It is
     always a new run, and `ReportBusy` is raised while another is open: that one would
@@ -117,6 +121,9 @@ async def request_processing(
     else:
         run.plan = resolver.ordered(plan.union(run.plan))
         await allow_paying(steps, run.id, plan)
+
+    if retry_of is not None and from_stage == "ocr":  # also if it joins an open Retry
+        await OcrOperationRepository(s).allow_repeat(doc_id)
 
     attempts = await steps.latest_attempts(run.id)
     open_steps = _open(attempts)

@@ -178,6 +178,7 @@ class UsageRepository:
         page_count: int,
         azure_model: str,
         duration_ms: int,
+        uncertain: bool = False,
     ) -> None:
         """One billed OCR read (costing feature), flushed on the caller's
         session. Moved verbatim from documents' `RegistryRepository` (R10.1)."""
@@ -185,10 +186,22 @@ class UsageRepository:
             OcrUsageEvent(
                 id=id, doc_id=doc_id, stage_run_id=stage_run_id,
                 correlation_id=correlation_id, page_count=page_count,
-                azure_model=azure_model, duration_ms=duration_ms,
+                azure_model=azure_model, duration_ms=duration_ms, uncertain=uncertain,
             )
         )
         await self._s.flush()
+
+    async def has_ocr_usage(self, id: str) -> bool:
+        return await self._s.scalar(
+            select(OcrUsageEvent.id).where(OcrUsageEvent.id == id)) is not None
+
+    async def confirm_ocr_usage(self, id: str, *, page_count: int) -> None:
+        """The result of an uncertain charge has come, with its real number of pages."""
+        await self._s.execute(
+            update(OcrUsageEvent)
+            .where(OcrUsageEvent.id == id, OcrUsageEvent.uncertain)
+            .values(page_count=page_count, uncertain=False)
+            .execution_options(synchronize_session=False))
 
     async def delete_for_document(self, doc_id: str) -> None:
         """Delete a Report's usage rows -- OCR first, then LLM -- on the caller's

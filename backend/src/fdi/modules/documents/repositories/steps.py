@@ -34,6 +34,9 @@ class ClaimedStep:
     correlation_id: str
 
 
+INR_PLACES: Final = Decimal("0.0001")  # processing_run.cost_inr is numeric(12,4)
+
+
 class StepRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session

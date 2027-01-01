@@ -72,6 +72,7 @@ from fdi.modules.documents import (
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.dispatching import StepSender, postpone_step
+from fdi.modules.documents.services.ocr_operations import OcrSettings
 from fdi.modules.documents.services.paid_calls import PaidCallSettings
 from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
@@ -150,6 +151,7 @@ async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) ->
         running_limit=rt.settings.step_limit_total,
         rules=RetryRules.from_settings(rt.settings),
         paid_settings=PaidCallSettings.from_settings(rt.settings),
+        ocr_settings=OcrSettings.from_settings(rt.settings),
     )
 
 
