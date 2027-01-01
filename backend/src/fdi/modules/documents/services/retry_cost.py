@@ -94,8 +94,9 @@ def retry_cost(
     if unknown:
         rest = f". The rest: about INR {known:,.2f} for {'; '.join(parts)}" if parts else ""
         return RetryCost(None, f"Not known yet: the cost of {', '.join(unknown)}{rest}", names)
+    made_of = "; ".join(parts)
     return RetryCost(round(known, 2), f"{'About' if estimated else 'At most'}. "
-                                      f"{'; '.join(parts)}", names)
+                                      f"{made_of[:1].upper()}{made_of[1:]}", names)
 
 
 def _ocr(money: Money) -> tuple[float, str]:
