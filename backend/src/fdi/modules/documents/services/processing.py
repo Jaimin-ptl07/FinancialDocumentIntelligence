@@ -20,6 +20,13 @@ from fdi.modules.documents.repositories.steps import StepRepository
 OPEN = frozenset({StageStatus.QUEUED, StageStatus.RUNNING})
 
 
+class ReportGone(ValueError):
+    """The Report was deleted before the request reached it."""
+
+    def __init__(self, doc_id: str) -> None:
+        super().__init__(f"no document {doc_id}")
+
+
 @dataclass(frozen=True)
 class RequestedRun:
     """`created` is False when the request joined a run that was already open.
@@ -39,19 +46,26 @@ async def request_processing(
     requested_by: str | None = None,
     correlation_id: str = "",
     retry_of: str | None = None,
+    only: Collection[str] | None = None,
 ) -> RequestedRun:
     """Ask for `from_stage` and everything after it, in the Report's open Processing
-    run or a new one. `from_stage` runs even when its result is current."""
+    run or a new one. `from_stage` runs even when its result is current.
+
+    With `only`, a new run covers exactly those steps: nothing after them, and no repair
+    of what they need, so the caller checks first that their inputs are current. An
+    open run keeps its own plan."""
     if from_stage not in resolver.topological_order():
         raise ValueError(f"unknown stage {from_stage!r}")
+    if only is not None and from_stage not in only:
+        raise ValueError(f"only {sorted(only)}, which does not include {from_stage!r}")
     registry, steps = RegistryRepository(s), StepRepository(s)
     await registry.lock_document(doc_id)
     document = await registry.get_document(doc_id)
     if document is None:
-        raise ValueError(f"no document {doc_id}")
+        raise ReportGone(doc_id)
 
     history = await registry.completed_history(doc_id)
-    plan = run_plan(resolver, history, from_stage)
+    plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
     run = await steps.open_run(doc_id)
     created = run is None
     if run is None:
@@ -60,12 +74,12 @@ async def request_processing(
             plan=_ordered(resolver, plan), requested_by=requested_by, retry_of=retry_of,
             correlation_id=correlation_id,
         )
-    else:
+    elif only is None:
         run.plan = _ordered(resolver, plan.union(run.plan))
 
     attempts = await steps.latest_attempts(run.id)
     open_steps = _open(attempts)
-    repairs = set(resolver.repairs(history, from_stage))
+    repairs = set(resolver.repairs(history, from_stage)) if only is None else set()
     if from_stage in open_steps and attempts[from_stage].status == StageStatus.RUNNING:
         await steps.request_rerun(attempts[from_stage])
 
