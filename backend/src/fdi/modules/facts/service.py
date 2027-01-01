@@ -39,6 +39,7 @@ from typing import Final, cast
 
 import sqlalchemy as sa
 import structlog
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
@@ -270,18 +271,23 @@ class FinancialFactService:
     async def seed_concepts(self, schema: Mapping[str, object]) -> int:
         """Insert every Concept of a standard schema document that is not yet
         stored. Existing Concepts are left alone: a tag's meaning is never
-        rewritten under facts that use it. Returns how many were added."""
+        rewritten under facts that use it. Returns how many were added.
+
+        The first projections of an empty database seed at once. The primary key
+        decides between them, not a read before the insert, and they insert in one
+        order, so that neither waits for a tag the other waits with."""
         concepts = concepts_from_schema(schema)
         version = str(schema.get("version", "")) if isinstance(schema, Mapping) else ""
-        existing = set((await self._s.execute(sa.select(ConceptRow.tag))).scalars())
-        added = [
-            ConceptRow(tag=c.tag, name=c.name, statement=c.statement,
-                       period_kind=c.period_kind.value, source_version=version)
-            for tag, c in sorted(concepts.items()) if tag not in existing
-        ]
-        self._s.add_all(added)
-        await self._s.flush()
-        return len(added)
+        if not concepts:
+            return 0
+        added = await self._s.execute(
+            pg_insert(ConceptRow)
+            .values([{"tag": c.tag, "name": c.name, "statement": c.statement,
+                      "period_kind": c.period_kind.value, "source_version": version}
+                     for _, c in sorted(concepts.items())])
+            .on_conflict_do_nothing(index_elements=["tag"])
+            .returning(ConceptRow.tag))
+        return len(added.scalars().all())
 
     async def concepts(self) -> dict[str, Concept]:
         rows = (await self._s.execute(sa.select(ConceptRow))).scalars()
