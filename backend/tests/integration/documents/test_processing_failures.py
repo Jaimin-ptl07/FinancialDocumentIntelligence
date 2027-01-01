@@ -1,8 +1,8 @@
 """What becomes of a Report when a worker, a message or a step is lost (E2 spec §10).
 
 Real workers, API and relay against a fake Azure; see tests/harness/processing. The
-outcomes are those the spec asks for. A scenario the pipeline still fails carries
-`fails_today(task)`, naming the E2 task that is to make it pass.
+outcomes are those the spec asks for. A scenario the pipeline fails would carry
+`fails_today(task)`, naming the E2 task that is to make it pass: none does.
 Outages of a service are in test_processing_outages.py, load in test_processing_load.py.
 """
 
@@ -43,7 +43,6 @@ from tests.harness.processing.outcomes import (
     stop,
 )
 from tests.harness.processing.situations import (
-    fails_today,
     has_happened,
     new_report,
     prove,
@@ -328,7 +327,6 @@ async def test_f14_a_lost_result_of_a_paid_step(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(13)
 async def test_f14_a_lost_result_that_must_be_paid_for_again(c, azure, scenario) -> None:
     scenario.row("F14-ocr", fault="the stored result of `ocr` is deleted, then `normalize` "
                                   "needs it",

@@ -15,6 +15,8 @@ registration order):
 - `router`: the stage triggers, stage status, artifacts, costs, job usage and
   source file, after DELETE /documents/{id}.
 - `costing_router`: GET /costing, last.
+- `processing_router`: /api/v1/reports/{id}/processing, a Report's status in plain words,
+  and its Retry.
 
 All of them are protected: app.py includes each with the access-token
 dependency.
@@ -40,7 +42,12 @@ from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents.dependencies import DispatcherDep, ResolverDep, StoreDep
+from fdi.modules.documents.dependencies import (
+    DispatcherDep,
+    ReportStatusesDep,
+    ResolverDep,
+    StoreDep,
+)
 from fdi.modules.documents.models import Document
 from fdi.modules.documents.repositories.documents import DocumentRepository
 from fdi.modules.documents.repositories.registry import (
@@ -62,6 +69,7 @@ from fdi.modules.documents.schemas import (
     GraphLoadTriggerView,
     JobUsageView,
     OcrTriggerView,
+    ProcessingOut,
     ReprocessView,
     SemanticTriggerView,
     StageStatusView,
@@ -70,13 +78,17 @@ from fdi.modules.documents.schemas import (
     UsageEventView,
 )
 from fdi.modules.documents.services.intake import document_key, intake_document
-from fdi.modules.documents.services.processing import request_processing
-from fdi.modules.identity import CurrentUserDep
+from fdi.modules.documents.services.processing import ReportBusy, request_processing
+from fdi.modules.documents.services.report_retry import NothingToRetry, retry_processing
+from fdi.modules.documents.services.status import public_failure
+from fdi.modules.identity import CurrentUserDep, is_admin
 from fdi.modules.jobs import (
+    RETRIES,
     UPLOADS,
     JobAccepted,
     JobRepository,
     RateLimitsDep,
+    admit_retry,
     admit_upload,
     refund,
     set_quota_headers,
@@ -92,6 +104,7 @@ staleness_router = APIRouter()
 intake_router = APIRouter()
 router = APIRouter()
 costing_router = APIRouter()
+processing_router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 async def _start(
@@ -347,14 +360,21 @@ async def trigger_graph_load(
 
 
 @router.get("/documents/{doc_id}/stages", response_model=StagesView)
-async def document_stages(doc_id: str, session: SessionDep) -> StagesView:
+async def document_stages(
+    doc_id: str, session: SessionDep, user_id: CurrentUserDep
+) -> StagesView:
+    """`error` is the technical text for an admin, and a plain sentence for others."""
     repo = RegistryRepository(session)
     if await repo.get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     runs = await repo.latest_runs(doc_id)
+    admin = await is_admin(session, user_id)
     return StagesView(
         stages=[
-            StageStatusView(name=name, status=run.status, error=run.failure)
+            StageStatusView(
+                name=name, status=run.status,
+                error=run.failure if admin else public_failure(
+                    run.status, name, run.error_kind, run.attempt))
             for name, run in sorted(runs.items())
         ]
     )
@@ -557,3 +577,72 @@ async def costing(session: SessionDep) -> CorpusCostView:
         by_source=by_source,
         by_document=by_document,
     )
+
+
+# --- what happened to a Report, and its Retry (E2 spec §9) --------------------
+
+
+def _no_report(doc_id: str) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"report {doc_id} not found")
+
+
+@processing_router.get("/{doc_id}/processing", response_model=ProcessingOut)
+async def report_processing(
+    doc_id: str, session: SessionDep, statuses: ReportStatusesDep
+) -> ProcessingOut:
+    status_now = await statuses.one(session, doc_id)
+    if status_now is None:
+        raise _no_report(doc_id)
+    return status_now
+
+
+@processing_router.post(
+    "/{doc_id}/processing/retry", status_code=status.HTTP_202_ACCEPTED,
+    response_model=ProcessingOut)
+@audited("report.processing_retried")
+async def retry_report_processing(
+    doc_id: str,
+    session: SessionDep,
+    resolver: ResolverDep,
+    dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
+    limits: RateLimitsDep,
+    response: Response,
+    correlation_id: CorrelationIdDep,
+    user_id: CurrentUserDep,
+) -> ProcessingOut:
+    """Ask again for what failed or is missing. What is saved is not paid for again; the
+    status shows beforehand what the rest may cost (`retry_cost_inr`). 409 when nothing
+    needs it, or the Report is being processed. One that is refused uses up no retry."""
+    try:
+        requested = await retry_processing(session, resolver, doc_id=doc_id, user_id=user_id,
+                                           correlation_id=correlation_id)
+    except ReportBusy as exc:
+        raise HTTPException(
+            status_code=409, detail="this Report is being processed already") from exc
+    except NothingToRetry as exc:
+        raise HTTPException(
+            status_code=409, detail="nothing in this Report needs to be retried") from exc
+    except ValueError as exc:  # the Report, or the run to retry, was deleted
+        raise _no_report(doc_id) from exc
+    quota = await admit_retry(limits, user_id)
+    try:
+        doc = await RegistryRepository(session).get_document(doc_id)
+        name = doc.filename if doc is not None else None
+        record_audit(
+            session, action="report.processing_retried", path=AuditPath.FILINGS,
+            subject_type="report", subject_id=doc_id,
+            company_id=doc.company_id if doc is not None else None,
+            user_id=user_id, actor_kind=ActorKind.USER,
+            summary=f"retried the processing of Report {name or doc_id}",
+            details={"processing_run_id": requested.run_id, "joined": not requested.created})
+        await session.commit()
+    except Exception:
+        await refund(limits, RETRIES, user_id, window_start=quota.window_start)
+        raise
+    await dispatcher.flush()
+    set_quota_headers(response, quota)
+    status_now = await statuses.one(session, doc_id)
+    if status_now is None:  # deleted since
+        raise _no_report(doc_id)
+    return status_now

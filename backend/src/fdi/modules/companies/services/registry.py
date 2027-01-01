@@ -49,7 +49,8 @@ An application service over companies' repositories and pure domain, like
 """
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -106,6 +107,8 @@ from fdi.modules.documents import (
     RegistryRepository,
     StageStatus,
     read_artifact,
+    read_artifacts,
+    steps_of_report,
 )
 from fdi.modules.documents.domain.basis import bases_present
 from fdi.modules.documents.models import Document
@@ -516,14 +519,12 @@ class CompanyRegistry:
         """One Report as an Invitee sees it; None when there is no such
         Report."""
         doc = await self._companies.report(doc_id)
-        return await self._report_view(doc) if doc is not None else None
+        return (await self._report_views([doc]))[0] if doc is not None else None
 
     async def reports_awaiting_confirmation(self) -> list[ReportView]:
         """Every Report waiting for an Invitee, newest upload first."""
-        return [
-            await self._report_view(d)
-            for d in await self._companies.reports_by_link_status(AWAITING_CONFIRMATION)
-        ]
+        return await self._report_views(
+            await self._companies.reports_by_link_status(AWAITING_CONFIRMATION))
 
     # --- an Invitee confirms or corrects a Report (S2.3) --------------------
 
@@ -945,9 +946,7 @@ class CompanyRegistry:
         year once (a re-upload under another `doc_key` stands in for the
         older one; S2.6) -- `CompanyRepository.latest_documents` is the only
         place the order and that rule are decided."""
-        return [
-            await self._report_view(d) for d in await self._companies.latest_documents(company_id)
-        ]
+        return await self._report_views(await self._companies.latest_documents(company_id))
 
     async def report_documents(self, company_id: str) -> list[Document]:
         """The Document versions behind `company_reports` -- same rule, same
@@ -961,13 +960,26 @@ class CompanyRegistry:
             if d.link_status != AWAITING_CONFIRMATION
         ]
 
-    async def _report_view(self, doc: Document) -> ReportView:
-        registry = RegistryRepository(self._s)
-        basis = await read_artifact(registry, self._store, doc.id, BasisStage.name)
-        issuer = await read_artifact(registry, self._store, doc.id, IssuerStage.name) or {}
-        latest = {stage: run.status for stage, run in (await registry.latest_runs(doc.id)).items()}
-        stages = _stages_of(await registry.processing_plans(doc.id))
-        changes = await self._companies.report_changes(doc.id)
+    async def _report_views(self, docs: Sequence[Document]) -> list[ReportView]:
+        """The number of queries does not depend on how many Reports there are, but for
+        those that await confirmation: each is compared with what its Company has."""
+        registry, ids = RegistryRepository(self._s), [doc.id for doc in docs]
+        records = _Records(
+            artifacts=await read_artifacts(
+                registry, self._store, ids, (BasisStage.name, IssuerStage.name)),
+            statuses=await registry.latest_statuses(ids),
+            plans=await registry.processing_plans(ids),
+            last_changes=await self._companies.last_report_changes(ids),
+            pages=await registry.page_counts(ids),
+        )
+        return [await self._report_view(doc, records) for doc in docs]
+
+    async def _report_view(self, doc: Document, records: "_Records") -> ReportView:
+        basis = records.artifacts.get((doc.id, BasisStage.name))
+        issuer = records.artifacts.get((doc.id, IssuerStage.name)) or {}
+        latest = records.statuses[0].get(doc.id, {})
+        stages = _stages_of(records.plans.get(doc.id, []))
+        last_change = records.last_changes.get(doc.id)
         manual_link = doc.link_method == LINK_METHOD_INVITEE
         awaiting = doc.link_status == AWAITING_CONFIRMATION
         link_reason = None if manual_link else str_or_none(issuer.get("reason"))
@@ -1006,7 +1018,7 @@ class CompanyRegistry:
             stages_total=len(stages),
             failed_stage=failed[0] if failed else None,
             fiscal_year_method=doc.fiscal_year_method,
-            last_change=_report_change_view(*changes[-1]) if changes else None,
+            last_change=_report_change_view(*last_change) if last_change else None,
             doc_id=doc.id, doc_key=doc.doc_key, version=doc.version, filename=doc.filename,
             fiscal_year=doc.fiscal_year,
             fiscal_year_confidence=str_or_none(issuer.get("fiscal_year_confidence")),
@@ -1015,20 +1027,25 @@ class CompanyRegistry:
             period_end=doc.period_end, report_type=doc.report_type,
             link_status=doc.link_status, link_method=doc.link_method,
             bases_present=tuple(bases_present(basis)) if basis is not None else (),
-            processing_status=processing_status(latest),
-            page_count=await registry.page_count(doc.id),
+            processing_status=processing_status(
+                latest, succeeded=[s for d, s in records.statuses[1] if d == doc.id]),
+            page_count=records.pages.get(doc.id),
         )
 
 
+@dataclass(frozen=True)
+class _Records:
+    """What `_report_view` reads of every Report at once, by Report."""
+
+    artifacts: Mapping[tuple[str, str], Mapping[str, object]]
+    statuses: tuple[Mapping[str, Mapping[str, str]], Collection[tuple[str, str]]]
+    plans: Mapping[str, Sequence[Sequence[str]]]
+    last_changes: Mapping[str, tuple[ReportLinkChange, str]]
+    pages: Mapping[str, int]
+
+
 def _stages_of(plans: Sequence[Sequence[str]]) -> set[str]:
-    """The stages a Report's progress is counted over: those its Processing runs cover.
-    When none of them read it from the start, it was read before there were Processing
-    runs, by all that follows an upload but the effects, which it only has if a run does."""
-    covered = {stage for plan in plans for stage in plan}
-    if FIRST_STAGE not in covered:
-        resolver = DagResolver(REGISTRY.all())
-        covered |= {s for s in resolver.plan(FIRST_STAGE) if not resolver.is_effect(s)}
-    return covered
+    return steps_of_report(DagResolver(REGISTRY.all()), plans)
 
 
 def _contradicting_cin(issuer: Mapping[str, object], company: Company) -> str | None:

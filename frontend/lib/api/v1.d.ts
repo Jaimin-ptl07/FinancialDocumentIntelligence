@@ -1587,6 +1587,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/{doc_id}/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Processing */
+        get: operations["report_processing_api_v1_reports__doc_id__processing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{doc_id}/processing/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Report Processing
+         * @description Ask again for what failed or is missing. What is saved is not paid for again; the
+         *     status shows beforehand what the rest may cost (`retry_cost_inr`). 409 when nothing
+         *     needs it, or the Report is being processed. One that is refused uses up no retry.
+         */
+        post: operations["retry_report_processing_api_v1_reports__doc_id__processing_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/research": {
         parameters: {
             query?: never;
@@ -3881,6 +3920,70 @@ export interface components {
             title?: string | null;
         };
         /**
+         * ProcessingOut
+         * @description What happened to a Report, in plain words (E2 spec §9). `search` and `figures` say
+         *     what can be used now, also while an update is under way (`updating`) or after one that
+         *     failed. No text in it is technical: nothing here is for admins only.
+         */
+        ProcessingOut: {
+            /** Ahead */
+            ahead: number | null;
+            /** Attempt */
+            attempt: number | null;
+            /** Can Retry */
+            can_retry: boolean;
+            /** Cost Inr */
+            cost_inr: number;
+            /**
+             * Figures
+             * @enum {string}
+             */
+            figures: "ready" | "incomplete" | "needs_confirmation" | "not_ready";
+            /** Gaps */
+            gaps: string[];
+            /** Max Attempts */
+            max_attempts: number | null;
+            /** Message */
+            message: string;
+            /** Next Attempt At */
+            next_attempt_at: string | null;
+            progress: components["schemas"]["ProgressOut"] | null;
+            /** Retry Cost Basis */
+            retry_cost_basis: string | null;
+            /** Retry Cost Inr */
+            retry_cost_inr: number | null;
+            /**
+             * Search
+             * @enum {string}
+             */
+            search: "ready" | "not_ready";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "processing" | "retrying" | "waiting_for_service" | "finished" | "with_gaps" | "stopped";
+            /** Step */
+            step: string | null;
+            /** Steps */
+            steps: components["schemas"]["StepOut"][];
+            /** Steps Done */
+            steps_done: number;
+            /** Steps Total */
+            steps_total: number;
+            /** Updating */
+            updating: boolean;
+        };
+        /**
+         * ProgressOut
+         * @description How far the current model step has got, in calls.
+         */
+        ProgressOut: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * PromptDetailOut
          * @description A prompt's live version, draft and history, and the draft's line
          *     diff against live (unified, None when there is no draft).
@@ -4560,6 +4663,23 @@ export interface components {
             window_start: string;
         };
         /**
+         * StepOut
+         * @description One processing step of a Report. `problem`: why it stopped, in plain words.
+         */
+        StepOut: {
+            /** Name */
+            name: string;
+            /** Problem */
+            problem?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "done" | "running" | "queued" | "failed" | "not_done";
+            /** Title */
+            title: string;
+        };
+        /**
          * StructuralTarget
          * @description One structural lookup, applied to every scoped Report.
          *
@@ -4984,6 +5104,7 @@ export interface components {
             period_end: string | null;
             /** Period Start */
             period_start: string | null;
+            processing: components["schemas"]["ProcessingOut"];
             /** Processing Status */
             processing_status: string;
             /** Report Type */
@@ -7960,6 +8081,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fdi__api__v1__companies__ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_processing_api_v1_reports__doc_id__processing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_report_processing_api_v1_reports__doc_id__processing_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
                 };
             };
             /** @description Validation Error */

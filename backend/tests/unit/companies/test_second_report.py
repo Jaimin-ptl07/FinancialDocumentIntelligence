@@ -89,17 +89,22 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
         async def read_artifact(repo: object, store: object, doc_id: str, stage: str) -> object:
             return w.issuer.get(doc_id) if stage == "issuer" else None
 
+        async def read_artifacts(
+            repo: object, store: object, doc_ids: list[str], stages: object
+        ) -> dict[tuple[str, str], object]:
+            return {(d, "issuer"): w.issuer[d] for d in doc_ids if d in w.issuer}
+
         class Runs:
             def __init__(self, session: object) -> None: ...
 
-            async def latest_runs(self, doc_id: str) -> dict[str, object]:
+            async def latest_statuses(self, doc_ids: list[str]) -> tuple[object, object]:
+                return {}, set()
+
+            async def processing_plans(self, doc_ids: list[str]) -> dict[str, object]:
                 return {}
 
-            async def processing_plans(self, doc_id: str) -> list[list[str]]:
-                return []
-
-            async def page_count(self, doc_id: str) -> None:
-                return None
+            async def page_counts(self, doc_ids: list[str]) -> dict[str, int]:
+                return {}
 
         async def by_cin(self: CompanyRepository, *, cin: str, name: str) -> tuple[Company, bool]:
             found = await self.get_by_cin(cin)
@@ -111,6 +116,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
 
         monkeypatch.setattr(registry_module, "record_audit", record_audit)
         monkeypatch.setattr(registry_module, "read_artifact", read_artifact)
+        monkeypatch.setattr(registry_module, "read_artifacts", read_artifacts)
         monkeypatch.setattr(registry_module, "RegistryRepository", Runs)
         monkeypatch.setattr(CompanyRepository, "get_or_create_by_cin", by_cin)
         yield w

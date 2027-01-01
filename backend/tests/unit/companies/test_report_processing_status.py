@@ -7,6 +7,11 @@ def test_a_searchable_report_is_ready_even_if_a_later_derivation_failed() -> Non
     assert processing_status({"ocr": "done", "index": "done", "fog_reason": "failed"}) == "ready"
 
 
+def test_a_report_stays_ready_while_it_is_made_searchable_again() -> None:
+    assert processing_status({"index": "running"}, succeeded=["index"]) == "ready"
+    assert processing_status({"index": "failed"}, succeeded=["index"]) == "ready"
+
+
 def test_a_failed_stage_before_it_is_searchable_is_failed() -> None:
     assert processing_status({"ocr": "done", "chunks": "failed"}) == "failed"
 

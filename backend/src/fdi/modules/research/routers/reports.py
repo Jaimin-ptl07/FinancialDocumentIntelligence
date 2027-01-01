@@ -11,6 +11,7 @@ The Report's Financial facts carry its Company and Fiscal year, so either change
 them to be stored again, in its own transaction. Nothing else of the Report is reprocessed."""
 
 from fastapi import APIRouter, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.core.logging import get_correlation_id
 from fdi.infrastructure.db.engine import SessionDep
@@ -22,11 +23,18 @@ from fdi.modules.companies import (
     CompanyRegistry,
     ReportListOut,
     ReportOut,
+    ReportView,
     change_out,
     refused,
-    report_out,
+    reports_out,
 )
-from fdi.modules.documents import DispatcherDep, ResolverDep, StoreDep
+from fdi.modules.documents import (
+    DispatcherDep,
+    ReportStatuses,
+    ReportStatusesDep,
+    ResolverDep,
+    StoreDep,
+)
 from fdi.modules.facts import request_facts
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.research.schemas import CompanyLinkIn, FiscalYearIn
@@ -38,19 +46,32 @@ def _not_found(doc_id: str) -> HTTPException:
     return HTTPException(status_code=404, detail=f"report {doc_id} not found")
 
 
+async def _out(
+    session: AsyncSession, statuses: ReportStatuses, report: ReportView
+) -> ReportOut:
+    shown = await reports_out(session, statuses, [report])
+    if not shown:  # deleted since it was read
+        raise _not_found(report.doc_id)
+    return shown[0]
+
+
 @router.get("/awaiting-confirmation", response_model=ReportListOut)
-async def reports_awaiting_confirmation(session: SessionDep, store: StoreDep) -> ReportListOut:
+async def reports_awaiting_confirmation(
+    session: SessionDep, store: StoreDep, statuses: ReportStatusesDep
+) -> ReportListOut:
     """Every Report waiting for an Invitee, newest upload first."""
     reports = await CompanyRegistry(session, store).reports_awaiting_confirmation()
-    return ReportListOut(reports=[report_out(r) for r in reports])
+    return ReportListOut(reports=await reports_out(session, statuses, reports))
 
 
 @router.get("/{doc_id}", response_model=ReportOut)
-async def get_report(doc_id: str, session: SessionDep, store: StoreDep) -> ReportOut:
+async def get_report(
+    doc_id: str, session: SessionDep, store: StoreDep, statuses: ReportStatusesDep
+) -> ReportOut:
     report = await CompanyRegistry(session, store).report(doc_id)
     if report is None:
         raise _not_found(doc_id)
-    return report_out(report)
+    return await _out(session, statuses, report)
 
 
 @router.put("/{doc_id}/company", response_model=ReportOut)
@@ -58,6 +79,7 @@ async def get_report(doc_id: str, session: SessionDep, store: StoreDep) -> Repor
 async def link_report(
     doc_id: str, body: CompanyLinkIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep, resolver: ResolverDep, dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
 ) -> ReportOut:
     """Confirm the Report's Company, or correct it to another. 409 when that
     Company already has a Report for its Fiscal year and `replaces` does not
@@ -86,7 +108,7 @@ async def link_report(
                         correlation_id=get_correlation_id() or "")
     await session.commit()
     await dispatcher.flush()
-    return report_out(report)
+    return await _out(session, statuses, report)
 
 
 @router.put("/{doc_id}/fiscal-year", response_model=ReportOut)
@@ -94,6 +116,7 @@ async def link_report(
 async def correct_fiscal_year(
     doc_id: str, body: FiscalYearIn, session: SessionDep, store: StoreDep,
     invitee_id: CurrentUserDep, resolver: ResolverDep, dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
 ) -> ReportOut:
     """Correct the Report's Fiscal year; its period and its place in its
     Company's history follow. 409 when another Report holds that year and
@@ -120,7 +143,7 @@ async def correct_fiscal_year(
                         correlation_id=get_correlation_id() or "")
     await session.commit()
     await dispatcher.flush()
-    return report_out(report)
+    return await _out(session, statuses, report)
 
 
 @router.get("/{doc_id}/changes", response_model=ChangeListOut)

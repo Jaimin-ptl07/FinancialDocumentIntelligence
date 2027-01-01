@@ -781,7 +781,32 @@ attempt, and no step is stopped for waiting.
 Locks: the Report, the step, the claims of the lane, and last the services' rows, in the
 order of their names. Nobody who holds one of those waits for anything but the next.
 
-### 7.8 The test stage
+### 7.8 What a person is told, and the Retry (#224)
+
+`GET /api/v1/reports/{id}/processing`, and `processing` of every Report in a list, say what
+happened in plain words (spec §9). `documents/repositories/status.py` reads what is on
+record for all the Reports of a page at once, `services/report_facts.py` finds the latest
+attempt and the latest result of each step over all Processing runs, and
+`services/status.py::report_status`, which does no I/O, says it
+(`services/report_statuses.py` puts them together). Nothing is written on a read.
+
+- Search is ready once `index`, and the figures once `facts`, has succeeded with something
+  usable. While the Report is processed again both stay ready, and `updating` is true.
+- Times are in `FDI_DISPLAY_TIME_ZONE` (Asia/Kolkata). A next attempt has a time only if one
+  is set; a step that waits for a service has none.
+- The technical error text is for admins only, here and in `GET /documents/{id}/stages`.
+
+`POST …/processing/retry` (`services/report_retry.py`) asks, in one Processing run, for every
+step that stopped, was asked for and never ran, or has gaps that can be filled. It is refused
+with 409 when there is nothing of that kind, or while a run that is no Retry is open. Each
+person has 20 a day (`FDI_RATE_LIMIT_RETRIES_PER_DAY`). Pressed twice, both join one run.
+
+`retry_cost_inr` is shown before (`services/retry_cost.py`), and `retry_cost_basis` says how
+it was made. OCR counts its pages (500 if unknown) times the price, times how often the PDF
+may be sent. Gaps count the average price of one answer, or all of the step if its prompt,
+model, taxonomy or input has changed since. Paid steps after a repeated one count in full.
+
+### 7.9 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It
