@@ -1,10 +1,12 @@
 """What the failure scenarios conclude from the steps, the queue and the stores."""
 
+import re
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from fdi.modules.documents.models import ProcessingRun
 from tests.harness.processing import outcomes
 from tests.harness.processing.fake_azure import FakeAzure
 from tests.harness.processing.outcomes import (
@@ -20,6 +22,7 @@ from tests.harness.processing.outcomes import (
     stop,
     unreported_losses,
 )
+from tests.harness.processing.stores import Stores
 from tests.harness.processing.waiting import Queue, Snapshot
 
 _EMPTY = Queue(0, 0)
@@ -41,6 +44,7 @@ class _Stores:
     def __init__(self, steps: Sequence[dict[str, object]]) -> None:
         self.runs = list(steps)
         self.open = 0
+        self.outcome = "complete"
         self.chunks: set[str] = set()
         self.projection: dict[str, object] | None = {
             "status": "projected", "observation_count": 38, "reason": ""}
@@ -60,6 +64,9 @@ class _Stores:
 
     async def open_runs(self, doc_id: str) -> int:
         return self.open
+
+    async def run_outcome(self, doc_id: str) -> str:
+        return self.outcome
 
     async def duplicates(self, table: str, doc_id: str) -> int:
         return 0
@@ -120,6 +127,16 @@ def test_an_upload_leads_to_every_step_but_ping() -> None:
 
 async def test_a_report_is_finished_when_every_step_is_done(azure: FakeAzure) -> None:
     await finish(_c(_all_done()), azure, "doc", within=1)
+
+
+@pytest.mark.parametrize("outcome", ["stopped", "with_gaps"])
+async def test_a_report_whose_run_did_not_complete_is_not_whole(
+    azure: FakeAzure, outcome: str
+) -> None:
+    c = _c(_all_done())
+    c.stores.outcome = outcome
+    with pytest.raises(AssertionError, match=f"ended as {outcome}"):
+        await finish(c, azure, "doc", within=1)
 
 
 async def test_work_left_in_the_queue_is_not_the_end(azure: FakeAzure) -> None:
@@ -231,6 +248,22 @@ async def test_a_section_never_asked_about_is_a_loss(azure: FakeAzure) -> None:
         await finish(_c(_all_done()), azure, "doc", within=1)
 
 
+async def test_the_latest_run_is_read_by_columns_that_exist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stores are faked here, so nothing else would notice before a scenario runs."""
+    asked: list[str] = []
+
+    async def rows(self: Stores, sql: str, *arguments: object) -> list[dict[str, object]]:
+        asked.append(sql)
+        return [{"outcome": "complete"}]
+
+    monkeypatch.setattr(Stores, "rows", rows)
+    assert await Stores.run_outcome(Stores.__new__(Stores), "doc") == "complete"
+    named = set(re.findall(r"(?:SELECT|WHERE|BY) (\w+)", asked[0]))
+    assert named <= set(ProcessingRun.__table__.columns.keys())
+
+
 # --- clean afterwards --------------------------------------------------------
 
 
@@ -264,13 +297,30 @@ async def test_search_entries_are_the_chunks_or_none_if_index_never_ended(
 # --- stopped, and attempts ---------------------------------------------------
 
 
+def _stopped(steps: Sequence[dict[str, object]]) -> _Scripted:
+    c = _c(steps)
+    c.stores.outcome = "stopped"
+    return c
+
+
 async def test_a_stop_needs_a_reason() -> None:
-    assert (await stop(_c([_step("ocr", "failed", "refused")]), "doc", "ocr", within=1)
+    assert (await stop(_stopped([_step("ocr", "failed", "refused")]), "doc", "ocr", within=1)
             )["error"] == "refused"
     with pytest.raises(AssertionError, match="does not say why"):
         await stop(_c([_step("ocr", "failed")]), "doc", "ocr", within=1)
     with pytest.raises(AssertionError, match="did not stop"):
         await stop(_c([_step("ocr", "done")]), "doc", "ocr", within=1)
+
+
+async def test_a_step_that_stops_keeps_back_only_what_needs_it() -> None:
+    steps = [_step("index", "failed", "refused") if s["stage_name"] == "index" else s
+             for s in _all_done()]
+    await stop(_stopped(steps), "doc", "index", within=1)
+    lost = [s for s in steps if s["stage_name"] != "fog_reason"]
+    with pytest.raises(AssertionError, match="do not need index.*fog_reason"):
+        await stop(_stopped(lost), "doc", "index", within=1)
+    with pytest.raises(AssertionError, match="ended as complete"):
+        await stop(_c(steps), "doc", "index", within=1)
 
 
 async def test_waiting_for_a_stop_ends_at_one_attempt_too_many() -> None:

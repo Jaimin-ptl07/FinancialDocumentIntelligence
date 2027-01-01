@@ -83,6 +83,12 @@ class Stores:
                                 "WHERE doc_id = $1 AND finished_at IS NULL", doc_id)
         return int(str(row["n"]))
 
+    async def run_outcome(self, doc_id: str) -> str | None:
+        """How the Report's latest Processing run ended; None if it has not."""
+        runs = await self.rows("SELECT outcome FROM processing_run WHERE doc_id = $1 "
+                               "ORDER BY requested_at DESC LIMIT 1", doc_id)
+        return str(runs[0]["outcome"]) if runs and runs[0]["outcome"] else None
+
     async def count(self, table: str, **where: str) -> int:
         """Rows of `table` whose columns have these values."""
         conditions = " AND ".join(f"{column} = ${i}" for i, column in enumerate(where, start=1))
