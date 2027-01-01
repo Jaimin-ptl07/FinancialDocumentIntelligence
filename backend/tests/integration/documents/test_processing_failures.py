@@ -1,7 +1,7 @@
 """What becomes of a Report when a worker, a message or a step is lost (E2 spec §10).
 
 Real workers, API and relay against a fake Azure; see tests/harness/processing. The
-outcomes are those the spec asks for. A scenario today's pipeline fails carries
+outcomes are those the spec asks for. A scenario the pipeline still fails carries
 `fails_today(task)`, naming the E2 task that is to make it pass.
 Outages of a service are in test_processing_outages.py, load in test_processing_load.py.
 """
@@ -11,6 +11,8 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Collection
 from contextlib import AsyncExitStack
+from datetime import datetime
+from typing import Any
 
 import httpx
 import pytest
@@ -26,6 +28,7 @@ from tests.harness.processing.bounds import (
     TAKEN_OVER,
 )
 from tests.harness.processing.cluster import Refused
+from tests.harness.processing.environment import STEP_LEASE_SECONDS
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
     FROM_MAPPING,
@@ -57,7 +60,6 @@ pytestmark = [pytest.mark.integration, pytest.mark.harness(epic="E2")]
 # --- a worker is lost ---------------------------------------------------------
 
 
-@fails_today(5)
 async def test_f1_a_worker_killed_during_a_local_step(c, azure, scenario) -> None:
     scenario.row("F1", fault="worker killed during a local step (`index`)",
                  expected="recovered", epic="E2")
@@ -135,9 +137,19 @@ async def test_f4_a_worker_killed_while_ocr_was_being_sent(c, azure, scenario) -
 # --- a message is lost, or comes more than once -------------------------------
 
 
+async def _upload_during_the_fault(c) -> str:
+    """Unlike with `upload`, a refusal is the product's failure."""
+    pdf, year = new_report()
+    try:
+        return await c.upload(pdf, year=year)
+    except (Refused, httpx.TransportError) as exc:
+        raise AssertionError(f"the upload was not taken: {exc}") from exc
+
+
 async def test_f5a_rabbitmq_restarted(c, azure, scenario) -> None:
-    scenario.row("F5a", fault="RabbitMQ restarted while a step runs", expected="recovered",
-                 epic="E2")
+    scenario.row("F5a", fault="RabbitMQ restarted while a step runs; a Report uploaded while "
+                              "it is down",
+                 expected="recovered; the upload is taken and processed later", epic="E2")
     azure.delay("chat", 2, only=asks_for_a_label)
     doc = await upload(c)
     await has_happened("semantic is in its 2nd call", lambda: len(azure.labels.answered) >= 2)
@@ -146,22 +158,27 @@ async def test_f5a_rabbitmq_restarted(c, azure, scenario) -> None:
     prove("a worker holds a message", held > 0)
     try:
         await c.stop_service("rabbitmq")
+        prove("RabbitMQ is down", await c.stores.queue_if_known() is None)
+        late = await _upload_during_the_fault(c)
+        [first] = await c.stores.steps(late)
     finally:
         await c.start_service("rabbitmq")
     scenario.note(f"{held} message(s) were held by the worker when RabbitMQ stopped")
+    assert (first["stage_name"], first["status"], first["dispatched_at"]) == (
+        "ocr", "queued", None), f"the upload did not leave its first step to be sent: {first}"
 
     with scenario.recovering():
-        await finish(c, azure, doc, within=LOST_STEP)
-    await assert_clean(c, azure, doc)
+        await finish(c, azure, doc, late, within=LOST_STEP + REPORT)
+    for report in (doc, late):
+        await assert_clean(c, azure, report)
 
 
-@fails_today(5)
 async def test_f5b_the_queue_emptied(c, azure, scenario) -> None:
     scenario.row("F5b", fault="RabbitMQ loses the messages it holds", expected="recovered",
                  epic="E2")
     await c.kill("worker")
     doc = await upload(c)
-    prove("the first step waits in the queue", (await c.stores.queue()).waiting == 1)
+    await reach(c, lambda s: s.queue is not None and s.queue.waiting == 1)
     await c.purge_queue()
     prove("the queue is empty", (await c.stores.queue()).empty)
     await c.start("worker")
@@ -177,6 +194,7 @@ async def test_f10_the_same_message_delivered_five_times(c, azure, scenario) -> 
     azure.delay("ocr", 3)  # some copies come while the first is at work, some after it
     await c.kill("worker")
     doc = await upload(c)
+    await reach(c, lambda s: s.queue is not None and s.queue.waiting == 1)
     with setting_up():
         await c.stores.repeat_message(4)
     prove("five copies wait", (await c.stores.queue()).waiting == 5)
@@ -191,7 +209,6 @@ async def test_f10_the_same_message_delivered_five_times(c, azure, scenario) -> 
     await assert_clean(c, azure, doc)
 
 
-@fails_today(5)
 async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
     scenario.row("F12", fault="`semantic`, the last input `chunks` and `knowledge` wait for, "
                               "is lost with its worker and its message",
@@ -203,6 +220,8 @@ async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
     await reach(c, lambda s: s.queue is not None and s.queue.waiting > 0 and s.queue.held == 0)
     await c.purge_queue()
     prove("the queue is empty", (await c.stores.queue()).empty)
+    prove("the lost message was not already that of the next attempt", len(
+        [s for s in await c.stores.steps(doc) if s["stage_name"] == "semantic"]) == 1)
     azure.release("chat")
     await c.start("worker")
 
@@ -213,7 +232,6 @@ async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
 # --- a step that cannot succeed -----------------------------------------------
 
 
-@fails_today(7)
 async def test_f11a_a_step_that_always_raises(c, azure, scenario) -> None:
     scenario.row("F11a", fault="`index` always raises: the vector store refuses the entries (422)",
                  expected="stopped with a reason", epic="E2")
@@ -227,10 +245,9 @@ async def test_f11a_a_step_that_always_raises(c, azure, scenario) -> None:
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]}")
     # Spec §5.1: two attempts for a failure nobody foresaw.
     assert tried <= 2, f"{tried} attempts at a step that cannot succeed"
-    await assert_clean(c, azure, doc)
+    await assert_clean(c, azure, doc, indexed=False)
 
 
-@fails_today(5)
 async def test_f11b_a_step_that_kills_its_worker(c, azure, scenario) -> None:
     scenario.row("F11b", fault="`index` kills the process that runs it, every time",
                  expected="stopped with a reason", epic="E2")
@@ -243,7 +260,8 @@ async def test_f11b_a_step_that_kills_its_worker(c, azure, scenario) -> None:
     finally:
         scenario.note(f"{azure.faulted['vectors']} processes killed when the scenario ended")
     await settle(c, doc)
-    assert all(s["status"] != "running" for s in await c.stores.steps(doc))
+    assert all(s["status"] not in ("queued", "running") for s in await c.stores.steps(doc))
+    assert not await c.stores.open_runs(doc), "its Processing run is still open"
 
 
 # --- a stored result is lost --------------------------------------------------
@@ -480,11 +498,11 @@ async def test_f21_the_company_corrected_after_it_was_read(c, azure, scenario) -
 # --- two of everything --------------------------------------------------------
 
 
-@fails_today(5)
 async def test_f17_one_of_two_apis_relays_and_workers_killed(clusters, azure, scenario) -> None:
     scenario.row("F17", fault="two APIs, relays and workers; one of each killed",
                  expected="no loss, no duplicates", epic="E2")
-    c = await clusters.get(workers=2, pairs=2)
+    # By default two steps run at once over all workers; here each worker is to run two.
+    c = await clusters.get(workers=2, pairs=2, env={"FDI_STEP_LIMIT_TOTAL": "4"})
     azure.delay("ocr", 30)
     with setting_up():
         docs = await c.upload_together([new_report() for _ in range(4)])
@@ -495,11 +513,7 @@ async def test_f17_one_of_two_apis_relays_and_workers_killed(clusters, azure, sc
     for role in ("worker", "relay", "api"):
         await c.kill(role)
     azure.delay("ocr", 1)
-    pdf, year = new_report()
-    try:
-        docs.append(await c.upload(pdf, year=year))
-    except (Refused, httpx.TransportError) as exc:
-        raise AssertionError(f"the API that is left does not take an upload: {exc}") from exc
+    docs.append(await _upload_during_the_fault(c))
 
     await recover(c, azure, scenario, *docs, step="ocr", since=killed_at,
                   within=NEXT_ATTEMPT + 2 * REPORT)
@@ -507,10 +521,9 @@ async def test_f17_one_of_two_apis_relays_and_workers_killed(clusters, azure, sc
         await assert_clean(c, azure, doc)
 
 
-@fails_today(5)
 async def test_f15_a_worker_that_wakes_after_losing_its_lease(clusters, azure, scenario) -> None:
-    scenario.row("F15", fault="a worker frozen in `semantic` for longer than a lease (120 s), "
-                              "then resumed",
+    scenario.row("F15", fault="a worker frozen in `semantic` for longer than a lease "
+                              f"({STEP_LEASE_SECONDS} s here), then resumed",
                  expected="another worker took over; the late one writes nothing", epic="E2")
     c = await clusters.get(workers=2, pairs=2)
     await c.kill("worker", 1)
@@ -522,18 +535,40 @@ async def test_f15_a_worker_that_wakes_after_losing_its_lease(clusters, azure, s
     azure.release("chat")
 
     try:
-        taken_over = True
-        await c.until(lambda s: s.latest(doc, "semantic") == "done", timeout_s=TAKEN_OVER)
-    except TimeoutError:
-        taken_over = False
+        scenario.measure(taken_over_seconds=round(await c.until(
+            lambda s: s.latest(doc, "semantic") == "done", timeout_s=TAKEN_OVER), 1))
+        before = await _written_by(c, doc, frozen)
+        resumed_at = await c.stores.now()
     finally:
         await c.resume("worker", 0)
-        scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+    # Without this the scenario could end before the late worker has tried to write.
+    await _gives_up(c, since=resumed_at)
     await finish(c, azure, doc, within=REPORT)
-    late = next(s for s in await c.stores.steps(doc) if s["id"] == frozen)
     scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
-    scenario.note(f"another worker finished the step while the first was frozen: {taken_over}; "
-                  f"the frozen worker's own run ended as {late['status']}")
-    assert taken_over, f"no other worker took the step over in {TAKEN_OVER:.0f} s"
-    assert late["status"] != "done", "the worker finished its step after it had lost it"
+
+    after = await _written_by(c, doc, frozen)
+    assert before["row"]["status"] == "failed", f"the lost attempt is {before['row']['status']}"
+    assert not before["usage"], "the other worker's calls are booked on the lost attempt"
+    written = {what: after[what] for what in before if after[what] != before[what]}
+    assert not written, f"the late worker wrote: {written}"
     await assert_clean(c, azure, doc)
+
+
+async def _written_by(c, doc: str, step_id: str) -> dict[str, Any]:
+    """What a worker that runs this attempt at `semantic` could write: its row, what its
+    calls cost, and the stored results. Another attempt with the same inputs stores its
+    result under the same name, so the time it was written counts."""
+    results = await c.stores.objects(f"artifacts/{doc}/semantic/")
+    return {
+        "row": next(s for s in await c.stores.steps(doc) if s["id"] == step_id),
+        "usage": await c.stores.count("llm_usage_event", stage_run_id=step_id),
+        "results": {key: await c.stores.stored_at(key) for key in results},
+    }
+
+
+async def _gives_up(c, *, since: datetime) -> None:
+    """Wait until the worker that lost its step has noticed and ended it."""
+    async def look() -> bool:
+        return bool(await c.has_logged("worker", "step.lease_lost", since=since))
+
+    await hold_still(look, bool, seconds=0, timeout_s=REPORT)

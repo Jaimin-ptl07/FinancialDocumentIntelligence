@@ -1,11 +1,12 @@
 """How long a scenario waits, from what the design promises (E2 spec §4.4, §5.1, §5.3),
-so that the same test measures the pipeline before and after E2. In seconds.
+with the default settings. In seconds.
 
-Today's pipeline does none of this. Its scenarios end sooner, as soon as nothing is
-left that could still move (`outcomes.AtRest`).
+A cluster's steps have a shorter lease (`environment.STEP_LEASE_SECONDS`), which leaves
+a slow machine room within these bounds. Every other interval is the default, so a
+scenario cannot pass because something was sent or repaired sooner than in production.
+A scenario whose Report can no longer move ends sooner (`outcomes.AtRest`).
 """
 
-LEASE = 120.0
 # A message that brought no worker is sent again.
 RESEND = 300.0
 # Before the second attempt and the third.
@@ -18,7 +19,9 @@ LOST_ATTEMPTS = 3
 REPORT = 150.0
 
 LOST_STEP = NEXT_ATTEMPT + REPORT
-# A short step, by another worker.
+# A short step, by another worker. RabbitMQ may hand the new attempt to the lost worker,
+# which it believes alive until two or three heartbeats of 60 s are missing. It then gives
+# the message to another one, within the same 180 s.
 TAKEN_OVER = NEXT_ATTEMPT + 60.0
 LOST_MESSAGE = RESEND + REPORT
 RETRIED = sum(BACKOFF) + REPORT

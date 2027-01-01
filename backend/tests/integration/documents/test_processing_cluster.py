@@ -57,7 +57,7 @@ async def azure() -> AsyncIterator[FakeAzure]:
 @pytest_asyncio.fixture(scope="module", loop_scope="module")
 async def cluster(azure: FakeAzure) -> AsyncIterator[Cluster]:
     # The shortest the product allows, so that what was lost comes back within a test.
-    quick = {"FDI_STEP_RESEND_AFTER_SECONDS": "30", "FDI_STEP_LEASE_SECONDS": "30"}
+    quick = {"FDI_STEP_RESEND_AFTER_SECONDS": "30"}
     async with Cluster(azure, workers=2, apis=2, relays=2, env=quick) as c:
         yield c
 

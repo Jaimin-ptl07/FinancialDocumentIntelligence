@@ -5,7 +5,7 @@ import pytest
 
 from tests.harness.processing import containers
 from tests.harness.processing.containers import log_tail, wait_until_ready
-from tests.harness.processing.environment import product_env
+from tests.harness.processing.environment import STEP_LEASE_SECONDS, product_env
 
 
 class _Container:
@@ -65,9 +65,16 @@ def test_a_scenario_may_change_an_ordinary_setting() -> None:
     assert env["FDI_GPT_ENDPOINT"] == "http://fake"
 
 
+def test_steps_have_a_shorter_lease_of_their_own() -> None:
+    env = product_env("http://fake", {})
+    assert env["FDI_STEP_LEASE_SECONDS"] == str(STEP_LEASE_SECONDS) == "30"
+    assert product_env("http://fake", {"FDI_STEP_LEASE_SECONDS": "60"})[
+        "FDI_STEP_LEASE_SECONDS"] == "60"
+
+
 @pytest.mark.parametrize("name", [
     "FDI_GPT_ENDPOINT", "FDI_MILVUS_URI", "HARNESS_VECTORS_URL", "PYTHON_DOTENV_DISABLED",
-    "FDI_DATABASE_URL", "FDI_BROKER_URL", "FDI_RESULT_BACKEND", "FDI_RATE_LIMIT_REDIS_URL",
+    "FDI_DATABASE_URL", "FDI_BROKER_URL", "FDI_RESULT_BACKEND",
     "FDI_S3_ENDPOINT", "FDI_S3_PUBLIC_ENDPOINT", "FDI_S3_ACCESS_KEY", "FDI_S3_SECRET_KEY",
 ])
 def test_a_scenario_cannot_point_a_container_at_another_service(name: str) -> None:

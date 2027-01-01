@@ -77,6 +77,12 @@ class Stores:
         return await self.rows(
             "SELECT * FROM stage_run WHERE doc_id = $1 ORDER BY created_at, id", doc_id)
 
+    async def open_runs(self, doc_id: str) -> int:
+        """How many Processing runs of the Report have not ended."""
+        [row] = await self.rows("SELECT count(*) AS n FROM processing_run "
+                                "WHERE doc_id = $1 AND finished_at IS NULL", doc_id)
+        return int(str(row["n"]))
+
     async def count(self, table: str, **where: str) -> int:
         """Rows of `table` whose columns have these values."""
         conditions = " AND ".join(f"{column} = ${i}" for i, column in enumerate(where, start=1))
@@ -112,6 +118,15 @@ class Stores:
                     for o in store.list_objects(_BUCKET, prefix=prefix, recursive=True)}
 
         return await self._minio(listing)
+
+    async def stored_at(self, key: str) -> datetime:
+        """When the object was last written."""
+        def look(store: Minio) -> datetime:
+            written = store.stat_object(_BUCKET, key).last_modified
+            assert written is not None
+            return written
+
+        return await self._minio(look)
 
     async def delete_object(self, key: str) -> None:
         await self._minio(lambda store: store.remove_object(_BUCKET, key))

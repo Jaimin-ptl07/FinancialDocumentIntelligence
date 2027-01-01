@@ -12,6 +12,7 @@ from tests.harness.processing.outcomes import (
     STEPS,
     AtRest,
     FaultNotInjected,
+    assert_clean,
     attempts,
     finish,
     next_attempt_seconds,
@@ -26,7 +27,8 @@ _NOON = datetime(2027, 1, 1, 12, tzinfo=UTC)
 
 
 def _step(name: str, status: str, error: str | None = None, **more: object) -> dict[str, object]:
-    return {"doc_id": "doc", "stage_name": name, "status": status, "error": error, **more}
+    return {"id": name, "doc_id": "doc", "stage_name": name, "status": status,
+            "error": error, **more}
 
 
 def _all_done() -> list[dict[str, object]]:
@@ -38,6 +40,8 @@ class _Stores:
 
     def __init__(self, steps: Sequence[dict[str, object]]) -> None:
         self.runs = list(steps)
+        self.open = 0
+        self.chunks: set[str] = set()
         self.projection: dict[str, object] | None = {
             "status": "projected", "observation_count": 38, "reason": ""}
         self.results: dict[str, object] = {
@@ -50,6 +54,18 @@ class _Stores:
 
     async def rows(self, sql: str, *arguments: object) -> list[dict[str, object]]:
         return [] if self.projection is None else [self.projection]
+
+    async def queue(self) -> Queue:
+        return _EMPTY
+
+    async def open_runs(self, doc_id: str) -> int:
+        return self.open
+
+    async def duplicates(self, table: str, doc_id: str) -> int:
+        return 0
+
+    async def chunk_ids(self, doc_id: str) -> set[str]:
+        return self.chunks
 
     async def result(self, doc_id: str, step: str) -> object:
         return self.results.get(step)
@@ -75,7 +91,8 @@ class _Scripted:
 @pytest.fixture(autouse=True)
 def _at_rest_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(outcomes, "_REST_SECONDS", 0.0)
-    monkeypatch.setattr(outcomes, "_REST_WHILE_RUNNING_SECONDS", 0.0, raising=False)
+    monkeypatch.setattr(outcomes, "_SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(outcomes, "_SETTLE_TIMEOUT", 0.3)
 
 
 @pytest.fixture
@@ -88,8 +105,9 @@ def azure() -> FakeAzure:
     return fake
 
 
-def _c(steps: Sequence[dict[str, object]], queue: Queue | None = _EMPTY) -> _Scripted:
-    return _Scripted(Snapshot(steps, queue))
+def _c(steps: Sequence[dict[str, object]], queue: Queue | None = _EMPTY, *,
+       open_runs: Sequence[str] = ()) -> _Scripted:
+    return _Scripted(Snapshot(steps, queue, frozenset(open_runs)))
 
 
 def test_an_upload_leads_to_every_step_but_ping() -> None:
@@ -120,53 +138,41 @@ async def test_a_report_nobody_works_on_any_more_has_not_finished(azure: FakeAzu
         await finish(_c([*steps, _step("embedding", "failed")]), azure, "doc", within=1)
 
 
-async def test_an_open_step_without_a_message_is_never_run_today(azure: FakeAzure) -> None:
-    with pytest.raises(AssertionError, match="came to rest unfinished: .*running: index"):
-        await finish(_c([*_all_done(), _step("index", "running")]), azure, "doc", within=1)
+@pytest.mark.parametrize("status", ["queued", "running"])
+async def test_an_open_step_is_waited_for_though_the_queue_is_empty(
+    azure: FakeAzure, status: str
+) -> None:
+    """Its message may be lost, or it may wait for a retry: the relay sends it again."""
+    with pytest.raises(TimeoutError, match=f"{status}: index"):
+        await finish(_c([*_all_done(), _step("index", status)]), azure, "doc", within=1)
 
 
-async def test_an_open_step_of_a_processing_run_is_waited_for(azure: FakeAzure) -> None:
-    step = _step("index", "running", processing_run_id="run", lease_token="t")
-    with pytest.raises(TimeoutError, match="running: index"):
-        await finish(_c([*_all_done(), step]), azure, "doc", within=1)
+async def test_an_open_run_is_waited_for_though_no_step_is_open(azure: FakeAzure) -> None:
+    """The repair check queues what it still owes, or closes it."""
+    steps = [s for s in _all_done() if s["stage_name"] != "index"]
+    with pytest.raises(TimeoutError, match="its Processing run is open"):
+        await finish(_c(steps, open_runs=["doc"]), azure, "doc", within=1)
+    with pytest.raises(TimeoutError, match="its Processing run is open"):
+        await finish(_c(_all_done(), open_runs=["doc"]), azure, "doc", within=1)
 
 
-async def test_the_columns_of_e2_alone_do_not_make_a_step_wait(azure: FakeAzure) -> None:
-    step = _step("index", "running", processing_run_id=None, lease_token=None)
-    with pytest.raises(AssertionError, match="came to rest unfinished"):
-        await finish(_c([*_all_done(), step]), azure, "doc", within=1)
-
-
-class _Clock:
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.now = 0.0
-        monkeypatch.setattr(outcomes, "_REST_SECONDS", 10.0)
-        monkeypatch.setattr(outcomes, "_REST_WHILE_RUNNING_SECONDS", 45.0, raising=False)
-        monkeypatch.setattr(outcomes.time, "monotonic", lambda: self.now)
-
-
-def test_a_step_may_still_run_though_its_message_is_gone(monkeypatch: pytest.MonkeyPatch) -> None:
-    """After a lost connection RabbitMQ delivers the message again; the copy finds the
-    step in progress and ends, and the first worker goes on without a message."""
-    clock, at_rest = _Clock(monkeypatch), AtRest(["doc"])
-    running = Snapshot([_step("semantic", "running", id="1")], _EMPTY)
-    assert not at_rest(running)
-    clock.now = 44
-    assert not at_rest(running)
-    clock.now = 45
-    assert at_rest(running)
+async def test_the_open_run_of_another_report_does_not_count(azure: FakeAzure) -> None:
+    await finish(_c(_all_done(), open_runs=["another"]), azure, "doc", within=1)
 
 
 def test_a_step_that_ends_starts_the_quiet_time_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    clock, at_rest = _Clock(monkeypatch), AtRest(["doc"])
-    at_rest(Snapshot([_step("semantic", "running", id="1")], _EMPTY))
-    done = Snapshot([_step("semantic", "done", id="1")], _EMPTY)
-    clock.now = 30
-    assert not at_rest(done)  # the steps after it are about to be sent
-    clock.now = 39
-    assert not at_rest(done)
-    clock.now = 40
-    assert at_rest(done)
+    now = 0.0
+    monkeypatch.setattr(outcomes, "_REST_SECONDS", 10.0)
+    monkeypatch.setattr(outcomes.time, "monotonic", lambda: now)
+    at_rest = AtRest(["doc"])
+    assert not at_rest(Snapshot([_step("semantic", "running", id="1")], _EMPTY))
+    now = 30
+    failed = Snapshot([_step("semantic", "failed", id="1")], _EMPTY)
+    assert not at_rest(failed)
+    now = 39
+    assert not at_rest(failed)
+    now = 40
+    assert at_rest(failed)
 
 
 async def test_the_latest_run_of_a_step_counts(azure: FakeAzure) -> None:
@@ -223,6 +229,36 @@ async def test_a_section_never_asked_about_is_a_loss(azure: FakeAzure) -> None:
     azure.labels.answered.pop()
     with pytest.raises(AssertionError, match=f"{SECTIONS - 1} of {SECTIONS} sections"):
         await finish(_c(_all_done()), azure, "doc", within=1)
+
+
+# --- clean afterwards --------------------------------------------------------
+
+
+async def test_a_run_left_open_is_not_clean(azure: FakeAzure) -> None:
+    c = _c(_all_done())
+    await assert_clean(c, azure, "doc")
+    c.stores.open = 1
+    with pytest.raises(AssertionError, match="Processing run is still open"):
+        await assert_clean(c, azure, "doc")
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+async def test_a_step_left_open_is_not_clean(azure: FakeAzure, status: str) -> None:
+    with pytest.raises(AssertionError, match=f"index: {status}"):
+        await assert_clean(_c([_step("index", status)]), azure, "doc")
+
+
+async def test_search_entries_are_the_chunks_or_none_if_index_never_ended(
+    azure: FakeAzure,
+) -> None:
+    c = _c(_all_done())
+    c.stores.chunks = {"1", "2"}
+    with pytest.raises(AssertionError, match="0 stored, 2 chunks"):
+        await assert_clean(c, azure, "doc")
+    await assert_clean(c, azure, "doc", indexed=False)
+    azure.vectors = {"doc:1": {}}
+    with pytest.raises(AssertionError, match="1 stored"):
+        await assert_clean(c, azure, "doc", indexed=False)
 
 
 # --- stopped, and attempts ---------------------------------------------------

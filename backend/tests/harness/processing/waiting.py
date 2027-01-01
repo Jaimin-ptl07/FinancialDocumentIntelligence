@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence, Set
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
@@ -27,12 +27,14 @@ class Queue:
 
 
 class Snapshot:
-    """Every step of every Report at one moment, oldest first, and the queue, or
-    None when RabbitMQ did not say."""
+    """Every step of every Report at one moment, oldest first; the queue, or None when
+    RabbitMQ did not say; and the Reports whose Processing run is open."""
 
-    def __init__(self, steps: Sequence[dict[str, object]], queue: Queue | None = None) -> None:
+    def __init__(self, steps: Sequence[dict[str, object]], queue: Queue | None = None,
+                 open_runs: Set[str] = frozenset()) -> None:
         self.steps = steps
         self.queue = queue
+        self.open_runs = open_runs
 
     def latest(self, doc_id: str, step: str) -> str | None:
         """The status of the newest run of `step`, or None if it never started."""

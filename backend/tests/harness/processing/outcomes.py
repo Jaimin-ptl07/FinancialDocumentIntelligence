@@ -23,15 +23,14 @@ STEPS = _RESOLVER.plan("ocr")
 FROM_MAPPING = frozenset(_RESOLVER.plan("fog_mapping"))
 AFTER_SEMANTIC = frozenset(_RESOLVER.plan("semantic")) - {"semantic"}
 
+_OPEN = ("queued", "running")
+
 # The sections of the report, for each of which `semantic` asks one label.
 SECTIONS = 8
 
-# With nothing that can move for so long, nothing will happen any more: a message may
-# still be on its way from the outbox.
+# With nothing that can move for so long, nothing will happen any more: a request to
+# process the Report again may still be on its way.
 _REST_SECONDS = 10.0
-# After a lost connection RabbitMQ delivers a message again. The copy ends at once, for
-# the step is in progress, and its first worker goes on with an empty queue.
-_REST_WHILE_RUNNING_SECONDS = 45.0
 _SETTLE_SECONDS = 3.0
 _SETTLE_TIMEOUT = 30.0
 
@@ -66,8 +65,10 @@ def steps_of(snapshot: Snapshot, doc_id: str) -> dict[str, str]:
 
 
 def is_finished(snapshot: Snapshot, doc_ids: Sequence[str]) -> bool:
-    """Every step of every Report is done, and no message is left to repeat one."""
+    """Every step of every Report is done, its Processing run has ended, and no message is
+    left: what follows a step is done before its message is given back."""
     return (snapshot.queue is not None and snapshot.queue.empty
+            and snapshot.open_runs.isdisjoint(doc_ids)
             and all(steps_of(snapshot, d).get(step) == "done" for d in doc_ids for step in STEPS))
 
 
@@ -80,10 +81,12 @@ def describe(snapshot: Snapshot, doc_ids: Sequence[str]) -> str:
                   if (names := [n for n, s in latest.items() if s == status])]
         if missing := [step for step in STEPS if step not in latest]:
             parts.append(f"never started: {', '.join(missing)}")
+        if doc_id in snapshot.open_runs:
+            parts.append("its Processing run is open")
         return "; ".join(parts)
 
     unfinished = [d for d in doc_ids if not is_finished(
-        Snapshot(snapshot.steps, Queue(0, 0)), [d])]
+        Snapshot(snapshot.steps, Queue(0, 0), snapshot.open_runs), [d])]
     if len(doc_ids) == 1:
         return one(doc_ids[0])
     return f"{len(unfinished)} of {len(doc_ids)} Reports unfinished" + "".join(
@@ -92,10 +95,10 @@ def describe(snapshot: Snapshot, doc_ids: Sequence[str]) -> str:
 
 class AtRest:
     """A predicate for `until`: nothing can move the Reports any more, and that has
-    been so for a while. A step of `run_stage` is run only for a message, so with an
-    empty queue none begins; one that runs already may go on for a while without its
-    message (`_REST_WHILE_RUNNING_SECONDS`). A step of a Processing run
-    (`processing_run_id`, E2) is swept or sent again by itself, and is waited for."""
+    been so for a while. A quiet queue alone does not say so. A step that lost its worker
+    or its message, or waits for a retry, is sent again from Postgres, and an open
+    Processing run is repaired or closed. So each is waited for, however long it takes;
+    the scenario's bound says when that is too long."""
 
     def __init__(self, doc_ids: Sequence[str]) -> None:
         self._doc_ids = doc_ids
@@ -104,17 +107,15 @@ class AtRest:
 
     def __call__(self, snapshot: Snapshot) -> bool:
         runs = [s for s in snapshot.steps if s["doc_id"] in self._doc_ids]
-        will_be_swept = any(s.get("processing_run_id") and s["status"] in ("queued", "running")
-                            for s in runs)
-        if snapshot.queue is None or not snapshot.queue.empty or will_be_swept:
+        if (snapshot.queue is None or not snapshot.queue.empty
+                or not snapshot.open_runs.isdisjoint(self._doc_ids)
+                or any(s["status"] in _OPEN for s in runs)):
             self._since = None
             return False
         steps = [(s.get("id"), s["status"]) for s in runs]
         if self._since is None or steps != self._steps:
             self._steps, self._since = steps, time.monotonic()
-        running = any(s["status"] == "running" for s in runs)
-        needed = _REST_WHILE_RUNNING_SECONDS if running else _REST_SECONDS
-        return time.monotonic() - self._since >= needed
+        return time.monotonic() - self._since >= _REST_SECONDS
 
 
 async def finish(c: System, azure: FakeAzure, *doc_ids: str, within: float) -> None:
@@ -234,8 +235,8 @@ def attempts(runs: Sequence[dict[str, object]]) -> int:
 
 
 async def settle(c: System, doc_id: str) -> None:
-    """Wait until the queue is empty and the Report's steps no longer change: a step
-    runs again when a later one finishes, so one look may fall between two runs."""
+    """Wait until the queue is empty and the Report's steps no longer change: one look
+    may fall between two steps."""
     async def look() -> tuple[Queue, tuple[tuple[object, object], ...]]:
         steps = await c.stores.steps(doc_id)
         return await c.stores.queue(), tuple((s["id"], s["status"]) for s in steps)
@@ -244,17 +245,21 @@ async def settle(c: System, doc_id: str) -> None:
                      seconds=_SETTLE_SECONDS, timeout_s=_SETTLE_TIMEOUT)
 
 
-async def assert_clean(c: System, azure: FakeAzure, doc_id: str) -> None:
-    """After every scenario: nothing is left running or stored twice, and what can
-    be searched is exactly what the Report was split into."""
+async def assert_clean(c: System, azure: FakeAzure, doc_id: str, *, indexed: bool = True
+                       ) -> None:
+    """After every scenario: nothing is left open or stored twice, and what can be
+    searched is exactly what the Report was split into, or nothing at all if its entries
+    were refused (`indexed=False`)."""
     await settle(c, doc_id)
-    running = [s["stage_name"] for s in await c.stores.steps(doc_id) if s["status"] == "running"]
-    assert not running, (f"{len(running)} step(s) no worker has are still recorded as running: "
-                         f"{', '.join(map(str, running))}")
+    left = [f"{s['stage_name']}: {s['status']}" for s in await c.stores.steps(doc_id)
+            if s["status"] in _OPEN]
+    assert not left, f"{len(left)} step(s) are left open: {', '.join(left)}"
+    assert not await c.stores.open_runs(doc_id), "its Processing run is still open"
     # Unique constraints forbid this today; the check is for a change that drops them.
     repeated = await c.stores.duplicates("financial_fact", doc_id)
     assert repeated == 0, f"{repeated} Financial fact(s) are stored twice"
-    stored, expected = azure.vectors_of(doc_id), await c.stores.chunk_ids(doc_id)
+    stored = azure.vectors_of(doc_id)
+    expected = await c.stores.chunk_ids(doc_id) if indexed else set()
     assert stored == expected, (f"search entries do not match the chunks: {len(stored)} stored, "
                                 f"{len(expected)} chunks")
 

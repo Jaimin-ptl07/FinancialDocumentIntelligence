@@ -25,6 +25,7 @@ from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequen
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from types import TracebackType
@@ -62,6 +63,7 @@ from tests.harness.processing.fake_azure import FakeAzure
 from tests.harness.processing.report import REPORT_CIN
 from tests.harness.processing.stores import CONNECT_SECONDS, Stores
 from tests.harness.processing.waiting import (
+    Queue,
     ReplicaCrashed,
     Replicas,
     Snapshot,
@@ -305,18 +307,27 @@ class Cluster:
             await self.restore(role)
         await asyncio.to_thread(self._check_replicas)
         try:
-            await hold_still(self.stores.queue, lambda queue: queue.empty,
+            await hold_still(self._work_left, lambda left: left == (Queue(0, 0), 0),
                              seconds=3, timeout_s=_TIDY_SECONDS)
-        except TimeoutError:  # a step that never ends
-            await self.purge_queue()
+        except TimeoutError:  # a step that never ends, or waits to be sent again
             for index in range(len(self._replicas["worker"])):
                 await self.kill("worker", index)
+            # Before a worker returns, or the relay would give it the same work again.
+            await self.stores.forget_reports()
             await self.take_back_messages()
             await self.purge_queue()
             await self.restore("worker")
             await hold_still(self.stores.queue, lambda queue: queue.empty,
                              seconds=3, timeout_s=_TIDY_SECONDS)
         await self.stores.forget_reports()
+
+    async def _work_left(self) -> tuple[Queue, int]:
+        """The queue, and how many steps are open. Either alone may be empty while
+        there is work: a worker can go on without its message, and a message may be for
+        something other than a step."""
+        [steps] = await self.stores.rows(
+            "SELECT count(*) AS n FROM stage_run WHERE status IN ('queued', 'running')")
+        return await self.stores.queue(), int(str(steps["n"]))
 
     async def purge_queue(self) -> None:
         """Lose every message waiting for a pipeline worker. One a worker already
@@ -339,6 +350,13 @@ class Cluster:
         return await asyncio.to_thread(
             execute, self._replicas[role][index].get_wrapped_container(), command)
 
+    async def has_logged(self, role: str, text: str, index: int = 0, *,
+                         since: datetime) -> bool:
+        """Whether a container of `role` has logged `text` since then, by Docker's clock."""
+        container = self._replicas[role][index].get_wrapped_container()
+        return text.encode() in await asyncio.to_thread(
+            container.logs, since=since.timestamp())
+
     async def steps(self, doc_id: str) -> list[dict[str, object]]:
         """The Report's `stage_run` rows, oldest first."""
         return await self.stores.steps(doc_id)
@@ -355,7 +373,10 @@ class Cluster:
             await asyncio.to_thread(self._check_replicas)
             return Snapshot(
                 await self.stores.query("SELECT * FROM stage_run ORDER BY created_at, id"),
-                await self.stores.queue_if_known())
+                await self.stores.queue_if_known(),
+                {str(run["doc_id"]) for run in await self.stores.query(
+                    "SELECT doc_id FROM processing_run "
+                    "WHERE finished_at IS NULL AND doc_id IS NOT NULL")})
 
         return await wait_for(
             read, predicate, timeout_s, logs=self._logs,

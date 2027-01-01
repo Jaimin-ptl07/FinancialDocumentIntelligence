@@ -44,7 +44,6 @@ async def _postgres_answers(c) -> bool:
 # --- Postgres -----------------------------------------------------------------
 
 
-@fails_today(5)
 async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
     scenario.row("F6a", fault="Postgres restarted while `semantic` waits for Azure",
                  expected="recovered", epic="E2")
@@ -61,7 +60,6 @@ async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(5)
 async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> None:
     scenario.row("F6b", fault="Postgres down when `semantic` finishes, back 15 s later",
                  expected="recovered", epic="E2")
