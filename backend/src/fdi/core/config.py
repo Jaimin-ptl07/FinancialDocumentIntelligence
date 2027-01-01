@@ -487,6 +487,8 @@ class Settings(BaseSettings):
 RETIRED_FDI_ENV_VARS: frozenset[str] = frozenset({
     # Neo4j, replaced by Postgres for the structure graph (ADR-0026, #133).
     "FDI_NEO4J_URI", "FDI_NEO4J_USER", "FDI_NEO4J_PASSWORD",
+    # The daily quotas left Redis for Postgres (#230).
+    "FDI_RATE_LIMIT_REDIS_URL",
 })
 
 

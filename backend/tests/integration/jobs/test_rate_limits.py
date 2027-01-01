@@ -328,8 +328,6 @@ async def test_an_unacceptable_upload_does_not_spend_quota(make_client, _alembic
 async def test_fifty_simultaneous_uploads_at_a_limit_of_twenty_admit_twenty(
     make_client, _alembic_applied
 ) -> None:
-    """Also the proof that charging the quota cannot starve the app of database
-    connections while every request is holding one."""
     async with make_client(uploads_per_day=20) as client:
         results = await asyncio.gather(*(_upload(client) for _ in range(50)))
     statuses = [r.status_code for r in results]

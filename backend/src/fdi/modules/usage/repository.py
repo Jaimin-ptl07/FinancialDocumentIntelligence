@@ -264,15 +264,11 @@ class DailyQuota:
             window_start=start,
         )
 
-    async def refund(
-        self, bucket: str, user_id: str, *, window_start: datetime | None = None
-    ) -> None:
-        """Give back one unit -- for work that was admitted but never happened.
-        `window_start` is the spent `QuotaState`'s: without it the unit goes to
-        the current window, which is wrong once the window has rolled over."""
+    async def refund(self, bucket: str, user_id: str, *, window_start: datetime) -> None:
+        """Give back one unit -- for work that was admitted but never happened
+        -- to the window it was spent in (the spent `QuotaState`'s), which may
+        no longer be the current one."""
         async with self._sessions.begin() as session:
-            if window_start is None:
-                window_start, _ = quota_window(await self._now(session), self._window)
             await session.execute(
                 update(DailyQuotaCount)
                 .where(

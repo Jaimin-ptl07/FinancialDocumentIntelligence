@@ -87,17 +87,6 @@ async def test_a_refund_gives_one_unit_back_and_never_goes_below_zero(
     assert not (await quota.consume("jobs", user, 1)).allowed
 
 
-async def test_a_refund_without_a_window_goes_to_the_current_one(
-    session_factory, user
-) -> None:
-    quota = DailyQuota(session_factory, window_seconds=DAY)
-    spent = await quota.consume("jobs", user, 5)
-
-    await quota.refund("jobs", user)
-
-    assert await _count(session_factory, user, spent.window_start) == 0
-
-
 async def test_a_refund_after_the_window_rolled_over_stays_in_its_own_window(
     session_factory, user
 ) -> None:
