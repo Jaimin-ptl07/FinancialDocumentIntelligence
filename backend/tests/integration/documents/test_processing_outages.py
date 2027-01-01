@@ -65,13 +65,21 @@ async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
 
 async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> None:
     scenario.row("F6b", fault="Postgres down when `semantic` finishes, back 15 s later",
-                 expected="recovered", epic="E2")
+                 expected="recovered; at most 1 call repeated", epic="E2")
+
+    def in_its_last_call() -> bool:
+        return len(set(azure.labels.answered)) >= SECTIONS
+
     doc = await semantic_alone(c, azure)
     try:
+        # Each answer is saved as it arrives, so `semantic` gets to its end only with
+        # Postgres there. Its last call is held until Postgres is down.
+        if not in_its_last_call():
+            azure.release("chat")
+            azure.hold("chat", only=lambda _: in_its_last_call())
+        await has_happened("every section was answered", in_its_last_call, timeout_s=60)
         await c.stop_service("postgres")
         azure.release("chat")
-        await has_happened("every section was answered",
-                           lambda: len(set(azure.labels.answered)) >= SECTIONS, timeout_s=60)
         await asyncio.sleep(15)
         prove("Postgres is down", not await _postgres_answers(c))
     finally:
@@ -79,7 +87,10 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 
     with scenario.recovering():
         await finish(c, azure, doc, within=LOST_STEP)
-    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
+    # None if Postgres is back before the lease runs out, else the one being saved.
+    repeated = repeated_paid_calls(azure)
+    scenario.measure(repeated_paid_calls=repeated)
+    assert repeated <= 1, f"{repeated} model calls were paid for twice"
     await assert_clean(c, azure, doc)
 
 

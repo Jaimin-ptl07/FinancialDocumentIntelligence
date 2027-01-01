@@ -436,8 +436,11 @@ temperature, heading and snippet. So:
 
 - A worker that is lost repeats at most the call it was in.
 - A new prompt or model is asked again. A new price is not.
-- An answer in a format that can no longer be read is asked again and replaced.
-- No call starts when the lease was not renewed for two thirds of its length. An answer
+- An answer in a format that can no longer be read is asked again and replaced. A reply
+  that is no label is kept, and its section is a gap, also when the Report is reprocessed,
+  until the prompt or the model changes.
+- No request is sent, also not as a retry within a call, when the lease was not renewed
+  for two thirds of its length. An answer
   that arrives after the step was given to another worker is not saved, and neither is
   its charge: the log line `paid_call.not_saved` has its tokens and cost. The same
   happens when Postgres is away for longer than the lease.

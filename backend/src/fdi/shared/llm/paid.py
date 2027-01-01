@@ -37,8 +37,9 @@ class StepYield(Exception):
 
 
 class PaidCaller(Protocol):
-    # No other attempt follows if a service fails in this one.
-    final_attempt: bool
+    def is_last_attempt(self, kind: str) -> bool:
+        """Whether no other attempt follows if this one ends in a failure of `kind`."""
+        ...
 
     def call[T](
         self, *, source: str, request: Mapping[str, object], meta: CallMeta,
@@ -57,8 +58,10 @@ class DirectCalls:
     """Calls without a database: nothing is saved, and the usage goes to `usage`."""
 
     def __init__(self, usage: UsageAccumulator) -> None:
-        self.final_attempt = True
         self._usage = usage
+
+    def is_last_attempt(self, kind: str) -> bool:
+        return True
 
     def call[T](
         self, *, source: str, request: Mapping[str, object], meta: CallMeta,
@@ -72,9 +75,12 @@ class DirectCalls:
         return result
 
 
-def attempt_call[T](fn: Callable[[], T]) -> T:
+def attempt_call[T](fn: Callable[[], T], *, passing: tuple[type[Exception], ...] = ()) -> T:
+    """Run `fn`; its errors become `CallFailed`, but for those `passing` through."""
     try:
         return fn()
+    except passing:
+        raise
     except Exception as exc:
         raise CallFailed(exc) from exc
 
@@ -85,22 +91,24 @@ class CallTally:
     What the service refuses stays refused: it is a gap. What fails for now is tried again
     in the next attempt, and is a gap only if none follows. An outage never is."""
 
-    def __init__(self, *, final_attempt: bool) -> None:
-        self._final = final_attempt
+    def __init__(self) -> None:
         self._failed: list[str] = []
         self._in_a_row = 0
-        self._temporary = False
+        self._try_again = False
         self._error: BaseException | None = None
         self._temporary_error: BaseException | None = None
 
-    def failed(self, item: str, *, temporary: bool, refused: bool,
+    def failed(self, item: str, *, temporary: bool, refused: bool, last: bool = False,
                error: BaseException | None = None) -> None:
         """Raises `CallsFailed` from `error` after `OUTAGE_AFTER` temporary failures with
-        no reply in between. Neither `temporary` nor `refused`: it is not known why."""
+        no reply in between. Neither `temporary` nor `refused`: it is not known why.
+        `last`: no other attempt follows a temporary failure of this kind."""
         self._failed.append(item)
         self._error = error
         if temporary:
-            self._temporary, self._temporary_error = True, error
+            if not last or not self._try_again:  # one that is tried again says the kind
+                self._temporary_error = error
+            self._try_again = self._try_again or not last
             self._in_a_row += 1
             if self._in_a_row >= OUTAGE_AFTER:
                 raise CallsFailed(f"{self._in_a_row} calls in a row failed") from error
@@ -123,7 +131,7 @@ class CallTally:
     def gaps(self) -> list[str]:
         """The items the result is missing. Raises `CallsFailed` if some are to be tried
         again."""
-        if self._temporary and not self._final:
+        if self._try_again:
             raise CallsFailed(
                 f"{self.count} calls failed, of which some can be tried again"
             ) from self._temporary_error

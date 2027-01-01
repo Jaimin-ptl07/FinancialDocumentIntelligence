@@ -53,11 +53,12 @@ class Labels:
     def __init__(self) -> None:
         self.asked: list[str] = []
         self.before: Callable[[str], None] = lambda heading: None
+        self.labels: dict[str, str] = {}  # other than "NOTES"
 
     def classify(self, heading: str, text: str, *, meta: object, system: str) -> ClassifyResult:
         self.asked.append(heading)
         self.before(heading)
-        return ClassifyResult("NOTES", LlmCallUsage(
+        return ClassifyResult(self.labels.get(heading, "NOTES"), LlmCallUsage(
             model="gpt-4o", input_tokens=1000, output_tokens=100, duration_ms=5))
 
 
@@ -262,6 +263,19 @@ async def test_a_killed_semantic_step_repeats_at_most_one_call(report: Labelled)
     by_step, cost = await report.charged()
     assert by_step == {(await report.steps("semantic"))[0].id: 3, step.id: 2}
     assert cost == 5 * COST
+
+
+async def test_a_reply_that_is_no_label_is_not_paid_for_again(report: Labelled) -> None:
+    report.client.labels = {"S0": "no label"}
+    report.client.before = at("S3", raising(Killed()))
+    with pytest.raises(Killed):
+        await report.label()
+    await report.lose_worker_now()
+    report.client.before = lambda heading: None
+    step = await report.label()
+    assert step.status == "done" and step.gaps == {"sections": ["S0"]}
+    assert report.client.asked == ["S0", "S1", "S2", "S3", "S3", "S4"]
+    assert (await report.charged())[1] == 5 * COST
 
 
 async def test_a_step_that_gets_further_each_time_is_not_stopped(report: Labelled) -> None:

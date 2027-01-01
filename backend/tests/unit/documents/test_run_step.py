@@ -85,6 +85,8 @@ class Worker(Report):
         self.usage: list[str] = []
         self.answers: dict[str, SavedAnswer] = {}  # of `semantic`, by request hash
         self.cost = Decimal(0)
+        self.charges: list[str] = []  # the ids of the usage records
+        self.services: dict[str, object] = {}
         self.pages: list[int] = []
         self.failed_runs: list[str] = []
         self.running_elsewhere = 0
@@ -114,7 +116,12 @@ class Worker(Report):
         self.pages.append(page_count)
 
     async def record_llm_call(self, id: str, *, stage_run_id: str, **_: object) -> None:
+        assert id not in self.charges, "the primary key"
+        self.charges.append(id)
         self.usage.append(stage_run_id)
+
+    async def has_llm_call(self, id: str) -> bool:
+        return id in self.charges
 
     async def saved(self, doc_id: str, stage: str) -> dict[str, SavedAnswer]:
         return dict(self.answers)
@@ -215,7 +222,7 @@ class Worker(Report):
                       ) -> tuple[str, ...]:
         return await run_step(
             self.id_of(stage), session_factory=lambda: self, store=self.store,  # type: ignore
-            registry=self.registry, resolver=self.resolver, services={}, database_url="",
+            registry=self.registry, resolver=self.resolver, services=self.services, database_url="",
             lease_seconds=120, running_limit=running_limit)
 
     async def drain(self) -> None:
@@ -263,7 +270,7 @@ class Lease:
     def run(self, fn: Callable) -> object:
         w = self.worker
         saved = copy.copy(w.steps), [dict(s.__dict__) for s in w.steps], list(w.usage)
-        answers, cost = dict(w.answers), w.cost
+        answers, cost, charges = dict(w.answers), w.cost, list(w.charges)
         try:
             # Its own thread and loop, as the real one: `semantic` calls it from a loop.
             with ThreadPoolExecutor(1) as thread:
@@ -272,7 +279,7 @@ class Lease:
                 raise self.failures.pop(0)
         except Exception:
             w.steps, values, w.usage = saved
-            w.answers, w.cost = answers, cost
+            w.answers, w.cost, w.charges = answers, cost, charges
             for step, value in zip(w.steps, values, strict=True):
                 for name, old in value.items():
                     if not name.startswith("_") and getattr(step, name) != old:

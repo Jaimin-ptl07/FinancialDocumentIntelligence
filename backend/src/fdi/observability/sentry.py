@@ -90,6 +90,8 @@ def init_sentry(
             # ADR-0024: model and Report content is for the self-hosted
             # Langfuse only. Whatever the spans carry, Sentry gets none.
             before_send_transaction=scrub_content,
+            # The same for errors: the variables of a frame hold such content.
+            include_local_variables=False,
             **extra,
         )
     except Exception as exc:  # noqa: BLE001 -- degrade, never block boot

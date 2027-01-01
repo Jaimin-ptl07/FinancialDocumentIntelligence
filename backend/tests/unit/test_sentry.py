@@ -148,6 +148,19 @@ def test_dsn_activates_and_captures(sentry_off: None, transport: _CaptureTranspo
     assert sentry_sdk.get_client().dsn == _DUMMY_DSN
 
 
+def test_local_variables_are_not_sent(sentry_off: None, transport: _CaptureTransport) -> None:
+    """They hold text of Reports, questions and answers (ADR-0024)."""
+    init_sentry(_DUMMY_DSN, transport=transport)
+    answer = " ".join(["text", "of", "the", "Report"])  # the source lines are sent
+    try:
+        raise ValueError(len(answer))
+    except ValueError as exc:
+        sentry_sdk.capture_exception(exc)
+    [error] = transport.events[0]["exception"]["values"]
+    assert all("vars" not in frame for frame in error["stacktrace"]["frames"])
+    assert answer not in repr(transport.events[0])
+
+
 def test_a_typoed_dsn_degrades_to_off_not_an_outage(sentry_off: None) -> None:
     """A malformed DSN must not take the service down. The knob is optional:
     a one-character typo in FDI_SENTRY_DSN raises BadDsn out of sentry_sdk.init,

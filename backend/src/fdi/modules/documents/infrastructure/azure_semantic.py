@@ -67,8 +67,8 @@ class AzureOpenAIClient:
             request=ChatRequest(messages=messages, temperature=temperature),
             reply=chat_reply,
         )
-        content = resp.choices[0].message.content
-        label = (content or "").strip().upper()
+        # Also of a reply that holds no message: it is paid for, so its usage must be told.
+        label = (chat_reply(resp).content or "").strip().upper()
         return ClassifyResult(
             label=label,
             usage=call_usage(resp, model=model, deployment=deployment, start=start,
