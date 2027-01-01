@@ -26,23 +26,25 @@ class BoundedTransactions:
 
     def __init__(self, url: str) -> None:
         self._engine = create_async_engine(
-            url, poolclass=NullPool, connect_args={"async_creator_fn": self._connect})
+            url, poolclass=NullPool, async_creator=self._connect)
         self._sessions = make_session_factory(self._engine)
         self._connection: asyncpg.Connection | None = None
         self._turn = asyncio.Lock()
 
-    async def _connect(self, **options: object) -> asyncpg.Connection:
+    async def _connect(self) -> asyncpg.Connection:
         """What SQLAlchemy would do, but keeping hold of the connection: it runs its
         set-up queries on it before anyone else sees it."""
-        self._connection = await asyncpg.connect(**options)
+        args, options = self._engine.dialect.create_connect_args(self._engine.url)
+        self._connection = await asyncpg.connect(*args, **options)
         return self._connection
 
     async def run[T](
         self, fn: Callable[[AsyncSession], Awaitable[T]], *, seconds: float
     ) -> T:
-        """Commit what `fn` did, or raise. Raises `TimeoutError` after `seconds`,
-        waiting for its turn included. If the commit had been sent by then, nobody
-        knows whether it happened."""
+        """Commit what `fn` did, or raise. It is given up after `seconds`, waiting for
+        its turn included: with `TimeoutError`, or, if it was still connecting, with
+        the driver's error for a lost connection (`connection_failed` knows both). If
+        the commit had been sent by then, nobody knows whether it happened."""
         loop = asyncio.get_running_loop()
         has_turn = False
         async with asyncio.timeout(None) as limit:

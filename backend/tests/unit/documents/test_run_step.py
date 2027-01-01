@@ -25,7 +25,7 @@ from fdi.shared.llm.call import Operation, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.unit.documents.test_processing_service import Report
 
-META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
+META = Prompt("test", 1, "a test prompt").meta(Operation.SEMANTIC_CLASSIFY)
 
 
 class Stage:
@@ -42,7 +42,8 @@ class Stage:
         for dep in self.deps:
             await ctx.read(dep)
         ctx.services["usage"].record_llm(  # type: ignore[attr-defined]
-            "test", LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),
+            "semantic_classify",
+            LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),
             meta=META)
         waited = self.during()
         if asyncio.iscoroutine(waited):

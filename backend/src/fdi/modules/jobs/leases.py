@@ -173,8 +173,8 @@ class LeaseThread:
         self.check()
 
     def run[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
-        """Run `fn` in one transaction on the lease's thread, and wait for it. Raises
-        `TimeoutError` after a quarter of the lease.
+        """Run `fn` in one transaction on the lease's thread, and wait for it.
+        After a quarter of the lease it is given up (see `BoundedTransactions.run`).
 
         It runs even when the lease is no longer safe: `fn` must make its writes
         conditional on the lease token, and only the row can say who holds it. Blocks

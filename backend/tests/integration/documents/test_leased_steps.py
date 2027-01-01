@@ -38,7 +38,7 @@ from tests.harness.faults import TcpProxy
 
 pytestmark = pytest.mark.integration
 
-META = Prompt("test", 1, "a test prompt").meta(Operation.ASK_TURN)
+META = Prompt("test", 1, "a test prompt").meta(Operation.SEMANTIC_CLASSIFY)
 
 
 async def _nothing() -> None: ...
@@ -57,7 +57,8 @@ class Stage:
     async def run(self, ctx: StageContext) -> object:
         self.calls += 1
         ctx.services["usage"].record_llm(  # type: ignore[attr-defined]
-            "test", LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),
+            "semantic_classify",
+            LlmCallUsage(model="m", input_tokens=1, output_tokens=1, duration_ms=1),
             meta=META)
         built_from = {d: await ctx.read(d) for d in self.deps}
         await self.during()
