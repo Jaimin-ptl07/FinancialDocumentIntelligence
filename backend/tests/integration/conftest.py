@@ -495,7 +495,8 @@ async def filed_report(session_factory, store) -> dict[str, str]:
 # Routes allowed to answer 2xx without a row: re-uploading bytes FDI already
 # holds returns the existing Report and changes nothing, and a second press of Retry
 # finds all of it asked for already.
-_AUDIT_MAY_SKIP = frozenset({"report.uploaded", "report.processing_retried"})
+_AUDIT_MAY_SKIP = frozenset({
+    "report.uploaded", "report.processing_retried", "batch.report_retried"})
 
 # Routes that change several Reports at once: one row for each, every one the declared action.
 _AUDIT_WRITES_MANY = frozenset({"/api/v1/processing/stopped/retry"})
@@ -578,7 +579,7 @@ def _audit_sentinel(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
             many = path in _AUDIT_WRITES_MANY and len(own) > 1
             if (len(own) == 1 or many) and all(a in declared or a in extra for a in actions):
                 continue
-            if not actions and declared <= _AUDIT_MAY_SKIP:
+            if not actions and declared & _AUDIT_MAY_SKIP:
                 continue
             problems.append(f"{method} {path} -> {status}: expected one of {sorted(declared)} "
                             f"once, found {actions}")

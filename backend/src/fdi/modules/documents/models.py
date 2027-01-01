@@ -1,6 +1,6 @@
 """Documents' ORM models: the Report (`document`), the requests to process it
-(`processing_run`) and the attempts at each step (`stage_run`), with the stage
-lifecycle states. Timestamps are server-side: the
+(`processing_run`), those an admin groups (`processing_batch`), and the attempts at each
+step (`stage_run`), with the stage lifecycle states. Timestamps are server-side: the
 DB clock is the single source of truth, and this keeps wall-clock out of
 artifact bodies (Global Constraint 6)."""
 
@@ -89,6 +89,40 @@ class Document(Base):
     )
 
 
+class ProcessingBatch(Base):
+    """Reports an admin has processed together (E2 spec §4.1). Its runs refer to it, also
+    after their Reports are deleted: what it has spent and how many came out how is computed
+    from them."""
+
+    __tablename__ = "processing_batch"
+    __table_args__ = (
+        CheckConstraint("status IN ('draft','running','paused','finished')",
+                        name="ck_processing_batch_status"),
+        CheckConstraint("pause_reason IN ('person','spending_limit')",
+                        name="ck_processing_batch_pause_reason"),
+        CheckConstraint("(status = 'paused') = (pause_reason IS NOT NULL)",
+                        name="ck_processing_batch_paused"),
+        CheckConstraint("(status = 'finished') = (finished_at IS NOT NULL)",
+                        name="ck_processing_batch_finished"),
+        CheckConstraint("spending_limit_inr > 0", name="ck_processing_batch_limit"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("app_user.id"), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), default="draft", server_default="draft", nullable=False)
+    pause_reason: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    spending_limit_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # When it last began to run: its steps were held back until then, and did not wait for
+    # anything else.
+    resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class ProcessingRun(Base):
     """One request to process a Report (E2 spec §4.1), open until `finished_at`.
 
@@ -124,6 +158,12 @@ class ProcessingRun(Base):
         JSON, default=list, server_default="[]", nullable=False
     )
     retry_of: Mapped[str | None] = mapped_column(ForeignKey("processing_run.id"), nullable=True)
+    # None: an everyday request.
+    batch_id: Mapped[str | None] = mapped_column(
+        ForeignKey("processing_batch.id"), index=True, nullable=True)
+    # The Report, also once it is deleted: it may have several runs in its Batch, and counts
+    # there as one.
+    batch_doc_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     correlation_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

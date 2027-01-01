@@ -12,6 +12,7 @@ from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.batch import BatchStatus
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind
 from fdi.modules.documents.pipeline.planning import (
@@ -21,6 +22,8 @@ from fdi.modules.documents.pipeline.planning import (
     with_effects,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
+from fdi.modules.documents.pipeline.run import PAID_STAGES
+from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
@@ -44,6 +47,23 @@ class ReportBusy(ValueError):
 
     def __init__(self, doc_id: str) -> None:
         super().__init__(f"document {doc_id} is being processed")
+
+
+_WHY: Final = {
+    BatchStatus.DRAFT: "has not started", BatchStatus.PAUSED: "is paused",
+    BatchStatus.RUNNING: "is running",
+    BatchStatus.FINISHED: "has just finished"}
+
+
+class HeldByBatch(ValueError):
+    """The Report is in a Batch, and this request is not that Batch's: it waits there, as the
+    Batch has not started or is paused, or the request would spend the Batch's money. The
+    text is for everyone."""
+
+    def __init__(self, name: str, status: BatchStatus, *, would_pay: bool = False) -> None:
+        self.name = name
+        super().__init__(f'The Report is part of the Batch "{name}", which {_WHY[status]}'
+                         + (" and would have to pay for this" if would_pay else ""))
 
 
 class NoSuchRun(ValueError):
@@ -73,6 +93,7 @@ async def request_processing(
     correlation_id: str = "",
     retry_of: str | None = None,
     only: Collection[str] | None = None,
+    batch_id: str | None = None,
 ) -> RequestedRun:
     """Ask for `from_stage` and everything after it, in the Report's open Processing
     run or a new one. `from_stage` runs even when its result is current. An effect starts
@@ -91,7 +112,13 @@ async def request_processing(
     With `only`, the run covers exactly those steps: nothing after them, and no repair of
     what they need, so the caller checks first that their inputs are current. It is
     always a new run, and `ReportBusy` is raised while another is open: that one would
-    go on to steps the request must not start, or never count as complete."""
+    go on to steps the request must not start, or never count as complete.
+
+    With `batch_id` the run is that Batch's (`services/batches.py`). It is a new one too, but
+    for a Retry, which belongs to the one the Batch has open.
+    `HeldByBatch` is raised while the open run is one that its Batch holds back, whoever
+    asks: joining it would look accepted, and start nothing. Also if it is a running Batch's
+    and the request adds a step that costs money to what that is still to make."""
     if from_stage not in resolver.topological_order():
         raise ValueError(f"unknown stage {from_stage!r}")
     if only is not None and from_stage not in only:
@@ -107,16 +134,23 @@ async def request_processing(
             raise NoSuchRun(doc_id, retry_of)
 
     run = await steps.open_run(doc_id)
-    if run is not None and (only is not None or retry_of is not None and run.retry_of is None):
+    same_retry = (run is not None and retry_of is not None and run.retry_of is not None
+                  and run.batch_id == batch_id)
+    if not same_retry:
+        await refuse_if_held(s, run)
+    if run is not None and (only is not None or not same_retry and (
+            batch_id is not None or retry_of is not None)):
         raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
+    if run is not None and run.batch_id is not None and not same_retry:
+        await _refuse_to_spend(s, resolver, run, history, plan)
     created = run is None
     if run is None:
         run = await steps.create_run(
             doc_id=doc_id, filename=document.filename, from_stage=from_stage,
             plan=resolver.ordered(plan), requested_by=requested_by, retry_of=retry_of,
-            correlation_id=correlation_id,
+            correlation_id=correlation_id, batch_id=batch_id,
         )
     else:
         run.plan = resolver.ordered(plan.union(run.plan))
@@ -150,9 +184,33 @@ async def request_processing(
     return RequestedRun(run.id, created, tuple(step_ids))
 
 
+async def refuse_if_held(s: AsyncSession, run: ProcessingRun | None) -> None:
+    """Raises `HeldByBatch` if a Batch holds the Report's open run back."""
+    if run is not None and run.batch_id is not None and (
+            batch := await BatchRepository(s).holding(run.batch_id)) is not None:
+        raise HeldByBatch(batch.name, batch.status)
+
+
+async def _refuse_to_spend(
+    s: AsyncSession, resolver: DagResolver, run: ProcessingRun, history: RunHistory,
+    asked: Collection[str],
+) -> None:
+    """Raises `HeldByBatch` if the steps `asked` for would have this Batch pay for one it is
+    not to pay for anyway. One that has a result counts as such even if it is still to run:
+    the Batch may keep that result (`kept_result`), and the request would be forgotten."""
+    steps = StepRepository(s)
+    pays_for = (await steps_due(steps, resolver, run, history)
+                - await not_paid_again(steps, run.id) - history.keys())
+    if PAID_STAGES.intersection(asked) - pays_for:
+        batch = await BatchRepository(s).get(run.batch_id or "")
+        assert batch is not None  # a run refers to it
+        raise HeldByBatch(batch.name, batch.status, would_pay=True)
+
+
 async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tuple[str, ...]:
-    """Queue what this run owes now, or close it when nothing is owed or open.
-    Returns the ids of the steps it queued."""
+    """Queue what this run owes now, or close it when nothing is owed or open, and with it
+    its Batch if that was its last. Returns the ids of the steps it queued. Call it after
+    everything else that takes a lock (`repositories/batches.py`)."""
     registry, steps = RegistryRepository(s), StepRepository(s)
     run = await steps.get_run(run_id)
     if run is not None and run.doc_id is not None:

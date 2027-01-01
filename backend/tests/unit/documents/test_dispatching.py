@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.domain.batch import BatchStatus
 from fdi.modules.documents.domain.health import HealthView
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline.failures import (
@@ -103,6 +104,29 @@ def test_steps_side_by_side_in_one_report_are_both_sent() -> None:
 
 def test_a_step_this_release_does_not_have_is_left_alone() -> None:
     assert chosen(step("z"), step("a1"), total=1) == ["a1"]
+
+
+# --- Batches ---
+
+
+def batch(name: str, **values: str) -> OpenStep:
+    return replace(step(name, **values), in_batch=True)
+
+
+def test_a_batch_leaves_one_place_free() -> None:
+    steps = [batch(f"a{n}") for n in range(3)]
+    assert chosen(*steps) == ["a0"]
+    assert chosen(*steps, total=4) == ["a0", "a1", "a2"]
+    assert chosen(*steps, total=1) == ["a0"], "the only one there is, when nobody else waits"
+    assert chosen(step("b"), *steps) == ["b", "a0"]
+    for state in ("running", "sent"):
+        assert chosen(batch("b", state=state), *steps, total=3) == ["a0"]
+        assert chosen(batch("b", state=state), *steps) == []
+
+
+def test_everyday_steps_may_take_every_place() -> None:
+    assert chosen(step("a1"), step("a2"), batch("a3")) == ["a1", "a2"]
+    assert chosen(batch("b", state="running"), step("a1"), step("a2")) == ["a1"]
 
 
 # --- a service that is away ---
@@ -335,6 +359,17 @@ async def test_a_report_deleted_meanwhile_does_not_end_a_command(
     assert await sender.request(doc_id="doc", from_stage="a") is False
 
 
+async def test_a_report_a_batch_holds_back_does_not_end_a_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def held(*_: object, **__: object) -> None:
+        raise processing.HeldByBatch("Ten banks", BatchStatus.DRAFT)
+
+    monkeypatch.setattr(dispatching, "request_processing", held)
+    sender = dispatcher(Queue(), Broker(), monkeypatch)
+    assert await sender.request(doc_id="doc", from_stage="a") is False
+
+
 def test_the_brief_limits_are_the_defaults() -> None:
     limits = DispatchLimits()
     assert (limits.total, limits.resend_after_seconds) == (2, 300)
@@ -399,6 +434,11 @@ class Recovery(Report):
     async def try_lock_document(self, doc_id: str) -> bool:
         return not self.busy
 
+    another_sweeps = False
+
+    async def try_lock_sweep(self) -> bool:
+        return not self.another_sweeps
+
     async def lost_steps(self, *, step_id: str | None = None, **_: object) -> list[LostStep]:
         return [LostStep(s.id, s.processing_run_id or "", s.doc_id, s.stage_name, s.attempt,
                          "", self.lost[s.id])
@@ -432,6 +472,13 @@ def report(monkeypatch: pytest.MonkeyPatch) -> Recovery:
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
     return Recovery()
+
+
+async def test_a_second_sweep_leaves_the_work_to_the_first(report: Recovery) -> None:
+    await report.request("a")
+    report.lose("a")
+    report.another_sweeps = True
+    assert await report.sweep() == 0 and report.attempts("a") == [(1, "running", None)]
 
 
 async def test_a_lost_step_gets_another_attempt_and_its_run_stays_open(report: Recovery) -> None:
@@ -607,6 +654,19 @@ async def test_a_rollback_leaves_effects_to_the_backfills(
     assert closed.restart == {"early": ["a"], "unfiled": ["paid"], "filed": ["reason"],
                               "joined": ["reason"]}
     assert closed.backfill == ["backfill", "joined", "unfiled", "unprojected"]
+
+
+async def test_a_rollback_does_not_list_what_a_batch_held_back_as_to_be_reprocessed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = Open([OpenRun("everyday", ["b", "d"], []),
+                  OpenRun("held", ["a", "b", "c", "d"], [], held=True)],
+                 {"everyday": {"b"}, "held": {"a"}})
+    monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
+    monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
+    closed = await close_open_steps(object(), RESOLVER)  # type: ignore[arg-type]
+    assert closed.restart == {"everyday": ["b"]} and closed.held == {"held": ["a"]}
+    assert found.closed
 
 
 async def test_a_rollback_names_a_report_whose_filing_had_failed(

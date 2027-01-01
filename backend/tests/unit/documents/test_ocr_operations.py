@@ -19,7 +19,13 @@ from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Se
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
-from fdi.modules.documents.services import ocr_operations, outages, processing, retries
+from fdi.modules.documents.services import (
+    ocr_operations,
+    outages,
+    paid_calls,
+    processing,
+    retries,
+)
 from fdi.modules.documents.stages.ocr import OcrStage
 from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
@@ -604,3 +610,39 @@ async def test_a_token_that_cannot_be_saved_is_an_uncertain_charge(reading: Read
     assert "ocr.token_not_saved" in [line["event"] for line in logs]
     assert TOKEN not in str(logs)
     assert reading.states() == ["submitting"]
+
+
+# --- a paused Batch ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+async def test_no_pdf_is_sent_once_the_batch_is_paused(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch, accepted: bool
+) -> None:
+    """Also if the pause comes after the claim, or Azure has just deleted the result the
+    step was let through for."""
+    class Batches:
+        def __init__(self, s: object) -> None: ...
+
+        async def holds(self, step_id: str) -> bool:
+            return False
+
+        async def why_stop(self, step_id: str) -> str | None:
+            return paused
+
+    paused: str | None = None
+    for module in (step_module, paid_calls):
+        monkeypatch.setattr(module, "BatchRepository", Batches)
+    reading.worker.runs[-1].batch_id = "batch"
+    if accepted:
+        reading.azure.on_collect = raising(Killed())
+        await reading.killed()
+        monkeypatch.setattr(Ledger, "old", True)
+    submits, paused = reading.azure.submits, "paused"
+    assert await reading.read() == "queued"
+    assert reading.azure.submits == submits
+    assert reading.states() == (["expired"] if accepted else [])
+    assert reading.attempt() == (2 if accepted else 1)
+
+    paused, reading.azure.on_collect = None, nothing
+    assert await reading.read() == "done" and reading.azure.submits == submits + 1

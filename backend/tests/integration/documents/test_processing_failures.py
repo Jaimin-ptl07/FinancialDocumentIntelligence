@@ -131,6 +131,30 @@ async def test_f4_a_worker_killed_while_ocr_was_being_sent(c, azure, scenario) -
     await assert_clean(c, azure, doc)
 
 
+async def test_f18_a_worker_killed_during_a_batch(c, azure, scenario) -> None:
+    scenario.row("F18", fault="Batch of 10, its worker killed partway",
+                 expected="all 10 have an outcome", epic="E2")
+    with setting_up():
+        batch, docs = await c.start_batch([new_report() for _ in range(10)])
+
+    def partway(snapshot) -> bool:
+        started = [doc for doc in docs if steps_of(snapshot, doc).get("ocr") == "done"]
+        finished = [doc for doc in docs if doc not in snapshot.open_runs]
+        return len(finished) >= 2 and len(started) < 10 and any(
+            s["status"] == "running" for s in snapshot.steps)
+
+    await reach(c, partway, 4 * REPORT)
+    await c.kill("worker")
+    await c.start("worker")
+    with scenario.recovering():
+        await finish(c, azure, *docs, within=LOST_STEP + 10 * REPORT)
+    for doc in docs:
+        await assert_clean(c, azure, doc)
+    seen = (await c.request("GET", f"/api/v1/batches/{batch}")).json()
+    assert seen["status"] == "finished" and seen["outcomes"]["complete"] == 10, seen
+    assert seen["finished_at"] and all(r["minutes"] is not None for r in seen["reports"])
+
+
 # --- a message is lost, or comes more than once -------------------------------
 
 

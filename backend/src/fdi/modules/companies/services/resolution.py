@@ -81,7 +81,7 @@ async def backfill_companies(
                                               only={ISSUER_STAGE, COMPANY_LINK_STAGE}):
                     reason = ISSUER_QUEUED
                 else:
-                    reason = "skipped: the Report was deleted"
+                    reason = "skipped: the Report was deleted, or is held by a Batch"
                 links.append(ReportLink(
                     doc_id=doc_id, company_id=None, cin=None, created_company=False,
                     reason=reason))

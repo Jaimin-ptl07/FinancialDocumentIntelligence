@@ -24,6 +24,7 @@ from fdi.core.config import Settings
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.llm.model_policy import before_each_send, effective_model
 from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure, classify
+from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository, SavedAnswer
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import (
@@ -34,7 +35,7 @@ from fdi.modules.documents.repositories.steps import (
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import CallMeta
-from fdi.shared.llm.paid import CallFailed, attempt_call
+from fdi.shared.llm.paid import CallFailed, StepYield, attempt_call
 from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_usd
 from fdi.shared.serialization import canonical_json_bytes
 
@@ -98,6 +99,15 @@ def save_in_time[T](
             last_try = not _still_ours(lease)
 
 
+def ask_batch(lease: LeaseThread, step: ClaimedStep) -> None:
+    """Call it before everything that costs money in a Batch: each new question to a model,
+    and each PDF sent to OCR. Only here is it asked whether the Batch may go on. If not, the
+    step gives its place back (`StepYield`)."""
+    reason = save_in_time(lease, step.id, lambda s: BatchRepository(s).why_stop(step.id))
+    if reason is not None:
+        raise StepYield(reason)
+
+
 def _still_ours(lease: LeaseThread) -> bool:
     """Waits for the next renewal if the lease is not safe: this is work already done."""
     try:
@@ -125,16 +135,18 @@ class PaidCalls:
     same moment both pay; then the answer saved first is used, and both charges are counted.
 
     Without `may_pay` there are only saved answers: a request that has none raises
-    `StepFailure` instead of being sent."""
+    `StepFailure` instead of being sent. One that is `in_batch` raises `StepYield` instead
+    once its Batch may not go on."""
 
     def __init__(
         self, lease: LeaseThread, step: ClaimedStep, *, token: str,
         last_attempt_for: Collection[str] = (), may_pay: bool = True,
-        tells_outages: bool = False, settings: PaidCallSettings = DEFAULT_SETTINGS,
+        tells_outages: bool = False, in_batch: bool = False,
+        settings: PaidCallSettings = DEFAULT_SETTINGS,
     ) -> None:
         self._last_attempt_for = last_attempt_for
         self._lease, self._step, self._token = lease, step, token
-        self._may_pay, self._settings = may_pay, settings
+        self._may_pay, self._settings, self._in_batch = may_pay, settings, in_batch
         self._saved: dict[str, SavedAnswer] = {}
         self.tells_outages = tells_outages
         # The service answered this attempt, if only to refuse. A saved answer says nothing
@@ -195,6 +207,8 @@ class PaidCalls:
         self._record(write, charge)
 
     def _send[T](self, fn: Callable[[], T]) -> T:
+        if self._in_batch:
+            ask_batch(self._lease, self._step)
         self._lease.check()
         try:
             with before_each_send(self._lease.check):  # one call may be several requests

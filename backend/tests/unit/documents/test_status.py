@@ -44,6 +44,48 @@ def test_waiting_behind_one_or_none(ahead: int, message: str) -> None:
     assert shown(report).message == message
 
 
+@pytest.mark.parametrize(("batch", "message"), [
+    ("draft", 'Waiting for the Batch "Ten banks" to start'),
+    ("paused", 'Waiting: the Batch "Ten banks" is paused')])
+def test_waiting_in_a_batch_that_holds_it_back(batch: str, message: str) -> None:
+    """Nothing else is said to be the reason, as it would not go on without that either."""
+    report = (Report(None).run(-40, ended=False, batch=batch)
+              .step("ocr", "failed", -25, kind="unavailable")
+              .step("ocr", "queued", -20, due=5).away(Service.AZURE_OCR, -20))
+    report.ahead = 3
+    out = shown(report)
+    assert (out.state, out.message, out.step) == ("waiting", message, "ocr")
+    assert out.ahead is None and out.next_attempt_at is None and not out.can_retry
+
+
+def test_waiting_in_a_batch_that_runs() -> None:
+    report = Report(None).run(-1, ended=False, batch="running").step("ocr", "queued", -1)
+    report.ahead = 3
+    assert shown(report).message == "Waiting to start. 3 Reports ahead"
+
+
+def test_what_azure_has_read_is_collected_during_a_pause() -> None:
+    report = (Report(None).run(-9, ended=False, batch="paused", held=False)
+              .step("ocr", "failed", -9, kind="unavailable")
+              .step("ocr", "queued", -8, attempt=2, due=5))
+    assert "Trying again at 14:05" in shown(report).message
+
+
+def test_a_step_that_ends_during_a_pause_is_at_work() -> None:
+    report = Report(None).run(-9, ended=False, batch="paused").step("ocr", "running", -9)
+    assert shown(report).state == "processing"
+
+
+def test_a_retry_of_a_batch_is_offered_only_there() -> None:
+    """A press on the Report's page would be refused while it is open."""
+    report = (Report().run(-61).all_done(but={"fog_mapping": GROUPS})
+              .run(-5, ended=False, retry_of="run-1", batch="running")
+              .step("quality", "failed", -4, kind="refused"))
+    assert not shown(report).can_retry
+    assert shown(report, for_batch="batch").can_retry
+    assert not shown(report, for_batch="another").can_retry
+
+
 def reading() -> Report:
     return (Report(None).run(-20, ended=False).step("ocr", at=-20).step("ast", at=-10)
             .step("semantic", "running", -5))

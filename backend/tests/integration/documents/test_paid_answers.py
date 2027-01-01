@@ -291,7 +291,8 @@ async def test_a_reply_that_is_no_label_is_not_paid_for_again(report: Labelled) 
     await report.lose_worker_now()
     report.client.before = lambda heading: None
     step = await report.label()
-    assert step.status == "done" and step.gaps == {"sections": ["S0"]}
+    assert step.status == "done"
+    assert step.gaps == {"sections": ["S0"], "invalid_answers": 1}, "a Retry cannot fill it"
     assert report.client.asked == ["S0", "S1", "S2", "S3", "S3", "S4"]
     assert (await report.charged())[1] == 5 * COST
 

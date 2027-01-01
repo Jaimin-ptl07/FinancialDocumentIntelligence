@@ -37,7 +37,7 @@ def test_ocr_is_counted_twice_as_azure_may_charge_twice() -> None:
 def test_the_steps_after_it_cost_the_most_they_cost_another_report() -> None:
     out = cost(stopped_ocr(), pages=300, usual=USUAL)
     assert out.inr == 720.0
-    assert out.basis is not None and out.basis.startswith("About. ")
+    assert out.basis is not None and out.basis.startswith("About. Reading the PDF: ")
 
 
 def test_pages_that_cannot_be_counted_are_taken_as_500() -> None:

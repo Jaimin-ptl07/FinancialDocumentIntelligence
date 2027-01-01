@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 
 from fdi.modules.documents import (
     DispatchLimits,
@@ -472,6 +472,18 @@ async def test_two_sweeps_at_once_queue_one_attempt(report: Report) -> None:
     await report.set_step("a", heartbeat_at=ago(121))
     assert sorted(await asyncio.gather(sweep(report), sweep(report), sweep(report))) == [0, 0, 1]
     assert await attempts(report) == [(1, "failed", "worker_lost"), (2, "queued", None)]
+
+
+async def test_a_sweep_is_skipped_while_another_is_at_work(report: Report) -> None:
+    """Each may hold several Batches, and they could wait for each other."""
+    await start(report)
+    await report.set_step("a", heartbeat_at=ago(121))
+    async with report.sf() as another:
+        assert await DispatchRepository(another).try_lock_sweep()
+        assert await asyncio.wait_for(sweep(report), 5) == 0
+        limit = (await another.execute(text("SHOW idle_in_transaction_session_timeout"))).scalar()
+        assert limit == "1min", "a relay that froze does not stop all others for good"
+    assert await sweep(report) == 1
 
 
 # --- the repair check -----------------------------------------------------------

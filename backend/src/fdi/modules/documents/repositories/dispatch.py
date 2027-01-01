@@ -4,13 +4,31 @@ is the database's."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
-from sqlalchemy import ColumnElement, Interval, and_, case, func, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Interval,
+    SQLColumnExpression,
+    and_,
+    case,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.db.bounded import IDLE_LIMIT
-from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
+from fdi.modules.documents.domain.batch import HELD, BatchStatus
+from fdi.modules.documents.models import (
+    ProcessingBatch,
+    ProcessingRun,
+    StageRun,
+    StageStatus,
+)
+from fdi.modules.documents.repositories.batches import held_back
 from fdi.modules.jobs import stale_heartbeat
 
 # How long to wait for a lock every Report shares, and how long one may be held: a
@@ -25,7 +43,7 @@ INTERRUPTED: Final = "interrupted"
 class OpenStep:
     """`sent`: a message for it may still be waiting in the broker. `due`: it may be
     sent now. At most one of `running`, `sent` and `due` is true; none is for a step
-    whose time has not come."""
+    whose time has not come, or that its Batch holds back."""
 
     id: str
     run_id: str
@@ -34,6 +52,7 @@ class OpenStep:
     running: bool
     sent: bool
     due: bool
+    in_batch: bool = False
 
 
 @dataclass(frozen=True)
@@ -77,9 +96,12 @@ async def _limit_waits(s: AsyncSession) -> None:
 
 @dataclass(frozen=True)
 class OpenRun:
+    """`held`: its Batch has not started, or is paused."""
+
     doc_id: str
     plan: Sequence[str]
     requested_steps: Sequence[str]
+    held: bool = False
 
 
 class DispatchRepository:
@@ -99,25 +121,42 @@ class DispatchRepository:
             func.pg_try_advisory_xact_lock(func.hashtextextended(f"dispatch:{lane}", 0)))))
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
-        """In the order they are to be sent: by when each became due. One whose message
-        was never claimed is ordered by when that was sent, so a step no worker can
-        claim does not keep the others out."""
+        """In the order they are to be sent. Everyday requests come before Batches, and go by
+        when each became due. One whose message was never claimed is ordered by when that
+        was sent, so a step no worker can claim does not keep the others out.
+
+        Batches go Report by Report, in the order these were added: a Batch that is paused
+        or has spent its limit then leaves Reports that can be used, and not many that are
+        only read. A step that is not due lets the next Report's go first. One whose message
+        was never claimed comes after all others for as long again as it was waited for, so
+        it neither keeps them out nor waits for them without end."""
         queued = StageRun.status == StageStatus.QUEUED
-        unsent = _unsent(resend_after_seconds)
+        unsent, held = _unsent(resend_after_seconds), held_back()
+        batch = ProcessingRun.batch_id.is_not(None)
+
+        def of_batch(key: SQLColumnExpression[Any]) -> ColumnElement[Any]:
+            return case((batch, key))  # NULL for every everyday step, so it does not count
+
         rows = await self._s.execute(
             select(StageRun.id, StageRun.processing_run_id, StageRun.stage_name,
                    StageRun.correlation_id, StageRun.status,
                    and_(queued, StageRun.dispatched_at.is_not(None),
-                        StageRun.dispatched_at > _ago(resend_after_seconds)), unsent)
-            .where(StageRun.processing_run_id.is_not(None),
-                   StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
-            .order_by(func.coalesce(StageRun.dispatched_at, StageRun.available_at,
+                        StageRun.dispatched_at > _ago(resend_after_seconds)), unsent,
+                   batch, held)
+            .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+            .where(StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
+            .order_by(batch,  # false comes first
+                      of_batch(func.coalesce(
+                          StageRun.dispatched_at > _ago(2 * resend_after_seconds), False)),
+                      of_batch(ProcessingRun.requested_at), of_batch(ProcessingRun.id),
+                      func.coalesce(StageRun.dispatched_at, StageRun.available_at,
                                     StageRun.created_at),
                       StageRun.created_at, StageRun.id))
         return [
             OpenStep(id=id_, run_id=run_id or "", stage=stage, correlation_id=correlation or "",
-                     running=status == StageStatus.RUNNING, sent=bool(sent), due=bool(due))
-            for id_, run_id, stage, correlation, status, sent, due in rows
+                     running=status == StageStatus.RUNNING, sent=bool(sent) and not held,
+                     due=bool(due) and not held, in_batch=bool(batch))
+            for id_, run_id, stage, correlation, status, sent, due, batch, held in rows
         ]
 
     async def lock_unsent(self, ids: Sequence[str], resend_after_seconds: int) -> set[str]:
@@ -136,6 +175,15 @@ class DispatchRepository:
             .execution_options(synchronize_session=False))
 
     # -- recovery ----------------------------------------------------------------
+
+    async def try_lock_sweep(self) -> bool:
+        """One sweep at a time, until the transaction ends: it may come to hold several
+        Batches, and two sweeps could wait for each other's. False if another is at work. One
+        whose process froze is ended by Postgres."""
+        await self._s.execute(select(
+            func.set_config("idle_in_transaction_session_timeout", LANE_HOLD, True)))
+        return bool(await self._s.scalar(select(
+            func.pg_try_advisory_xact_lock(func.hashtextextended("sweep:steps", 0)))))
 
     async def lost_steps(
         self, *, lease_seconds: int, time_limits: Mapping[str, int], default_time_limit: int,
@@ -193,13 +241,15 @@ class DispatchRepository:
     async def open_runs(self) -> Sequence[OpenRun]:
         """The open Processing runs whose Report still exists."""
         return [
-            OpenRun(doc_id or "", plan, requested)
-            for doc_id, plan, requested in await self._s.execute(
-                select(ProcessingRun.doc_id, ProcessingRun.plan, ProcessingRun.requested_steps)
+            OpenRun(doc_id or "", plan, requested, held=status in HELD)
+            for doc_id, plan, requested, status in await self._s.execute(
+                select(ProcessingRun.doc_id, ProcessingRun.plan, ProcessingRun.requested_steps,
+                       ProcessingBatch.status)
+                .outerjoin(ProcessingBatch, ProcessingBatch.id == ProcessingRun.batch_id)
                 .where(ProcessingRun.finished_at.is_(None), ProcessingRun.doc_id.is_not(None)))]
 
     async def close_everything(self, error: str) -> None:
-        """End every open step and every open Processing run."""
+        """End every open step, every open Processing run and every Batch."""
         now = func.clock_timestamp()
         await self._s.execute(
             update(StageRun)
@@ -210,4 +260,8 @@ class DispatchRepository:
         await self._s.execute(
             update(ProcessingRun).where(ProcessingRun.finished_at.is_(None))
             .values(finished_at=now, outcome="stopped")
+            .execution_options(synchronize_session=False))
+        await self._s.execute(
+            update(ProcessingBatch).where(ProcessingBatch.status != BatchStatus.FINISHED)
+            .values(status=BatchStatus.FINISHED, pause_reason=None, finished_at=now)
             .execution_options(synchronize_session=False))

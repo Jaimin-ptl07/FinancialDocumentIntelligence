@@ -198,13 +198,14 @@ class DocumentRepository:
         await self.lock_for_deletion(doc_id)
         await OcrOperationRepository(self._s).charge_before_deletion(doc_id)
         steps = StepRepository(self._s)
-        if (run := await steps.open_run(doc_id)) is not None:
-            await steps.close_run(run, "cancelled")
+        run = await steps.open_run(doc_id)
         await UsageRepository(self._s).detach_from_document(doc_id)
         await self._s.execute(
             sqlalchemy.delete(StageRun).where(StageRun.doc_id == doc_id)
         )
         await self._s.execute(sqlalchemy.delete(Document).where(Document.id == doc_id))
+        if run is not None:  # last, as it may lock the Batch
+            await steps.close_run(run, "cancelled")
         await self._s.flush()
 
     async def lock_for_deletion(self, doc_id: str) -> None:

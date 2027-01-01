@@ -9,6 +9,7 @@ from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.schemas import ProcessingOut
 from fdi.modules.documents.services.processing import (
+    HeldByBatch,
     ReportBusy,
     ReportGone,
     request_processing,
@@ -62,6 +63,7 @@ class Retry:
 async def retry_processing(
     s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, *, doc_id: str,
     user_id: str, accepted: AcceptedCost, correlation_id: str = "",
+    batch_id: str | None = None,
 ) -> Retry:
     """Ask for every step that stopped, has gaps or is owed (`steps_to_retry`), in one
     Processing run, a Retry of the last one. The caller commits.
@@ -79,17 +81,24 @@ async def retry_processing(
     A Report from before Processing runs has none to retry: an ordinary run is opened, and
     no result of that time can have its gaps filled.
 
-    Raises `ReportGone`, `ReportBusy` while a run that is no Retry is open,
-    `NothingToRetry` and `CostNotAccepted`."""
+    With `batch_id` the run is that Batch's, which pays for it (`retry_report` in
+    `services/batches.py`). One asked for there and one asked for on the Report's page do not
+    join each other.
+
+    Raises `ReportGone`, `HeldByBatch` while a run is open that waits in its Batch or belongs
+    to one that is not asking, `ReportBusy` while another is, `NothingToRetry` and
+    `CostNotAccepted`."""
     outside = statuses.outside()
-    await statuses.facts(s, [doc_id], outside)
+    await statuses.facts(s, [doc_id], outside, for_batch=batch_id)
     outside.close()
     await RegistryRepository(s).lock_document(doc_id)
-    facts = (await statuses.facts(s, [doc_id], outside)).get(doc_id)
+    facts = (await statuses.facts(s, [doc_id], outside, for_batch=batch_id)).get(doc_id)
     if facts is None:
         raise ReportGone(doc_id)
     run, free = facts.open_run, RetryCost(0.0, None)
-    if run is not None and run.retry_of is None:
+    if run is not None and not facts.joins_open_run:
+        if run.batch is not None and (run.batch.id != batch_id or run.batch.held):
+            raise HeldByBatch(run.batch.name, run.batch.status)
         raise ReportBusy(doc_id)
     steps = steps_to_retry(facts)
     if not steps:
@@ -103,6 +112,7 @@ async def retry_processing(
     asked = [
         await request_processing(
             s, resolver, doc_id=doc_id, from_stage=step, requested_by=user_id,
-            correlation_id=correlation_id, retry_of=last.id if last is not None else None)
+            correlation_id=correlation_id, retry_of=last.id if last is not None else None,
+            batch_id=batch_id)
         for step in steps]
     return Retry(asked[0].run_id, asked[0].created, steps, cost)

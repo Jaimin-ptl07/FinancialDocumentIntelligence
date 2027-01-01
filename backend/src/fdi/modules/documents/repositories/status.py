@@ -12,16 +12,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from fdi.modules.documents.domain.attempts import counted
+from fdi.modules.documents.domain.batch import HELD, BatchStatus
 from fdi.modules.documents.domain.health import BreakerState, Service
 from fdi.modules.documents.models import (
     Document,
     OcrOperation,
     PaidAnswer,
+    ProcessingBatch,
     ProcessingRun,
     ServiceHealth,
     StageRun,
     StageStatus,
 )
+from fdi.modules.documents.repositories.batches import held_back
 from fdi.modules.facts.models import FinancialProjection
 
 
@@ -58,6 +61,17 @@ class StepRows:
 
 
 @dataclass(frozen=True)
+class BatchRef:
+    """The Batch a Processing run belongs to. `held`: it keeps what the run has queued from
+    starting, which is not so for all of it (`held_back`)."""
+
+    id: str
+    name: str
+    status: BatchStatus
+    held: bool
+
+
+@dataclass(frozen=True)
 class RunRow:
     id: str
     plan: tuple[str, ...]
@@ -65,13 +79,14 @@ class RunRow:
     retry_of: str | None
     requested_at: datetime
     open: bool
+    batch: BatchRef | None = None
 
 
 @dataclass(frozen=True)
 class ReportRows:
     """`figures_stored`: its Financial facts are there, whichever way they were made.
     `runs`: oldest first. `runs_cost_inr`: what they cost together. `ahead`: how many
-    Reports were asked for before this one and are not finished; None if none is open."""
+    unfinished Reports go before this one; None if none of its runs is open."""
 
     doc_id: str
     link_status: str | None
@@ -175,23 +190,41 @@ class StatusRepository:
         self, doc_ids: Collection[str]
     ) -> tuple[dict[str, list[RunRow]], dict[str, float], dict[str, int]]:
         earlier = aliased(ProcessingRun)
+        its_batch = aliased(ProcessingBatch)
+        everyday, sooner = earlier.batch_id.is_(None), or_(
+            earlier.requested_at < ProcessingRun.requested_at,
+            and_(earlier.requested_at == ProcessingRun.requested_at,
+                 earlier.id < ProcessingRun.id))
+        # As `DispatchRepository.open_steps` sends them: everyday Reports before Batches.
         before = (select(func.count()).select_from(earlier)
+                  .outerjoin(its_batch, its_batch.id == earlier.batch_id)
                   .where(earlier.finished_at.is_(None), earlier.doc_id.is_not(None),
-                         earlier.requested_at < ProcessingRun.requested_at)
+                         or_(and_(everyday, or_(ProcessingRun.batch_id.is_not(None), sooner)),
+                             and_(its_batch.status == BatchStatus.RUNNING,
+                                  ProcessingRun.batch_id.is_not(None), sooner)))
                   .correlate(ProcessingRun).scalar_subquery())
+        goes_on = (select(StageRun.id)
+                   .where(StageRun.processing_run_id == ProcessingRun.id,
+                          StageRun.status == StageStatus.QUEUED, ~held_back())
+                   .correlate(ProcessingRun).exists())
         runs: dict[str, list[RunRow]] = {}
         costs: dict[str, float] = {}
         ahead: dict[str, int] = {}
-        for run, count in await self._s.execute(
+        for run, count, batch_name, batch_status, free in await self._s.execute(
                 select(ProcessingRun,
-                       case((ProcessingRun.finished_at.is_(None), before), else_=None))
+                       case((ProcessingRun.finished_at.is_(None), before), else_=None),
+                       ProcessingBatch.name, ProcessingBatch.status, goes_on)
+                .outerjoin(ProcessingBatch, ProcessingBatch.id == ProcessingRun.batch_id)
                 .where(ProcessingRun.doc_id.in_(list(doc_ids)))
                 .order_by(ProcessingRun.requested_at, ProcessingRun.id)
                 .execution_options(populate_existing=True)):
             runs.setdefault(run.doc_id, []).append(RunRow(
                 id=run.id, plan=tuple(run.plan), requested_steps=tuple(run.requested_steps),
                 retry_of=run.retry_of, requested_at=run.requested_at,
-                open=run.finished_at is None))
+                open=run.finished_at is None,
+                batch=(BatchRef(run.batch_id, batch_name, BatchStatus(batch_status),
+                                held=batch_status in HELD and not free)
+                       if run.batch_id is not None else None)))
             costs[run.doc_id] = costs.get(run.doc_id, 0.0) + float(run.cost_inr)
             if count is not None:
                 ahead[run.doc_id] = int(count)

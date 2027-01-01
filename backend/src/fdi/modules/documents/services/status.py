@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Final, Literal, cast
 
+from fdi.modules.documents.domain.batch import BatchStatus
 from fdi.modules.documents.domain.health import Service, needed_services
 from fdi.modules.documents.domain.step_titles import step_title
 from fdi.modules.documents.models import StageRun, StageStatus
@@ -16,7 +17,7 @@ from fdi.modules.documents.pipeline.failures import (
     FailureKind,
     public_message,
 )
-from fdi.modules.documents.repositories.status import StepRow
+from fdi.modules.documents.repositories.status import BatchRef, StepRow
 from fdi.modules.documents.schemas import ProcessingOut, StepOut
 from fdi.modules.documents.services.report_facts import (
     FIGURES,
@@ -70,7 +71,7 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
         updating=_updating(facts),
         steps_done=sum(_step_status(facts, step) == "done" for step in facts.steps),
         steps_total=len(facts.steps),
-        ahead=facts.report.ahead if at.state == "waiting" else None,
+        ahead=facts.report.ahead if at.state == "waiting" and not _held_by(facts) else None,
         progress=facts.progress if at.state == "processing" else None,
         gaps=[gap.in_full for gap in gaps],
         can_retry=bool(would_retry(facts)),
@@ -78,6 +79,11 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
         retry_cost_basis=retry.basis if retry else None,
         cost_inr=round(facts.cost_inr, 2),
         steps=[_step_out(facts, step) for step in facts.steps])
+
+
+def _held_by(facts: StatusFacts) -> BatchRef | None:
+    batch = facts.open_run.batch if facts.open_run is not None else None
+    return batch if batch is not None and batch.held else None
 
 
 def _updating(facts: StatusFacts) -> bool:
@@ -101,6 +107,8 @@ def _at_work(facts: StatusFacts, now: datetime) -> _Now:
     for step in of_run:
         if step.latest is not None and step.latest.status == StageStatus.RUNNING:
             return _processing(facts, step.latest)
+    if (batch := _held_by(facts)) is not None:
+        return _held(facts, batch)
     queued = [(step, step.latest) for step in of_run
               if step.latest is not None and step.latest.status == StageStatus.QUEUED]
     held = [(row, service) for _, row in queued if (service := _away(facts, row)) is not None]
@@ -120,6 +128,16 @@ def _at_work(facts: StatusFacts, now: datetime) -> _Now:
                     f"{_SERVICE_NAMES[service]} has been unavailable{away}. Continues by itself",
                     step=row.stage)
     return _Now("processing", "Processing the Report")
+
+
+def _held(facts: StatusFacts, batch: BatchRef) -> _Now:
+    """Whatever else its steps wait for, they wait for this first."""
+    message = (f'Waiting for the Batch "{batch.name}" to start'
+               if batch.status == BatchStatus.DRAFT
+               else f'Waiting: the Batch "{batch.name}" is paused')
+    step = next((step.name for step in facts.steps if step.latest is not None
+                 and step.latest.status == StageStatus.QUEUED), None)
+    return _Now("waiting", message, step=step)
 
 
 def _waiting(facts: StatusFacts, row: StepRow) -> _Now:

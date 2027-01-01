@@ -13,10 +13,11 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import extract, func, or_, select, update
+from sqlalchemy import delete, extract, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
+from fdi.modules.documents.repositories.batches import BatchRepository, due_since, in_batch
 from fdi.modules.documents.repositories.dispatch import lock_for_all
 from fdi.modules.jobs import LeaseLost
 
@@ -64,11 +65,13 @@ class StepRepository:
         requested_by: str | None = None,
         retry_of: str | None = None,
         correlation_id: str = "",
+        batch_id: str | None = None,
     ) -> ProcessingRun:
         run = ProcessingRun(
             id=str(uuid.uuid4()), doc_id=doc_id, filename=filename, from_stage=from_stage,
             plan=list(plan), requested_by=requested_by, retry_of=retry_of,
-            correlation_id=correlation_id or None,
+            correlation_id=correlation_id or None, batch_id=batch_id,
+            batch_doc_id=doc_id if batch_id is not None else None,
         )
         self._s.add(run)
         await self._s.flush()
@@ -77,8 +80,20 @@ class StepRepository:
     async def close_run(
         self, run: ProcessingRun, outcome: str, gaps: Mapping[str, object] | None = None
     ) -> None:
+        """And its Batch, if this was the last run that one waited for. That takes the last
+        lock there is, so services' rows are locked before this."""
         run.finished_at, run.outcome = func.clock_timestamp(), outcome
         run.gaps = dict(gaps) if gaps else None
+        await self._s.flush()
+        if run.batch_id is not None:
+            await BatchRepository(self._s).finish_if_done(run.batch_id)
+
+    async def remove_run(self, run: ProcessingRun) -> None:
+        """Take back a run of which nothing has started."""
+        await self._s.execute(
+            delete(StageRun).where(StageRun.processing_run_id == run.id)
+            .execution_options(synchronize_session=False))
+        await self._s.delete(run)
         await self._s.flush()
 
     async def add_cost(self, run_id: str, inr: Decimal) -> None:
@@ -134,8 +149,7 @@ class StepRepository:
         """Whether the step has been due for so long, with the attempts before it that an
         outage ended."""
         return bool(await self._s.scalar(select(
-            func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at)
-            <= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds))
+            due_since() <= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds))
             .where(StageRun.id == step_id)))
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
@@ -172,6 +186,15 @@ class StepRepository:
             .execution_options(populate_existing=True)
         )
         return {row.stage_name: row for row in rows}
+
+    async def last_attempt_before(self, run_id: str, doc_id: str, stage: str) -> StageRun | None:
+        """The Report's last attempt at the step in another run than this one."""
+        last: StageRun | None = await self._s.scalar(
+            select(StageRun)
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage,
+                   StageRun.processing_run_id.is_distinct_from(run_id))
+            .order_by(StageRun.created_at.desc(), StageRun.id.desc()).limit(1))
+        return last
 
     async def get_step(self, step_id: str) -> StageRun | None:
         return await self._s.get(StageRun, step_id, populate_existing=True)
@@ -211,12 +234,12 @@ class StepRepository:
         """One claim at a time per lane, until the transaction ends."""
         await lock_for_all(self._s, f"claim:{lane}")
 
-    async def count_running(self) -> int:
-        """Over every Report, and as committed now: call it after `lock_claims`."""
-        return await self._s.scalar(
-            select(func.count()).select_from(StageRun)
-            .where(StageRun.processing_run_id.is_not(None),
-                   StageRun.status == StageStatus.RUNNING)) or 0
+    async def count_running(self, *, of_batches: bool = False) -> int:
+        """Over every Report, or those processed in a Batch, and as committed now: call it
+        after `lock_claims`."""
+        query = select(func.count()).select_from(StageRun).where(
+            StageRun.processing_run_id.is_not(None), StageRun.status == StageStatus.RUNNING)
+        return await self._s.scalar(query.where(in_batch()) if of_batches else query) or 0
 
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         """Start a queued step that is due, under the lease `token`. None if there is
@@ -279,6 +302,13 @@ class StepRepository:
             raise
         return True
 
+    async def give_back(self, step_id: str, token: str) -> None:
+        """Have a running step wait again, as if this attempt had not begun. Whoever asked
+        for it once more while it ran is served by the attempt that follows."""
+        await self._update_running(
+            step_id, token, status=StageStatus.QUEUED, lease_token=None, started_at=None,
+            heartbeat_at=None, dispatched_at=None, rerun_requested=False)
+
     async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
         """Record why the step ended; `error` is the technical text, for admins only.
         False as for `finish`.
@@ -308,14 +338,13 @@ class StepRepository:
         `available_at` moves each time; `owed_since` keeps when the step was first due."""
         now = func.clock_timestamp()
         shortest, longest = START_RETRY_SECONDS
-        due_since = func.coalesce(
-            StageRun.owed_since, StageRun.available_at, StageRun.created_at)
-        wait = func.least(longest, func.greatest(shortest, extract("epoch", now - due_since)))
+        since = due_since()
+        wait = func.least(longest, func.greatest(shortest, extract("epoch", now - since)))
         return await self._s.scalar(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
             .values(error=error.replace("\x00", ""), dispatched_at=None, updated_at=now,
-                    owed_since=due_since,
+                    owed_since=since,
                     available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, wait))
             .returning(StageRun.id).execution_options(synchronize_session=False)) is not None
 

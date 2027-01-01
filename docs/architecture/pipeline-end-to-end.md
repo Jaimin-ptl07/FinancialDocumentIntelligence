@@ -252,6 +252,19 @@ documents by `doc_key` and always takes the **latest** version.
 read and collide on `UNIQUE(checksum)`. The loser catches `IntegrityError`,
 re-reads, and returns the winner's row rather than failing the request.
 
+**An upload into a Batch** (form field `batch_id`, admins only, #227) queues `ocr` too, but
+it waits until the Batch is started. It does not count against the daily upload limit; each
+API process stores 4 of them at a time. Reports that FDI holds already are added with
+`POST /api/v1/batches/{id}/reports`, or by uploading the same PDF again with `batch_id`
+(`batch_refused` in the reply says why one was not). Then only what they lack is made: steps that never
+finished or stopped, and sections or lines that `semantic` and `fog_mapping` had to leave
+out. What is finished stays, whatever prompt, model or stage version made it. So does a
+result with gaps if its prompt, model or version has changed since and its inputs have not:
+to fill them would pay for the whole step again (`kept_result` in `pipeline/filling.py`).
+While the Batch is a draft or paused, any other request to process one of its Reports gets a
+409 that names it, also the free one that follows a corrected Company or Fiscal year. While
+it runs, only a request that would add a step that costs money does.
+
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
 from there. (The Company upload queues `ocr` for you.)
@@ -830,7 +843,9 @@ The press sends back what the person agreed to: `{"accepted_cost_inr": 412.5}`, 
 `{"accept_unknown_cost": true}` where the cost was null. Without a body only a free Retry
 starts. The cost is worked out again under the Report's lock, and if it is not covered the
 answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
-reasons are `nothing_to_retry` and `being_processed`. What the cost needs from outside the
+reasons are `nothing_to_retry`, `being_processed` and `in_batch` (a run of the Batch that is
+named is open). `POST /api/v1/batches/{id}/reports/{doc_id}/retry` is the same for an admin,
+with the Batch's money (`retry_report` in `services/batches.py`). What the cost needs from outside the
 database (the number of sections, the taxonomy, prompts and models; `services/outside.py`) is
 read before the lock, as a worker may be waiting for it. If the Report changed in between so
 that this does not fit, the answer is `cost_not_accepted` too, with an unknown cost. One thing stays open: a prompt or model
@@ -927,7 +942,8 @@ Inspect any of it: `GET /documents/{doc_id}/stages`,
 ### 8.1 What deleting a Report leaves behind (#223)
 
 Its Processing runs, without the Report's id but with the file name and the cost, an open one
-closed as `cancelled`; its audit events; and its usage rows, which name neither the Report nor
+closed as `cancelled` (a Batch's run keeps the id as plain text in `batch_doc_id`, so that
+its Batch still counts the Report once); its audit events; and its usage rows, which name neither the Report nor
 a step any more. The admins' totals and an Invitee's daily spend therefore never shrink. In
 the cost by document a deleted Report no longer appears.
 

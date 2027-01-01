@@ -1,32 +1,20 @@
 """The PDFs sent to OCR and what they cost (`OcrOperationRepository`; E2 spec §6.2). The
 caller owns the transaction, and holds the Report's lock (`lock_document`)."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
-from enum import StrEnum
 from typing import Final
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.ocr_operation import RESULT_KEPT, OcrState
 from fdi.modules.documents.models import OcrOperation
 from fdi.modules.documents.repositories.steps import INR_PLACES, StepRepository
 from fdi.modules.usage import UsageRepository
 
 # What a PDF whose pages cannot be counted is taken to have (spec §7).
 ASSUMED_PAGES: Final = 500
-# Microsoft keeps a result for a day, from the submission or from the end of the reading:
-# its pages disagree, so the earlier one counts.
-RESULT_KEPT: Final = timedelta(hours=24)
-
-
-class OcrState(StrEnum):
-    SUBMITTING = "submitting"
-    ACCEPTED = "accepted"
-    COLLECTED = "collected"
-    UNCERTAIN = "uncertain"
-    EXPIRED = "expired"
-
 
 _OPEN: Final = (OcrState.SUBMITTING, OcrState.ACCEPTED)
 _LOST: Final = (OcrState.UNCERTAIN, OcrState.EXPIRED)

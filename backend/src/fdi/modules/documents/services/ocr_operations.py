@@ -30,6 +30,7 @@ from fdi.core.config import Settings
 from fdi.infrastructure.llm.model_policy import retry_after_seconds
 from fdi.infrastructure.ocr.errors import OcrResultLost, OcrUncertain, OcrUnreadable
 from fdi.infrastructure.ocr.page_count import count_pages
+from fdi.modules.documents.domain.ocr_operation import OcrState
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
     FailureKind,
@@ -39,10 +40,10 @@ from fdi.modules.documents.pipeline.failures import (
     classify,
 )
 from fdi.modules.documents.ports.ocr import OcrClient
-from fdi.modules.documents.repositories.ocr import OcrOperationRepository, OcrState
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
-from fdi.modules.documents.services.paid_calls import save_in_time
+from fdi.modules.documents.services.paid_calls import ask_batch, save_in_time
 from fdi.modules.jobs import LeaseThread
 
 __all__ = ["OcrOperations", "OcrSettings", "count_pages"]
@@ -87,11 +88,12 @@ class OcrOperations:
 
     def __init__(
         self, client: OcrClient, lease: LeaseThread, step: ClaimedStep, *, token: str,
-        azure_model: str = "", rules: RetryRules = DEFAULT_RULES,
+        azure_model: str = "", rules: RetryRules = DEFAULT_RULES, in_batch: bool = False,
         settings: OcrSettings = DEFAULT_OCR_SETTINGS,
     ) -> None:
         self._client, self._lease, self._step = client, lease, step
         self._lease_token, self._azure_model, self._settings = token, azure_model, settings
+        self._in_batch = in_batch
         # Azure gave this attempt a result, refused, or said that it still reads. That it
         # accepts PDFs is not enough: the breaker is there for the results too, and asking
         # for one again costs nothing.
@@ -146,6 +148,10 @@ class OcrOperations:
         return _Found(lost=await operations.lost_count(self._step.doc_id))
 
     def _submit(self, pdf: bytes) -> _Found:
+        if self._in_batch:
+            # The step may have been let through during a pause to collect a result, which
+            # is gone by now.
+            ask_batch(self._lease, self._step)
         operation_id, pages = str(uuid.uuid4()), count_pages(pdf)
         self._lease.check()
         self._write(lambda s: OcrOperationRepository(s).begin(

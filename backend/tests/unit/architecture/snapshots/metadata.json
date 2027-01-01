@@ -7391,6 +7391,156 @@
       ],
       "indexes": []
     },
+    "processing_batch": {
+      "columns": [
+        [
+          "id",
+          "VARCHAR(36)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "name",
+          "TEXT",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "owner_id",
+          "VARCHAR(36)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "status",
+          "VARCHAR(16)",
+          false,
+          false,
+          "draft",
+          "'draft'",
+          null
+        ],
+        [
+          "pause_reason",
+          "VARCHAR(16)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "spending_limit_inr",
+          "NUMERIC(12, 4)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "created_at",
+          "DATETIME",
+          false,
+          false,
+          "now()",
+          null,
+          null
+        ],
+        [
+          "started_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "resumed_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "finished_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "CheckConstraint",
+          "ck_processing_batch_finished",
+          [],
+          "(status = 'finished') = (finished_at IS NOT NULL)"
+        ],
+        [
+          "CheckConstraint",
+          "ck_processing_batch_limit",
+          [],
+          "spending_limit_inr > 0"
+        ],
+        [
+          "CheckConstraint",
+          "ck_processing_batch_pause_reason",
+          [],
+          "pause_reason IN ('person','spending_limit')"
+        ],
+        [
+          "CheckConstraint",
+          "ck_processing_batch_paused",
+          [],
+          "(status = 'paused') = (pause_reason IS NOT NULL)"
+        ],
+        [
+          "CheckConstraint",
+          "ck_processing_batch_status",
+          [],
+          "status IN ('draft','running','paused','finished')"
+        ],
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "owner_id"
+          ],
+          [
+            [
+              "app_user.id"
+            ],
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "id"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "processing_run": {
       "columns": [
         [
@@ -7458,6 +7608,24 @@
         ],
         [
           "retry_of",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "batch_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "batch_doc_id",
           "VARCHAR(36)",
           true,
           false,
@@ -7537,6 +7705,22 @@
           "ForeignKeyConstraint",
           null,
           [
+            "batch_id"
+          ],
+          [
+            [
+              "processing_batch.id"
+            ],
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
             "doc_id"
           ],
           [
@@ -7590,6 +7774,14 @@
         ]
       ],
       "indexes": [
+        [
+          "ix_processing_run_batch_id",
+          [
+            "processing_run.batch_id"
+          ],
+          false,
+          "{}"
+        ],
         [
           "ix_processing_run_doc_id",
           [

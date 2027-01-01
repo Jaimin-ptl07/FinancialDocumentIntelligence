@@ -52,7 +52,8 @@ class StepFacts:
 
 @dataclass(frozen=True)
 class StatusFacts:
-    """`steps`: those the Report has or is to have, each after what it needs."""
+    """`steps`: those the Report has or is to have, each after what it needs. `for_batch`:
+    the Batch whose admin is asking; None for the Report's own page."""
 
     report: ReportRows
     steps: tuple[StepFacts, ...]
@@ -61,6 +62,7 @@ class StatusFacts:
     progress: ProgressOut | None = None
     retry_cost: RetryCost | None = None
     cost_inr: float = 0.0
+    for_batch: str | None = None
 
     @property
     def last_run(self) -> RunRow | None:
@@ -69,6 +71,14 @@ class StatusFacts:
     @property
     def open_run(self) -> RunRow | None:
         return self.last_run if self.last_run is not None and self.last_run.open else None
+
+    @property
+    def joins_open_run(self) -> bool:
+        """Whether a Retry asked for now would belong to the open run: that is a Retry too,
+        and was asked for from the same Batch, or from the Report's page like this one."""
+        run = self.open_run
+        return run is not None and run.retry_of is not None and (
+            run.batch.id if run.batch is not None else None) == self.for_batch
 
     def step(self, name: str) -> StepFacts | None:
         return next((step for step in self.steps if step.name == name), None)
@@ -177,10 +187,9 @@ def steps_to_retry(facts: StatusFacts) -> tuple[str, ...]:
 
 
 def would_retry(facts: StatusFacts) -> tuple[str, ...]:
-    """What a Retry asked for now would ask for. Nothing while a run that is no Retry is
-    open."""
-    run = facts.open_run
-    return () if run is not None and run.retry_of is None else steps_to_retry(facts)
+    """What a Retry asked for now would ask for. Nothing while a run is open that it cannot
+    join."""
+    return () if facts.open_run and not facts.joins_open_run else steps_to_retry(facts)
 
 
 def _can_be_filled(step: StepFacts) -> bool:

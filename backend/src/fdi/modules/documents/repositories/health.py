@@ -3,8 +3,9 @@ Every time here is the database's.
 
 A change locks the service's row, which Reports share, so the order of locks is: the
 Report's, the step's row, and then this one. Whoever holds it takes no further lock that
-another Report can hold, but for other services' rows, touches only rows of its own Report
-and commits, so nobody waits for it longer than that takes. A transaction that changes
+another Report can hold, but for other services' rows and, last of all, that of its Batch,
+touches only rows of its own Report and commits, so nobody waits for it longer than that
+takes. A transaction that changes
 several takes them in the order of their names, as the dispatcher does for all the steps
 it sent. It holds the rows of those steps meanwhile; no end of a step waits for them once
 it has a service's row."""
@@ -28,6 +29,7 @@ from fdi.modules.documents.domain.health import (
     after_failure,
 )
 from fdi.modules.documents.models import ServiceHealth, StageRun, StageStatus
+from fdi.modules.documents.repositories.batches import due_since, held_back
 
 log = structlog.get_logger(__name__)
 
@@ -162,7 +164,8 @@ class HealthRepository:
     async def waited_out(self, step_id: str | None = None) -> list[tuple[str, str, str]]:
         """(id, Report, why) of the queued steps, or of this one, that have waited for one
         service for as long as an outage may last. A step that was queued later than the
-        service went away has waited since then.
+        service went away has waited since then, and one that its Batch holds back waits
+        for that and for no service.
 
         Only between two tests: if nobody tried the service for a while (the relay or
         RabbitMQ was away, or the breakers were off), it may be back, and a test goes first."""
@@ -178,9 +181,8 @@ class HealthRepository:
             .where(ServiceHealth.state == BreakerState.OPEN, ServiceHealth.retry_at > _NOW,
                    ServiceHealth.unavailable_since <= latest_start,
                    StageRun.processing_run_id.is_not(None),
-                   StageRun.status == StageStatus.QUEUED,
-                   func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at)
-                   <= latest_start)
+                   StageRun.status == StageStatus.QUEUED, ~held_back(),
+                   due_since() <= latest_start)
             .order_by(StageRun.created_at, StageRun.id, ServiceHealth.service))
         if step_id is not None:
             query = query.where(StageRun.id == step_id)

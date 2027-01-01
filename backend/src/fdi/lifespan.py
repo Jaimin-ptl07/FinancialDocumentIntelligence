@@ -6,6 +6,7 @@ through `app.state`, and the one place the API process may name `fdi.workers`
 (see the local import below).
 """
 
+import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
@@ -26,6 +27,7 @@ from fdi.infrastructure.storage.artifact_store import (
 from fdi.infrastructure.storage.parsed_cache import process_cache
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
+from fdi.modules.companies.dependencies import BATCH_UPLOADS_AT_ONCE
 from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
@@ -188,6 +190,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # sends what this could not.
     app.state.dispatcher = StepDispatcher.from_settings(
         app.state.session_factory, run_step_task, settings)
+    app.state.batch_uploads = asyncio.Semaphore(BATCH_UPLOADS_AT_ONCE)
     # T5/S6: the expensive routes queue API jobs and Agent runs through the
     # transactional outbox (ADR-0010) -- the row commits with the request,
     # then this publishes it; the relay (`fdi-agent relay`) publishes what
