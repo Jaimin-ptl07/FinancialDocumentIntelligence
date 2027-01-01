@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
-import { companyReport } from "@/test/fixtures";
+import { companyReport, processingIn } from "@/test/fixtures";
 import { V1, renderWithQuery } from "@/test/render";
 import { router, server, setPathname, setSearchParams } from "@/test/setup";
 import { CompanyFilings } from "./CompanyFilings";
@@ -26,10 +26,9 @@ describe("CompanyFilings (the Reports tab)", () => {
       reports([
         companyReport({ doc_id: "d26", filename: "acme-2026.pdf", version: 2 }),
         companyReport({
-          doc_id: "d25", filename: "acme-2025.pdf", fiscal_year: "FY2024-25", processing_status: "processing",
-          stages_done: 6, stages_total: 15, bases_present: [], page_count: null,
+          doc_id: "d25", filename: "acme-2025.pdf", fiscal_year: "FY2024-25", processing: processingIn("processing"), bases_present: [], page_count: null,
         }),
-        companyReport({ doc_id: "dx", filename: "unknown.pdf", fiscal_year: null, processing_status: "failed", failed_stage: "ocr" }),
+        companyReport({ doc_id: "dx", filename: "unknown.pdf", fiscal_year: null, processing: processingIn("stopped") }),
       ]),
     );
     mount();
@@ -42,7 +41,7 @@ describe("CompanyFilings (the Reports tab)", () => {
     expect(row).toHaveTextContent("v2");
     expect(row).toHaveTextContent("Annual report");
     expect(row).toHaveTextContent("Consolidated, Standalone");
-    expect(row).toHaveTextContent("Ready");
+    expect(row).toHaveTextContent("Search readyFigures ready");
     expect(row).toHaveTextContent("312");
     expect(newest.getByRole("link", { name: "acme-2026.pdf" })).toHaveAttribute("href", "/companies/c1/reports/d26");
     expect(newest.getByRole("link", { name: "Open acme-2026.pdf in the viewer" })).toHaveAttribute(
@@ -50,15 +49,39 @@ describe("CompanyFilings (the Reports tab)", () => {
       "/companies/c1/reports/d26",
     );
 
-    // Progress is the pipeline's stages done, said in words and as a progress bar.
+    // Each Report says what happens to it; its steps done are also a progress bar.
     const reading = screen.getByRole("region", { name: "FY2024-25" });
-    expect(reading).toHaveTextContent("Processing");
-    expect(reading).toHaveTextContent("6 of 15 stages");
-    expect(within(reading).getByRole("progressbar", { name: "Processing of acme-2025.pdf" })).toHaveAttribute(
+    expect(reading).toHaveTextContent("Reading sections: 412 of 1,040");
+    expect(within(reading).getByRole("progressbar", { name: "Steps done for acme-2025.pdf" })).toHaveAttribute(
       "aria-valuenow",
-      "6",
+      "1",
     );
-    expect(screen.getByRole("region", { name: "Fiscal year not known yet" })).toHaveTextContent("Failed at ocr");
+    expect(screen.getByRole("region", { name: "Fiscal year not known yet" })).toHaveTextContent(
+      "This PDF could not be read. Upload another copy",
+    );
+  });
+
+  it("shows what a Retry brought at once, then reads the list again", async () => {
+    let list = [companyReport({ processing: processingIn("stopped", { retry_cost_inr: 0 }) })];
+    let hold: Promise<void> | null = null;
+    server.use(
+      http.get(`${V1}/companies/c1/reports`, async () => {
+        await hold;
+        return HttpResponse.json({ reports: list });
+      }),
+      http.post(`${V1}/reports/d26/processing/retry`, () =>
+        HttpResponse.json(processingIn("waiting"), { status: 202 }),
+      ),
+    );
+    mount();
+    const retry = await screen.findByRole("button", { name: "Retry acme-2026.pdf" });
+    let go = () => undefined as void;
+    hold = new Promise((resolve) => (go = resolve));
+    list = [companyReport({ processing: processingIn("processing") })];
+    await userEvent.click(retry);
+    expect(await screen.findByText("Waiting to start. 3 Reports ahead")).toBeInTheDocument();
+    go();
+    expect(await screen.findByText("Reading sections: 412 of 1,040")).toBeInTheDocument();
   });
 
   it("raises the awaiting-confirmation notice and confirms the Report through the S2.3 flow", async () => {
@@ -230,6 +253,17 @@ describe("CompanyFilings (the Reports tab)", () => {
     expect(await screen.findByRole("link", { name: "acme-2026.pdf" })).toBeInTheDocument();
   });
 
+  it("keeps its rows and an open question when a later request fails, and says so", async () => {
+    server.use(reports([companyReport({ processing: processingIn("stopped") })]));
+    const { client } = mount();
+    await userEvent.click(await screen.findByRole("button", { name: "Retry acme-2026.pdf" }));
+    server.use(http.get(`${V1}/companies/c1/reports`, () => HttpResponse.json({ detail: "down" }, { status: 503 })));
+    await client.refetchQueries({ queryKey: ["company-reports", "c1"] });
+    expect(await screen.findByText(/may be out of date/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Accept the cost and retry" })).toBeInTheDocument();
+  });
+
   it("uploads a Report's next version from the actions menu", async () => {
     let form: FormData | null = null;
     server.use(
@@ -241,9 +275,6 @@ describe("CompanyFilings (the Reports tab)", () => {
           { status: 201 },
         );
       }),
-      http.get("http://localhost:8000/documents/d27/stages", () =>
-        HttpResponse.json({ stages: [{ name: "ocr", status: "running", error: null }] }),
-      ),
     );
     mount();
 

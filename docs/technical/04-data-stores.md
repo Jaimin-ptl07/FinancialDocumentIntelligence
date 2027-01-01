@@ -76,7 +76,8 @@ Modules are listed low to high, matching the import-linter layering.
 | Table | Key columns / notes |
 |---|---|
 | `document` | One uploaded PDF (a Report). `checksum` (sha256, unique, dedup key), `filename`, `byte_size`, `content_type`, `doc_key` + `version` (filing family and re-upload number), `company_id` → `company`, `fiscal_year`, `period_start`/`period_end`, `report_type`, `link_status` ∈ `linked/awaiting_confirmation/unidentified`, `link_method`, `fiscal_year_method`. |
-| `stage_run` | One stage execution: `doc_id`, `stage_name`, `stage_version`, `input_hash`, `output_hash`, `artifact_key` (MinIO), `status` ∈ `queued/running/done/failed`, `error`, `correlation_id`. |
+| `stage_run` | One stage execution: `doc_id`, `stage_name`, `stage_version`, `input_hash`, `output_hash`, `artifact_key` (MinIO), `status` ∈ `queued/running/done/failed`, `error`, `error_kind` and `attempt`, `available_at` (a retry is a `queued` row that is due later), `owed_since` (when it was first due, if it could not start then or an outage had it queued again), `correlation_id`. |
+| `service_health` | The circuit breaker of each outside service (migration 0043): `service` (`azure_ocr`, `azure_openai`, `object_store`, `vector_store`), `state` ∈ `closed/open/testing`, `failures` in a row, `retry_at`, `cooldown_seconds`, `unavailable_since`, `test_step_id`, `last_error`. No row means closed. |
 
 **companies** — Company identity (ADR-0003: one CIN, one Company)
 
@@ -291,7 +292,7 @@ one fixed-window counter per (bucket, user, window), aligned to the epoch (defau
 86400 s, so quotas reset at 00:00 UTC) and timed by the database, spent with one
 `INSERT ... ON CONFLICT DO UPDATE ... WHERE count < limit`. The relay's hourly purge drops
 windows older than 7 days. Settings: `FDI_RATE_LIMIT_JOBS_PER_DAY`,
-`FDI_RATE_LIMIT_UPLOADS_PER_DAY`. The in-flight job cap is counted from `api_job` and the
+`FDI_RATE_LIMIT_UPLOADS_PER_DAY`, `FDI_RATE_LIMIT_RETRIES_PER_DAY`. The in-flight job cap is counted from `api_job` and the
 daily spend cap from `llm_usage_event`.
 
 ---

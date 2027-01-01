@@ -7,7 +7,8 @@ documents pipeline's outputs, and every reader (companies, facts,
 retrieval) sits above documents in the module order.
 """
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Collection, Mapping
 from typing import cast
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
@@ -43,3 +44,20 @@ async def read_artifact(
         return cast(Mapping[str, object], body)
     except Exception:
         return None
+
+
+async def read_artifacts(
+    repo: RegistryRepository, store: ArtifactStore, doc_ids: Collection[str],
+    stages: Collection[str],
+) -> dict[tuple[str, str], Mapping[str, object]]:
+    """`read_artifact` of many, by (Report, stage), for one query."""
+    found = await repo.latest_results(doc_ids, stages)
+
+    async def read(key: str) -> Mapping[str, object] | None:
+        try:
+            return cast(Mapping[str, object], await store.get_json(key))
+        except Exception:
+            return None
+
+    bodies = await asyncio.gather(*(read(key) for key in found.values()))
+    return {which: body for which, body in zip(found, bodies, strict=True) if body is not None}

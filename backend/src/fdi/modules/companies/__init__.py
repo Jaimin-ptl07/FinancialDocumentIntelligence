@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
     # Presenters research's /api/v1/reports shares (R11.3, R11.5): a refused change as
     # an HTTP error, and the registry's values mapped to the response bodies.
-    from fdi.modules.companies.presenters import change_out, refused, report_out
+    from fdi.modules.companies.presenters import change_out, refused, reports_out
 
     # Repositories: Company registry persistence.
     from fdi.modules.companies.repositories.companies import CompanyRepository
@@ -42,6 +42,7 @@ if TYPE_CHECKING:
     # worker after the issuer stage; the backfill CLI).
     from fdi.modules.companies.services.filings import ERASE_HOOKS
     from fdi.modules.companies.services.registry import CompanyCurationError, CompanyRegistry
+    from fdi.modules.companies.services.reports import ReportView
     from fdi.modules.companies.services.resolution import resolve_and_commit
 
     # Stages: the issuer stage's name (the worker resolves a Report once it completes).
@@ -54,13 +55,14 @@ _EXPORTS: dict[str, str] = {
     "CompanyRepository": "fdi.modules.companies.repositories.companies",
     "change_out": "fdi.modules.companies.presenters",
     "refused": "fdi.modules.companies.presenters",
-    "report_out": "fdi.modules.companies.presenters",
+    "reports_out": "fdi.modules.companies.presenters",
     "ChangeListOut": "fdi.modules.companies.schemas",
     "ReportListOut": "fdi.modules.companies.schemas",
     "ReportOut": "fdi.modules.companies.schemas",
     "ERASE_HOOKS": "fdi.modules.companies.services.filings",
     "CompanyCurationError": "fdi.modules.companies.services.registry",
     "CompanyRegistry": "fdi.modules.companies.services.registry",
+    "ReportView": "fdi.modules.companies.services.reports",
     "resolve_and_commit": "fdi.modules.companies.services.resolution",
     "ISSUER_STAGE": "fdi.modules.companies.stages.issuer",
 }
@@ -88,7 +90,7 @@ __all__ = [
     # presenters (HTTP glue)
     "change_out",
     "refused",
-    "report_out",
+    "reports_out",
     # repositories
     "CompanyRepository",
     # schemas
@@ -99,6 +101,7 @@ __all__ = [
     "ERASE_HOOKS",
     "CompanyCurationError",
     "CompanyRegistry",
+    "ReportView",
     "resolve_and_commit",
     # stages
     "ISSUER_STAGE",

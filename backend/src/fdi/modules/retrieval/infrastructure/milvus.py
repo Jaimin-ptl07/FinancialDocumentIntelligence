@@ -20,8 +20,8 @@ import functools
 import re
 import threading
 import time
-from collections.abc import Callable, Mapping
-from typing import Concatenate, cast
+from collections.abc import Callable, Collection, Mapping
+from typing import Concatenate, Final, cast
 
 import structlog
 from pymilvus import DataType, Function, FunctionType, MilvusClient
@@ -48,6 +48,14 @@ _DOC_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _REQUIRED_FIELDS = frozenset({"basis", "kind"})
 
 
+def _entries_of(doc_id: str) -> str:
+    """The filter for a Report's entries. The id becomes part of an expression: anything
+    that is not a plain document id is refused rather than escaped."""
+    if not _DOC_ID_RE.fullmatch(doc_id):
+        raise ValueError(f"not a document id: {doc_id!r}")
+    return f'doc_id == "{doc_id}"'
+
+
 class CollectionSchemaError(RuntimeError):
     """The configured collection predates the schema this code writes."""
 
@@ -67,6 +75,9 @@ READ_TIMEOUT_S = 15.0
 # after one fails, calls fail at once for RECONNECT_SECONDS before the next try.
 CONNECT_TIMEOUT_S = 5.0
 RECONNECT_SECONDS = 15.0
+
+# Entries named in one delete: it is sent as an expression, which Milvus has to parse.
+DELETE_BATCH: Final = 1000
 
 
 def _reconnecting[**P, R](
@@ -324,15 +335,33 @@ class MilvusVectorStore:
             self._collection, timeout=READ_TIMEOUT_S)
         return int(stats["row_count"])
 
+    # Both deletes look up the Report's entries first, and read "Strong": with the
+    # collection's own level they could miss what was written in the last seconds.
+
     @_reconnecting
     def delete_document(self, doc_id: str) -> None:
-        # The id is interpolated into a filter expression: refuse anything
-        # that is not a plain document id rather than quote-escape it.
-        if not _DOC_ID_RE.fullmatch(doc_id):
-            raise ValueError(f"not a document id: {doc_id!r}")
+        entries = _entries_of(doc_id)
         if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
             return
-        self._client.delete(collection_name=self._collection, filter=f'doc_id == "{doc_id}"')
+        self._client.delete(collection_name=self._collection, filter=entries,
+                            consistency_level="Strong")
+
+    @_reconnecting
+    def delete_missing(self, doc_id: str, keep: Collection[str]) -> int:
+        # Compared here, not in Milvus: `id not in [...]` would name every chunk of a
+        # Report, and there is usually nothing to delete. Without a limit, a query with a
+        # filter returns every match.
+        entries = _entries_of(doc_id)
+        if not self._client.has_collection(self._collection, timeout=READ_TIMEOUT_S):
+            return 0
+        found = self._client.query(
+            collection_name=self._collection, filter=entries, output_fields=["id"],
+            consistency_level="Strong", timeout=READ_TIMEOUT_S)
+        missing = sorted({str(entry["id"]) for entry in found}.difference(keep))
+        for start in range(0, len(missing), DELETE_BATCH):
+            self._client.delete(
+                collection_name=self._collection, ids=missing[start:start + DELETE_BATCH])
+        return len(missing)
 
     @staticmethod
     def from_settings(settings: "Settings") -> "MilvusVectorStore | None":

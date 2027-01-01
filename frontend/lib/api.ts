@@ -1,7 +1,6 @@
 import type {
   DocumentListView,
   DocumentView,
-  StagesView,
 } from "./types";
 
 import { API_BASE } from "./apiBase";
@@ -34,9 +33,6 @@ export const listDocuments = (limit = 50, offset = 0) =>
 
 export const getDocument = (docId: string) =>
   request<DocumentView>(`/documents/${docId}`);
-
-export const getStages = (docId: string) =>
-  request<StagesView>(`/documents/${docId}/stages`);
 
 export const getArtifact = (docId: string, stage: string) =>
   request<unknown>(`/documents/${docId}/artifacts/${stage}`);

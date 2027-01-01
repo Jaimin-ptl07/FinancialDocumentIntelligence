@@ -7,8 +7,9 @@ through `app.state`, and the one place the API process may name `fdi.workers`
 """
 
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
 import structlog
 from fastapi import FastAPI
@@ -25,7 +26,15 @@ from fdi.infrastructure.storage.artifact_store import (
 from fdi.infrastructure.storage.parsed_cache import process_cache
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
-from fdi.modules.documents import REGISTRY, DagResolver
+from fdi.modules.documents import (
+    REGISTRY,
+    DagResolver,
+    ReportStatuses,
+    RetryRules,
+    StatusSettings,
+    StepDispatcher,
+)
+from fdi.modules.extraction import load_schema
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.modules.jobs import RateLimits
@@ -34,7 +43,7 @@ from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
 from fdi.modules.research.graphs import budget_from_settings, default_graphs
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
+from fdi.modules.usage import DailyQuota, SpendCap, UsagePrices, UsageRepository
 
 log = structlog.get_logger(__name__)
 
@@ -123,7 +132,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # THE one place `api` may name `fdi.workers`, and the reason it is legal here
     # is that this function is the composition root: it is where concrete things
     # are chosen and handed to abstractions, and nothing imports it back. Routes
-    # take a StageDispatcher; only this line knows which task is inside it.
+    # take a StepDispatcher; only this line knows which task is inside it.
     #
     # Deliberately a local import, not a module-level one. At module level it
     # would import the Celery app -- which builds Settings in its own module body
@@ -136,23 +145,20 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # breaks the contract again, which was re-run and confirmed rather than
     # inferred from the config syntax.
     #
-    # Importing `run_stage_task` also imports `fdi.workers.composition`, which
+    # Importing the tasks also imports `fdi.workers.composition`, which
     # imports every module's `stages` package -- what registers the
     # built-in stages into `REGISTRY` for THIS process -- the API never resolves a
     # DAG itself, but the resolver's registry must still be populated for anything
     # downstream that inspects it.
     from fdi.modules.jobs import (
-        FactProjectionDispatcher,
         OutboxDispatcher,
         OutboxPublisher,
-        StageDispatcher,
     )
     from fdi.workers.tasks import (
         ALL_PROMPTS,
-        project_facts_task,
         run_agent_task,
         run_job_task,
-        run_stage_task,
+        run_step_task,
     )
 
     # REGISTRY is populated as a side effect of the import above (composition
@@ -175,14 +181,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     #
     # The composition root owns wiring, so it should say which broker it dispatches
     # to instead of depending on import order to be lucky.
-    run_stage_task.app.conf.broker_url = settings.broker_url
-    run_stage_task.app.conf.result_backend = settings.result_backend
+    run_step_task.app.conf.broker_url = settings.broker_url
+    run_step_task.app.conf.result_backend = settings.result_backend
 
-    app.state.dispatcher = StageDispatcher(run_stage_task)
+    # E2 (#216): a request commits its steps, then this sends what is due; the relay
+    # sends what this could not.
+    app.state.dispatcher = StepDispatcher.from_settings(
+        app.state.session_factory, run_step_task, settings)
     # T5/S6: the expensive routes queue API jobs and Agent runs through the
     # transactional outbox (ADR-0010) -- the row commits with the request,
     # then this publishes it; the relay (`fdi-agent relay`) publishes what
-    # this could not. Same Celery app as the stage task, so the broker
+    # this could not. Same Celery app as the step task, so the broker
     # re-assertion above covers both tasks too.
     app.state.job_dispatcher = OutboxDispatcher(
         app.state.session_factory,
@@ -203,8 +212,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.session_factory, fallback=fallback_versions(settings, ALL_PROMPTS),
         listen_dsn=raw_dsn(settings.database_url))
     app.state.llm_registry.start_listening()
-    # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
-    app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
+
+    async def step_keys() -> Mapping[str, object]:
+        """What the worker gives `key_material` (`fdi.workers.tasks`)."""
+        schema, _ = await load_schema(
+            store=app.state.artifact_store, seed_path=settings.extraction_schema_path)
+        return {"schema": schema, "llm_pinned": await app.state.llm_registry.pin()}
+
+    # #224: what happened to a Report, and what a Retry would cost.
+    app.state.report_statuses = ReportStatuses(
+        REGISTRY, app.state.resolver, app.state.artifact_store,
+        StatusSettings(
+            prices=UsagePrices.from_settings(settings), usd_to_inr=settings.usd_to_inr_rate,
+            page_price_inr=settings.ocr_cost_per_page_inr,
+            rules=RetryRules.from_settings(settings),
+            time_zone=ZoneInfo(settings.display_time_zone)),
+        step_keys)
 
     # `CANDIDATES` is filled at boot (R3.2): importing `fdi.workers.tasks`
     # above imports the worker's composition root, `fdi.workers.composition`,
@@ -228,6 +251,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ),
         jobs_per_day=settings.rate_limit_jobs_per_day,
         uploads_per_day=settings.rate_limit_uploads_per_day,
+        retries_per_day=settings.rate_limit_retries_per_day,
         max_concurrent_jobs=settings.rate_limit_max_concurrent_jobs,
         stale_job_seconds=settings.rate_limit_stale_job_seconds,
         spend=SpendCap.from_settings(settings),
