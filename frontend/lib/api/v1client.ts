@@ -101,6 +101,14 @@ export const getReport = (docId: string) =>
 export const listAwaitingConfirmation = () =>
   request<{ reports: S.CompanyReport[] }>(`${V1}/reports/awaiting-confirmation`);
 
+export const getProcessing = (docId: string) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing`);
+
+/** Ask again for what failed or is missing in a Report. `agreed` is the cost
+ *  the person was shown and accepted; a dearer Retry is refused (409). */
+export const retryProcessing = (docId: string, agreed: S.RetryRequest) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing/retry`, json("POST", agreed));
+
 /** Confirm (same id) or correct (another id) a Report's Company. */
 /** `replaces` names the Report already filed for that Company and Fiscal
  *  year; without it the change is refused when there is one (#183). */

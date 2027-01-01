@@ -1,6 +1,8 @@
 // Fixtures for the Companies list (Phase 3). Invented but plausible data in
 // the shape of the OpenAPI types; matched before the shared fixtures.
 
+import { processingIn } from "./fixtures-processing.mjs";
+
 const ago = (days) => new Date(Date.now() - days * 86_400_000).toISOString();
 
 const company = (id, name, cin, sector, report_count, latest_fiscal_year, days) => ({
@@ -87,6 +89,7 @@ const reports = (id) => {
       last_change: null,
       bases_present: ["consolidated", "standalone"],
       processing_status: status,
+      processing: processingIn({ ready: "finished", failed: "stopped" }[status] ?? "processing"),
       page_count: 280 + ((year * 37 + short.length * 11) % 190),
       uploaded_at: ago(i * 30 + 1),
       stages_done: status === "ready" ? 15 : status === "failed" ? 4 : 9,
