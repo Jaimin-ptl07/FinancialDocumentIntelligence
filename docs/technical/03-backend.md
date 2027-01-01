@@ -140,7 +140,8 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
   `FDI_AGENT_WORKER_CONCURRENCY` onto it), `task_acks_late`,
   `task_reject_on_worker_lost` (not for `fdi.run_step`: Postgres is its queue), prefetch 1, `worker_max_tasks_per_child=50`, JSON only,
   UTC.
-- Queues: default `celery` (stages, projections, API jobs) and `fdi.agent` (routed:
+- Queues: default `celery` (stages, projections, API jobs), `fdi.azure` and `fdi.steps` for
+  the stages when `FDI_SPLIT_LANES` is on (off by default), and `fdi.agent` (routed:
   `task_routes = {"fdi.run_agent": {"queue": "fdi.agent"}}`). `fdi.run_agent` has soft
   and hard time limits (`FDI_AGENT_SOFT_TIME_LIMIT_SECONDS` 1200 /
   `FDI_AGENT_TIME_LIMIT_SECONDS` 1260) above every run's own wall-clock budget.
@@ -210,9 +211,8 @@ step that fails is tried again after a wait, or stops, by kind of failure
 a service it needs is away, a step waits and uses no attempt
 ([`health.py`](../../backend/src/fdi/modules/documents/domain/health.py)). The
 claim checks the limit and the services too, because messages sent earlier may wait. The
-input hash, the key, the cache and the usage below are shared with `run_stage`
-([`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py)), which only tests
-still call:
+input hash, the key and the usage below are
+[`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py)'s:
 
 1. **Input hash.** Root stage: hash of the document checksum. Derived stage: hash of
    its declared deps' recorded output hashes, in declared order, mixed with

@@ -86,7 +86,7 @@ forever; extraction is cheap to re-run against a new schema.
 | `milvus` (+`etcd`) | v2.6.20 | Vector + BM25 index over chunks; starts with the default stack (no profile) |
 | `migrate` | backend image | one-shot: `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`, runs to completion first |
 | `api` | backend image | FastAPI, port 8000 |
-| `worker` | backend image | Celery prefork worker, queue `celery` (stages, jobs) |
+| `worker` | backend image | Celery prefork worker, queue `celery` (stages, jobs). With two lanes (§7.12) `azure-worker` takes the steps that wait for Azure |
 | `agent-worker` | backend image | Celery prefork worker, queue `fdi.agent` (agent runs) |
 | `outbox-relay` | backend image | `fdi-agent relay`: publishes the transactional outbox (ADR-0010) |
 | `frontend` | Next.js | profile `ui` (the only profile in `compose.yml`), port 3000 |
@@ -149,32 +149,27 @@ A stage is a **near-pure async transform**. It may read upstream artifacts
 (`ctx.read("ocr")`), read the source PDF (`ctx.read_source()`), and use injected
 services (`ctx.services["ocr"]`). It owns no persistence, no hashing, no
 scheduling — all of that is
-[`modules/documents/pipeline/run.py::run_stage`](../../backend/src/fdi/modules/documents/pipeline/run.py).
-
-The live pipeline runs each stage through
 [`pipeline/step.py::run_step`](../../backend/src/fdi/modules/documents/pipeline/step.py)
-(#215, #216), which shares steps 1, 2, 5 and 6 below with `run_stage`. What differs: the
-`stage_run` row exists before the work (`queued`, and sent from Postgres), a worker
-claims it under a lease, and the steps it makes due are queued in the transaction that
-ends it. `run_stage` itself is now called only by tests.
+(#215, #216), with what one run of a stage is in
+[`pipeline/run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py): its key, its
+body and its charges. The `stage_run` row exists before the work (`queued`, and sent from
+Postgres), a worker claims it under a lease, and the steps it makes due are queued in the
+transaction that ends it. Tests run stages one after another with
+`tests/support/run_stage.py`, which shares `pipeline/run.py`.
 
-### 2.1 What `run_stage` does, in order
+### 2.1 What one run of a stage does, in order
 
 1. **Compute `input_hash`.**
    * Root stage (`deps == ()`): `sha256(document.checksum)`.
    * Derived stage: `sha256("\n".join(dep output_hashes))`.
-   * *Multi-dep race guard:* a stage with N deps gets dispatched once per
-     finishing predecessor. If any dep is not *current* (never ran, or
-     something above it finished since it last ran: `DagResolver.unsettled`,
-     #175), it returns `[]` and does nothing — the dep that finishes **last**
-     re-dispatches it and that call proceeds. The `run.py` module docstring
-     holds the argument that this delivery always comes. The body reads
+   * A stage with N deps is queued once all of them are *current* (each ran, and
+     nothing above it finished since: `DagResolver.unsettled`, #175). The body reads
      exactly the dep artifacts its key was computed from.
 2. **Derive the artifact key:**
    `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json`
-3. **Record a `stage_run` row** (status `running`).
-4. **Cache check.** If that key already exists in MinIO → record `finish_run`
-   and return successors **without executing the body**. This is why re-running
+3. **Claim the `stage_run` row** (`queued` becomes `running`, under a lease).
+4. **Cache check.** If that key already exists in MinIO → the
+   step is done **without executing the body**. This is why re-running
    ingestion is nearly free, and why an LLM/embedding stage never re-bills on a
    second run with identical inputs.
 5. **Cache miss** → `stage.run(ctx)` → `validate_finite(body)` (rejects NaN/Inf,
@@ -184,7 +179,7 @@ ends it. `run_stage` itself is now called only by tests.
    any LLM calls the stage reported to `ctx.services["usage"]` become
    `llm_usage_event` rows. Flushed on **both** the success and failure paths —
    a stage that made 3 calls before erroring on the 4th still billed for 3.
-7. **Return `resolver.successors(name)`**, for the caller to run.
+7. **End the row and queue what is due**, in one transaction.
 
 ### 2.2 Versioning is the re-run mechanism
 
@@ -284,7 +279,7 @@ counts as 500 pages.
 
 The limit bounds what FDI has recorded, not the Azure bill: an answer that could not be saved
 and a request that timed out may be charged for and are not in the cost. With
-`FDI_STEP_LIMIT_TOTAL` above 2 the estimate of one PDF can stop a Batch whose real cost would
+more than 2 steps at a time the estimate of one PDF can stop a Batch whose real cost would
 have left room; Resume then goes on once that PDF is read.
 
 **`POST /documents` does not start the pipeline.** After it you must
@@ -936,7 +931,8 @@ functions of `documents/services/processing_health.py`):
   refuses the key, and it was first due over an hour ago.
 - `worker_gone`: a step is running, and its worker gave no sign of life for an hour.
 - `standing_still`: a step has been due for over an hour, there is a place for it
-  (`FDI_STEP_LIMIT_TOTAL`), and no step at all has started within the hour. A Batch's step has a
+  (`FDI_STEP_LIMIT_TOTAL`, or the limit of its lane), and no step at all, or none of its lane, has
+  started within the hour. A Batch's step has a
   place only within the share of Batches, one less than that limit and at least one.
 
 So a long queue is no backlog while steps start or all places are taken. Nor is what waits for
@@ -985,6 +981,24 @@ table is not read. `modules/jobs/idempotency.py` says how a route takes part.
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It
 is not part of a Report's ingestion.
+
+### 7.12 Two lanes (#232)
+
+Off by default: every step counts against `FDI_STEP_LIMIT_TOTAL` and goes to the queue
+`celery`. With `FDI_SPLIT_LANES=true` there are two lanes
+([`domain/lanes.py`](../../backend/src/fdi/modules/documents/domain/lanes.py)):
+
+| Lane | Steps | Queue, and its worker | Limit |
+|---|---|---|---|
+| Azure | `ocr`, `semantic`, `fog_mapping` | `fdi.azure`, `azure-worker` | `FDI_STEP_LIMIT_AZURE` (2) |
+| the others | every other step | `fdi.steps`, `worker` | `FDI_STEP_LIMIT_STEPS` (2) |
+
+The dispatcher, the claim, the share of Batches (one place fewer than the limit, in each
+lane) and the alert `processing_backlog` all count by lane. A step's lane follows from the
+step, not from the queue its message is in, and one lock covers both lanes: so the setting can
+change while steps are queued, and processes that disagree about it for a moment do no harm.
+`worker` always reads `celery`, and the queues no other worker reads (`workers/app.py`).
+Switching: [Two lanes](../operations/report-processing.md#two-lanes).
 
 ---
 
@@ -1055,7 +1069,7 @@ and the deletion of the files, or the reply to the commit is lost, which leaves 
 and a worker is killed between storing something and looking. Nothing of an existing Report
 refers to it. The audit event
 `report.deleted` has the id and the `checksum` of each deleted Report, from which the
-[runbook](../operations/deploy-day-runbook.md) finds such files.
+[operations page](../operations/report-processing.md#what-is-not-covered) finds such files.
 
 The PDF is stored by its checksum, and at most one Report has it. Storing it with the
 Report's row, and deleting it after looking for such a row, happen under a lock on the

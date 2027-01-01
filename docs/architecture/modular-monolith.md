@@ -399,7 +399,7 @@ path from step 5.
   (`modules/documents/services/processing.py::request_processing`); `POST /documents`
   does not. A queued `stage_run` row is the work that is owed, and Postgres is the
   queue: `services/dispatching.py` sends the rows that are due to RabbitMQ, at most
-  `FDI_STEP_LIMIT_TOTAL` at a time → `workers/tasks.py::run_step_task` →
+  `FDI_STEP_LIMIT_TOTAL` at a time, or within the limit of its lane (`domain/lanes.py`) → `workers/tasks.py::run_step_task` →
   `modules/documents/pipeline/step.py` claims the row under a lease, runs the stage
   from `REGISTRY` (OCR, structure, AST, ... in
   `modules/documents/stages/`; issuer and filing in `modules/companies/stages/`; FOG and facts in `modules/facts/stages/`;

@@ -171,7 +171,8 @@ Credentials live only in `.env` (gitignored); `.env.example` carries placeholder
 - **Celery prefork only** — stages are CPU-bound; gevent/eventlet starve the broker
   heartbeat and cannot enforce time limits on blocking tasks. Ingestion runs on the
   default `celery` queue and Agent runs on `fdi.agent`, so research never starves
-  ingestion. Agent-driven extraction and Research-report generation stay on `fdi.agent`
+  ingestion. The steps of Reports can have two queues of their own, `fdi.azure` and
+  `fdi.steps` (`FDI_SPLIT_LANES`, off; ADR-0031). Agent-driven extraction and Research-report generation stay on `fdi.agent`
   rather than getting their own queues until a load test (`scripts/agent_load_test.py`)
   shows they must not (ADR-0016).
 - **Content-addressed MinIO artifacts** make incremental reprocessing a property of the
