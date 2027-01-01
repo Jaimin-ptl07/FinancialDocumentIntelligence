@@ -60,7 +60,7 @@ export function RetryProcessing({
 }) {
   const { retry, pending } = useRetry(docId, processing, batch);
   const [question, setQuestion] = useState<Question | null>(null);
-  const [problem, setProblem] = useState<RetryRefusal | null>(null);
+  const [problem, setProblem] = useState<(RetryRefusal & { raise?: () => void }) | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const leaving = useRef(onLeave);
@@ -97,7 +97,8 @@ export function RetryProcessing({
     setQuestion(null);
     if (outcome.kind === "status") onStatus(outcome.processing);
     else {
-      setProblem(outcome);
+      // With the limit as it was when this was refused, not when the button is pressed.
+      setProblem({ ...outcome, raise: () => batch?.raiseLimit(outcome.moreNeededInr) });
       if (outcome.problem === "gone") onGone();
     }
   };
@@ -151,7 +152,7 @@ export function RetryProcessing({
         </p>
       ) : null}
       {batch && problem?.problem === "spending_limit" ? (
-        <Button size="sm" onClick={() => batch.raiseLimit(problem.moreNeededInr)}>
+        <Button size="sm" onClick={problem.raise}>
           Raise the limit for this Retry
         </Button>
       ) : null}

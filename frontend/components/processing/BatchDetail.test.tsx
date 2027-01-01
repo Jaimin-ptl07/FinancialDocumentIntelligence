@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
@@ -180,16 +180,72 @@ describe("Pause and Resume", () => {
     expect(state.sent.map((s) => s.action)).toEqual(["pause", "resume"]);
   });
 
-  it("says what the API says when it refuses, and shows how things are", async () => {
-    const state = serve(batchDetail([batchReport(1)], { status: "running" }), {
-      pause: () => refusal({ detail: "The Batch has finished. Only one that is running can be paused." }),
+  it("says what the API says when it refuses, until the Batch is in another state", async () => {
+    const said = "The Batch has finished. Only one that is running can be paused.";
+    const state = serve(batchDetail([batchReport(1)], { status: "running" }), { pause: () => refusal({ detail: said }) });
+    const { client } = show();
+    await press("Pause");
+    expect(await screen.findByText(said)).toBeInTheDocument();
+    state.batch = batchDetail([batchReport(1, { outcome: "complete" })], { status: "finished" });
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Pause" })).toBeNull());
+    expect(screen.queryByText(said)).toBeNull();
+  });
+
+  it("does not leave 'press again' beside a button that has become another", async () => {
+    const paused = batchDetail([batchReport(1)], { status: "paused", pause_reason: "person" });
+    const state = serve(paused, {
+      resume: () => { state.batch = { ...paused, status: "running", pause_reason: null }; return HttpResponse.error(); },
     });
     show();
+    await press("Resume");
     await screen.findByRole("button", { name: "Pause" });
-    state.batch = batchDetail([batchReport(1, { outcome: "complete" })], { status: "finished" });
+    await waitFor(() => expect(screen.queryByText(/safe to press again/)).toBeNull());
+  });
+
+  it("shows a Pause that failed after a Start whose answer was lost", async () => {
+    const draft = batchDetail([batchReport(1)]);
+    const state = serve(draft, {
+      start: () => { state.batch = { ...draft, status: "running" }; return HttpResponse.error(); },
+      pause: () => HttpResponse.error(),
+    });
+    show();
+    await press("Start");
+    await press("Start 1 Report");
     await press("Pause");
-    expect(await screen.findByText("The Batch has finished. Only one that is running can be paused.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Pause" })).toBeNull());
+    expect(await screen.findByText(/may have been paused/)).toBeInTheDocument();
+  });
+
+  it("are not pressed again by a key that is held down", async () => {
+    serve(batchDetail([batchReport(1)], { status: "running" }));
+    show();
+    const button = await screen.findByRole("button", { name: "Pause" });
+    expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
+    expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+  });
+
+  it("leave the reader on the page of Reports that is shown", async () => {
+    const outcomes = { ...batch().outcomes, unfinished: 51 };
+    const running = batchDetail([batchReport(1)], { status: "running", outcomes });
+    const second = { ...running, reports: [batchReport(51, { outcome: "stopped", processing: processingIn("stopped") })] };
+    const state = serve(running, {
+      pause: () => { state.batch = { ...second, status: "paused", pause_reason: "person" }; return HttpResponse.json({ ...running, status: "paused", pause_reason: "person" }); },
+      retry: () => HttpResponse.json(processingIn("waiting"), { status: 202 }),
+    });
+    show();
+    await screen.findByText("bank-1.pdf");
+    state.batch = second;
+    await press("Next");
+    await screen.findByText("bank-51.pdf");
+    await press("Pause");
+    await screen.findByText(/^Paused by a person/);
+    expect(screen.getByText("bank-51.pdf")).toBeInTheDocument();
+    await press("Retry bank-51.pdf");
+    await press("Accept the cost and retry");
+    await waitFor(() => expect(state.sent.map((s) => s.action)).toEqual(["pause", "retry"]));
+    expect(screen.getByText("bank-51.pdf")).toBeInTheDocument();
+    expect(screen.getByText("51 to 51 of 51")).toBeInTheDocument();
+    expect(new Set(state.offsets.slice(1))).toEqual(new Set(["50"]));
   });
 });
 
@@ -238,7 +294,101 @@ describe("the spending limit", () => {
     expect(await screen.findByText(/^Paused by a person/)).toBeInTheDocument();
     await press("Resume");
     // On the page, and for a screen reader.
-    expect(await screen.findAllByText(/Your Resume ended the pause, but the Batch now waits at its spending limit/)).toHaveLength(2);
+    await waitFor(() =>
+      expect(screen.getAllByText(/Your Resume ended the pause, but the Batch now waits at its spending limit/)).toHaveLength(2));
+  });
+
+  it("is one change at a time: nothing else can be pressed meanwhile", async () => {
+    const running = batchDetail([batchReport(1)], { status: "running" });
+    let answer = () => {};
+    const state = serve(running);
+    server.use(
+      http.post(`${ONE}/pause`, async () => { await new Promise<void>((done) => { answer = done; }); return HttpResponse.json(running); }),
+      http.patch(ONE, async () => { await new Promise<void>((done) => { answer = done; }); return HttpResponse.json(running); }),
+    );
+    show();
+    await press("Pause");
+    expect(screen.getByRole("button", { name: "Change limit" })).toBeDisabled();
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change limit" })).toBeEnabled());
+    await press("Change limit");
+    await press("Save limit");
+    expect(screen.getByRole("button", { name: "Pause" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    answer();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: "Change limit" })).toHaveFocus();
+    expect(state.sent).toEqual([]);
+  });
+
+  it("does not claim a limit was saved that was not sent", async () => {
+    const shown = batchDetail([batchReport(1, { outcome: "stopped", processing: processingIn("stopped") })], { status: "running" });
+    const state = serve(shown, {
+      retry: () => refusal({ reason: "spending_limit", more_needed_inr: 30 }), change: () => shown,
+    });
+    let answer = () => {};
+    server.use(http.post(`${ONE}/pause`, async () => { await new Promise<void>((done) => { answer = done; }); return HttpResponse.json(shown); }));
+    show();
+    await press("Retry bank-1.pdf");
+    await press("Accept the cost and retry");
+    await screen.findByRole("button", { name: "Raise the limit for this Retry" });
+    await press("Pause");
+    await press("Raise the limit for this Retry");
+    await press("Save limit");
+    expect(await screen.findByText(/Another change of the Batch is under way/)).toBeInTheDocument();
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Pause", hidden: true })).toBeEnabled());
+    await press("Save limit");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(state.sent.map((s) => s.action)).toEqual(["retry", "change"]);
+  });
+
+  it("stays open when it was not saved, and says why", async () => {
+    serve(atLimit(), { change: () => refusal({ detail: "The limit is too high." }, 422) });
+    show();
+    await press("Raise the limit");
+    await press("Save limit");
+    const dialog = within(screen.getByRole("dialog", { name: "Spending limit" }));
+    expect(await dialog.findByText("The limit is too high.")).toBeInTheDocument();
+    expect(dialog.getByLabelText("Spending limit in INR")).toHaveValue("5326.5");
+    expect(dialog.getByLabelText("Spending limit in INR")).toHaveFocus();
+  });
+
+  it("shows the amount as it was read", async () => {
+    serve(atLimit());
+    show();
+    await press("Raise the limit");
+    const input = screen.getByLabelText("Spending limit in INR");
+    await userEvent.clear(input);
+    await userEvent.type(input, "1,00,000");
+    expect(screen.getByText(/Read as ₹1,00,000\.00/)).toBeInTheDocument();
+  });
+
+  it("does not ask for more once it was raised by somebody else", async () => {
+    const state = serve(atLimit({ spending_limit_inr: 100, spent_inr: 90, more_needed_inr: null }), {
+      resume: () => refusal({ reason: "spending_limit", more_needed_inr: 50 }),
+    });
+    const { client } = show();
+    await press("Resume");
+    expect(await screen.findByText(/at least ₹150\.00/)).toBeInTheDocument();
+    state.batch = { ...state.batch, spending_limit_inr: 150 };
+    await client.invalidateQueries();
+    expect(await screen.findByText(/There is room under the limit again/)).toBeInTheDocument();
+  });
+
+  it("forgets what a Retry needed when raising it is cancelled", async () => {
+    const shown = batchDetail([batchReport(1, { outcome: "stopped", processing: processingIn("stopped") })], { status: "running" });
+    serve(shown, { retry: () => refusal({ reason: "spending_limit", more_needed_inr: 30 }) });
+    show();
+    await press("Retry bank-1.pdf");
+    await press("Accept the cost and retry");
+    await press("Raise the limit for this Retry");
+    expect(screen.getByLabelText("Spending limit in INR")).toHaveValue("5030");
+    await press("Cancel");
+    await press("Change limit");
+    expect(screen.getByLabelText("Spending limit in INR")).toHaveValue("5000");
   });
 
   it("lets a person also hold what is free", async () => {
@@ -297,8 +447,6 @@ describe("the Reports of a Batch", () => {
     await press("Remove bank-1.pdf from the Batch");
     await waitFor(() => expect(screen.queryByText("bank-1.pdf")).toBeNull());
     expect(state.sent.map((s) => s.action)).toEqual(["remove"]);
-
-    state.batch = batchDetail([batchReport(2)], { status: "running" });
   });
 
   it("cannot be removed once it runs", async () => {

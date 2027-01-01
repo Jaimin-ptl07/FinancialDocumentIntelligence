@@ -3,33 +3,37 @@
 /** Fills a draft, one Company at a time: with Reports FDI holds already, and
  *  with new PDFs. */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { companyReportsKey } from "@/components/companies/companyReports";
-import { PendingFileRow, ReplaceQuestion, type PendingFile, hasBadYear, pendingFile } from "@/components/companies/uploadParts";
+import { type PendingFile, PendingFileRow, hasBadYear, pendingFile } from "@/components/companies/uploadParts";
 import { Button } from "@/components/ui/Button";
 import { Combobox } from "@/components/ui/Combobox";
 import { ErrorState } from "@/components/ui/Feedback";
 import { FileDrop } from "@/components/ui/FileDrop";
 import { SkeletonText } from "@/components/ui/Skeleton";
-import { StatusPill, type PillTone } from "@/components/ui/StatusPill";
 import type { CompanyReport, RefusedReport } from "@/lib/api/schema";
 import { addBatchReports, listCompanies, listCompanyReports } from "@/lib/api/v1client";
 import { ApiError } from "@/lib/auth";
 import { useBatchCache } from "@/lib/batches";
-import { fiscalYearLabel } from "@/lib/filings";
 
 import { announce } from "./Announcements";
 import { problemText, reportsWord } from "./batchParts";
-import type { BatchUpload, useBatchUploads } from "./batchUploads";
+import type { BatchUpload, BatchUploads } from "./batchUploads";
 
 type Company = BatchUpload["company"];
 
-export function AddReports({ batchId, uploads }: { batchId: string; uploads: ReturnType<typeof useBatchUploads> }) {
-  const [companyId, setCompanyId] = useState<string | null>(null);
+export function AddReports({ batchId, uploads }: { batchId: string; uploads: BatchUploads }) {
+  const { companyId, chosen } = uploads;
   const companies = useQuery({ queryKey: ["companies", ""], queryFn: () => listCompanies() });
   const company = companies.data?.companies.find((c) => c.id === companyId);
+  const choose = (id: string | null) => {
+    if (id === companyId) return;
+    const names = chosen.map((p) => p.file.name).join(", ");
+    if (names && !window.confirm(`Chosen but not uploaded: ${names}. Choose another Company and drop ${chosen.length === 1 ? "it" : "them"}?`)) return;
+    uploads.chooseCompany(id);
+  };
   return (
     <section aria-labelledby="add-title" className="flex flex-col gap-4 rounded-lg border border-line bg-surface-1 p-4">
       <div>
@@ -44,18 +48,17 @@ export function AddReports({ batchId, uploads }: { batchId: string; uploads: Ret
       ) : (
         <Combobox className="max-w-sm" label="Company" showLabel placeholder="Choose a Company" searchPlaceholder="Find a Company"
           emptyText="No such Company. Create it under Companies." loading={companies.isPending} value={companyId}
-          onChange={setCompanyId}
+          onChange={choose}
           options={(companies.data?.companies ?? []).map((c) => ({ value: c.id, label: c.name }))} />
       )}
       {company ? (
         // Keyed: what was chosen for one Company is not sent for another.
         <div key={company.id} className="grid items-start gap-6 lg:grid-cols-2">
           <HeldReports batchId={batchId} company={company} />
-          <NewPdfs company={company}
+          <NewPdfs company={company} files={chosen} setFiles={uploads.setChosen}
             onUpload={(files) => uploads.start(files.map((pending) => ({ pending, company: { id: company.id, name: company.name } })))} />
         </div>
       ) : null}
-      <Uploads uploads={uploads} />
     </section>
   );
 }
@@ -79,6 +82,7 @@ function noneAdded(error: unknown): Added {
 }
 
 function HeldReports({ batchId, company }: { batchId: string; company: Company }) {
+  const client = useQueryClient();
   const cache = useBatchCache(batchId);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [pending, setPending] = useState(false);
@@ -108,6 +112,7 @@ function HeldReports({ batchId, company }: { batchId: string; company: Company }
     setResult(outcome);
     setPending(false);
     cache.readAgain();
+    void client.invalidateQueries({ queryKey: companyReportsKey(company.id) });
     const refused = outcome.refused.length > 0 ? ` ${reportsWord(outcome.refused.length)} refused.` : "";
     announce(`batch-${batchId}-added`, outcome.problem ?? `${addedWords(outcome.added)}${refused}`);
   };
@@ -170,8 +175,12 @@ function Result({ result, nameOf: name }: { result: Added; nameOf: (docId: strin
 
 const pdfs = (n: number) => `${n} PDF${n === 1 ? "" : "s"}`;
 
-function NewPdfs({ company, onUpload }: { company: Company; onUpload: (files: PendingFile[]) => void }) {
-  const [files, setFiles] = useState<PendingFile[]>([]);
+function NewPdfs({ company, files, setFiles, onUpload }: {
+  company: Company;
+  files: PendingFile[];
+  setFiles: BatchUploads["setChosen"];
+  onUpload: (files: PendingFile[]) => void;
+}) {
   const [tried, setTried] = useState(false);
   const upload = () => {
     setTried(true);
@@ -199,49 +208,5 @@ function NewPdfs({ company, onUpload }: { company: Company; onUpload: (files: Pe
         </>
       ) : null}
     </div>
-  );
-}
-
-const UPLOAD: Record<BatchUpload["status"], { label: string; tone: PillTone }> = {
-  waiting: { label: "Waiting to be uploaded", tone: "pending" },
-  uploading: { label: "Uploading", tone: "running" },
-  added: { label: "Added", tone: "positive" },
-  refused: { label: "Not added", tone: "warning" },
-  failed: { label: "Not uploaded", tone: "negative" },
-};
-
-function Uploads({ uploads }: { uploads: ReturnType<typeof useBatchUploads> }) {
-  if (uploads.items.length === 0) return null;
-  return (
-    <div className="flex flex-col gap-2">
-      <h3 className="text-sm font-semibold text-fg">Uploads</h3>
-      {uploads.left > 0 ? <p className="text-xs text-fg-muted">Keep this page open until they are uploaded.</p> : null}
-      <ul aria-label="Uploads into the Batch" className="flex flex-col divide-y divide-line">
-        {uploads.items.map((item) => <Upload key={item.pending.key} item={item} onSend={(replaces) => uploads.start([{ ...item, replaces }])} />)}
-      </ul>
-    </div>
-  );
-}
-
-function Upload({ item, onSend }: { item: BatchUpload; onSend: (replaces?: string) => void }) {
-  const { pending, company, status } = item;
-  const name = pending.file.name;
-  return (
-    <li className="flex flex-col items-start gap-1 py-2 text-sm">
-      <span className="wrap-anywhere text-fg">
-        {name}
-        <span className="block text-xs text-fg-muted">{company.name} · {fiscalYearLabel(pending.fiscalYear) ?? "Year from the report"}</span>
-      </span>
-      {item.existing ? (
-        <ReplaceQuestion existing={item.existing} filename={name} onReplace={() => onSend(item.existing!.doc_id)} />
-      ) : (
-        <>
-          <StatusPill tone={UPLOAD[status].tone}>{UPLOAD[status].label}</StatusPill>
-          {item.known ? <p className="text-xs text-fg-muted">FDI held this file already. The Batch makes what it lacks.</p> : null}
-          {item.reason ? <p role="alert" className="text-xs text-fg">{item.reason}</p> : null}
-          {item.again ? <Button size="sm" aria-label={`Send ${name} again`} onClick={() => onSend()}>Send again</Button> : null}
-        </>
-      )}
-    </li>
   );
 }
