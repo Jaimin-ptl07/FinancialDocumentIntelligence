@@ -13,7 +13,11 @@ import pytest
 from sqlalchemy import select
 
 from fdi.modules.companies import CompanyRegistry
-from fdi.modules.companies.services.resolution import ISSUER_QUEUED, backfill_companies
+from fdi.modules.companies.services.resolution import (
+    BEING_PROCESSED,
+    ISSUER_QUEUED,
+    backfill_companies,
+)
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
@@ -212,13 +216,13 @@ async def test_one_report_failing_does_not_stop_the_others(
 
 
 async def test_backfill_queues_the_issuer_stage_once(session_factory, store, backfill) -> None:
-    """Neither a second run while it is queued, nor one once its result is current."""
+    """Nothing more while it is queued, nor once its result is current."""
     doc_id = await ingest(
         session_factory, store, doc_key=f"current-{uuid.uuid4()}",
         lines=acme_report(fresh_cin()), through="provenance",
     )
-    for _ in range(2):
-        assert (await backfill())[doc_id].reason == ISSUER_QUEUED
+    for reason in (ISSUER_QUEUED, BEING_PROCESSED):
+        assert (await backfill())[doc_id].reason == reason
         assert await steps_queued(session_factory, doc_id) == ["issuer"]
     await work_off_the_issuer_stage(session_factory, store, doc_id)
     for _ in range(2):

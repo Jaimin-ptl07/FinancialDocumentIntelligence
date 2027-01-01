@@ -46,6 +46,47 @@ def relay(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     return run
 
 
+async def test_a_long_purge_shows_that_it_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The checkpoints are deleted through a driver the watchdog does not see."""
+    from contextlib import asynccontextmanager, nullcontext
+
+    from fdi.modules.agents.infrastructure import checkpointer
+
+    deleted: list[str] = []
+    batches = [["r1", "r2", "r3"], []]
+
+    class Saver:
+        async def adelete_thread(self, thread_id: str) -> None:
+            deleted.append(thread_id)
+
+    class Runs:
+        def __init__(self, _s: object) -> None: ...
+
+        async def purgeable(self, *, older_than_days: int) -> list[str]:
+            return batches.pop(0)
+
+        async def mark_purged(self, run_ids: list[str]) -> None: ...
+
+    class Session:
+        async def commit(self) -> None: ...
+
+    class Engine:
+        async def dispose(self) -> None: ...
+
+    @asynccontextmanager
+    async def saver(_url: str):  # type: ignore[no-untyped-def]
+        yield Saver()
+
+    monkeypatch.setattr(checkpointer, "open_checkpointer", saver)
+    monkeypatch.setattr(agent, "AgentRunRepository", Runs)
+    monkeypatch.setattr(agent, "make_engine", lambda url: Engine())
+    monkeypatch.setattr(agent, "make_session_factory", lambda e: lambda: nullcontext(Session()))
+    seen: list[int] = []
+    settings = SimpleNamespace(database_url="", agent_checkpoint_retention_days=14)
+    await agent._purge(settings, progress=lambda: seen.append(len(deleted)))  # type: ignore[arg-type]
+    assert seen == [1, 2, 3]
+
+
 async def test_a_tick_sends_last_what_the_sweeps_queued(relay) -> None:  # type: ignore[no-untyped-def]
     assert await relay() == list(DUTIES)
 

@@ -9,13 +9,17 @@ the step with (ADR-0010): one that lost its lease matches no row and gets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import extract, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.repositories.dispatch import lock_for_all
 from fdi.modules.jobs import LeaseLost
+
+# The shortest and the longest wait before a step that could not be started is sent again.
+START_RETRY_SECONDS: Final = (30, 900)
 
 
 @dataclass(frozen=True)
@@ -153,7 +157,7 @@ class StepRepository:
                    StageRun.processing_run_id.is_not(None),
                    or_(StageRun.available_at.is_(None), StageRun.available_at <= now))
             .values(status=StageStatus.RUNNING, lease_token=token, started_at=now,
-                    heartbeat_at=now, updated_at=now)
+                    heartbeat_at=now, updated_at=now, error=None)
             .returning(StageRun.processing_run_id, StageRun.doc_id, StageRun.stage_name,
                        StageRun.attempt, StageRun.correlation_id)
             .execution_options(synchronize_session=False)
@@ -213,13 +217,19 @@ class StepRepository:
             raise
         return True
 
-    async def fail_queued(self, step_id: str, *, kind: str, error: str) -> bool:
-        """End a step that could not be started. False if it is no longer queued."""
+    async def postpone(self, step_id: str, error: str) -> bool:
+        """Keep a step that could not be started queued, to be sent again later: after as
+        long as it has been owed by now, so the waits double, within `START_RETRY_SECONDS`.
+        `error` says why until it is claimed. False if it is no longer queued."""
+        now = func.clock_timestamp()
+        shortest, longest = START_RETRY_SECONDS
+        age = extract("epoch", now - StageRun.created_at)
+        wait = func.least(longest, func.greatest(shortest, age))
         return await self._s.scalar(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
-            .values(status=StageStatus.FAILED, error_kind=kind, error=error.replace("\x00", ""),
-                    updated_at=func.clock_timestamp())
+            .values(error=error.replace("\x00", ""), dispatched_at=None, updated_at=now,
+                    available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, wait))
             .returning(StageRun.id).execution_options(synchronize_session=False)) is not None
 
     async def _update_running(self, step_id: str, token: str | None, **values: object) -> None:

@@ -184,11 +184,9 @@ async def test_a_step_that_cannot_reach_the_store_is_tried_later_and_says_why(
         await _run_step_async(await _request(session_factory, doc_id, "ping"),
                               db_url=postgres_url, client=NoMinio(), sender=Broker())
     async with session_factory() as s:
-        first, second = await s.scalars(select(StageRun).where(StageRun.doc_id == doc_id)
-                                        .order_by(StageRun.created_at))
-    assert (first.status, first.error_kind) == ("failed", "unavailable")
-    assert "no MinIO" in first.error
-    assert (second.status, second.attempt) == ("queued", 2)
+        [step] = await s.scalars(select(StageRun).where(StageRun.doc_id == doc_id))
+    assert (step.status, step.attempt, step.dispatched_at) == ("queued", 1, None)
+    assert "no MinIO" in step.error
 
 
 @pytest.mark.integration

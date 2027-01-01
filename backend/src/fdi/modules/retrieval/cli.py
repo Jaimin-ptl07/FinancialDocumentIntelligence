@@ -10,9 +10,11 @@ Milvus cannot add to a live collection: v3 lives in a NEW collection
 to be written into it. `reindex` queues the `index` stage for every Report
 whose `index` inputs (`embedding`, `chunks`, `basis`) are complete. Index stage
 v4 is a cache miss for every Report indexed by v3, so the worker performs the
-write; `embedding` stays cached, so nothing is re-embedded and nothing calls
-Azure. A Report whose inputs are not complete yet is skipped -- its own chain
-indexes it when it gets there.
+write; `embedding` stays cached, so nothing is re-embedded. As a rule nothing calls
+Azure either, but a request also makes an input again that is out of date, with
+everything after it: for such a Report that can reach `semantic`, which is paid for.
+A Report whose inputs are not complete yet is skipped -- its own chain indexes it when
+it gets there.
 
 Idempotent: once a Report is indexed by v4, re-running queues a cache hit that
 writes nothing. Run it where the worker's broker lives:
@@ -28,8 +30,9 @@ read, not a failure.
     fdi-graph backfill [--dry-run] [--force]
 
 `backfill` queues `graph_load` for every Report with a completed `graph`
-run. The load reads the stored `graph` artifact -- no OCR, no Azure -- and
-REPLACES that Report's rows in `graph_node`/`graph_edge`.
+run. The load reads the stored `graph` artifact and calls nothing on Azure, unless
+that artifact is out of date: it is then made again first, with what it needs, as for
+`reindex`. It REPLACES that Report's rows in `graph_node`/`graph_edge`.
 
 It exists for the move from Neo4j: GraphLoadStage v3 is a cache miss for every
 Report loaded by v2, so each queued run really writes. Once a Report has a

@@ -19,12 +19,13 @@ from fdi.modules.documents import (
     close_open_steps,
     dispatch_due,
     repair_runs,
+    request_processing,
     sweep_lost_steps,
 )
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from fdi.modules.documents.repositories.dispatch import DispatchRepository
 from fdi.modules.documents.repositories.steps import StepRepository
-from fdi.modules.documents.services.dispatching import end_unstarted_step
+from fdi.modules.documents.services.dispatching import postpone_step
 from fdi.modules.jobs import LeaseLost
 from tests.integration.documents.test_leased_steps import Report
 
@@ -296,6 +297,8 @@ async def test_messages_left_by_an_outage_do_not_run_more_steps_than_the_limit(
     """While the workers are away two more steps are sent every five minutes, and every
     message stays good. Two workers that came back ran four steps at once."""
     reports = [await new_report() for _ in range(6)]
+    for r in reports:  # due since before the first of them was sent
+        await r.set_step("a", available_at=ago(1000))
     for n in range(3):
         assert await send(reports[0], broker) == 2
         for r in reports[:2 * (n + 1)]:
@@ -336,19 +339,27 @@ async def test_a_claim_does_not_wait_for_a_dispatcher_that_is_publishing(
         assert len(await asyncio.wait_for(claimed.deliver("a", running_limit=2), 20)) == 2
 
 
-async def test_a_step_that_could_not_start_waits_and_says_why(
-    report: Report, broker: Broker
+@pytest.mark.parametrize(("age", "wait"), [(0, 30), (200, 200), (7200, 900)])
+async def test_a_step_that_could_not_start_waits_longer_each_time_and_keeps_its_place(
+    report: Report, broker: Broker, age: int, wait: int
 ) -> None:
+    assert await send(report, broker) == 1
+    await report.set_step("a", created_at=ago(age))
     async with report.sf() as s:
-        assert await end_unstarted_step(
-            s, report.resolver, (await report.steps("a"))[0].id, "no MinIO")
+        assert await postpone_step(s, (await report.steps("a"))[0].id, "no MinIO")
         await s.commit()
-    first, second = await report.steps("a")
-    assert (first.status, first.error_kind, first.error) == ("failed", "unavailable", "no MinIO")
-    assert (second.status, second.attempt) == ("queued", 2)
-    assert second.available_at - second.created_at >= timedelta(seconds=29)
+    [step] = await report.steps("a")
+    assert (step.status, step.attempt, step.error, step.error_kind, step.dispatched_at) == (
+        "queued", 1, "no MinIO", None, None)
+    waits = (step.available_at - await report.database_time()).total_seconds()
+    assert wait - 10 < waits < wait + 10
     assert await send(report, broker) == 0
-    assert await report.outcome() is None
+    assert await report.deliver("a") == (), "an old message does not start it early"
+
+    await report.set_step("a", available_at=ago(0))
+    assert await send(report, broker) == 1
+    assert len(await report.deliver("a")) == 2
+    assert (await report.steps("a"))[0].error is None
 
 
 async def test_deliveries_of_steps_that_are_gone_or_over_do_nothing(
@@ -506,7 +517,24 @@ async def test_closing_everything_names_where_to_start_again(
             StageRun.doc_id == lost.id, StageRun.status == "queued"))
         reports = await close_open_steps(s, report.resolver)
         await s.commit()
-    assert reports == {report.id: ["b", "c"], lost.id: ["b", "c"]}
+    assert reports.restart == {report.id: ["b", "c"], lost.id: ["b", "c"]}
+
+
+async def test_closing_everything_sets_a_backfill_apart(report: Report, new_report) -> None:
+    """Reprocessed in an older release, its one step would bring the paid ones with it."""
+    await report.deliver("a")
+    await report.deliver("b")
+    await report.deliver("c")
+    await report.deliver("d")
+    async with report.sf() as s:
+        await request_processing(s, report.resolver, doc_id=report.id, from_stage="b",
+                                 only={"b"})
+        await s.commit()
+    async with report.sf() as s:
+        closed = await close_open_steps(s, report.resolver)
+        await s.commit()
+    assert (closed.restart, closed.alone) == ({}, [report.id])
+    assert await report.outcome() == "stopped"
 
 
 # --- old messages, and the way back ---------------------------------------------
@@ -540,7 +568,7 @@ async def test_closing_everything_for_a_rollback_names_the_unfinished_reports(
     async with session_factory() as s:
         reports = await close_open_steps(s, queued.resolver)
         await s.commit()
-    assert reports == {queued.id: ["a"], running.id: ["a"]}
+    assert reports.restart == {queued.id: ["a"], running.id: ["a"]}
     for r in (queued, running):
         assert await attempts(r) == [(1, "failed", "interrupted")]
         assert await r.outcome() == "stopped"

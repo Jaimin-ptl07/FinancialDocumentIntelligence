@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from fdi.modules.documents.models import StageRun
 from fdi.workers import tasks
 
 
@@ -91,6 +92,12 @@ async def test_a_second_delivery_only_makes_up_for_what_was_missed(  # type: ign
     worker, stage: str, status: str | None, did: list[str]
 ) -> None:
     assert await worker(stage, status).deliver() == [*did, "flush, wait=True"]
+
+
+def test_a_step_waiting_to_be_sent_again_is_not_shown_as_failed() -> None:
+    waiting = StageRun(status="queued", error="no MinIO")
+    assert waiting.failure is None
+    assert StageRun(status="failed", error="no MinIO").failure == "no MinIO"
 
 
 async def test_a_step_that_could_not_start_is_recorded(worker) -> None:  # type: ignore[no-untyped-def]

@@ -354,7 +354,7 @@ async def document_stages(doc_id: str, session: SessionDep) -> StagesView:
     runs = await repo.latest_runs(doc_id)
     return StagesView(
         stages=[
-            StageStatusView(name=name, status=run.status, error=run.error)
+            StageStatusView(name=name, status=run.status, error=run.failure)
             for name, run in sorted(runs.items())
         ]
     )

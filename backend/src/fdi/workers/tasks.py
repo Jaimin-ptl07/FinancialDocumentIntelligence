@@ -72,7 +72,7 @@ from fdi.modules.documents import (
 )
 from fdi.modules.documents.pipeline.step import run_step
 from fdi.modules.documents.repositories.steps import StepRepository
-from fdi.modules.documents.services.dispatching import StepSender, end_unstarted_step
+from fdi.modules.documents.services.dispatching import StepSender, postpone_step
 from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
 from fdi.modules.facts import FogReasonStage, project_document
@@ -124,7 +124,7 @@ async def _record_unstarted(step_id: str, error: Exception, db_url: str | None) 
     engine = make_engine(db_url or get_settings().database_url)
     try:
         async with make_session_factory(engine)() as s:
-            await end_unstarted_step(s, DagResolver(REGISTRY.all()), step_id, repr(error))
+            await postpone_step(s, step_id, repr(error))
             await s.commit()
     except Exception as exc:  # noqa: BLE001 -- Postgres is away too: it is sent again
         log.warning("step.not_recorded", step_id=step_id, error=repr(exc))

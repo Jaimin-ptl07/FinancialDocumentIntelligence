@@ -229,11 +229,12 @@ async def test_a_limited_request_runs_nothing_else(report: Report) -> None:
     assert report.runs[-1].outcome == "complete"
 
 
-async def test_a_limited_request_leaves_an_open_run_its_plan(report: Report) -> None:
-    await report.request("a")
+async def test_a_limited_request_does_not_join_an_open_run(report: Report) -> None:
+    """That run would go on to steps the request must not start, or end as stopped."""
     await report.request("b", only={"b"})
-    assert len(report.runs) == 1
-    assert report.runs[0].plan == ["a", "b", "c", "d"]
+    with pytest.raises(processing.ReportBusy):
+        await report.request("b", only={"b"})
+    assert (len(report.runs), report.runs[0].plan, report.queued()) == (1, ["b"], ["b"])
 
 
 async def test_a_limited_request_must_name_its_own_stage(report: Report) -> None:

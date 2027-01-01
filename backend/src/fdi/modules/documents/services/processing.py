@@ -27,6 +27,13 @@ class ReportGone(ValueError):
         super().__init__(f"no document {doc_id}")
 
 
+class ReportBusy(ValueError):
+    """The Report has an open Processing run, which a limited request may not join."""
+
+    def __init__(self, doc_id: str) -> None:
+        super().__init__(f"document {doc_id} is being processed")
+
+
 @dataclass(frozen=True)
 class RequestedRun:
     """`created` is False when the request joined a run that was already open.
@@ -51,9 +58,10 @@ async def request_processing(
     """Ask for `from_stage` and everything after it, in the Report's open Processing
     run or a new one. `from_stage` runs even when its result is current.
 
-    With `only`, a new run covers exactly those steps: nothing after them, and no repair
-    of what they need, so the caller checks first that their inputs are current. An
-    open run keeps its own plan."""
+    With `only`, the run covers exactly those steps: nothing after them, and no repair of
+    what they need, so the caller checks first that their inputs are current. It is
+    always a new run, and `ReportBusy` is raised while another is open: that one would
+    go on to steps the request must not start, or never count as complete."""
     if from_stage not in resolver.topological_order():
         raise ValueError(f"unknown stage {from_stage!r}")
     if only is not None and from_stage not in only:
@@ -64,9 +72,11 @@ async def request_processing(
     if document is None:
         raise ReportGone(doc_id)
 
+    run = await steps.open_run(doc_id)
+    if run is not None and only is not None:
+        raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
-    run = await steps.open_run(doc_id)
     created = run is None
     if run is None:
         run = await steps.create_run(
@@ -74,7 +84,7 @@ async def request_processing(
             plan=_ordered(resolver, plan), requested_by=requested_by, retry_of=retry_of,
             correlation_id=correlation_id,
         )
-    elif only is None:
+    else:
         run.plan = _ordered(resolver, plan.union(run.plan))
 
     attempts = await steps.latest_attempts(run.id)

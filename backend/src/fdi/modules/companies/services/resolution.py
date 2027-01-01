@@ -13,10 +13,12 @@ from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
     RegistryRepository,
+    ReportBusy,
     StepDispatcher,
 )
 
 ISSUER_QUEUED = "queued: the worker files it once the issuer stage has run"
+BEING_PROCESSED = "skipped: being processed, run this again later"
 
 
 async def resolve_and_commit(
@@ -40,7 +42,8 @@ async def backfill_companies(
     queued: what follows the issuer stage can call a paid service. A Report whose text
     stages have not completed is skipped -- it will be filed when its own chain
     reaches the issuer stage -- and so is one whose text is out of date, with the
-    reason. Each Report commits on its own: one that fails is
+    reason. One that is being processed keeps its run as it is and is skipped too.
+    Each Report commits on its own: one that fails is
     reported as unfiled with the error, and the rest are still filed."""
     async with session_factory() as s:
         repo = RegistryRepository(s)
@@ -77,6 +80,10 @@ async def backfill_companies(
                     session_factory=session_factory, store=store, doc_id=doc_id
                 )
             )
+        except ReportBusy:
+            links.append(ReportLink(
+                doc_id=doc_id, company_id=None, cin=None, created_company=False,
+                reason=BEING_PROCESSED))
         except Exception as exc:  # noqa: BLE001 -- one Report's failure is its own outcome
             links.append(
                 ReportLink(

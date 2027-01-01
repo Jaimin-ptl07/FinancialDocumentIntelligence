@@ -12,16 +12,23 @@ from typing import Any
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
-from fdi.modules.documents.repositories.dispatch import DispatchRepository, LostStep, OpenStep
+from fdi.modules.documents.repositories.dispatch import (
+    DispatchRepository,
+    LostStep,
+    OpenRun,
+    OpenStep,
+)
 from fdi.modules.documents.services import dispatching, processing
 from fdi.modules.documents.services.dispatching import (
     DispatchLimits,
     StepDispatcher,
     choose_steps,
+    close_open_steps,
     dispatch_due,
-    end_unstarted_step,
+    postpone_step,
     repair_runs,
     restart_points,
+    steps_alone,
     sweep_lost_steps,
 )
 from tests.unit.documents.test_processing_service import Report
@@ -308,15 +315,16 @@ class Recovery(Report):
         super().__init__()
         self.lost: dict[str, bool] = {}  # the lost steps' ids: whether timed out
         self.busy = False
-        self.delays: list[float] = []
 
     async def get_step(self, step_id: str) -> Any:
         return self.steps[int(step_id)]
 
-    async def fail_queued(self, step_id: str, *, kind: str, error: str) -> bool:
-        if self.steps[int(step_id)].status != "queued":
+    async def postpone(self, step_id: str, error: str) -> bool:
+        step_ = self.steps[int(step_id)]
+        if step_.status != "queued":
             return False
-        return await self.fail(step_id, None, kind=kind, error=error)
+        step_.error = error
+        return True
 
     @asynccontextmanager
     async def begin_nested(self) -> AsyncIterator[None]:
@@ -338,11 +346,9 @@ class Recovery(Report):
                 for s in self.steps if s.id in self.lost and s.status == "running"
                 and step_id in (None, s.id)]
 
-    async def queue_step(self, *, attempt: int = 1, delay_seconds: float = 0, **values: Any
-                         ) -> str:
+    async def queue_step(self, *, attempt: int = 1, **values: Any) -> str:
         id_ = await super().queue_step(**values)
         self.steps[-1].attempt = attempt
-        self.delays.append(delay_seconds)
         return id_
 
     async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
@@ -414,22 +420,69 @@ async def test_repair_queues_what_a_run_owes_or_closes_it(report: Recovery) -> N
     assert report.runs[-1].outcome == "cancelled"
 
 
-async def test_a_step_that_can_never_start_stops_with_a_reason(report: Recovery) -> None:
+async def test_a_step_that_could_not_start_stays_queued_however_often(
+    report: Recovery,
+) -> None:
+    """MinIO may be away for hours. That is not the step's fault, and ends nothing."""
     await report.request("a")
-    for _ in range(5):
-        assert await end_unstarted_step(
-            report, RESOLVER, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
-    assert report.attempts("a") == [(n, "failed", "unavailable") for n in range(1, 6)]
-    assert report.delays[1:] == [30, 120, 480, 900]
-    assert report.runs[-1].outcome == "stopped"
+    for _ in range(20):
+        assert await postpone_step(report, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
+    assert report.attempts("a") == [(1, "queued", None)]
+    assert report.steps[-1].error == "no MinIO"
+    assert report.runs[-1].outcome is None
 
 
 async def test_a_step_another_delivery_started_is_left_to_it(report: Recovery) -> None:
     await report.request("a")
     report.start("a")
-    assert not await end_unstarted_step(
-        report, RESOLVER, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
-    assert report.attempts("a") == [(1, "running", None)]
+    assert not await postpone_step(report, report.steps[-1].id, "no MinIO")  # type: ignore[arg-type]
+    assert report.steps[-1].error is None
+
+
+@pytest.mark.parametrize(("plan", "alone"), [
+    ("abcd", set()), ("bd", set()), ("d", set()), ("b", {"b"}),
+    ("bcd", set()), ("ab", {"a", "b"}),
+])
+def test_a_step_asked_for_alone_is_told_by_what_is_missing_after_it(
+    plan: str, alone: set[str]
+) -> None:
+    assert steps_alone(RESOLVER, list(plan)) == alone
+
+
+class Open:
+    """What is open at a rollback, standing in for both repositories."""
+
+    def __init__(self, runs: list[OpenRun], stages: dict[str, set[str]]) -> None:
+        self.runs, self.stages, self.closed = runs, stages, False
+
+    async def open_stages(self) -> dict[str, set[str]]:
+        return self.stages
+
+    async def open_runs(self) -> list[OpenRun]:
+        return self.runs
+
+    async def completed_history(self, doc_id: str) -> dict[str, list[object]]:
+        return {}
+
+    async def close_everything(self, error: str) -> None:
+        self.closed = True
+
+
+async def test_a_rollback_sets_a_step_asked_for_alone_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reprocessed from it, the older release would go on to the stages that cost money."""
+    found = Open(
+        [OpenRun("full", ["b", "d"], []), OpenRun("alone", ["b"], []),
+         # `a` was asked for alone, and then `c` with what follows it: that is still owed.
+         OpenRun("joined", ["a", "c", "d"], ["c"])],
+        {"full": {"b"}, "alone": {"b"}, "joined": {"a"}, "older": {"c"}})
+    monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
+    monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
+    closed = await close_open_steps(object(), RESOLVER)  # type: ignore[arg-type]
+    assert closed.restart == {"full": ["b"], "joined": ["c"], "older": ["c"]}
+    assert closed.alone == ["alone", "joined"]
+    assert found.closed
 
 
 def test_a_rollback_reprocesses_from_the_topmost_open_steps() -> None:

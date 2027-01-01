@@ -65,7 +65,8 @@
   Invitee sees it ended and can resume it from its checkpoint.
 * `close-open-steps` (E2) ends every queued or running step and every open
   Processing run, and prints a line `<report id> <stage>` for each stage an
-  unfinished Report has to be reprocessed from. For a rollback to a release
+  unfinished Report has to be reprocessed from. Reports with an unfinished backfill
+  step are named on stderr instead, with what to run for them. For a rollback to a release
   without queued steps: stop the workers, the relay and the API first.
 * `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
   reachable with the project keys, makes it price every model as the usage
@@ -88,7 +89,7 @@ import json
 import signal
 import sys
 import time
-from collections.abc import Awaitable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -156,7 +157,11 @@ ALERT_EVERY_SECONDS = 60.0
 CORRECTIONS_EVERY_SECONDS = 5.0
 
 
-async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
+async def _purge(
+    settings: Settings, *, dry_run: bool = False, progress: Callable[[], None] | None = None,
+) -> int:
+    """`progress` is called after each run: its checkpoints go through psycopg, which
+    `count_statements` does not see."""
     engine = make_engine(settings.database_url)
     try:
         factory = make_session_factory(engine)
@@ -171,7 +176,7 @@ async def _purge(settings: Settings, *, dry_run: bool = False) -> int:
                 for run_id in run_ids:
                     print(run_id)
                 return len(run_ids)
-            await delete_threads(settings.database_url, run_ids)
+            await delete_threads(settings.database_url, run_ids, on_deleted=progress)
             async with factory() as s:
                 await AgentRunRepository(s).mark_purged(run_ids)
                 await s.commit()
@@ -229,9 +234,10 @@ async def _publish(
 
 
 async def _housekeeping(
-    settings: Settings, factory: "async_sessionmaker[AsyncSession]"
+    settings: Settings, factory: "async_sessionmaker[AsyncSession]",
+    progress: Callable[[], None],
 ) -> None:
-    await _purge(settings)
+    await _purge(settings, progress=progress)
     await summarise_activity(
         factory, retention_days=settings.agent_activity_retention_days)
     await DailyQuota(factory, window_seconds=settings.rate_limit_window_seconds).purge()
@@ -284,7 +290,8 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                     factory, run_step_task, limits, resolver=resolver))
                 # Tried again next tick if it fails.
                 if ((once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS)
-                        and await _duty("purge", _housekeeping(settings, factory))):
+                        and await _duty("purge", _housekeeping(
+                            settings, factory, watchdog.progress))):
                     last_purge = time.monotonic()
                 if ((once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS)
                         and await _duty("alerts", _alerts(settings, factory, sink))):
@@ -501,13 +508,17 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
             return 0 if ok else 1
         if args.command == "close-open-steps":
             async with factory() as s:
-                reports = await close_open_steps(s)
+                closed = await close_open_steps(s)
                 await s.commit()
-            for doc_id, stages in reports.items():
+            for doc_id, stages in closed.restart.items():
                 for stage in stages:
                     print(f"{doc_id}\t{stage}")
             # Apart from the list, which the rollback saves to a file.
-            print(f"{len(reports)} unfinished report(s)", file=sys.stderr)
+            print(f"{len(closed.restart)} unfinished report(s) to reprocess", file=sys.stderr)
+            if closed.alone:
+                print("Do not reprocess these from issuer, which would pay for the stages after "
+                      "it. Run `fdi-companies backfill` on the older release for: "
+                      + ", ".join(closed.alone), file=sys.stderr)
             return 0
     finally:
         await engine.dispose()

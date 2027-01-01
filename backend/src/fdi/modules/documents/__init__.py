@@ -55,7 +55,11 @@ if TYPE_CHECKING:
         sweep_lost_steps,
     )
     from fdi.modules.documents.services.intake import document_key, intake_document
-    from fdi.modules.documents.services.processing import RequestedRun, request_processing
+    from fdi.modules.documents.services.processing import (
+        ReportBusy,
+        RequestedRun,
+        request_processing,
+    )
 
     # Stages other modules run directly (the company registry re-runs basis).
     from fdi.modules.documents.stages.basis import BasisStage
@@ -80,6 +84,7 @@ _EXPORTS: dict[str, str] = {
     "sweep_lost_steps": "fdi.modules.documents.services.dispatching",
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
+    "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
     "request_processing": "fdi.modules.documents.services.processing",
     "BasisStage": "fdi.modules.documents.stages.basis",
@@ -117,6 +122,7 @@ __all__ = [
     "RegistryRepository",
     # services
     "DispatchLimits",
+    "ReportBusy",
     "RequestedRun",
     "StepDispatcher",
     "close_open_steps",

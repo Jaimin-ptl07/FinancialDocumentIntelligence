@@ -44,11 +44,6 @@ MAX_ATTEMPTS: Final = 3
 
 WORKER_LOST: Final = "worker_lost"
 TIMED_OUT: Final = "timed_out"
-UNAVAILABLE: Final = "unavailable"
-
-# The waits before a step that could not be started is tried again (E2 spec §5.1); after
-# the last it stops.
-START_RETRY_SECONDS: Final = (30, 120, 480, 900)
 
 # Longer than waiting for the lane and giving up on a broker take together.
 FLUSH_SECONDS: Final = 30
@@ -222,29 +217,20 @@ class StepDispatcher:
             await transactions.close()
 
 
-async def end_unstarted_step(
-    s: AsyncSession, resolver: DagResolver, step_id: str, error: str
-) -> bool:
-    """Record that a delivery failed before it could claim its step, and queue the next
-    attempt for later, if one is left. Without this the step would be sent for ever and
-    nobody would see why. False if the step is not queued: another delivery has it."""
+async def postpone_step(s: AsyncSession, step_id: str, error: str) -> bool:
+    """Record that a delivery failed before it could claim its step, and have the step
+    sent again later. That is not the step's fault: it stays queued and uses no attempt,
+    so an outage loses nothing however long it takes. False if the step is not queued:
+    another delivery has it."""
     steps = StepRepository(s)
     step = await steps.get_step(step_id)
-    if step is None or step.processing_run_id is None:
+    if step is None:
         return False
-    doc_id, run_id, stage = step.doc_id, step.processing_run_id, step.stage_name
-    attempt, correlation_id = step.attempt, step.correlation_id or ""
+    doc_id, stage = step.doc_id, step.stage_name
     await RegistryRepository(s).lock_document(doc_id)
-    if not await steps.fail_queued(step_id, kind=UNAVAILABLE, error=error):
+    if not await steps.postpone(step_id, error):
         return False
-    retried = attempt <= len(START_RETRY_SECONDS)
-    if retried:  # before the run is settled, as in the sweep
-        await steps.queue_step(
-            run_id=run_id, doc_id=doc_id, stage=stage, attempt=attempt + 1,
-            delay_seconds=START_RETRY_SECONDS[attempt - 1], correlation_id=correlation_id)
-    await settle_run(s, resolver, run_id)
-    log.warning("step.not_started", step_id=step_id, doc_id=doc_id, stage=stage,
-                attempt=attempt, error=error, retried=retried)
+    log.warning("step.not_started", step_id=step_id, doc_id=doc_id, stage=stage, error=error)
     return True
 
 
@@ -321,20 +307,45 @@ def restart_points(resolver: DagResolver, stages: Collection[str]) -> list[str]:
     return sorted(s for s in stages if not waits_for(resolver, s, stages))
 
 
+def steps_alone(resolver: DagResolver, plan: Collection[str]) -> set[str]:
+    """The steps of a Processing run's `plan` that were asked for without what follows
+    them (`request_processing` with `only`)."""
+    return {step for step in plan if not set(resolver.plan(step)) <= set(plan)}
+
+
+@dataclass(frozen=True)
+class ClosedSteps:
+    """`restart`: the stages to reprocess each unfinished Report from; from any earlier
+    one, results it has would be made, and perhaps paid for, again. `alone`: the Reports
+    with an unfinished step that was asked for alone. Reprocessing starts what follows a
+    stage too, so such a step is not in `restart`."""
+
+    restart: Mapping[str, Sequence[str]]
+    alone: Sequence[str]
+
+
 async def close_open_steps(
     s: AsyncSession, resolver: DagResolver | None = None
-) -> dict[str, list[str]]:
+) -> ClosedSteps:
     """End everything that is queued or running, for a rollback to a release that does
-    not know queued steps. Returns the stages to reprocess each unfinished Report from:
-    from any earlier one, results it has would be made, and perhaps paid for, again."""
+    not know queued steps."""
     resolver = resolver or DagResolver(REGISTRY.all())
     queue = DispatchRepository(s)
     owed = await queue.open_stages()
+    with_step_alone: list[str] = []
     for run in await queue.open_runs():
-        if run.doc_id not in owed:  # a row was lost, and the repair check has not run yet
+        stages, alone = owed.get(run.doc_id, set()), steps_alone(resolver, run.plan)
+        # Without an open step a row was lost, and the repair check has not run yet.
+        # Beside a step that is left out, what waits for it must still be listed.
+        if not stages or alone:
             history = await RegistryRepository(s).completed_history(run.doc_id)
-            owed[run.doc_id] = (set(run.plan) & resolver.unsettled(history)).union(
-                run.requested_steps)
+            stages = stages.union(set(run.plan) & resolver.unsettled(history),
+                                  run.requested_steps)
+        if stages & alone:
+            with_step_alone.append(run.doc_id)
+        owed[run.doc_id] = stages - alone
     await queue.close_everything("ended by fdi-agent close-open-steps")
-    return {doc_id: restart_points(resolver, stages)
-            for doc_id, stages in sorted(owed.items()) if stages}
+    return ClosedSteps(
+        restart={doc_id: restart_points(resolver, stages)
+                 for doc_id, stages in sorted(owed.items()) if stages},
+        alone=sorted(with_step_alone))

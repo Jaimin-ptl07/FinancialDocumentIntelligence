@@ -184,3 +184,9 @@ class StageRun(Base):
     rerun_requested: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false"), nullable=False
     )
+
+    @property
+    def failure(self) -> str | None:
+        """`error`, unless the step only waits to be sent again: then it says why, and
+        nothing has failed."""
+        return None if self.status == StageStatus.QUEUED else self.error

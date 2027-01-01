@@ -512,6 +512,21 @@ async def test_reprocess_refuses_a_stage_that_does_not_exist(
     assert r.status_code == 422
 
 
+async def test_a_step_that_waits_to_be_tried_again_is_not_shown_as_failed(
+    client: AsyncClient, _alembic_applied, session_factory
+) -> None:
+    from fdi.modules.documents import RegistryRepository
+    from fdi.modules.documents.services.dispatching import postpone_step
+
+    doc_id = (await client.post("/ping-job")).json()["job_id"]
+    async with session_factory() as s:
+        step = await RegistryRepository(s).latest_run(doc_id, "ping")
+        assert await postpone_step(s, step.id, "no MinIO")
+        await s.commit()
+    stages = (await client.get(f"/documents/{doc_id}/stages")).json()["stages"]
+    assert stages == [{"name": "ping", "status": "queued", "error": None}]
+
+
 async def test_reprocess_unknown_document_is_404(
     client: AsyncClient, _alembic_applied
 ) -> None:

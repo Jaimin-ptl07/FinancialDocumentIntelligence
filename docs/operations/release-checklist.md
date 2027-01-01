@@ -46,10 +46,11 @@ From this release a Report's work is rows in `stage_run` (`queued`), not message
 **Roll back.** The old release does not know queued steps and would leave them, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`
-2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints a line `<doc_id> <stage>` for each stage an unfinished Report has to start again from: its topmost steps that had not finished.
+2. `dc run --rm --no-deps api fdi-agent close-open-steps > unfinished-reports.txt`. It prints a line `<doc_id> <stage>` for each stage an unfinished Report has to start again from: its topmost steps that had not finished. Reports with an unfinished `issuer` step from `fdi-companies backfill` are not in the file for that step; the command names them on the terminal. Note whether it did.
 3. Only if the older release comes before migration 0041: `dc run --rm --no-deps api alembic downgrade 0040`. This drops the Processing runs, and the daily quota counters with them. The old `migrate` does not start on a schema it does not know.
 4. Check out the previous SHA, set its `IMAGE_TAG`, `dc pull && dc up -d`. Its workers log `Received unregistered task` for each `fdi.run_step` message left in RabbitMQ and drop it: expected.
-5. For each line in the file: `POST /docs/<doc_id>/reprocess?from=<stage>`. Do not start from `ocr` instead. A stored result is reused only if the older release would make it from the same inputs with the same stage version, prompt, model and taxonomy; otherwise it is made again, and `ocr`, `semantic` and `fog_mapping` are paid for. That also holds for the listed stages and those after them, which are still owed in any case.
+5. If step 2 named Reports for the backfill: `dc exec worker fdi-companies backfill`. In the older release it runs the `issuer` stage by itself and nothing after it. Do not reprocess those Reports from `issuer`: the older release would go on to `fog_mapping`, which is paid for.
+6. For each line in the file: `POST /docs/<doc_id>/reprocess?from=<stage>`. Do not start from `ocr` instead. A stored result is reused only if the older release would make it from the same inputs with the same stage version, prompt, model and taxonomy; otherwise it is made again, and `ocr`, `semantic` and `fog_mapping` are paid for. The listed stages and everything after them run again under the same rule: a paid one among them is paid for, unless its stored result still fits.
 
 ## One-time notes
 
