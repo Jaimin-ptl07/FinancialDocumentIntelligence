@@ -236,7 +236,7 @@ async def test_a_batch_without_room_is_not_opened_again_for_what_costs_money(
     assert r.status_code == 200, r.text
     refused = await batch.press_at_the_cost_shown()
     assert refused.status_code == 409 and refused.json()["reason"] == "spending_limit"
-    assert "more than INR 5.00 to retry the Report" in refused.json()["detail"]
+    assert "Raise the limit to INR 5.01 to retry the Report" in refused.json()["detail"]
     assert await queued(batch.sf, batch.doc_id) == []
     assert (await batch.seen())["status"] == "finished"
 
