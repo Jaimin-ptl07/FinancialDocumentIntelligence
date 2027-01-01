@@ -1,5 +1,6 @@
 """Run from <new>/backend: uv run --no-sync python C:/rehearse232/rehearse.py <command>."""
 import asyncio, json, sys, time
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -47,7 +48,7 @@ def company(api: httpx.Client) -> str:
 
 def upload(n: int, **form: str) -> None:
     """Report number n: every number is another PDF and another Fiscal year."""
-    with client() as api:
+    with closing(client()) as api:
         r = api.post(f"/api/v1/companies/{company(api)}/reports",
                      data={"fiscal_year": f"FY{1900 + 2 * n}-{1901 + 2 * n}", **form},
                      files={"file": ("report.pdf", REPORT_PDF + b"%% copy %d\n" % n,
@@ -57,7 +58,7 @@ def upload(n: int, **form: str) -> None:
 
 
 def call(method: str, path: str, body: str = "null") -> None:
-    with client() as api:
+    with closing(client()) as api:
         r = api.request(method, path, json=json.loads(body))
         print(r.status_code, r.text[:2000])
 
