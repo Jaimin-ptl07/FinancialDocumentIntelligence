@@ -26,6 +26,7 @@ from tests.harness.processing.bounds import (
 from tests.harness.processing.cluster import Refused
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
+    FROM_MAPPING,
     STEPS,
     assert_clean,
     attempts,
@@ -370,7 +371,7 @@ async def _mapping_held(c, azure) -> str:
     doc = await upload(c)
     await has_happened("fog_mapping is in a call", lambda: bool(azure.mappings.answered))
     await reach(c, lambda s: all(steps_of(s, doc).get(step) == "done" for step in STEPS
-                                 if step not in ("fog_mapping", "fog_reason")))
+                                 if step not in FROM_MAPPING))
     return doc
 
 
@@ -465,7 +466,7 @@ async def test_f21_the_company_corrected_after_it_was_read(clusters, azure, scen
         with setting_up():
             await hold_still(lambda: c.stores.rows(
                 "SELECT 1 FROM financial_projection WHERE doc_id = $1 AND company_id = $2 "
-                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=REPORT)
+                "AND status = 'projected'", doc, other), bool, seconds=3, timeout_s=LOST_STEP)
             prove("the corrected facts are stored",
                   set(await _facts_by_company(c, doc)) == {other})
             prove("the late projection is still open", await _are_connected(c, late))

@@ -20,6 +20,7 @@ from tests.harness.processing.waiting import Queue, ReplicaCrashed, Snapshot, ho
 _RESOLVER = DagResolver(REGISTRY.all())
 # Every step an upload leads to.
 STEPS = _RESOLVER.plan("ocr")
+FROM_MAPPING = frozenset(_RESOLVER.plan("fog_mapping"))
 AFTER_SEMANTIC = frozenset(_RESOLVER.plan("semantic")) - {"semantic"}
 
 # The sections of the report, for each of which `semantic` asks one label.
@@ -28,6 +29,9 @@ SECTIONS = 8
 # With nothing that can move for so long, nothing will happen any more: a message may
 # still be on its way from the outbox.
 _REST_SECONDS = 10.0
+# After a lost connection RabbitMQ delivers a message again. The copy ends at once, for
+# the step is in progress, and its first worker goes on with an empty queue.
+_REST_WHILE_RUNNING_SECONDS = 45.0
 _SETTLE_SECONDS = 3.0
 _SETTLE_TIMEOUT = 30.0
 
@@ -88,24 +92,29 @@ def describe(snapshot: Snapshot, doc_ids: Sequence[str]) -> str:
 
 class AtRest:
     """A predicate for `until`: nothing can move the Reports any more, and that has
-    been so for a while. Today a step is run only for a message, which its worker holds
-    until the step ends; so with an empty queue, a step recorded as running has no
-    worker and never gets one. Once steps have a lease (`lease_token`, E2 Task 5), an
-    open one is swept or sent again without a message, and is waited for."""
+    been so for a while. A step of `run_stage` is run only for a message, so with an
+    empty queue none begins; one that runs already may go on for a while without its
+    message (`_REST_WHILE_RUNNING_SECONDS`). A step of a Processing run
+    (`processing_run_id`, E2) is swept or sent again by itself, and is waited for."""
 
     def __init__(self, doc_ids: Sequence[str]) -> None:
         self._doc_ids = doc_ids
+        self._steps: list[tuple[object, object]] = []
         self._since: float | None = None
 
     def __call__(self, snapshot: Snapshot) -> bool:
-        will_be_swept = any("lease_token" in s and s["status"] in ("queued", "running")
-                            for s in snapshot.steps if s["doc_id"] in self._doc_ids)
+        runs = [s for s in snapshot.steps if s["doc_id"] in self._doc_ids]
+        will_be_swept = any(s.get("processing_run_id") and s["status"] in ("queued", "running")
+                            for s in runs)
         if snapshot.queue is None or not snapshot.queue.empty or will_be_swept:
             self._since = None
             return False
-        if self._since is None:
-            self._since = time.monotonic()
-        return time.monotonic() - self._since >= _REST_SECONDS
+        steps = [(s.get("id"), s["status"]) for s in runs]
+        if self._since is None or steps != self._steps:
+            self._steps, self._since = steps, time.monotonic()
+        running = any(s["status"] == "running" for s in runs)
+        needed = _REST_WHILE_RUNNING_SECONDS if running else _REST_SECONDS
+        return time.monotonic() - self._since >= needed
 
 
 async def finish(c: System, azure: FakeAzure, *doc_ids: str, within: float) -> None:

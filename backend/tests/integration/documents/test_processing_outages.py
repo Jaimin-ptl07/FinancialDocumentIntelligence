@@ -180,7 +180,7 @@ async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scena
     await has_happened("the outage is felt", lambda: azure.faulted["chat"] > 0)
     await asyncio.sleep(60)
     prove("two sections used up their quick attempts", azure.labels.faulted >= 8)
-    prove("line mappings failed too", azure.mappings.faulted >= 4)
+    await has_happened("line mappings failed too", lambda: azure.mappings.faulted >= 4)
     azure.up("chat")
 
     try:

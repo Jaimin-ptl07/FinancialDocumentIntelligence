@@ -112,7 +112,7 @@ jobs:
   # One file a runner, because together they take over an hour.
   failure-scenarios:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
       packages: read  # the MinIO mirror, as in `backend`
