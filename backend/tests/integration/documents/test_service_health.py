@@ -505,6 +505,20 @@ async def test_a_step_that_cannot_start_waits_for_the_store_and_not_for_a_time(
     assert (row.state, row.cooldown_seconds) == ("open", 60)
 
 
+@pytest.mark.parametrize(("owed", "next_attempt"), [(23, 1), (25, 2)])
+async def test_an_outage_others_end_again_and_again_uses_attempts_after_a_day(
+    new_report, owed: float, next_attempt: int
+) -> None:
+    """The service asks this step for a long wait each time, and serves the others."""
+    report = await new_report("semantic")
+    since = ago(owed * HOUR)
+    await report.set_step("semantic", owed_since=since)
+    await report.fails("semantic", LLM, retry_after=90)
+    assert await report.attempts("semantic") == [(1, "failed"), (next_attempt, "queued")]
+    first, second = await report.steps("semantic")
+    assert second.owed_since == first.owed_since
+
+
 # --- too long ---------------------------------------------------------------------------------
 
 

@@ -73,7 +73,7 @@ async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
 
 
 async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> None:
-    scenario.row("F6b", fault="Postgres down when `semantic` finishes, back 15 s later",
+    scenario.row("F6b", fault="Postgres down during the last call of `semantic`, back 15 s later",
                  expected="recovered; at most 1 call repeated", epic="E2")
 
     def in_its_last_call() -> bool:

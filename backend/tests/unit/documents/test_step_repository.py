@@ -104,3 +104,11 @@ async def test_a_step_that_could_not_start_waits_by_how_long_it_was_due() -> Non
     due_since = "coalesce(stage_run.owed_since, stage_run.available_at"
     assert f"owed_since={due_since}" in sql, "kept for the next time"
     assert f"clock_timestamp() - {due_since}" in sql
+
+
+async def test_how_long_a_step_is_owed_is_asked_of_the_database() -> None:
+    s = Recorder(True)
+    assert await StepRepository(s).owed_longer_than("step", 60)  # type: ignore[arg-type]
+    [(sql, _)] = s.statements
+    assert ("coalesce(stage_run.owed_since, stage_run.available_at, stage_run.created_at)"
+            in sql) and "clock_timestamp() - make_interval" in sql

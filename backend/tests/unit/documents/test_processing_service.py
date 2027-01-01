@@ -99,6 +99,12 @@ class Report:
         self.waits[step.id] = delay_seconds
         return step.id
 
+    a_day_has_passed = False  # since every step was due
+
+    async def owed_longer_than(self, step_id: str, seconds: float) -> bool:
+        assert seconds == 24 * 3600
+        return self.a_day_has_passed
+
     async def get_step(self, step_id: str) -> StageRun | None:
         return next((s for s in self.steps if s.id == step_id), None)
 

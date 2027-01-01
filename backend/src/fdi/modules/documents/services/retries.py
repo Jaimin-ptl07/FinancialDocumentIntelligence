@@ -64,6 +64,7 @@ async def fail_step(
         return True  # the Report was deleted
     away = served is not None and await record_failure(
         s, row.id, row.stage_name, failure, rules.breakers, served=served)
+    owed_since = (row.owed_since or row.available_at or row.created_at) if away else None
     wait: float | None = None
     if row.rerun_requested:
         pass  # `settle_run` queues it afresh, due at once
@@ -75,13 +76,15 @@ async def fail_step(
     elif failure.kind is FailureKind.OUTDATED_INPUT:
         _bring_up_to_date(resolver, run, row.stage_name,
                           await registry.completed_history(step.doc_id))
-    elif away:
+    elif away and not await steps.owed_longer_than(row.id, rules.breakers.longest_outage):
         wait = 0  # the breaker holds it back, and the attempt is not used up
         await steps.queue_step(
             run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
             attempt=row.attempt, correlation_id=step.correlation_id,
-            owed_since=row.owed_since or row.available_at or row.created_at)
+            owed_since=owed_since)
     else:
+        # Also while `away`, once the step is owed for as long as an outage may last. The
+        # relay does not stop it if other Reports close the breaker again and again.
         got_further = await _got_further(s, row, failure)
         wait = (retry_delay(failure, 1, rand=rand, rules=rules) if got_further
                 else await _next_wait(steps, row, failure, rules, rand))
@@ -89,7 +92,7 @@ async def fail_step(
             await steps.queue_step(
                 run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
                 attempt=1 if got_further else row.attempt + 1, delay_seconds=wait,
-                correlation_id=step.correlation_id)
+                correlation_id=step.correlation_id, owed_since=owed_since)
     await s.flush()
     log.warning("step.attempt_failed", step_id=step.id, doc_id=step.doc_id,
                 stage=row.stage_name, attempt=row.attempt, kind=failure.kind.value,

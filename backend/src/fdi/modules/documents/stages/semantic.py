@@ -19,7 +19,8 @@ refuses ordinary paragraphs (POSH, safety incidents, geopolitical risk), and a
 filing has up to 1000+ sections. Such a section is labelled OTHER and named in the
 result's `gaps`. One that fails for now is tried again in the step's next attempt,
 and is a gap only after the last; three in a row are an outage, which never is
-(`CallTally`).
+(`CallTally`). If nothing was answered after a failure, one more short question tells
+whether the service is there.
 
 That degradation is bounded (#58): a run that labelled every section OTHER because
 the provider was down used to be stored for good. At most `max(1, 5% of sections)`
@@ -43,7 +44,7 @@ from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.ports.semantic import SemanticClient
 from fdi.shared.llm.call import Operation
-from fdi.shared.llm.paid import CallFailed, CallTally, DirectCalls, PaidCaller
+from fdi.shared.llm.paid import CallFailed, CallsFailed, CallTally, DirectCalls, PaidCaller
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
@@ -56,6 +57,8 @@ log = structlog.get_logger(__name__)
 MAX_FAILED_FRACTION = 0.05
 
 # Failures that may be over by the next attempt.
+# Asked only to see whether the service answers.
+CHECK_HEADING: Final = "Notes to the financial statements"
 _TEMPORARY: Final = frozenset({
     FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE, FailureKind.RESOURCE})
 
@@ -121,6 +124,18 @@ class SemanticStage:
             tally.succeeded()
             return result
 
+        def settle_doubt() -> None:
+            """A section may be at fault, or the service may have gone away: the others may
+            all have been answered before this attempt. Raises if it is the service."""
+            if not (tally.in_doubt and paid.tells_outages):
+                return
+            try:
+                paid.sign_of_life(source="semantic_classify", meta=meta,
+                                  fn=partial(ask, CHECK_HEADING, ""), usage_of=lambda r: r.usage)
+            except CallFailed as failure:
+                if classify(failure.error, self.name).kind is not FailureKind.REFUSED:
+                    raise CallsFailed("no call was answered after one failed") from tally.cause
+
         meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
         for section in sections:
             heading_raw = section.get("heading")
@@ -153,6 +168,7 @@ class SemanticStage:
                              refused=kind is FailureKind.REFUSED,
                              last=paid.is_last_attempt(kind), error=exc)
                 if tally.count > tolerance:
+                    settle_doubt()
                     raise SemanticClassificationError(
                         f"{tally.count} of {len(sections)} sections failed to "
                         f"classify (tolerance {tolerance}); last error: {exc!r}"
@@ -166,6 +182,7 @@ class SemanticStage:
                 }
             )
 
+        settle_doubt()
         if sections and tally.count == len(sections):
             raise SemanticClassificationError(
                 f"all {tally.count} sections failed to classify"

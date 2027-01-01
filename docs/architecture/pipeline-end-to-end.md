@@ -416,7 +416,12 @@ step is then done with `gaps: {"sections": [headings]}`, and its Processing run 
 A call that fails only for now (429, timeout, 5xx) is asked again in the step's next
 attempt, and becomes a gap only if it still fails in the last. Three such failures in
 a row are an outage (`shared/llm/paid.py::CallTally`): the attempt ends, the last one
-too, and no gap is made of it.
+too, and no gap is made of it. If only one or two sections are left, as the other
+answers are saved, no call may follow the one that failed. The step then asks one short
+question more (`CHECK_HEADING`). Answered, if only by a refusal, the section is at fault:
+the attempt counts, and the last one ends with the gap. Not answered, Azure is away: the
+step fails and its breaker (§7.7, "A service that is away") decides. The question is paid
+for and its answer is not saved. It is not asked with the breakers switched off.
 
 That degradation is bounded (#58, v2): the stage tolerates at most
 `max(1, 5% of sections)` failed calls and never a run where every call failed.
@@ -682,7 +687,10 @@ testing --its worker or its message was lost--> another step is sent
 - **Attempts.** The failures that lead to the opening use one each, at most 3 for one step.
   The one that opens it, a failed test, and a step that was at work when it opened use
   none: the new row has the same `attempt`. But a step that the service had answered before
-  it failed always uses one: it may have been paid for, and has to come to an end. `owed_since` keeps since when the
+  it failed always uses one: it may have been paid for, and has to come to an end. Only
+  answers of this attempt count, not the saved ones of `semantic`. A step that has been due
+  for 24 hours uses attempts again: other Reports may close the breaker each time, and the
+  rule below then never stops it. `owed_since` keeps since when the
   step is due, as it does for a step that could not start.
 - **When it closes.** As soon as the test has an answer of the service, which the worker
   reports with its next heartbeat. It does not have to finish: `semantic` can take hours.

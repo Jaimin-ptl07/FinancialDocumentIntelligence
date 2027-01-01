@@ -13,7 +13,7 @@ Answers hold text of the Report. They are not logged."""
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Final, Self
 
@@ -23,14 +23,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.core.config import Settings
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.llm.model_policy import before_each_send, effective_model
-from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure
+from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure, classify
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository, SavedAnswer
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import CallMeta
-from fdi.shared.llm.paid import attempt_call
+from fdi.shared.llm.paid import CallFailed, attempt_call
 from fdi.shared.llm.pricing import LlmCallUsage, llm_cost_usd
 from fdi.shared.serialization import canonical_json_bytes
 
@@ -78,6 +78,17 @@ class PaidCallSettings:
 DEFAULT_SETTINGS: Final = PaidCallSettings()
 
 
+@dataclass(frozen=True)
+class _Charge:
+    """What one answered call cost. Its `id` tells whether it was recorded already."""
+
+    usage: LlmCallUsage
+    inr: Decimal
+    source: str
+    meta: CallMeta
+    id: str = field(default_factory=lambda: str(uuid.uuid4()))
+
+
 class PaidCalls:
     """The `PaidCaller` of one claimed step. Call `load` first, once.
 
@@ -90,13 +101,15 @@ class PaidCalls:
     def __init__(
         self, lease: LeaseThread, step: ClaimedStep, *, token: str,
         last_attempt_for: Collection[str] = (), may_pay: bool = True,
-        settings: PaidCallSettings = DEFAULT_SETTINGS,
+        tells_outages: bool = False, settings: PaidCallSettings = DEFAULT_SETTINGS,
     ) -> None:
         self._last_attempt_for = last_attempt_for
         self._lease, self._step, self._token = lease, step, token
         self._may_pay, self._settings = may_pay, settings
         self._saved: dict[str, SavedAnswer] = {}
-        # The service answered this attempt. A saved answer says nothing about it today.
+        self.tells_outages = tells_outages
+        # The service answered this attempt, if only to refuse. A saved answer says nothing
+        # about it today.
         self.answered = False
 
     def is_last_attempt(self, kind: str) -> bool:
@@ -129,15 +142,40 @@ class PaidCalls:
                 FailureKind.MISSING_INPUT,
                 f"{self._step.stage} can be made again at no cost only from saved answers, "
                 f"and one is missing")
-        self._lease.check()
-        with before_each_send(self._lease.check):  # one call may be several requests
-            result = attempt_call(fn, passing=(LeaseLost,))
-        self.answered = True
+        result = self._send(fn)
         usage = usage_of(result)
         mine = SavedAnswer(str(uuid.uuid4()), dump(result))
         kept = self._save(request_hash, mine, usage, source=source, meta=meta, unreadable=saved)
         self._saved[request_hash] = kept
         return result if kept is mine else load(kept.answer)
+
+    def sign_of_life[T](
+        self, *, source: str, meta: CallMeta, fn: Callable[[], T],
+        usage_of: Callable[[T], LlmCallUsage | None],
+    ) -> None:
+        # Not kept as an answer: a step would count as getting further by it for ever.
+        usage = usage_of(self._send(fn))
+        if usage is None:
+            return
+        charge = _Charge(usage, self._settings.cost_inr(usage), source, meta)
+
+        async def write(s: AsyncSession) -> None:
+            await self._lock(s)
+            await self._add_charge(s, charge)
+
+        self._record(write, charge)
+
+    def _send[T](self, fn: Callable[[], T]) -> T:
+        self._lease.check()
+        try:
+            with before_each_send(self._lease.check):  # one call may be several requests
+                result = attempt_call(fn, passing=(LeaseLost,))
+        except CallFailed as failed:
+            if classify(failed.error, self._step.stage).kind is FailureKind.REFUSED:
+                self.answered = True
+            raise
+        self.answered = True
+        return result
 
     def _save(
         self, request_hash: str, mine: SavedAnswer, usage: LlmCallUsage | None, *,
@@ -146,14 +184,12 @@ class PaidCalls:
         """Save the answer and its charge. Returns the answer that is saved now: another
         one if that was first. The charge is counted all the same: it was paid."""
         step = self._step
-        event_id = str(uuid.uuid4())
-        cost = self._settings.cost_inr(usage) if usage is not None else Decimal(0)
+        charge = (_Charge(usage, self._settings.cost_inr(usage), source, meta)
+                  if usage is not None else None)
 
         async def write(s: AsyncSession) -> SavedAnswer:
-            registry, steps = RegistryRepository(s), StepRepository(s)
+            await self._lock(s)
             answers = PaidAnswerRepository(s)
-            await registry.lock_document(step.doc_id)
-            await steps.check_lease(step.id, self._token)
             if unreadable is not None:
                 new = await answers.replace(
                     unreadable.id, answer_id=mine.id, answer=mine.answer)
@@ -161,24 +197,45 @@ class PaidCalls:
                 new = await answers.add(
                     mine.id, doc_id=step.doc_id, stage=step.stage,
                     request_hash=request_hash, answer=mine.answer)
-            # If it is not new, an earlier try may have been committed without our knowing.
-            if usage is not None and (new or not await registry.has_llm_call(event_id)):
-                await registry.record_llm_call(
-                    event_id, usage=usage, meta=meta, source=source, doc_id=step.doc_id,
-                    stage_run_id=step.id, correlation_id=step.correlation_id or None)
-                await steps.add_cost(step.run_id, cost)
+            if charge is not None:
+                await self._add_charge(s, charge)
             if new:
                 return mine
+            # Also if an earlier try was committed and its reply was lost.
             found = await answers.find(step.doc_id, step.stage, request_hash)
             return mine if found is None or found.id == mine.id else found
 
+        return self._record(write, charge)
+
+    async def _lock(self, s: AsyncSession) -> None:
+        """The Report's lock, and proof that the step is still this worker's. No service's
+        row is touched here (`repositories/health.py` has the order of locks)."""
+        await RegistryRepository(s).lock_document(self._step.doc_id)
+        await StepRepository(s).check_lease(self._step.id, self._token)
+
+    async def _add_charge(self, s: AsyncSession, charge: _Charge) -> None:
+        """Count it once, also if an earlier try was committed without our knowing. Call it
+        after `_lock`."""
+        step, registry = self._step, RegistryRepository(s)
+        if await registry.has_llm_call(charge.id):
+            return
+        await registry.record_llm_call(
+            charge.id, usage=charge.usage, meta=charge.meta, source=charge.source,
+            doc_id=step.doc_id, stage_run_id=step.id,
+            correlation_id=step.correlation_id or None)
+        await StepRepository(s).add_cost(step.run_id, charge.inr)
+
+    def _record[T](
+        self, write: Callable[[AsyncSession], Awaitable[T]], charge: _Charge | None
+    ) -> T:
         try:
             return self._in_time(write)
         except Exception as exc:
-            log.warning("paid_call.not_saved", step_id=step.id, doc_id=step.doc_id,
-                        stage=step.stage, error=type(exc).__name__, cost_inr=str(cost),
-                        input_tokens=usage.input_tokens if usage else None,
-                        output_tokens=usage.output_tokens if usage else None)
+            log.warning("paid_call.not_saved", step_id=self._step.id,
+                        doc_id=self._step.doc_id, stage=self._step.stage,
+                        error=type(exc).__name__, cost_inr=str(charge.inr if charge else 0),
+                        input_tokens=charge.usage.input_tokens if charge else None,
+                        output_tokens=charge.usage.output_tokens if charge else None)
             raise
 
     def _in_time[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:

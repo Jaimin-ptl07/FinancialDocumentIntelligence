@@ -127,6 +127,14 @@ class StepRepository:
             .execution_options(synchronize_session=False))
         await self._update_queued(step.id, owed_since=now)
 
+    async def owed_longer_than(self, step_id: str, seconds: float) -> bool:
+        """Whether the step has been due for so long, with the attempts before it that an
+        outage ended."""
+        return bool(await self._s.scalar(select(
+            func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at)
+            <= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds))
+            .where(StageRun.id == step_id)))
+
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
         """The attempts at a step since it was last queued for another reason than a
         failure, newest first: a retry is numbered one higher than the attempt before."""

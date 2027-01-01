@@ -162,7 +162,9 @@ async def run_step(
                 use.store_answered = True
                 if output is None and stage.name in SAVED_ANSWER_STAGES:
                     paid = PaidCalls(lease, step, token=token, last_attempt_for=last_for,
-                                     may_pay=not only_stored, settings=paid_settings)
+                                     may_pay=not only_stored,
+                                     tells_outages=rules.breakers.enabled,
+                                     settings=paid_settings)
                     await asyncio.to_thread(paid.load)
                     svcs["paid_calls"] = use.paid_calls = paid
                     only_stored = only_stored and not paid.has_answers

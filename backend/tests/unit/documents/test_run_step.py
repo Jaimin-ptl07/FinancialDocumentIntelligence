@@ -778,6 +778,21 @@ async def test_a_step_that_was_answered_before_it_failed_uses_an_attempt_each_ti
     assert numbers(semantic) == [(n, "failed") for n in range(1, 6)]
 
 
+async def test_an_outage_that_others_end_again_and_again_has_an_end(
+    semantic: Worker, health: Health
+) -> None:
+    """Azure asks this step for a long wait each time, and serves another Report between."""
+    await semantic.request("semantic")
+    semantic.stages["semantic"].asks = away(retry_after=90)
+    for delivery in range(20):
+        if not semantic.queued():
+            break
+        health.rows.clear()  # another Report's step was served
+        semantic.a_day_has_passed = delivery >= 10
+        await semantic.deliver("semantic")
+    assert numbers(semantic) == [(1, "failed")] * 11 + [(n, "failed") for n in range(2, 6)]
+
+
 async def test_a_store_that_reads_and_does_not_write_uses_attempts(
     worker: Worker, health: Health
 ) -> None:
