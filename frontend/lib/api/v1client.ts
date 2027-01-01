@@ -112,8 +112,8 @@ export const getProcessing = (docId: string) =>
 
 /** Ask again for what failed or is missing in a Report. `agreed` is the cost
  *  the person was shown and accepted; a dearer Retry is refused (409). */
-export const retryProcessing = (docId: string, agreed: S.RetryRequest) =>
-  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing/retry`, json("POST", agreed));
+export const retryProcessing = (docId: string, agreed: S.RetryRequest, key: string) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing/retry`, keyed(key, json("POST", agreed)));
 
 /** Confirm (same id) or correct (another id) a Report's Company. */
 /** `replaces` names the Report already filed for that Company and Fiscal
@@ -639,7 +639,9 @@ export const getStoppedRetryCost = (choice: RetryChoice) =>
   request<S.StoppedRetryCost>(`${V1}/processing/stopped/retry-cost${
     qs("kind" in choice ? { kind: choice.kind } : { step_id: choice.stepIds })}`);
 
-/** Retry the Reports that were counted in the cost, and for no more than that. */
+/** Retry the Reports that were counted in the cost, and for no more than that.
+ *  Without a key: each Report is started by itself, and one sent again joins
+ *  what is open. */
 export const retryStopped = (shown: S.StoppedRetryCost) =>
   request<S.StoppedRetry>(`${V1}/processing/stopped/retry`, json("POST", {
     step_ids: shown.step_ids,

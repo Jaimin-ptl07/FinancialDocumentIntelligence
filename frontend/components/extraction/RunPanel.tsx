@@ -85,7 +85,8 @@ export function RunPanel({
   const planning = useMutation({ mutationFn: () => planExtraction(body), onSuccess: setPlan });
   const sendOnce = useSendOnce();
   const starting = useMutation({
-    mutationFn: () => sendOnce(body, (key) => startExtraction(body, key)),
+    // The request says "the draft" or "the latest", not which that is now.
+    mutationFn: () => sendOnce([body, draft ? schema.draft.revision : latest], (key) => startExtraction(body, key)),
     onSuccess: (accepted) => {
       setPlan(null);
       onStarted(accepted.run_id);

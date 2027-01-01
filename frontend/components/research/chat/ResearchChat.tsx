@@ -33,6 +33,7 @@ import {
   createResearchSession,
   decideApproval,
   generateResearchReport,
+  getAgentRun,
   getCompany,
   getConversation,
   listCompanies,
@@ -411,7 +412,7 @@ function ChatThread({
   const ask = (text: string) => {
     const sent = messageContext(context);
     const body = { message: text, ...(sent ? { context: sent } : {}) };
-    return sendOnce([conversationId, body], (key) => postMessage(conversationId, body, key));
+    return sendOnce([conversationId, scopeIds, body], (key) => postMessage(conversationId, body, key));
   };
   const send = useMutation({
     mutationFn: ask,
@@ -434,7 +435,12 @@ function ChatThread({
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] }),
   });
   const resume = useMutation({
-    mutationFn: (runId: string) => sendOnce([runId, resumes], (key) => resumeAgentRun(runId, key)),
+    mutationFn: async (runId: string) => {
+      const run = await getAgentRun(runId);
+      // Resumed already: only the answer that said so was lost.
+      if (run.status !== "failed") return run;
+      return sendOnce([runId, run.dispatch_version], (key) => resumeAgentRun(runId, key));
+    },
     onSuccess: () => {
       setResumes((n) => n + 1);
       void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });

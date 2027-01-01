@@ -70,6 +70,31 @@ describe("langfuseTraceUrl", () => {
 });
 
 describe("EvalPanels", () => {
+  it("starts the eval of a draft that was saved again anew, though no answer came", async () => {
+    const keys: (string | null)[] = [];
+    serve([operation()]);
+    server.use(
+      http.get(`${REGISTRY}/prompt/research/draft/eval/estimate`, () => HttpResponse.json(estimate(12.5, 300))),
+      http.post(`${REGISTRY}/prompt/research/draft/eval`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return HttpResponse.error();
+      }),
+    );
+    const { client } = renderWithQuery(<EvalPanels operation="research.turn" />);
+    await screen.findByText("≈ INR 12.50; remaining today INR 300.00");
+    const press = async (times: number) => {
+      await userEvent.click(await screen.findByRole("button", { name: "Run eval" }));
+      await waitFor(() => expect(keys).toHaveLength(times));
+    };
+    await press(1);
+    await press(2);
+    expect(keys[1]).toBe(keys[0]);
+    serve([operation({ drafts: [draft({ updated_at: "2026-12-02T11:00:00Z" })] })]);
+    await client.refetchQueries();
+    await press(3);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("shows estimate, the optional judge checkbox and progress", async () => {
     let ops = [operation()];
     const judged: string[] = [];

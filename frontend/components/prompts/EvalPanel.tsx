@@ -294,8 +294,8 @@ function EvalPanel({ operation, draft, reviewOnly, langfuseUrl, pollMs, onApprov
 
   const sendOnce = useSendOnce();
   const start = useMutation({
-    // After another eval, the same one again is a new action.
-    mutationFn: () => sendOnce([draft.kind, draft.name, includeJudge, gate.latest_eval_id],
+    // After another eval, or once the draft was saved again, it is a new action.
+    mutationFn: () => sendOnce([draft.kind, draft.name, draft.version, draft.updated_at, includeJudge, gate.latest_eval_id],
       (key) => startRegistryEval(draft.kind, draft.name, includeJudge, key)),
     onSuccess: async (accepted) => {
       // Watched from the start: even a run that is over by its first read

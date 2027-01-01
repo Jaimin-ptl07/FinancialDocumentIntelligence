@@ -43,7 +43,7 @@ export function RetryProcessing({
   /** This goes away, or has no button left, while the keyboard is in it. */
   onLeave: () => void;
 }) {
-  const { retry, pending } = useRetry(docId);
+  const { retry, pending } = useRetry(docId, processing);
   const [question, setQuestion] = useState<Question | null>(null);
   const [problem, setProblem] = useState<RetryProblem | null>(null);
   const root = useRef<HTMLDivElement>(null);

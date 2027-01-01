@@ -314,6 +314,54 @@ describe("Retry", () => {
     await waitFor(() => expect(pill()).toHaveTextContent("Finished"), { timeout: 4_000 });
   });
 
+  describe("the key that is sent with it", () => {
+    const keysOf = (...replies: (() => Response)[]) => {
+      const keys: (string | null)[] = [];
+      server.use(http.post(`${V1}/reports/d1/processing/retry`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return replies[Math.min(keys.length, replies.length) - 1]();
+      }));
+      return keys;
+    };
+    const stopped = processingIn("stopped", { retry_cost_inr: 0 });
+
+    it("is the same again when no answer came and the Report has not moved", async () => {
+      const keys = keysOf(() => HttpResponse.error());
+      settled(stopped);
+      await press();
+      await screen.findByRole("alert");
+      await press();
+      await waitFor(() => expect(keys).toHaveLength(2));
+      expect(keys[0]).toBeTruthy();
+      expect(keys[1]).toBe(keys[0]);
+    });
+
+    it("is another once the Report has stopped again", async () => {
+      const keys = keysOf(() => {
+        server.use(answers(processingIn("processing")));
+        return HttpResponse.error();
+      });
+      const { client } = settled(stopped);
+      await press();
+      await waitFor(() => expect(pill()).toHaveTextContent("Processing"));
+      client.setQueryData(["processing", "d1"], stopped);
+      await press();
+      await waitFor(() => expect(keys).toHaveLength(2));
+      expect(keys[1]).not.toBe(keys[0]);
+    });
+
+    it("is another for a cost that is accepted anew", async () => {
+      const dearer = processingIn("stopped", { retry_cost_inr: 7 });
+      const keys = keysOf(refused(409, { reason: "cost_not_accepted", processing: dearer }), accepted);
+      settled(stopped);
+      await press();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Accept the cost and retry" })).toBeEnabled(), { timeout: 3_000 });
+      await userEvent.click(screen.getByRole("button", { name: "Accept the cost and retry" }));
+      await waitFor(() => expect(keys).toHaveLength(2));
+      expect(keys[1]).not.toBe(keys[0]);
+    });
+  });
+
   it("shows a Retry that did start though its answer was lost", async () => {
     retries(() => {
       server.use(answers(processingIn("processing")));

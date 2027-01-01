@@ -430,6 +430,56 @@ describe("a stored answer", () => {
     expect(within(alert).getByRole("button", { name: "Resume" })).toBeInTheDocument();
   });
 
+  it("resumes a run that failed again with another key, and one whose answer was lost only once", async () => {
+    handlers(
+      [message({ message_id: "m1", text: "Revenue?", run_id: "r1", run_status: "failed" })],
+      [event(1, "run.started", {}), event(2, "run.failed", { error: "TimeoutError" })],
+    );
+    let run = { run_id: "r1", status: "failed", dispatch_version: 1 };
+    const keys: (string | null)[] = [];
+    server.use(
+      http.get(`${V1}/agent-runs/r1`, () => HttpResponse.json(run)),
+      http.post(`${V1}/agent-runs/r1/resume`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return HttpResponse.error();
+      }),
+    );
+    renderWithQuery(<ResearchChat conversationId="cv1" />);
+    const press = async () => userEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    await press();
+    await waitFor(() => expect(keys).toHaveLength(1));
+    await press();
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[1]).toBe(keys[0]);
+    run = { ...run, dispatch_version: 2 };
+    await press();
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
+  it("asks the same question with another key once the Companies have changed", async () => {
+    handlers([]);
+    const keys: (string | null)[] = [];
+    let companies = ["c1"];
+    server.use(
+      http.get(`${V1}/conversations/cv1`, () => HttpResponse.json({ ...conversation, company_ids: companies })),
+      http.post(`${V1}/conversations/cv1/messages`, ({ request }) => {
+        keys.push(request.headers.get("idempotency-key"));
+        return HttpResponse.error();
+      }),
+    );
+    const { client } = renderWithQuery(<ResearchChat conversationId="cv1" />);
+    await screen.findByRole("button", { name: "Scope: ACME" });
+    await userEvent.type(screen.getByLabelText("Your question"), "What was revenue?{Enter}");
+    await waitFor(() => expect(keys).toHaveLength(1));
+    companies = ["c2"];
+    await client.invalidateQueries({ queryKey: ["conversation", "cv1"] });
+    await screen.findByRole("button", { name: "Scope: BETA" });
+    await userEvent.type(screen.getByLabelText("Your question"), "{Enter}");
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[1]).not.toBe(keys[0]);
+  });
+
   it("says a Conversation did not load, with the server's reason, and tries again", async () => {
     let fail = true;
     handlers([question, stored]);
