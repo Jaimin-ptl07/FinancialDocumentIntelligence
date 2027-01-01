@@ -455,8 +455,9 @@ temperature, heading and snippet. So:
   happens when Postgres is away for longer than the lease.
 - Answers are deleted with their Report. They hold text of it and are never logged.
 
-`fog_mapping` saves its answers in the same way (#221). The cost of `ocr` is not in
-`processing_run.cost_inr` yet.
+`fog_mapping` saves its answers in the same way (#221), and tells an outage from a gap in the
+same way (`documents/pipeline/failed_calls.py`); its short question is `CHECK_QUESTION`. The
+cost of `ocr` is not in `processing_run.cost_inr` yet.
 
 **A Retry fills gaps** (#221, `documents/pipeline/filling.py`). A Processing run with
 `retry_of` set is a Retry. If it covers `semantic` or `fog_mapping`, and the latest result made
@@ -586,7 +587,7 @@ Financial facts projection reads (ADR-0006/0007). They live in
 | `statement_index` | 4 | `basis, ocr, structure` | the statement face pages per basis, found by table content |
 | `note_index` | 3 | `basis, ocr, structure` | per basis: each note ref → its character-offset window, title and the tables inside it (`build_note_index`; the extraction engine still builds its own note map in memory, §9.6) |
 | `fog_objects` | 6 | `note_index, ocr, statement_index, structure` | deterministic FOG objects (lines, values, note links) |
-| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage). A group of lines (a statement or a note) whose call was refused, or failed to the last attempt, is a gap `{"line_groups": [{"basis", "title"}]}`; a failure that may pass is tried again by the step, and three in a row fail it |
+| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage). A group of lines (a statement or a note) whose call was refused, or failed to the last attempt, is a gap `{"line_groups": [{"basis", "title"}]}`; a failure that may pass is tried again by the step, and an outage is waited for (§7.1). There is no limit to the gaps, but if every call failed by a fault of our own the step fails |
 | `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
 | `facts` | 1 | `fog_reason, company_link` | stores the Report's Observations and Financial facts (an effect); a receipt: `status`, `reason`, `observations` |

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     # The stage framework: other modules' stages register into REGISTRY and run
     # with a StageContext; the worker and the company registry resolve and run them.
     from fdi.modules.documents.pipeline.effects import LeaseCheck, effect_access, is_effect
-    from fdi.modules.documents.pipeline.failed_calls import count_failed_call
+    from fdi.modules.documents.pipeline.failed_calls import FailedCalls
     from fdi.modules.documents.pipeline.failures import (
         BreakerRules,
         FailureKind,
@@ -65,6 +65,7 @@ if TYPE_CHECKING:
     from fdi.modules.documents.services.intake import document_key, intake_document
     from fdi.modules.documents.services.outages import stop_waiting_steps
     from fdi.modules.documents.services.processing import (
+        NoSuchRun,
         ReportBusy,
         RequestedRun,
         request_processing,
@@ -81,7 +82,7 @@ _EXPORTS: dict[str, str] = {
     "LeaseCheck": "fdi.modules.documents.pipeline.effects",
     "effect_access": "fdi.modules.documents.pipeline.effects",
     "is_effect": "fdi.modules.documents.pipeline.effects",
-    "count_failed_call": "fdi.modules.documents.pipeline.failed_calls",
+    "FailedCalls": "fdi.modules.documents.pipeline.failed_calls",
     "BreakerRules": "fdi.modules.documents.pipeline.failures",
     "FailureKind": "fdi.modules.documents.pipeline.failures",
     "RetryRules": "fdi.modules.documents.pipeline.failures",
@@ -102,6 +103,7 @@ _EXPORTS: dict[str, str] = {
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
     "stop_waiting_steps": "fdi.modules.documents.services.outages",
+    "NoSuchRun": "fdi.modules.documents.services.processing",
     "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
     "request_processing": "fdi.modules.documents.services.processing",
@@ -139,7 +141,7 @@ __all__ = [
     "RetryRules",
     "StageContext",
     "StepFailure",
-    "count_failed_call",
+    "FailedCalls",
     "effect_access",
     "is_effect",
     "run_stage",
@@ -148,6 +150,7 @@ __all__ = [
     "RegistryRepository",
     # services
     "DispatchLimits",
+    "NoSuchRun",
     "ReportBusy",
     "RequestedRun",
     "StepDispatcher",

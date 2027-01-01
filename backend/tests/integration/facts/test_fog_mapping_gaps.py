@@ -5,6 +5,7 @@ The rules are also covered without a database, in
 tests/unit/facts/test_fog_mapping_answers.py and tests/unit/documents/test_filling.py."""
 
 import asyncio
+import uuid
 from collections.abc import AsyncIterator
 from datetime import date
 from decimal import Decimal
@@ -13,11 +14,12 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
-from fdi.modules.documents import ReportBusy
+from fdi.modules.documents import NoSuchRun, ReportBusy
 from fdi.modules.documents.domain.keys import output_hash
 from fdi.modules.documents.models import PaidAnswer, ProcessingRun, StageRun
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.facts import FinancialFactService
+from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION
 from fdi.modules.facts.models import FinancialObservationRow
 from fdi.modules.facts.stages.fog_mapping import build_mapping
 from fdi.modules.usage.models import LlmUsageEvent
@@ -41,24 +43,26 @@ SPEC = ReportSpec(
     balance_sheet=[Row("Total current assets", None, "1,35,705", "1,23,011"),
                    Row("Short-term obligations", None, "60,914", "53,001")])
 PROFIT, BALANCE = "profit_and_loss", "balance_sheet"
+CHECK = "is Azure there?"
 ANSWERS = {PROFIT: "RFOGRS", BALANCE: "TOTCLR"}
 COST = Decimal("0.3325")  # of one call: (1000 * 2.5 + 100 * 10) / 1e6 USD, at 95 INR
 MISSING_PROFIT = {"line_groups": [{"basis": "consolidated", "title": PROFIT}]}
 
 
 class Model:
-    """An `ExtractorClient`, which fails for the groups in `errors`."""
+    """An `ExtractorClient`, which fails for the questions in `errors`."""
 
     def __init__(self) -> None:
         self.asked: list[str] = []
         self.errors: dict[str, Exception] = {}
 
     def extract(self, *, system: str, user: str, meta: object) -> ExtractResult:
-        group = PROFIT if f"TITLE: {PROFIT}\n" in user else BALANCE
+        group = (CHECK if user == CHECK_QUESTION
+                 else PROFIT if f"TITLE: {PROFIT}\n" in user else BALANCE)
         self.asked.append(group)
         if group in self.errors:
             raise self.errors[group]
-        return ExtractResult({"1": ANSWERS[group]}, LlmCallUsage(
+        return ExtractResult({"1": ANSWERS.get(group)}, LlmCallUsage(
             model="gpt-4o", input_tokens=1000, output_tokens=100, duration_ms=5))
 
 
@@ -166,13 +170,20 @@ async def test_a_temporary_failure_is_tried_again_and_not_stored_as_final(
     assert (first.status, first.error_kind, first.artifact_key) == (
         "failed", "unavailable", None)
     assert await report.queued() == ["fog_mapping"]
-    assert await report.paid_so_far() == (1, 1, COST), "the other answer is kept"
+    assert await report.paid_so_far() == (1, 2, 2 * COST), "an answer, and one only for a sign"
     report.model.errors = {}
     await report.finish_all()
     second = await report.mapping()
     assert (second.status, second.attempt, second.gaps) == ("done", 2, None)
-    assert report.model.asked == [BALANCE, PROFIT, PROFIT]
+    assert report.model.asked == [BALANCE, PROFIT, CHECK, PROFIT]
     assert await report.figures() == {"RFOGRS", "TOTCAR", "TOTCLR"}
+
+
+async def test_a_bug_in_every_call_stops_the_step(report: MappedReport) -> None:
+    report.model.errors = {PROFIT: KeyError("a bug"), BALANCE: KeyError("a bug")}
+    await report.process("fog_mapping")
+    assert set(await report.ends("fog_mapping")) == {"code_error"}
+    assert (await report.run()).outcome == "stopped"
 
 
 async def test_a_refused_group_is_a_gap_and_the_others_keep_their_mapping(
@@ -229,6 +240,19 @@ async def test_two_retries_at_once_are_one_and_ask_once(with_gap: MappedReport) 
     assert with_gap.model.asked == [PROFIT]
     run = await with_gap.run()
     assert (run.retry_of, run.outcome) == (earlier, "with_gaps")
+
+
+async def test_only_a_run_of_the_same_report_can_be_retried(
+    with_gap: MappedReport, session_factory: Any, store: Any
+) -> None:
+    async with session_factory() as s:
+        other = await seed_company(s, store, {"2026": SPEC})
+    another = MappedReport(session_factory, store, other.docs["2026"])
+    foreign = (await with_gap.run()).id
+    for run_id in (foreign, str(uuid.uuid4())):
+        with pytest.raises(NoSuchRun):
+            await another.request("fog_mapping", retry_of=run_id)
+    assert await another.steps() == []
 
 
 async def test_a_retry_does_not_join_another_open_run(with_gap: MappedReport) -> None:

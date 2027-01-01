@@ -99,7 +99,8 @@ EXPECTED: dict[str, tuple[int, str]] = {
     # E2 (#221): a failed call is tried again or named in `gaps`. Without one the body is
     # byte-identical (hashes of the release before: facts/test_fog_mapping_answers.py), and
     # a stored body with failures is filled by a Retry, not by a new version: not bumped.
-    "fog_mapping": (12, "ef226896ce2fa295"),
+    # Nor for the question that tells an outage from a gap: no reply to it is in the body.
+    "fog_mapping": (12, "805e8e18b9f6b575"),
     # S2.2 added `fdi.modules.documents.domain.basis.bases_present` and #57 widened the basis
     # anchors (BasisStage v2). These stages only call `basis_regions`, which
     # is unchanged; a new basis artifact reaches them through their declared

@@ -18,8 +18,9 @@ A call that fails never makes up an answer. The lines it was about stay `unmappe
 reason `model_call_failed`, and the other groups keep their Concepts. If it may be over by the
 next attempt the step fails, and that attempt asks only for what is missing. What is refused,
 or still fails at the last attempt, is a gap: the result names the group, and a Retry asks for
-it again. Three temporary failures in a row are an outage, which never is a gap (`CallTally`).
-There is no limit to the gaps, unlike in `semantic`: most lines need no model.
+it again. An outage never is a gap: `FailedCalls` tells the two apart. There is no limit to
+the gaps, unlike in `semantic`: most lines need no model. Only if every call failed by a fault
+of our own does the step fail, as its gaps would hide that.
 """
 
 from collections.abc import Mapping
@@ -28,8 +29,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 import structlog
 
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.modules.documents import REGISTRY, StageContext, count_failed_call
+from fdi.modules.documents import REGISTRY, FailedCalls, StageContext
 from fdi.modules.facts.domain.fog.concepts import (
     MAX_CANDIDATES,
     ConceptCandidate,
@@ -37,6 +37,7 @@ from fdi.modules.facts.domain.fog.concepts import (
     build_concept_index,
 )
 from fdi.modules.facts.domain.fog.mapping import (
+    CHECK_QUESTION,
     MAP_PROMPT,
     MapUnit,
     Resolution,
@@ -53,7 +54,7 @@ from fdi.modules.facts.domain.fog.mapping import (
 from fdi.modules.facts.domain.fog.memory import MemoryStore
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
-from fdi.shared.llm.paid import CallFailed, CallTally, DirectCalls, PaidCaller
+from fdi.shared.llm.paid import CallFailed, CallsFailed, DirectCalls, PaidCaller
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import UsageAccumulator
 from fdi.shared.serialization import canonical_json_bytes
@@ -97,20 +98,21 @@ class _Questions:
         self, client: object, *, paid: PaidCaller, usage: UsageAccumulator, prompt: Prompt,
         model: ModelChoice | None,
     ) -> None:
-        self._client, self._paid, self._usage = client, paid, usage
+        self._client, self._paid, self._asked = client, paid, 0
         self._system = prompt.text
         self._meta = prompt.meta(Operation.FOG_MAPPING, model=model)
-        self._failed = CallTally[dict[str, str]]()
+        self._failed = FailedCalls[dict[str, str]](
+            STAGE_NAME, source=STAGE_NAME, meta=self._meta, paid=paid, usage=usage,
+            check=lambda: self._send(CHECK_QUESTION).usage)
 
     def ask(self, unit: MapUnit, user: str) -> _Reply | None:
         """The model's reply, or None if the call failed. Raises `CallsFailed` in an outage."""
         def send() -> _Reply:
-            result = self._client.extract(  # type: ignore[attr-defined]
-                system=self._system, user=user, meta=self._meta)
-            reply = _Reply(result.data, result.usage, result.usage is not None)
-            self._failed.succeeded()
+            reply = self._send(user)
+            self._failed.answered()
             return reply
 
+        self._asked += 1
         try:
             return self._paid.call(
                 source=STAGE_NAME, meta=self._meta, request={"user": user}, fn=send,
@@ -119,17 +121,21 @@ class _Questions:
         except CallFailed as failure:
             exc = failure.error
             log.warning("fog_mapping.unit_failed", unit=unit.unit_id, error=type(exc).__name__)
-            if isinstance(exc, ModelCallFailed):
-                self._usage.record_failed(STAGE_NAME, exc.usage(), meta=self._meta,
-                                          error_kind=exc.reason)
-            count_failed_call(
-                self._failed, {"basis": unit.basis, "title": unit.title or unit.unit_id}, exc,
-                stage=STAGE_NAME, paid=self._paid)
+            self._failed.add({"basis": unit.basis, "title": unit.title or unit.unit_id}, exc)
             return None
 
+    def _send(self, user: str) -> _Reply:
+        result = self._client.extract(  # type: ignore[attr-defined]
+            system=self._system, user=user, meta=self._meta)
+        return _Reply(result.data, result.usage, result.usage is not None)
+
     def gaps(self) -> list[dict[str, str]]:
-        """The groups that stay without a reply. Raises `CallsFailed` if another attempt is to
-        ask for some of them."""
+        """The groups that stay without a reply. Raises `CallsFailed` if the service is away,
+        if another attempt is to ask for some of them, or if all failed by our own fault."""
+        self._failed.settle()
+        if self._failed.all_our_own and self._failed.count == self._asked:
+            raise CallsFailed("every call failed, and none through the service"
+                              ) from self._failed.cause
         return self._failed.gaps()
 
 

@@ -26,6 +26,7 @@ from typing import Final, Literal, Self
 from urllib.parse import parse_qs, urlsplit
 
 from fdi.modules.documents.domain.semantic import CHECK_HEADING
+from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION
 from tests.harness.processing.report import analyze_result
 from tests.harness.processing.stand_ins import KILL_CALLER_HEADER
 from tests.harness.processing.waiting import raise_or_note
@@ -67,7 +68,8 @@ def asks_for_a_label(body: bytes) -> bool:
 
 # What only a request has that asks whether Azure answers at all, as it stands in the body.
 # One entry for each step that makes such a check.
-_CHECKS: Final = (json.dumps(f"Heading: {CHECK_HEADING}\n\n").encode(),)
+_CHECKS: Final = (
+    json.dumps(f"Heading: {CHECK_HEADING}\n\n").encode(), json.dumps(CHECK_QUESTION).encode())
 
 
 def is_check(body: bytes) -> bool:

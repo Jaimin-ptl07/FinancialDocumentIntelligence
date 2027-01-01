@@ -45,6 +45,13 @@ class ReportBusy(ValueError):
         super().__init__(f"document {doc_id} is being processed")
 
 
+class NoSuchRun(ValueError):
+    """The run to retry does not exist, or is another Report's."""
+
+    def __init__(self, doc_id: str, run_id: str) -> None:
+        super().__init__(f"document {doc_id} has no Processing run {run_id}")
+
+
 @dataclass(frozen=True)
 class RequestedRun:
     """`created` is False when the request joined a run that was already open.
@@ -74,7 +81,8 @@ async def request_processing(
     With `retry_of`, the Processing run somebody retries, the run is a Retry: a step it
     covers whose result has gaps asks again for what is missing (`pipeline/filling.py`),
     which without it is left as it is. Requests of one Retry share its run. `ReportBusy` is
-    raised while another run is open, as that one would not fill anything.
+    raised while another run is open, as that one would not fill anything, and `NoSuchRun`
+    if `retry_of` is no run of this Report.
 
     With `only`, the run covers exactly those steps: nothing after them, and no repair of
     what they need, so the caller checks first that their inputs are current. It is
@@ -89,9 +97,13 @@ async def request_processing(
     document = await registry.get_document(doc_id, fresh=True)  # deleted while we waited?
     if document is None:
         raise ReportGone(doc_id)
+    if retry_of is not None:
+        retried = await steps.get_run(retry_of)
+        if retried is None or retried.doc_id != doc_id:
+            raise NoSuchRun(doc_id, retry_of)
 
     run = await steps.open_run(doc_id)
-    if run is not None and (only is not None or retry_of and run.retry_of is None):
+    if run is not None and (only is not None or retry_of is not None and run.retry_of is None):
         raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)

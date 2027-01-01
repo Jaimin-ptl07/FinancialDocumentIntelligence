@@ -135,19 +135,20 @@ async def test_only_an_answer_of_this_attempt_shows_that_azure_is_there(
 # --- an outage never becomes a gap (spec §6.1) ----------------------------------------------
 
 
-async def try_on(report: Labelled, health: Health, *, deliveries: int = 20) -> None:
-    """Deliver `semantic`, as the test of Azure while that is away, until it has ended."""
-    for _ in range(deliveries):
-        if "semantic" not in report.queued():
+async def try_on(report: Worker, health: Health, stage: str = "semantic") -> None:
+    """Deliver `stage`, as the test of Azure while that is away, until it has ended, at
+    most 20 times."""
+    for _ in range(20):
+        if stage not in report.queued():
             return
         if health.state(LLM) != "closed":
             health.now = health.rows[LLM].retry_at
-            assert await health.take_test(LLM, report.id_of("semantic"))
-        await report.deliver("semantic")
+            assert await health.take_test(LLM, report.id_of(stage))
+        await report.deliver(stage)
 
 
-def attempts(report: Labelled) -> list[int]:
-    return [s.attempt for s in report.steps if s.stage_name == "semantic"]
+def attempts(report: Worker, stage: str = "semantic") -> list[int]:
+    return [s.attempt for s in report.steps if s.stage_name == stage]
 
 
 async def test_one_stubborn_section_does_not_stop_a_report(

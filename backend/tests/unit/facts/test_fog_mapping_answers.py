@@ -13,17 +13,19 @@ from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.services.processing import ReportBusy
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.extraction.services.extractor.prompting import FakeExtractorClient
+from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION
 from fdi.modules.facts.stages.fog_mapping import FogMappingStage, build_mapping
 from fdi.modules.facts.stages.fog_reason import FogReasonStage
 from fdi.shared.llm.paid import CallsFailed
 from fdi.shared.llm.pricing import LlmCallUsage
-from tests.unit.documents.conftest import health  # noqa: F401
+from tests.unit.documents.conftest import Health, health  # noqa: F401
 from tests.unit.documents.test_failures import from_openai, given_up
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
-from tests.unit.documents.test_semantic_answers import NO_BREAKERS
+from tests.unit.documents.test_semantic_answers import LLM, NO_BREAKERS, attempts, try_on
 from tests.unit.facts import test_fog_mapping_stage as bodies
 
 GROUPS = range(1, 5)
+CHECK = 0  # in `Model.asked`: the question whether Azure is there
 SCHEMA = {"modules": [{
     "module_id": "profit_and_loss", "statement": "profit_and_loss",
     "retrieval_units": [{"unit_id": "RU", "fields": [
@@ -61,8 +63,8 @@ class Model:
 
     def extract(self, *, system: str, user: str, meta: object) -> ExtractResult:
         title = re.search(r"TITLE: Group (\d)", user)
-        assert title is not None
-        self.asked.append(n := int(title[1]))
+        assert title is not None or user == CHECK_QUESTION
+        self.asked.append(n := int(title[1]) if title else CHECK)
         return ExtractResult(self.reply(n), LlmCallUsage("m", 1, 1, 1))
 
     def fails(self, *groups: int, error: Exception) -> None:
@@ -221,6 +223,102 @@ async def test_a_group_that_still_fails_at_the_end_is_a_gap(report: Mapped) -> N
     assert report.model.asked == [1, 2, 3, 4, 2, 2, 2, 2]
 
 
+# --- an outage never becomes a gap, as in test_semantic_answers.py ---------------------------
+
+
+async def test_one_stubborn_group_becomes_a_gap(report: Mapped, health: Health) -> None:  # noqa: F811
+    report.model.fails(2, error=given_up("timeout"))
+    await try_on(report, health, "fog_mapping")
+    assert attempts(report, "fog_mapping") == [1, 2, 3, 4, 5]
+    assert report.ends()[-1] == "done" and report.of("fog_mapping")[-1].gaps == gap(2)
+    assert report.model.asked == [1, 2, 3, 4] + [2, CHECK] * 4
+    assert len(report.answers) == 3, "the sign is no answer of the Report"
+    assert health.state(LLM) == "closed"
+
+
+@pytest.mark.parametrize("away_from", [1, 2, 5])
+async def test_an_outage_is_waited_out_whatever_is_left_to_ask(
+    report: Mapped, health: Health, away_from: int  # noqa: F811
+) -> None:
+    def reply(n: int) -> Mapping[str, object]:
+        if n == 2 or attempts(report, "fog_mapping")[-1] >= away_from:
+            raise given_up("timeout")
+        return {"1": f"C{n}"}
+
+    report.model.reply = reply
+    await try_on(report, health, "fog_mapping")
+    assert report.queued() == ["fog_mapping"] and health.state(LLM) == "open"
+    assert attempts(report, "fog_mapping")[-1] <= max(3, away_from)
+    report.model.recovers()
+    await try_on(report, health, "fog_mapping")
+    assert report.ends()[-1] == "done" and report.of("fog_mapping")[-1].gaps is None
+    assert report.tags() == WHOLE
+
+
+async def test_three_stubborn_groups_apart_are_no_outage(
+    report: Mapped, health: Health  # noqa: F811
+) -> None:
+    """From the second attempt on only a saved answer lies between them."""
+    report.model.fails(1, 2, 4, error=given_up("timeout"))
+    await try_on(report, health, "fog_mapping")
+    assert attempts(report, "fog_mapping") == [1, 2, 3, 4, 5]
+    assert report.ends()[-1] == "unavailable"
+    assert report.model.asked == [1, 2, 3, 4, CHECK] + [1, 2, 4, CHECK] * 4
+
+
+async def test_a_refusal_is_a_sign_too(report: Mapped, health: Health) -> None:  # noqa: F811
+    def reply(n: int) -> Mapping[str, object]:
+        if n in (1, 2):
+            raise given_up("timeout") if n == 1 else from_openai(400)
+        return {"1": f"C{n}"}
+
+    report.model.reply = reply
+    await try_on(report, health, "fog_mapping")
+    assert report.of("fog_mapping")[-1].gaps == gap(1, 2)
+    assert CHECK not in report.model.asked
+
+
+async def test_a_check_is_on_record_whether_it_is_answered_or_not(report: Mapped) -> None:
+    report.model.fails(4, error=given_up("timeout"))
+    before = len(report.charges)
+    await report.deliver("fog_mapping")
+    assert report.model.asked == [1, 2, 3, 4, CHECK]
+    assert len(report.charges) - before == 5
+    report.model.fails(4, CHECK, error=given_up("timeout"))
+    await report.deliver("fog_mapping")
+    assert report.model.asked[5:] == [4, CHECK] and len(report.charges) - before == 7
+
+
+# --- a fault of our own -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("error", "kind"), [
+    (KeyError("a bug"), "code_error"), (MemoryError(), "resource")])
+async def test_a_step_whose_every_call_failed_by_our_own_fault_fails(
+    report: Mapped, error: Exception, kind: str
+) -> None:
+    """Its gaps would look like something Azure had refused, and nobody would look."""
+    report.model.fails(*GROUPS, error=error)
+    await report.drain()
+    assert set(report.ends()) == {kind} and CHECK not in report.model.asked
+    assert not any("/fog_mapping/" in key for key in report.store.objects)
+
+
+@pytest.mark.parametrize("others", ["answered", "refused"])
+async def test_one_such_call_among_others_is_a_gap(report: Mapped, others: str) -> None:
+    def reply(n: int) -> Mapping[str, object]:
+        if n == 2:
+            raise KeyError("a bug")
+        if others == "refused":
+            raise from_openai(400)
+        return {"1": f"C{n}"}
+
+    report.model.reply = reply
+    await report.drain()
+    assert report.ends() == ["done"] and "li:5:0" in report.tags()
+    assert report.of("fog_mapping")[-1].gaps == (gap(2) if others == "answered" else gap(*GROUPS))
+
+
 @pytest.mark.parametrize("reply", [{}, {"1": "NO_SUCH_CONCEPT"}, {"1": 7}, {"other": "C1"}])
 async def test_a_reply_that_is_no_use_is_not_paid_for_again(
     report: Mapped, reply: Mapping[str, object]
@@ -322,7 +420,7 @@ async def test_an_outage_during_a_retry_keeps_the_earlier_result(with_gap: Mappe
     with_gap.model.recovers()
     await with_gap.drain()
     assert with_gap.ends()[1:] == ["unavailable", "done"]
-    assert with_gap.model.asked == [2, 2] and with_gap.tags() == WHOLE
+    assert with_gap.model.asked == [2, CHECK, 2] and with_gap.tags() == WHOLE
 
 
 async def test_a_retry_does_not_join_a_run_that_is_none(with_gap: Mapped) -> None:
@@ -349,6 +447,7 @@ async def test_a_lost_result_is_made_again_from_the_answers(report: Mapped) -> N
     await report.drain()
     assert report.ends() == ["done", "done"]
     assert report.ends("fog_reason") == ["done", "missing_input", "done"]
+    assert (report.runs[-1].outcome, report.runs[-1].gaps) == ("complete", None)
     assert report.model.asked == [1, 2, 3, 4]
 
 
