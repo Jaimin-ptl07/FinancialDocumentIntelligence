@@ -11,6 +11,7 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.usage import UsageRepository
 
 
@@ -190,7 +191,14 @@ class DocumentRepository:
         ON DELETE CASCADE, so children are deleted explicitly before their
         parents -- usage events (costing feature) before stage_run (they FK
         to it), stage_run before document (deleting document first would
-        violate every one of these FKs)."""
+        violate every one of these FKs).
+
+        Under the Report's lock, like every write about its steps. A step that ends
+        meanwhile would else queue another between these deletes, and the last one
+        would fail for it. Whoever waited for the lock finds no row, and writes none.
+
+        Call it last: no step of the Report can start or end until the caller commits."""
+        await RegistryRepository(self._s).lock_document(doc_id)
         # Usage's rows go through usage's repository (R10.1), still first.
         await UsageRepository(self._s).delete_for_document(doc_id)
         await self._s.execute(

@@ -571,7 +571,9 @@ the step is done with the gap `awaiting_confirmation`, the Processing run ends
 claims of the lane. The projection has to lock Companies first, as it recomputes their
 facts; it therefore only *tries* the Report's lock, and lets go of everything and starts
 again when somebody else holds it. Steps, requests for them and corrections keep to this
-order. Deleting a Report does not take its lock yet (#223).
+order. So does deleting a Report: after its files and vectors, which can take long, and
+before its rows. A step at work then finds no row to end, as if it had lost its lease, and
+writes none. The result it had just made can stay behind in MinIO (#223).
 
 Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
 that one fails).

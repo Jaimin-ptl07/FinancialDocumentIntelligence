@@ -81,7 +81,7 @@ async def request_processing(
         raise ValueError(f"only {sorted(only)}, which does not include {from_stage!r}")
     registry, steps = RegistryRepository(s), StepRepository(s)
     await registry.lock_document(doc_id)
-    document = await registry.get_document(doc_id)
+    document = await registry.get_document(doc_id, fresh=True)  # deleted while we waited?
     if document is None:
         raise ReportGone(doc_id)
 

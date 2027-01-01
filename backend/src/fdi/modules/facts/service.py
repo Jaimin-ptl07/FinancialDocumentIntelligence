@@ -24,7 +24,7 @@ That transaction also holds the Report's lock, so what an Invitee corrects while
 projection is being made is seen before it is written. Steps, requests and corrections
 take the Report's lock first and may then wait for a Company, so here, where the Companies
 come first, the Report's is only tried: a transaction that never waits for it cannot
-deadlock on it. Deleting a Report does not take its lock yet (#223).
+deadlock on it. Deleting a Report takes it too, once its files and search entries are gone.
 """
 
 from __future__ import annotations
