@@ -60,3 +60,13 @@ def test_a_result_that_cannot_name_its_gaps_is_not_filled() -> None:
     old = {"sections": [], "unnamed": 2}
     assert not can_be_filled(old) and not can_be_filled(None) and can_be_filled(GAPS)
     assert key(made(old), retry_run="retry") == STANDARD
+
+
+@pytest.mark.parametrize(("sections", "invalid", "fillable"), [
+    (["A", "B"], 2, False), (["A", "B"], 1, True), (["A"], 0, True)])
+def test_a_gap_with_a_saved_answer_of_no_use_cannot_be_filled(
+    sections: list[str], invalid: int, fillable: bool
+) -> None:
+    gaps = {"sections": sections, "invalid_answers": invalid}
+    assert can_be_filled(gaps) is fillable
+    assert (key(made(gaps), retry_run="retry") == fill(1)) is fillable

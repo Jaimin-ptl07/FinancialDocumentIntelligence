@@ -39,6 +39,7 @@ from fdi.modules.documents.domain.semantic import (
     build_snippet,
 )
 from fdi.modules.documents.pipeline.failed_calls import FailedCalls
+from fdi.modules.documents.pipeline.filling import INVALID_ANSWERS
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.ports.semantic import SemanticClient
@@ -109,6 +110,7 @@ class SemanticStage:
             else []
         )
         tolerance = failure_tolerance(len(sections))
+        invalid_answers = 0
         paid = cast("PaidCaller", ctx.services.get("paid_calls") or DirectCalls(usage))
         meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
 
@@ -147,6 +149,7 @@ class SemanticStage:
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
                 )
+                invalid_answers += isinstance(failure, NotALabel)
                 failed.add(heading, exc)
                 if failed.count > tolerance:
                     failed.settle()
@@ -175,7 +178,11 @@ class SemanticStage:
             "failed_sections": len(gaps),
         }
         # Only then: a result without failures keeps the form, and the hash, it always had.
-        return body | {"gaps": {"sections": gaps}} if gaps else body
+        if not gaps:
+            return body
+        # Another attempt reads a saved reply again, so a Retry cannot fill these.
+        unfillable = {INVALID_ANSWERS: invalid_answers} if invalid_answers else {}
+        return body | {"gaps": {"sections": gaps} | unfillable}
 
     def gaps(self, body: object) -> Mapping[str, object] | None:
         """The headings of the sections without a label of their own. A result from before

@@ -26,6 +26,7 @@ from fdi.modules.documents.repositories.steps import StepRepository
 
 _MADE_AGAIN: Final = "made_again"
 _NOT_PAID_AGAIN: Final = "not_paid_again"
+_TO_PAY_FOR: Final = "to_pay_for"
 
 
 async def lost_results(
@@ -68,7 +69,11 @@ async def make_again(
     earlier = await _noted(steps, run.id, _MADE_AGAIN)
     again = set(lost) - earlier
     unsettled = resolver.unsettled(history)
-    if not again or PAID_STAGES.intersection(lost).difference(free) or any(
+    if to_pay := PAID_STAGES.intersection(lost).difference(free):
+        # Only a person may ask for these, and is told first what they cost.
+        noticed_by.gaps = {_TO_PAY_FOR: sorted(to_pay)}
+        return
+    if not again or any(
             not unsettled.isdisjoint(resolver.dependencies(name)) for name in again):
         return
     # With them goes what leads to the step, and what was current and is overtaken now.
@@ -99,6 +104,11 @@ async def allow_paying(steps: StepRepository, run_id: str, asked_for: Collection
 async def _noted(steps: StepRepository, run_id: str, what: str) -> set[str]:
     return {name for row in await steps.failures(run_id, FailureKind.MISSING_INPUT)
             for name in _names(row, what)}
+
+
+def to_pay_for(gaps: Mapping[str, object] | None) -> frozenset[str]:
+    """Of a step that stopped: the results it has lost that cost money to make again."""
+    return frozenset(cast("list[str]", (gaps or {}).get(_TO_PAY_FOR, [])))
 
 
 def _names(row: StageRun, what: str) -> list[str]:

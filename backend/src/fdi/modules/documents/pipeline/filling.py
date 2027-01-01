@@ -6,15 +6,24 @@ From then on it is the result for these inputs, also when the Report is reproces
 input hash recorded with both is the same, for both are made from the same inputs."""
 
 from collections.abc import Mapping, Sequence
+from typing import Final
 
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.domain.run_facts import CompletedRun
 
+# In a result's gaps: how many of them were answered, with something that is no answer.
+INVALID_ANSWERS: Final = "invalid_answers"
+
 
 def can_be_filled(gaps: Mapping[str, object] | None) -> bool:
     """Whether a Retry asks only for what is missing. Not for a result from before answers
-    were saved, which cannot name its gaps: all of it would be paid for again."""
-    return bool(gaps) and "unnamed" not in (gaps or {})
+    were saved, which cannot name its gaps: all of it would be paid for again. Nor where
+    every gap has a saved answer that is of no use, which would only be read again."""
+    if not gaps or "unnamed" in gaps:
+        return False
+    named = sum(len(items) for items in gaps.values() if isinstance(items, list))
+    invalid = gaps.get(INVALID_ANSWERS, 0)
+    return not isinstance(invalid, int) or named > invalid
 
 
 def result_key(
