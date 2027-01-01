@@ -255,11 +255,15 @@ re-reads, and returns the winner's row rather than failing the request.
 **An upload into a Batch** (form field `batch_id`, admins only, #227) queues `ocr` too, but
 it waits until the Batch is started. It does not count against the daily upload limit; each
 API process stores 4 of them at a time. Reports that FDI holds already are added with
-`POST /api/v1/batches/{id}/reports`, and then only what they lack is made: steps that never
+`POST /api/v1/batches/{id}/reports`, or by uploading the same PDF again with `batch_id`
+(`batch_refused` in the reply says why one was not). Then only what they lack is made: steps that never
 finished or stopped, and sections or lines that `semantic` and `fog_mapping` had to leave
-out. What is finished stays, whatever prompt, model or stage version made it. While the Batch
-is a draft or paused, any other request to process one of its Reports gets a 409 that names
-it.
+out. What is finished stays, whatever prompt, model or stage version made it. So does a
+result with gaps if its prompt, model or version has changed since and its inputs have not:
+to fill them would pay for the whole step again (`kept_result` in `pipeline/filling.py`).
+While the Batch is a draft or paused, any other request to process one of its Reports gets a
+409 that names it, also the free one that follows a corrected Company or Fiscal year. While
+it runs, only a request that would add a step that costs money does.
 
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself

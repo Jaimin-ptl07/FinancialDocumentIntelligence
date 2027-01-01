@@ -5,16 +5,39 @@ The fuller result has a key of its own: the earlier one is neither reused nor ov
 From then on it is the result for these inputs, also when the Report is reprocessed. The
 input hash recorded with both is the same, for both are made from the same inputs."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.domain.run_facts import CompletedRun
+from fdi.modules.documents.pipeline.resolver import RunHistory
 
 
 def can_be_filled(gaps: Mapping[str, object] | None) -> bool:
     """Whether a Retry asks only for what is missing. Not for a result from before answers
     were saved, which cannot name its gaps: all of it would be paid for again."""
     return bool(gaps) and "unnamed" not in (gaps or {})
+
+
+def kept_result(
+    history: RunHistory, stage: str, deps: Collection[str], *, version: int, input_hash: str
+) -> CompletedRun | None:
+    """The result a Batch leaves as it is, gaps and all: made from the same inputs as now, but
+    by another prompt, model or version. Saved answers belong to those, so filling its gaps
+    would pay for all of it again. None if there is no such result.
+
+    `input_hash` covers inputs and prompt alike. Which of them differs is told from the
+    results the dependencies held when this one was begun."""
+    if not (runs := history.get(stage)):
+        return None
+    latest = runs[-1]
+    if (latest.stage_version, latest.input_hash) == (version, input_hash):
+        return None
+
+    def unchanged(dep: str) -> bool:
+        then = [r for r in history.get(dep, ()) if r.finished_at <= latest.began_at]
+        return bool(then) and then[-1].output_hash == history[dep][-1].output_hash
+
+    return latest if all(map(unchanged, deps)) else None
 
 
 def result_key(

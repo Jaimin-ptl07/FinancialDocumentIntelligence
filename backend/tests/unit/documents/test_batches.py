@@ -2,7 +2,7 @@
 what a Report added to one is missing. On Postgres, with its locks and the routes, in
 tests/integration/documents/test_batches.py."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -12,13 +12,13 @@ from fdi.modules.documents.domain.batch import BatchStatus, batch_share
 from fdi.modules.documents.domain.health import BreakerState
 from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline import step as step_module
-from fdi.modules.documents.pipeline.failures import Service
+from fdi.modules.documents.pipeline.failures import FailureKind, Service, StepFailure
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.batches import BatchRow
 from fdi.modules.documents.services import paid_calls, processing
 from fdi.modules.documents.services.batches import what_is_missing
-from fdi.modules.documents.services.processing import HeldByBatch
+from fdi.modules.documents.services.processing import HeldByBatch, ReportBusy
 from fdi.shared.llm.call import Operation, Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.unit.documents.conftest import Health
@@ -64,8 +64,9 @@ class Batch:
         return self.status in (BatchStatus.DRAFT, BatchStatus.PAUSED)
 
     async def holding(self, batch_id: str) -> BatchRow | None:
-        if not await self.holds(""):
-            return None
+        return await self.get(batch_id) if await self.holds("") else None
+
+    async def get(self, batch_id: str) -> BatchRow:
         return BatchRow(batch_id, "Ten banks", "admin", self.status, None, None,  # type: ignore
                         datetime(2027, 1, 1, tzinfo=UTC), None, None)
 
@@ -81,14 +82,19 @@ def batch(monkeypatch: pytest.MonkeyPatch) -> Batch:
     return batch
 
 
+def made_of(worker: Worker, *stages: Stage) -> None:  # noqa: F811
+    worker.stages = {stage.name: stage for stage in stages}
+    worker.registry = StageRegistry()
+    for stage in stages:
+        worker.registry.register(stage)
+    worker.resolver = DagResolver(worker.registry.all())
+
+
 @pytest.fixture
 async def asking(worker: Worker, batch: Batch) -> Asking:  # noqa: F811
     """`semantic` is queued, in a run of the Batch."""
     stage = Asking()
-    worker.stages = {"semantic": stage}
-    worker.registry = StageRegistry()
-    worker.registry.register(stage)
-    worker.resolver = DagResolver(worker.registry.all())
+    made_of(worker, stage)
     await worker.request("semantic")
     worker.runs[-1].batch_id = "batch"
     return stage
@@ -123,6 +129,26 @@ async def test_a_pause_stops_a_step_after_the_call_it_is_in(
     assert asking.asked == [0, 1, 2, 3, 4], "nothing is asked twice"
     assert [(s.status, s.attempt) for s in worker.steps] == [("done", 1)]
     assert worker.runs[-1].outcome == "complete"
+
+
+async def test_a_pause_in_the_last_attempt_does_not_end_the_step(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    """Nor is it asked for twice, when somebody asked again while it ran."""
+    worker.steps[-1].attempt = 5
+
+    def pause(n: int) -> None:
+        batch.status = BatchStatus.PAUSED
+        worker.steps[-1].rerun_requested = True
+
+    asking.before = pause
+    await worker.deliver("semantic")
+    [step] = worker.steps
+    assert (step.status, step.attempt, step.rerun_requested) == ("queued", 5, False)
+    batch.status, asking.before = BatchStatus.RUNNING, lambda n: None
+    await worker.deliver("semantic")
+    assert [(s.status, s.attempt) for s in worker.steps] == [("done", 5)]
+    assert asking.asked == [0, 1, 2, 3, 4] and worker.runs[-1].outcome == "complete"
 
 
 @pytest.mark.parametrize("answered", [False, True])
@@ -185,6 +211,115 @@ async def test_a_request_for_a_report_that_is_held_names_the_batch(
         await worker.request("semantic", retry=True)
     batch.status = BatchStatus.RUNNING
     assert not (await worker.request("semantic")).created, "it joins what is under way"
+
+
+async def test_a_request_may_not_add_what_costs_money_to_a_batch(
+    worker: Worker, batch: Batch  # noqa: F811
+) -> None:
+    """A step that is free joins, and so does one the Batch is to make anyway."""
+    made_of(worker, Stage("ast"), Stage("semantic", "ast"), Stage("chunks", "semantic"))
+    await worker.request("ast")
+    worker.runs[-1].batch_id = "batch"
+    assert not (await worker.request("semantic")).created
+    worker.runs[-1].requested_steps = []
+    await worker.deliver("ast")
+    assert not (await worker.request("semantic")).created
+    await worker.deliver("semantic")
+    assert not (await worker.request("chunks")).created
+    before = worker.queued()
+    for stage in ("semantic", "ast"):
+        with pytest.raises(HeldByBatch, match='"Ten banks", which is running'):
+            await worker.request(stage)
+    assert worker.queued() == before and worker.runs[-1].requested_steps == []
+
+
+async def test_nobody_else_s_retry_joins_the_one_of_a_batch(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    worker.runs[-1].retry_of = "earlier"
+    with pytest.raises(ReportBusy):
+        await worker.request("semantic", retry=True)
+
+
+# --- a prompt or model that changed since --------------------------------------------------
+
+
+class Pinned(Stage):
+    """Its prompt is `pin`. Its result has `missing`."""
+
+    def __init__(self, name: str, *deps: str) -> None:
+        super().__init__(name, *deps)
+        self.pin, self.missing = "old", {}  # type: ignore[var-annotated]
+
+    def key_material(self, services: Mapping[str, object]) -> str:
+        return self.pin
+
+    def gaps(self, body: object) -> Mapping[str, object] | None:
+        return self.missing or None
+
+
+@pytest.fixture
+async def read(worker: Worker, batch: Batch) -> Worker:  # noqa: F811
+    """A Report whose `semantic` has a gap. Since then both prompts have changed."""
+    stages = Stage("ast"), Pinned("semantic", "ast"), Pinned("fog_mapping", "semantic")
+    made_of(worker, *stages)
+    stages[1].missing = {"sections": ["S1"]}
+    await worker.request("ast")
+    await worker.drain()
+    assert worker.runs[-1].outcome == "with_gaps"
+    stages[1].pin = stages[2].pin = "new"
+    return worker
+
+
+async def in_a_batch(worker: Worker, stage: str) -> None:  # noqa: F811
+    await worker.request(stage)
+    worker.runs[-1].batch_id = "batch"
+    await worker.drain()
+
+
+def calls(worker: Worker) -> list[int]:  # noqa: F811
+    return [stage.calls for stage in worker.stages.values()]
+
+
+async def test_a_batch_leaves_a_gap_whose_prompt_has_changed(read: Worker) -> None:
+    """To fill it would pay for every section again, and then for every line."""
+    await in_a_batch(read, "semantic")
+    assert calls(read) == [1, 1, 1]
+    first, last = [s for s in read.steps if s.stage_name == "semantic"]
+    assert (last.status, last.artifact_key, last.output_hash, last.gaps) == (
+        "done", first.artifact_key, first.output_hash, {"sections": ["S1"]})
+    assert (last.input_hash, last.stage_version) == (first.input_hash, first.stage_version)
+    assert read.runs[-1].outcome == "with_gaps"
+    assert read.runs[-1].gaps == {"semantic": {"sections": ["S1"]}}
+
+
+async def test_everybody_else_gets_the_new_prompt(read: Worker) -> None:
+    await read.request("semantic")
+    await read.drain()
+    assert calls(read) == [1, 2, 2]
+
+
+async def test_an_old_result_is_not_kept_for_other_sections(read: Worker) -> None:
+    """The gap is the same, but the Report was split anew since."""
+    read.stages["ast"].output = read.stages["semantic"].output = {"made": "otherwise"}
+    read.stages["ast"].version = 2  # type: ignore[misc]
+    await in_a_batch(read, "ast")
+    assert calls(read) == [2, 2, 2]
+
+
+async def test_a_step_that_stopped_is_made_with_the_new_prompt(read: Worker) -> None:
+    """Somebody had asked for that."""
+    def fail() -> None:
+        raise StepFailure(FailureKind.REFUSED, "no")
+
+    semantic = read.stages["semantic"]
+    semantic.asks = fail
+    await read.request("semantic")
+    await read.drain()
+    semantic.asks = lambda: None
+    tried = semantic.calls
+    await in_a_batch(read, "semantic")
+    assert semantic.calls == tried + 1
 
 
 # --- what a Report is missing ------------------------------------------------------------

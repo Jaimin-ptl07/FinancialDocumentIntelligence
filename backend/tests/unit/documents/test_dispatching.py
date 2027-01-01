@@ -434,6 +434,11 @@ class Recovery(Report):
     async def try_lock_document(self, doc_id: str) -> bool:
         return not self.busy
 
+    another_sweeps = False
+
+    async def try_lock_sweep(self) -> bool:
+        return not self.another_sweeps
+
     async def lost_steps(self, *, step_id: str | None = None, **_: object) -> list[LostStep]:
         return [LostStep(s.id, s.processing_run_id or "", s.doc_id, s.stage_name, s.attempt,
                          "", self.lost[s.id])
@@ -467,6 +472,13 @@ def report(monkeypatch: pytest.MonkeyPatch) -> Recovery:
         monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
         monkeypatch.setattr(module, "StepRepository", lambda s: s)
     return Recovery()
+
+
+async def test_a_second_sweep_leaves_the_work_to_the_first(report: Recovery) -> None:
+    await report.request("a")
+    report.lose("a")
+    report.another_sweeps = True
+    assert await report.sweep() == 0 and report.attempts("a") == [(1, "running", None)]
 
 
 async def test_a_lost_step_gets_another_attempt_and_its_run_stays_open(report: Recovery) -> None:

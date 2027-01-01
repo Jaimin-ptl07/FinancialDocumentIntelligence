@@ -422,9 +422,12 @@ path from step 5.
   `batch_router.py`). Its first steps are queued from the start and stay there while the
   Batch is a draft or paused: `held_back` in `repositories/batches.py` is the one definition
   of that, used by the dispatcher, the claim and the check for steps that waited a day. A
-  step that makes paid calls also asks before each (`PaidCalls._ask_batch`), and gives its
-  place back as if the attempt had not begun (`StepYield`). Everyday steps are sent first,
-  and Batches leave one place free (`batch_share`). The Batch finishes in the transaction
+  step also asks before each paid call and each PDF it sends (`ask_batch` in
+  `services/paid_calls.py`), and gives its place back as if the attempt had not begun
+  (`StepYield`). Everyday steps are sent first, and Batches leave one place free
+  (`batch_share`) and go Report by Report (`open_steps` in `repositories/dispatch.py`). A
+  request from outside the Batch joins its run only if that costs the Batch nothing more
+  (`_refuse_to_spend` in `services/processing.py`). The Batch finishes in the transaction
   that ends its last Processing run.
   Locks are taken in this order: the Report, a step's row, the claims of the lane, services'
   rows, the Batch's row. Whoever holds the last waits for nothing more.

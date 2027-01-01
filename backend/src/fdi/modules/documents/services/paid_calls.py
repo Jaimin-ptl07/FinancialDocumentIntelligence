@@ -99,6 +99,15 @@ def save_in_time[T](
             last_try = not _still_ours(lease)
 
 
+def ask_batch(lease: LeaseThread, step: ClaimedStep) -> None:
+    """Call it before everything that costs money in a Batch: each new question to a model,
+    and each PDF sent to OCR. Only here is it asked whether the Batch may go on. If not, the
+    step gives its place back (`StepYield`)."""
+    reason = save_in_time(lease, step.id, lambda s: BatchRepository(s).why_stop(step.id))
+    if reason is not None:
+        raise StepYield(reason)
+
+
 def _still_ours(lease: LeaseThread) -> bool:
     """Waits for the next renewal if the lease is not safe: this is work already done."""
     try:
@@ -197,15 +206,9 @@ class PaidCalls:
 
         self._record(write, charge)
 
-    def _ask_batch(self) -> None:
-        """Every new call passes here, and only here is it asked whether the Batch may go
-        on."""
-        if self._in_batch and (reason := self._in_time(
-                lambda s: BatchRepository(s).why_stop(self._step.id))) is not None:
-            raise StepYield(reason)
-
     def _send[T](self, fn: Callable[[], T]) -> T:
-        self._ask_batch()
+        if self._in_batch:
+            ask_batch(self._lease, self._step)
         self._lease.check()
         try:
             with before_each_send(self._lease.check):  # one call may be several requests

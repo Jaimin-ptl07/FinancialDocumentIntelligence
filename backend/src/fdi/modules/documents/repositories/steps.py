@@ -186,6 +186,15 @@ class StepRepository:
         )
         return {row.stage_name: row for row in rows}
 
+    async def last_attempt_before(self, run_id: str, doc_id: str, stage: str) -> StageRun | None:
+        """The Report's last attempt at the step in another run than this one."""
+        last: StageRun | None = await self._s.scalar(
+            select(StageRun)
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage,
+                   StageRun.processing_run_id.is_distinct_from(run_id))
+            .order_by(StageRun.created_at.desc(), StageRun.id.desc()).limit(1))
+        return last
+
     async def get_step(self, step_id: str) -> StageRun | None:
         return await self._s.get(StageRun, step_id, populate_existing=True)
 

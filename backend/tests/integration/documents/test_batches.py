@@ -23,6 +23,7 @@ from fdi.modules.documents import (
     repair_runs,
     stop_waiting_steps,
 )
+from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.models import ServiceHealth, StageRun
 from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.repositories.batches import BatchReport, BatchRepository, BatchRow
@@ -31,8 +32,11 @@ from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services import batches as service
 from fdi.modules.documents.services.batches import Added
 from fdi.modules.identity.repository import UserRepository
+from fdi.modules.llmops import PinnedVersions
+from fdi.shared.llm.call import Prompt
 from tests.integration.companies.test_company_filings_api import (  # noqa: F401
     create_company,
+    pdf,
     started,
     upload,
 )
@@ -347,6 +351,49 @@ async def test_a_batch_step_is_not_claimed_beyond_its_share(new_report, new_batc
     assert len(await everyday.deliver("a", running_limit=2)) == 2
 
 
+async def test_a_batch_goes_report_by_report(new_report, new_batch, broker: Broker) -> None:
+    """Paused halfway, it leaves Reports that are finished, not many that were only read."""
+    first, second = [await new_report(request=None) for _ in range(2)]
+    batch = await new_batch(first)
+    await batch.add(second)
+    await batch.start()
+    await first.set_step("a", available_at=ago(60))
+    await second.set_step("a", available_at=ago(3600))
+
+    async def sent() -> str:
+        """The one step that is sent now, by its Report and name."""
+        assert await send(first, broker) == 1
+        [name] = [f"{which}.{step.stage_name}"
+                  for which, report in (("first", first), ("second", second))
+                  for step in await report.steps() if step.id == broker.messages[-1]]
+        return name
+
+    assert await sent() == "first.a", "it was added first, though it is due for less long"
+    await first.deliver("a")
+    following = await sent()
+    assert following in ("first.b", "first.c"), "before the other Report is even begun"
+    other = {"first.b": "c", "first.c": "b"}[following]
+    await first.deliver(following[-1])
+
+    await first.set_step(other, available_at=ago(-3600))
+    assert await sent() == "second.a", "a Report that waits for an attempt holds up no other"
+    await second.deliver("a")
+    await first.set_step(other, available_at=ago(0))
+    assert await sent() == f"first.{other}"
+
+
+async def test_a_batch_step_nobody_claims_keeps_no_other_out(
+    new_report, new_batch, broker: Broker
+) -> None:
+    first, second = [await new_report(request=None) for _ in range(2)]
+    batch = await new_batch(first)
+    await batch.add(second)
+    await batch.start()
+    await first.set_step("a", dispatched_at=ago(DAY))
+    assert await send(first, broker) == 1
+    assert broker.messages == [(await second.steps("a"))[0].id]
+
+
 # --- what a Batch makes --------------------------------------------------------------------
 
 
@@ -392,6 +439,38 @@ async def test_gaps_are_filled_in_a_batch(labelled: Labelled, new_batch) -> None
     assert await batch.status() == "finished"
 
 
+async def test_a_gap_is_left_if_the_prompt_has_changed_since(
+    labelled: Labelled, new_batch
+) -> None:
+    """Every section would be paid for again: the saved answers belong to the old prompt."""
+    await labelled.request("ast")
+    await labelled.deliver("ast")
+    labelled.client.before = at("S1", raising(from_openai(400)))
+    old = await labelled.label()
+    await labelled.deliver("chunks")
+    labelled.client.before, labelled.client.asked = (lambda heading: None), []
+    newer = Prompt(CLASSIFY_PROMPT.name, 2, "another prompt")
+
+    class Registry:
+        async def pin(self) -> PinnedVersions:
+            return PinnedVersions({newer.name: newer}, {}, frozenset({newer.name}))
+
+    labelled.services["llm_registry"] = Registry()
+
+    batch = await new_batch(labelled, running=True)
+    kept = await labelled.label()
+    assert (kept.status, kept.gaps, kept.artifact_key, kept.input_hash, kept.stage_version) == (
+        "done", {"sections": ["S1"]}, old.artifact_key, old.input_hash, old.stage_version)
+    assert kept.id != old.id and labelled.client.asked == []
+    await labelled.drain()
+    assert labelled.stages["chunks"].calls == 1, "its input is the same"
+    assert await labelled.outcome() == "with_gaps" and await batch.status() == "finished"
+
+    await labelled.request("semantic")
+    assert (await labelled.label()).gaps is None
+    assert labelled.client.asked == ["S0", "S1", "S2", "S3", "S4"], "asked for by a person"
+
+
 async def test_a_complete_or_busy_report_is_refused_with_the_reason(
     new_report, new_batch
 ) -> None:
@@ -428,6 +507,60 @@ async def test_a_request_for_a_held_report_starts_nothing(
     await (batch.resume if paused else batch.start)()
     await report.request("a")
     assert await report.statuses() == before, "it joins what the Batch has queued"
+
+
+async def test_others_do_not_spend_a_running_batch_s_money(
+    labelled: Labelled, new_batch
+) -> None:
+    await new_batch(labelled, running=True)
+    await labelled.deliver("ast")
+    await labelled.request("semantic")  # the Batch is to make it anyway
+    assert (await labelled.label()).status == "done"
+    before = await labelled.statuses()
+    with pytest.raises(HeldByBatch, match="is running"):
+        await labelled.request("semantic")
+    assert await labelled.statuses() == before
+    await labelled.request("chunks")  # free
+    await labelled.drain()
+    assert len(labelled.client.asked) == 5 and await labelled.outcome() == "complete"
+
+
+async def test_the_only_report_leaves_as_the_batch_starts(new_report, new_batch) -> None:
+    """Whoever is second sees what the first did."""
+    report = await new_report(request=None)
+    batch = await new_batch(report)
+    async with batch.sf() as s:
+        await service.remove_report(s, batch.id, report.id)
+        starting = asyncio.create_task(batch.start())
+        await asyncio.sleep(1)
+        assert not starting.done(), "it waits for the Batch"
+        await s.commit()
+    with pytest.raises(BatchRefused, match="no Report"):
+        await starting
+
+    await batch.add(report)
+    async with batch.sf() as s:
+        await service.start_batch(s, batch.id)
+        leaving = asyncio.create_task(batch.remove(report))
+        await asyncio.sleep(1)
+        assert not leaving.done()
+        await s.commit()
+    with pytest.raises(BatchRefused, match="is running"):
+        await leaving
+    assert await report.statuses() == [("a", "queued")]
+
+
+async def test_a_draft_outlives_its_last_report(new_report, new_batch) -> None:
+    report, another = [await new_report(request=None) for _ in range(2)]
+    batch = await new_batch(report)
+    async with batch.sf() as s:
+        await DocumentRepository(s).delete(report.id)
+        await s.commit()
+    assert await batch.status() == "draft"
+    with pytest.raises(BatchRefused, match="no Report"):
+        await batch.start()
+    await batch.add(another)
+    await batch.start()
 
 
 async def test_a_report_leaves_a_draft(new_report, new_batch) -> None:
@@ -596,6 +729,57 @@ async def test_an_ordinary_request_on_a_held_run_names_the_batch(
     assert r.status_code == 409
     assert r.json()["detail"] == (
         'The Report is part of the Batch "Banks of 2025", which has not started')
+
+
+async def test_an_upload_says_whether_it_is_in_the_batch_and_read_now(
+    make_client, admin, started
+) -> None:
+    async def into(batch: str | None, body: bytes) -> tuple[int, bool, bool, str | None]:
+        form = {"batch_id": batch} if batch else {}
+        r = await upload(client, company["id"], body, **form)
+        seen = r.json()
+        return r.status_code, seen["created"], seen["ingestion_started"], seen["batch_refused"]
+
+    async with make_client(admin) as client:
+        company = await create_company(client)
+        draft, running = [(await create_batch(client))["id"] for _ in range(2)]
+        one, two, three, four = pdf(), pdf(), pdf(), pdf()
+        assert await into(running, one) == (201, True, False, None)
+        assert (await client.post(f"{BATCHES}/{running}/start")).status_code == 200
+        assert await into(running, two) == (201, True, True, None)
+        assert await into(running, two) == (
+            200, False, False, "The Report is in this Batch already.")
+        assert await into(None, three) == (201, True, True, None)
+        assert await into(running, three) == (
+            200, False, False, "The Report is being processed.")
+
+        r = await upload(client, company["id"], four, batch_id=draft)
+        doc_id = r.json()["report"]["doc_id"]
+        assert (await client.delete(f"{BATCHES}/{draft}/reports/{doc_id}")).status_code == 204
+        assert await into(None, four) == (200, False, False, None)
+        assert await into(running, four) == (200, False, True, None)
+        seen = (await client.get(f"{BATCHES}/{running}")).json()
+    assert len(seen["reports"]) == 3 and doc_id in {x["doc_id"] for x in seen["reports"]}
+
+
+async def test_the_company_of_a_held_report_is_corrected_later(
+    make_client, admin, started, session_factory
+) -> None:
+    """Its figures would have to be stored anew, and nothing of it runs now."""
+    async with make_client(admin) as client:
+        company, other = [await create_company(client) for _ in range(2)]
+        batch = await create_batch(client)
+        r = await upload(client, company["id"], batch_id=batch["id"])
+        doc_id = r.json()["report"]["doc_id"]
+        async with session_factory() as s:
+            registry, run_id = RegistryRepository(s), str(uuid.uuid4())
+            await registry.start_run(run_id, doc_id, "fog_reason", 1, "hash", "")
+            await registry.finish_run(run_id, "hash", "artifacts/none.json")
+            await s.commit()
+        r = await client.put(f"/api/v1/reports/{doc_id}/company", json={"company_id": other["id"]})
+        assert r.status_code == 409 and "Ten banks" in r.json()["detail"]
+        report = (await client.get(f"/api/v1/reports/{doc_id}")).json()
+        assert report["company_id"] == company["id"], "nothing is changed by halves"
 
 
 async def test_a_batch_from_its_creation_to_its_resumption(make_client, admin, started) -> None:

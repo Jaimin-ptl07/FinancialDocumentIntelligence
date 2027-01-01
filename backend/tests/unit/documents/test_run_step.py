@@ -14,6 +14,7 @@ import pytest
 
 from fdi.modules.documents import StageContext
 from fdi.modules.documents.domain.run_facts import CompletedRun
+from fdi.modules.documents.models import StageRun
 from fdi.modules.documents.pipeline import leavings
 from fdi.modules.documents.pipeline import run as run_module
 from fdi.modules.documents.pipeline import step as step_module
@@ -210,6 +211,10 @@ class Worker(Report):
         step = await self.get_step(step_id)
         if step is None or (step.status, step.lease_token) != ("running", token):
             raise LeaseLost(step_id)
+
+    async def last_attempt_before(self, run_id: str, doc_id: str, stage: str) -> StageRun | None:
+        return next((s for s in reversed(self.steps)
+                     if s.stage_name == stage and s.processing_run_id != run_id), None)
 
     async def give_back(self, step_id: str, token: str) -> None:
         await self.check_lease(step_id, token)

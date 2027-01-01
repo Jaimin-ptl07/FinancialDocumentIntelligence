@@ -4,9 +4,20 @@ is the database's."""
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
-from sqlalchemy import ColumnElement, Interval, and_, case, func, literal, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    Interval,
+    SQLColumnExpression,
+    and_,
+    case,
+    func,
+    literal,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.db.bounded import IDLE_LIMIT
@@ -17,7 +28,7 @@ from fdi.modules.documents.models import (
     StageRun,
     StageStatus,
 )
-from fdi.modules.documents.repositories.batches import held_back, in_batch
+from fdi.modules.documents.repositories.batches import held_back
 from fdi.modules.jobs import stale_heartbeat
 
 # How long to wait for a lock every Report shares, and how long one may be held: a
@@ -110,20 +121,32 @@ class DispatchRepository:
             func.pg_try_advisory_xact_lock(func.hashtextextended(f"dispatch:{lane}", 0)))))
 
     async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
-        """In the order they are to be sent: everyday requests before Batches, and then by
+        """In the order they are to be sent. Everyday requests come before Batches, and go by
         when each became due. One whose message was never claimed is ordered by when that
-        was sent, so a step no worker can claim does not keep the others out."""
+        was sent, so a step no worker can claim does not keep the others out.
+
+        Batches go Report by Report, in the order these were added: a Batch that is paused
+        or has spent its limit then leaves Reports that can be used, and not many that are
+        only read. A step that is not due lets the next Report's go first. One whose message
+        was never claimed comes after all others."""
         queued = StageRun.status == StageStatus.QUEUED
-        unsent, held, batch = _unsent(resend_after_seconds), held_back(), in_batch()
+        unsent, held = _unsent(resend_after_seconds), held_back()
+        batch = ProcessingRun.batch_id.is_not(None)
+
+        def of_batch(key: SQLColumnExpression[Any]) -> ColumnElement[Any]:
+            return case((batch, key))  # NULL for every everyday step, so it does not count
+
         rows = await self._s.execute(
             select(StageRun.id, StageRun.processing_run_id, StageRun.stage_name,
                    StageRun.correlation_id, StageRun.status,
                    and_(queued, StageRun.dispatched_at.is_not(None),
                         StageRun.dispatched_at > _ago(resend_after_seconds)), unsent,
                    batch, held)
-            .where(StageRun.processing_run_id.is_not(None),
-                   StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
+            .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+            .where(StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
             .order_by(batch,  # false comes first
+                      of_batch(StageRun.dispatched_at.is_not(None)),
+                      of_batch(ProcessingRun.requested_at), of_batch(ProcessingRun.id),
                       func.coalesce(StageRun.dispatched_at, StageRun.available_at,
                                     StageRun.created_at),
                       StageRun.created_at, StageRun.id))
@@ -150,6 +173,15 @@ class DispatchRepository:
             .execution_options(synchronize_session=False))
 
     # -- recovery ----------------------------------------------------------------
+
+    async def try_lock_sweep(self) -> bool:
+        """One sweep at a time, until the transaction ends: it may come to hold several
+        Batches, and two sweeps could wait for each other's. False if another is at work. One
+        whose process froze is ended by Postgres."""
+        await self._s.execute(select(
+            func.set_config("idle_in_transaction_session_timeout", LANE_HOLD, True)))
+        return bool(await self._s.scalar(select(
+            func.pg_try_advisory_xact_lock(func.hashtextextended("sweep:steps", 0)))))
 
     async def lost_steps(
         self, *, lease_seconds: int, time_limits: Mapping[str, int], default_time_limit: int,

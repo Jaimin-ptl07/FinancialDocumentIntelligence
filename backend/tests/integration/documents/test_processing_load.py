@@ -80,7 +80,8 @@ async def test_f13b_an_ordinary_upload_during_a_batch(c, azure, scenario) -> Non
     azure.delay("ocr", 1)
     with setting_up():
         batch, docs = await c.start_batch([new_report() for _ in range(6)])
-    await reach(c, lambda s: any(s.latest(doc, "semantic") == "running" for doc in docs))
+    await reach(c, lambda s: any(s.latest(doc, "semantic") == "running" for doc in docs),
+                4 * REPORT)
     pdf, year = new_report()
     everyday = await c.upload(pdf, year=year)
     open_then: list[str] = []
@@ -92,7 +93,9 @@ async def test_f13b_an_ordinary_upload_during_a_batch(c, azure, scenario) -> Non
     seconds = await c.until(processed, 2 * REPORT)
     scenario.note(f"processed after {seconds:.1f} s, with {len(open_then)} of the Batch's 6 "
                   "Reports unfinished")
-    assert len(open_then) >= 3, "the Batch went first"
+    # A Batch goes Report by Report, one step at a time: meanwhile it can finish the one it
+    # was at and, in the place the ordinary one leaves free, hardly more than another.
+    assert len(open_then) >= 4, "the Batch went first"
 
     await finish(c, azure, everyday, *docs, within=6 * REPORT)
     for doc in (everyday, *docs):

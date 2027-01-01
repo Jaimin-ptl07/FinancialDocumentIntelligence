@@ -22,6 +22,7 @@ from fdi.modules.documents.pipeline.planning import (
     with_effects,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
+from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
@@ -48,14 +49,20 @@ class ReportBusy(ValueError):
         super().__init__(f"document {doc_id} is being processed")
 
 
+_WHY: Final = {
+    BatchStatus.DRAFT: "has not started", BatchStatus.PAUSED: "is paused",
+    BatchStatus.RUNNING: "is running and would have to pay for this",
+    BatchStatus.FINISHED: "has just finished"}
+
+
 class HeldByBatch(ValueError):
-    """The Report waits in a Batch that has not started or is paused, and this request is
-    not that Batch's. The text is for everyone."""
+    """The Report is in a Batch, and this request is not that Batch's: it waits there, as the
+    Batch has not started or is paused, or the request would spend the Batch's money. The
+    text is for everyone."""
 
     def __init__(self, name: str, status: BatchStatus) -> None:
         self.name = name
-        why = "has not started" if status == BatchStatus.DRAFT else "is paused"
-        super().__init__(f'The Report is part of the Batch "{name}", which {why}')
+        super().__init__(f'The Report is part of the Batch "{name}", which {_WHY[status]}')
 
 
 class NoSuchRun(ValueError):
@@ -108,7 +115,8 @@ async def request_processing(
 
     With `batch_id` the run is that Batch's, and a new one too (`services/batches.py`).
     `HeldByBatch` is raised while the open run is one that its Batch holds back, whoever
-    asks: joining it would look accepted, and start nothing."""
+    asks: joining it would look accepted, and start nothing. Also if it is a running Batch's
+    and the request adds a step that costs money to what that is still to make."""
     if from_stage not in resolver.topological_order():
         raise ValueError(f"unknown stage {from_stage!r}")
     if only is not None and from_stage not in only:
@@ -126,10 +134,13 @@ async def request_processing(
     run = await steps.open_run(doc_id)
     await refuse_if_held(s, run)
     if run is not None and (only is not None or batch_id is not None
-                            or retry_of is not None and run.retry_of is None):
+                            or retry_of is not None and (
+                                run.retry_of is None or run.batch_id is not None)):
         raise ReportBusy(doc_id)
     history = await registry.completed_history(doc_id)
     plan = run_plan(resolver, history, from_stage) if only is None else frozenset(only)
+    if run is not None and run.batch_id is not None:
+        await _refuse_to_spend(s, resolver, run, history, plan)
     created = run is None
     if run is None:
         run = await steps.create_run(
@@ -173,6 +184,21 @@ async def refuse_if_held(s: AsyncSession, run: ProcessingRun | None) -> None:
     """Raises `HeldByBatch` if a Batch holds the Report's open run back."""
     if run is not None and run.batch_id is not None and (
             batch := await BatchRepository(s).holding(run.batch_id)) is not None:
+        raise HeldByBatch(batch.name, batch.status)
+
+
+async def _refuse_to_spend(
+    s: AsyncSession, resolver: DagResolver, run: ProcessingRun, history: RunHistory,
+    asked: Collection[str],
+) -> None:
+    """Raises `HeldByBatch` if the steps `asked` for would have this Batch pay for one it is
+    not to pay for anyway."""
+    steps = StepRepository(s)
+    pays_for = (await steps_due(steps, resolver, run, history)
+                - await not_paid_again(steps, run.id))
+    if PAID_STAGES.intersection(asked) - pays_for:
+        batch = await BatchRepository(s).get(run.batch_id or "")
+        assert batch is not None  # a run refers to it
         raise HeldByBatch(batch.name, batch.status)
 
 

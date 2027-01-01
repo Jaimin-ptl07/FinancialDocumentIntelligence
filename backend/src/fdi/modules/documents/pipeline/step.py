@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.domain.batch import batch_share
-from fdi.modules.documents.models import ProcessingRun, StageStatus
+from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
@@ -32,6 +32,7 @@ from fdi.modules.documents.pipeline.failures import (
     StepFailure,
     classify,
 )
+from fdi.modules.documents.pipeline.filling import kept_result
 from fdi.modules.documents.pipeline.leavings import remove_leavings
 from fdi.modules.documents.pipeline.planning import must_wait
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -167,6 +168,20 @@ async def run_step(
         source = await stage_input(
             s, stage, step.doc_id, history, svcs, run_id=step_id,
             retry_run=step.run_id if not only_stored and _fills_gaps(run) else None)
+        if in_batch and stage.name in SAVED_ANSWER_STAGES and (kept := kept_result(
+                history, stage.name, stage.deps, version=stage.version,
+                input_hash=source.input_hash)) is not None and not _did_not_get(
+                await steps.last_attempt_before(step.run_id, step.doc_id, stage.name)):
+            # Recorded as what it is, so a Retry or a reprocess still sees that it is older.
+            await steps.record_input(step_id, token, stage_version=kept.stage_version,
+                                     input_hash=kept.input_hash)
+            await steps.finish(step_id, token, output_hash=kept.output_hash,
+                               artifact_key=kept.artifact_key, gaps=kept.gaps)
+            due = await settle_run(s, resolver, step.run_id)
+            await s.commit()
+            log.info("step.kept", step_id=step_id, doc_id=step.doc_id, stage=step.stage,
+                     has_gaps=bool(kept.gaps))
+            return due
         await steps.record_input(step_id, token, stage_version=stage.version,
                                  input_hash=source.input_hash)
         last_for = (await last_attempt_for(steps, step.run_id, stage.name, rules)
@@ -181,7 +196,7 @@ async def run_step(
     if stage.name == "ocr" and (client := svcs.get("ocr")) is not None:
         svcs["ocr"] = use.ocr = OcrOperations(
             cast(OcrClient, client), lease, step, token=token, azure_model=azure_model,
-            rules=rules, settings=ocr_settings)
+            rules=rules, in_batch=in_batch, settings=ocr_settings)
         usage.counts_ocr = False
     svcs["still_ours"] = lease.check
     ending = _Ending(step, token, lease, resolver, usage, azure_model, rules, use)
@@ -237,8 +252,15 @@ async def run_step(
 
 def _fills_gaps(run: ProcessingRun | None) -> bool:
     """Whether a step of this run that has a result with gaps asks for what is missing: of a
-    Retry, and of a Batch, which is given a Report to complete it."""
+    Retry, and of a Batch, which is given a Report to complete it (but see `kept_result`)."""
     return run is not None and (run.retry_of is not None or run.batch_id is not None)
+
+
+def _did_not_get(last: StageRun | None) -> bool:
+    """Whether somebody asked for the step after its last result was made, and it stopped.
+    It then is unfinished, and made with what is current."""
+    return (last is not None and last.status == StageStatus.FAILED
+            and last.error_kind != FailureKind.OUTDATED_INPUT)
 
 
 async def _renew(step_id: str, token: str, use: ServiceUse, s: AsyncSession) -> None:

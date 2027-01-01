@@ -292,7 +292,10 @@ async def sweep_lost_steps(
     rules: RetryRules = DEFAULT_RULES, resolver: DagResolver | None = None,
 ) -> int:
     """End every step whose worker is gone and queue its next attempt, if `rules` allow
-    one. A `StaleSweeper`: it never commits, and shares its transaction with others."""
+    one. Nothing while another sweep is at work. A `StaleSweeper`: it never commits, and
+    shares its transaction with others."""
+    if not await DispatchRepository(s).try_lock_sweep():
+        return 0
     limits, resolver = limits or DispatchLimits(), resolver or DagResolver(REGISTRY.all())
     find = partial(DispatchRepository(s).lost_steps, lease_seconds=lease_seconds,
                    time_limits=limits.time_limits, default_time_limit=limits.default_time_limit)
