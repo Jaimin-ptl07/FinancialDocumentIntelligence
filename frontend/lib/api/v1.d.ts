@@ -596,6 +596,169 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/batches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Batches
+         * @description Newest first.
+         */
+        get: operations["list_batches_api_v1_batches_get"];
+        put?: never;
+        /**
+         * Create Batch
+         * @description A draft without Reports. Nothing is processed until it is started.
+         */
+        post: operations["create_batch_api_v1_batches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Batch */
+        get: operations["get_batch_api_v1_batches__batch_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Batch */
+        patch: operations["change_batch_api_v1_batches__batch_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause Batch
+         * @description No further step starts. What is running finishes, but for a step that asks a model:
+         *     it stops after the call it is in, and goes on from there once the Batch is resumed.
+         */
+        post: operations["pause_batch_api_v1_batches__batch_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Reports
+         * @description Add Reports FDI holds already: the Batch makes only what they lack. A Report that
+         *     lacks nothing or is being processed is refused with the reason, and the others are
+         *     added; 409 if that leaves none.
+         */
+        post: operations["add_reports_api_v1_batches__batch_id__reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Report
+         * @description Take a Report out of a Batch that has not started. The Report itself stays.
+         */
+        delete: operations["remove_report_api_v1_batches__batch_id__reports__doc_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/reports/{doc_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Report
+         * @description Ask again for what failed or is missing in a Report of the Batch, with the Batch's
+         *     money. A finished Batch runs again; a paused one stays paused.
+         *
+         *     The cost is accepted, and a 409 gives its `reason`, as for
+         *     `POST /reports/{id}/processing/retry`. It is none of the day's retries.
+         */
+        post: operations["retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Batch */
+        post: operations["resume_batch_api_v1_batches__batch_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/batches/{batch_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Batch */
+        post: operations["start_batch_api_v1_batches__batch_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companies": {
         parameters: {
             query?: never;
@@ -786,6 +949,11 @@ export interface paths {
          *     then send it again with `replaces`. Once read, a Report printing another
          *     Company's CIN, or a Fiscal year another Report holds, awaits confirmation
          *     here rather than being re-filed or replacing it.
+         *
+         *     With `batch_id`, which is for admins, it is read when that Batch runs, and does not
+         *     count against the daily upload limit. If FDI holds these bytes already, that Report is
+         *     added to the Batch as `POST /batches/{id}/reports` does it, or `batch_refused` says why
+         *     not.
          *
          *     201 with the new Report; 200 when the same bytes were already this
          *     Company's Report; 404 no such Company; 409 the bytes are a Report filed
@@ -1587,6 +1755,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reports/{doc_id}/processing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Report Processing */
+        get: operations["report_processing_api_v1_reports__doc_id__processing_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reports/{doc_id}/processing/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Report Processing
+         * @description Ask again for what failed or is missing. What is saved is not paid for again.
+         *
+         *     Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
+         *     was null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be
+         *     told; `processing` has the new status), `nothing_to_retry`, `being_processed`, or
+         *     `in_batch` (it is being processed in the Batch that `message` names). What is refused
+         *     uses up none of the day's retries, nor does a press that finds all of it asked for
+         *     already.
+         */
+        post: operations["retry_report_processing_api_v1_reports__doc_id__processing_retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/research": {
         parameters: {
             query?: never;
@@ -2282,8 +2494,140 @@ export interface components {
          * @enum {string}
          */
         BasisIn: "consolidated" | "standalone" | "unknown";
+        /** BatchDetailOut */
+        BatchDetailOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            outcomes: components["schemas"]["OutcomesOut"];
+            /** Owner Id */
+            owner_id: string;
+            /** Pause Reason */
+            pause_reason: ("person" | "spending_limit") | null;
+            /** Reports */
+            reports: components["schemas"]["BatchReportOut"][];
+            /** Spending Limit Inr */
+            spending_limit_inr: number;
+            /** Spent Inr */
+            spent_inr: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "running" | "paused" | "finished";
+        };
+        /**
+         * BatchFailureOut
+         * @description A step whose last attempt failed. `kind` is no technical text.
+         */
+        BatchFailureOut: {
+            /** Kind */
+            kind: string;
+            /** Step */
+            step: string;
+        };
+        /** BatchIn */
+        BatchIn: {
+            /** Name */
+            name: string;
+            /** Spending Limit Inr */
+            spending_limit_inr: number | string;
+        };
+        /** BatchListOut */
+        BatchListOut: {
+            /** Batches */
+            batches: components["schemas"]["BatchOut"][];
+            /** Total */
+            total: number;
+        };
+        /**
+         * BatchOut
+         * @description `spent_inr` counts what was paid for in the Batch, also for deleted Reports.
+         */
+        BatchOut: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            outcomes: components["schemas"]["OutcomesOut"];
+            /** Owner Id */
+            owner_id: string;
+            /** Pause Reason */
+            pause_reason: ("person" | "spending_limit") | null;
+            /** Spending Limit Inr */
+            spending_limit_inr: number;
+            /** Spent Inr */
+            spent_inr: number;
+            /** Started At */
+            started_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "draft" | "running" | "paused" | "finished";
+        };
+        /** BatchPatchIn */
+        BatchPatchIn: {
+            /** Name */
+            name?: string | null;
+            /** Spending Limit Inr */
+            spending_limit_inr?: number | string | null;
+        };
+        /**
+         * BatchReportOut
+         * @description `doc_id` and `processing` are null once the Report is deleted, and `outcome` while it is
+         *     unfinished. `minutes`: from the start of its first step, a pause included. `outcome`,
+         *     `minutes`, `cost_inr` and `failures` are of the Batch; `processing` is the Report's status
+         *     now, whoever asked for it, but a Retry it offers is the Batch's.
+         */
+        BatchReportOut: {
+            /** Cost Inr */
+            cost_inr: number;
+            /** Doc Id */
+            doc_id: string | null;
+            /** Failures */
+            failures: components["schemas"]["BatchFailureOut"][];
+            /** Filename */
+            filename: string | null;
+            /** Minutes */
+            minutes: number | null;
+            /** Outcome */
+            outcome: ("complete" | "with_gaps" | "stopped" | "cancelled") | null;
+            processing: components["schemas"]["ProcessingOut"] | null;
+        };
+        /** BatchReportsIn */
+        BatchReportsIn: {
+            /** Doc Ids */
+            doc_ids: string[];
+        };
+        /** BatchReportsOut */
+        BatchReportsOut: {
+            /** Added */
+            added: string[];
+            /** Refused */
+            refused: components["schemas"]["RefusedReportOut"][];
+        };
         /** Body_upload_report_api_v1_companies__company_id__reports_post */
         Body_upload_report_api_v1_companies__company_id__reports_post: {
+            /** Batch Id */
+            batch_id?: string | null;
             /** File */
             file: string;
             /** Fiscal Year */
@@ -2458,6 +2802,8 @@ export interface components {
          * @description The Report an upload into a Company made (or found).
          */
         CompanyUploadOut: {
+            /** Batch Refused */
+            batch_refused?: string | null;
             /** Created */
             created: boolean;
             /** Ingestion Started */
@@ -3791,6 +4137,37 @@ export interface components {
             /** Review Only */
             review_only: boolean;
         };
+        /**
+         * OutcomesOut
+         * @description How many Reports of the Batch ended how. `cancelled`: the Report was deleted.
+         */
+        OutcomesOut: {
+            /**
+             * Cancelled
+             * @default 0
+             */
+            cancelled: number;
+            /**
+             * Complete
+             * @default 0
+             */
+            complete: number;
+            /**
+             * Stopped
+             * @default 0
+             */
+            stopped: number;
+            /**
+             * Unfinished
+             * @default 0
+             */
+            unfinished: number;
+            /**
+             * With Gaps
+             * @default 0
+             */
+            with_gaps: number;
+        };
         /** PathOutcomeOut */
         PathOutcomeOut: {
             /** Evidence Count */
@@ -3881,6 +4258,70 @@ export interface components {
             title?: string | null;
         };
         /**
+         * ProcessingOut
+         * @description What happened to a Report, in plain words (E2 spec §9). `search` and `figures` say
+         *     what can be used now, also while an update is under way (`updating`) or after one that
+         *     failed. No text in it is technical: nothing here is for admins only.
+         */
+        ProcessingOut: {
+            /** Ahead */
+            ahead: number | null;
+            /** Attempt */
+            attempt: number | null;
+            /** Can Retry */
+            can_retry: boolean;
+            /** Cost Inr */
+            cost_inr: number;
+            /**
+             * Figures
+             * @enum {string}
+             */
+            figures: "ready" | "incomplete" | "needs_confirmation" | "not_ready";
+            /** Gaps */
+            gaps: string[];
+            /** Max Attempts */
+            max_attempts: number | null;
+            /** Message */
+            message: string;
+            /** Next Attempt At */
+            next_attempt_at: string | null;
+            progress: components["schemas"]["ProgressOut"] | null;
+            /** Retry Cost Basis */
+            retry_cost_basis: string | null;
+            /** Retry Cost Inr */
+            retry_cost_inr: number | null;
+            /**
+             * Search
+             * @enum {string}
+             */
+            search: "ready" | "not_ready";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "processing" | "retrying" | "waiting_for_service" | "finished" | "with_gaps" | "stopped";
+            /** Step */
+            step: string | null;
+            /** Steps */
+            steps: components["schemas"]["StepOut"][];
+            /** Steps Done */
+            steps_done: number;
+            /** Steps Total */
+            steps_total: number;
+            /** Updating */
+            updating: boolean;
+        };
+        /**
+         * ProgressOut
+         * @description How far the current model step has got, in calls.
+         */
+        ProgressOut: {
+            /** Done */
+            done: number;
+            /** Total */
+            total: number;
+        };
+        /**
          * PromptDetailOut
          * @description A prompt's live version, draft and history, and the draft's line
          *     diff against live (unified, None when there is no draft).
@@ -3967,6 +4408,13 @@ export interface components {
             notes: string;
             /** Revision */
             revision: number;
+        };
+        /** RefusedReportOut */
+        RefusedReportOut: {
+            /** Doc Id */
+            doc_id: string;
+            /** Reason */
+            reason: string;
         };
         /**
          * RegistryChangeOut
@@ -4124,6 +4572,23 @@ export interface components {
              * @default []
              */
             targets: components["schemas"]["StructuralTarget"][];
+        };
+        /**
+         * RetryIn
+         * @description What the person agreed to pay, as it was shown. Without it, only what is free.
+         *     `accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.
+         */
+        RetryIn: {
+            /**
+             * Accept Unknown Cost
+             * @default false
+             */
+            accept_unknown_cost: boolean;
+            /**
+             * Accepted Cost Inr
+             * @default 0
+             */
+            accepted_cost_inr: number;
         };
         /** ReviewIn */
         ReviewIn: {
@@ -4560,6 +5025,23 @@ export interface components {
             window_start: string;
         };
         /**
+         * StepOut
+         * @description One processing step of a Report. `problem`: why it stopped, in plain words.
+         */
+        StepOut: {
+            /** Name */
+            name: string;
+            /** Problem */
+            problem?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "done" | "running" | "queued" | "failed" | "not_done";
+            /** Title */
+            title: string;
+        };
+        /**
          * StructuralTarget
          * @description One structural lookup, applied to every scoped Report.
          *
@@ -4984,6 +5466,7 @@ export interface components {
             period_end: string | null;
             /** Period Start */
             period_start: string | null;
+            processing: components["schemas"]["ProcessingOut"];
             /** Processing Status */
             processing_status: string;
             /** Report Type */
@@ -5990,6 +6473,331 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_batches_api_v1_batches_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchListOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_batch_api_v1_batches_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_batch_api_v1_batches__batch_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_batch_api_v1_batches__batch_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchPatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_batch_api_v1_batches__batch_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_reports_api_v1_batches__batch_id__reports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchReportsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchReportsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_report_api_v1_batches__batch_id__reports__doc_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_batch_api_v1_batches__batch_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_batch_api_v1_batches__batch_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                batch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchDetailOut"];
                 };
             };
             /** @description Validation Error */
@@ -7960,6 +8768,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["fdi__api__v1__companies__ReportOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_processing_api_v1_reports__doc_id__processing_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_report_processing_api_v1_reports__doc_id__processing_retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcessingOut"];
                 };
             };
             /** @description Validation Error */

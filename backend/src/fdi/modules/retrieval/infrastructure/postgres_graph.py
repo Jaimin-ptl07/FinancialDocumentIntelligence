@@ -33,6 +33,7 @@ import structlog
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.modules.documents import RegistryRepository
 from fdi.modules.documents.domain.graph import numeric_id_sort_key, order_reading_chain
 from fdi.modules.retrieval.models import GraphEdgeRow, GraphNodeRow
 
@@ -91,6 +92,9 @@ class PostgresGraphStore:
             })
 
         async with self._sessions() as session, session.begin():
+            # Before the first row: a deletion of the Report locks it first and its graph after.
+            for doc_id in sorted(doc_ids):
+                await RegistryRepository(session).hold_document(doc_id)
             if doc_ids:
                 await self._delete(session, doc_ids)
             if node_rows:

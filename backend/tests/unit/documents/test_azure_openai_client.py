@@ -58,6 +58,24 @@ def test_azure_client_calls_sdk_and_parses_label(monkeypatch: pytest.MonkeyPatch
     assert messages[0] == {"role": "system", "content": "Classify."}  # the caller's text
 
 
+def test_a_reply_without_choices_is_still_paid_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its usage reaches the caller, who makes of it what it makes of any other non-label."""
+    from types import SimpleNamespace
+
+    import fdi.modules.documents.infrastructure.azure_semantic as sem
+
+    reply = SimpleNamespace(
+        choices=[], usage=SimpleNamespace(prompt_tokens=12, completion_tokens=0))
+    sdk = SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=lambda **_: reply)))
+    monkeypatch.setattr(sem, "AzureOpenAI", lambda **_: sdk)
+    client = sem.AzureOpenAIClient(
+        endpoint="e", key="k", deployment="d", model="gpt-4o", api_version="v")
+    result = client.classify("Notes", "text", meta=META, system="Classify.")
+    assert result.label == "" and result.usage is not None
+    assert result.usage.input_tokens == 12
+
+
 def test_from_settings_none_when_unconfigured() -> None:
     from fdi.core.config import Settings
     from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient

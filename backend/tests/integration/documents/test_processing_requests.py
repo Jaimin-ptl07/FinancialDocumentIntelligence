@@ -372,7 +372,6 @@ async def test_the_run_outlives_its_deleted_report(report: Report) -> None:
     async with report.sf() as s:
         await DocumentRepository(s).delete(report.id)
         await s.commit()
-    await report.settle(run_id)
     async with report.sf() as s:
         run = await StepRepository(s).get_run(run_id)
     assert run is not None

@@ -24,6 +24,12 @@ export const companyReport = (over: Partial<CompanyReport> = {}): CompanyReport 
   last_change: null,
   bases_present: ["consolidated", "standalone"],
   processing_status: "ready",
+  processing: {
+    state: "finished", message: "Search ready. Figures ready", step: null, attempt: null, max_attempts: null,
+    next_attempt_at: null, search: "ready", figures: "ready", updating: false, steps_done: 15, steps_total: 15,
+    ahead: null, progress: null, gaps: [], can_retry: false, retry_cost_inr: null, retry_cost_basis: null,
+    cost_inr: 0, steps: [],
+  },
   page_count: 312,
   uploaded_at: "2026-11-29T10:00:00Z",
   stages_done: 15,
