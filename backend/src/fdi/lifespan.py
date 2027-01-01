@@ -142,13 +142,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # DAG itself, but the resolver's registry must still be populated for anything
     # downstream that inspects it.
     from fdi.modules.jobs import (
-        FactProjectionDispatcher,
         OutboxDispatcher,
         OutboxPublisher,
     )
     from fdi.workers.tasks import (
         ALL_PROMPTS,
-        project_facts_task,
         run_agent_task,
         run_job_task,
         run_step_task,
@@ -205,8 +203,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.session_factory, fallback=fallback_versions(settings, ALL_PROMPTS),
         listen_dsn=raw_dsn(settings.database_url))
     app.state.llm_registry.start_listening()
-    # S5: a Report re-filed or re-dated by an Invitee re-projects its facts.
-    app.state.facts_dispatcher = FactProjectionDispatcher(project_facts_task)
 
     # `CANDIDATES` is filled at boot (R3.2): importing `fdi.workers.tasks`
     # above imports the worker's composition root, `fdi.workers.composition`,

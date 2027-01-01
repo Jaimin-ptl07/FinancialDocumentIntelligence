@@ -49,7 +49,8 @@ An application service over companies' repositories and pure domain, like
 """
 
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -103,10 +104,14 @@ from fdi.modules.documents import (
     BasisStage,
     RegistryRepository,
     StageStatus,
+    is_effect,
     read_artifact,
 )
 from fdi.modules.documents.domain.basis import bases_present
 from fdi.modules.documents.models import Document
+
+# Where an upload's Processing run starts.
+FIRST_STAGE: Final = "ocr"
 
 # --- hand curation and finding a Company (S2.4) ------------------------------
 
@@ -213,11 +218,16 @@ class CompanyRegistry:
         self._store = store
         self._companies = CompanyRepository(session)
 
-    async def resolve_report(self, doc_id: str) -> ReportLink:
-        """File one Report under its Company from its issuer artifact.
+    async def resolve_report(
+        self, doc_id: str, *, issuer: Mapping[str, object] | None = None
+    ) -> ReportLink:
+        """File one Report under its Company from its issuer artifact: `issuer`, or
+        else the latest one stored.
         Idempotent: resolving an already-filed Report files it again under
         the same Company."""
-        issuer = await read_artifact(RegistryRepository(self._s), self._store, doc_id, ISSUER_STAGE)
+        if issuer is None:
+            issuer = await read_artifact(
+                RegistryRepository(self._s), self._store, doc_id, ISSUER_STAGE)
         if issuer is None:
             return ReportLink(
                 doc_id=doc_id, company_id=None, cin=None, created_company=False,
@@ -956,6 +966,7 @@ class CompanyRegistry:
         basis = await read_artifact(registry, self._store, doc.id, BasisStage.name)
         issuer = await read_artifact(registry, self._store, doc.id, IssuerStage.name) or {}
         latest = {stage: run.status for stage, run in (await registry.latest_runs(doc.id)).items()}
+        stages = _stages_of(await registry.processing_plans(doc.id))
         changes = await self._companies.report_changes(doc.id)
         manual_link = doc.link_method == LINK_METHOD_INVITEE
         awaiting = doc.link_status == AWAITING_CONFIRMATION
@@ -990,8 +1001,9 @@ class CompanyRegistry:
             ),
             existing_report=existing,
             uploaded_at=doc.created_at,
-            stages_done=sum(1 for status in latest.values() if status == StageStatus.DONE),
-            stages_total=len(REGISTRY.all()),
+            stages_done=sum(1 for stage, status in latest.items()
+                            if stage in stages and status == StageStatus.DONE),
+            stages_total=len(stages),
             failed_stage=failed[0] if failed else None,
             fiscal_year_method=doc.fiscal_year_method,
             last_change=_report_change_view(*changes[-1]) if changes else None,
@@ -1006,6 +1018,16 @@ class CompanyRegistry:
             processing_status=processing_status(latest),
             page_count=await registry.page_count(doc.id),
         )
+
+
+def _stages_of(plans: Sequence[Sequence[str]]) -> set[str]:
+    """The stages a Report's progress is counted over: those its Processing runs cover.
+    When none of them read it from the start, it was read before there were Processing
+    runs, by every stage there was: all but the effects, which it only has if a run does."""
+    covered = {stage for plan in plans for stage in plan}
+    if FIRST_STAGE not in covered:
+        covered |= {name for name, stage in REGISTRY.all().items() if not is_effect(stage)}
+    return covered
 
 
 def _contradicting_cin(issuer: Mapping[str, object], company: Company) -> str | None:

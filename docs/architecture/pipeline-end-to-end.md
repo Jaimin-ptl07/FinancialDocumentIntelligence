@@ -517,7 +517,8 @@ reportable outcome, not a KeyError.**
 | `quality` | 3 | `ast, structure, ontology` | AST defects, table shape defects, BS/PL/CF reconciliation checks | `knowledge` |
 | `knowledge` | 2 | `semantic, ontology, quality` | one consolidated per-document record | cross-document entity routes (`modules/retrieval/services/entities.py`, `modules/companies/services/crossdoc.py`) |
 | `graph_load` | 3 | `graph` | Replaces the Report's rows in Postgres `graph_node`/`graph_edge` (ADR-0026; v3 moved it off Neo4j); ids namespaced `{doc_id}:{bare_id}` (v1 collided every document's `s0` onto the first) | `/documents/{id}/graph/*`, `POST /graph/neighbors` and the agents' structure tools, through the `GraphStore` port (`modules/retrieval/infrastructure/postgres_graph.py`) |
-| `issuer` | 3 | `ast, provenance` | the CIN the Report prints, used to file it under its Company (ADR-0003, ADR-0020) | the Company registry; a trigger for the facts projection |
+| `issuer` | 3 | `ast, provenance` | the CIN the Report prints, used to file it under its Company (ADR-0003, ADR-0020) | `statement_index`; `company_link`, which files the Report |
+| `company_link` | 1 | `issuer` | files the Report under its Company (an effect, §7.6); a receipt: `company_id`, `link_status`, `reason` | `facts` |
 
 The design doc §6.3 proposed removing `linking`, `graph_load`, and the
 `ontology → quality → knowledge` loop from the default DAG. **This has not been
@@ -537,12 +538,42 @@ Financial facts projection reads (ADR-0006/0007). They live in
 | `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage) |
 | `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
-When `issuer` or `fog_reason` finishes, the stage task
-(`workers/tasks.py`, `FACT_PROJECTION_TRIGGERS`) projects the Report's
-Observations and Financial facts into Postgres; the projection needs both, so
-the first to finish records why it could not project yet and the second
-projects. Re-projection outside the DAG: the `fdi.project_facts` task or the
-`fdi-facts` CLI.
+| `facts` | 1 | `fog_reason, company_link` | stores the Report's Observations and Financial facts (an effect); a receipt: `status`, `reason`, `observations` |
+
+`company_link` and `facts` are **effects** (`documents/pipeline/effects.py`): steps
+whose work is a change in Postgres (#217). Like any step they are queued, leased, tried
+again and shown as failed. They differ in this:
+
+- They always run. Their stored artifact is a receipt, kept under a key of its own for
+  each step, and is never taken for the work.
+- One that is asked for by name starts at once, even while the steps before it are being
+  made again, and runs again when those finish. It uses an input that is out of date; it
+  only fails with `missing_input` when an input was never made.
+- A request for one never makes a step before it run. So correcting a Report read years
+  ago costs nothing.
+- A Report processed before they existed is not incomplete for want of them, and no other
+  request adds them to it, unless it runs `issuer` or `fog_reason` again.
+
+What they write and their `done` are two transactions. A worker lost in between has the
+step done again, which changes nothing: filing is idempotent, and a projection of the same
+inputs is `unchanged`. The write itself first takes the Report's lock and checks that the
+step is still this worker's, so a worker that was given up for lost cannot write over the
+result of the next attempt.
+
+`facts` reads the Report's Company and Fiscal year again under that lock. If an Invitee
+corrected them while it worked, it starts over with the new ones. The correction
+(`PUT /api/v1/reports/{id}/company` or `/fiscal-year`) asks for `facts` in its own
+transaction (`facts/requests.py`). While the Report awaits confirmation nothing is stored:
+the step is done with the gap `awaiting_confirmation`, the Processing run ends
+`with_gaps`, and confirming asks for `facts` again.
+
+**Lock order.** The Report's lock, then its rows, then Companies in id order, then the
+claims of the lane. The projection has to lock Companies first, as it recomputes their
+facts; it therefore only *tries* the Report's lock, and lets go of everything and starts
+again when somebody else holds it.
+
+Outside the steps: `fdi-facts` and the `fdi.project_facts` task (only a log line says when
+that one fails).
 
 ### 7.7 The test stage
 

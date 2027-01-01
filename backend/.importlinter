@@ -336,7 +336,6 @@ protected_modules =
     fdi.modules.jobs.limits
     fdi.modules.jobs.outbox
     fdi.modules.jobs.leases
-    fdi.modules.jobs.dispatch
     fdi.modules.jobs.repository
     fdi.modules.jobs.schemas
 allowed_importers =
@@ -446,6 +445,7 @@ name = facts is reached only through its __init__ and domain
 type = protected
 protected_modules =
     fdi.modules.facts.router
+    fdi.modules.facts.requests
     fdi.modules.facts.service
     fdi.modules.facts.stages
     fdi.modules.facts.repository

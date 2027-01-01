@@ -109,14 +109,15 @@ class Broker:
         self.messages.append(args[0])
 
 
-async def _request(session_factory, doc_id: str, stage: str) -> str:
+async def _request(session_factory, doc_id: str, stage: str,
+                   only: set[str] | None = None) -> str:
     """Queue `stage`; the id of its step. Steps that repair what the later stages need
     may be queued beside it."""
     from fdi.workers.tasks import REGISTRY, DagResolver
 
     async with session_factory() as s:
         run = await request_processing(s, DagResolver(REGISTRY.all()), doc_id=doc_id,
-                                       from_stage=stage, correlation_id="c1")
+                                       from_stage=stage, correlation_id="c1", only=only)
         await s.commit()
         for step_id in run.step_ids:
             step = await s.get(StageRun, step_id)
@@ -190,19 +191,14 @@ async def test_a_step_that_cannot_reach_the_store_is_tried_later_and_says_why(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("killed", [False, True])
 async def test_completing_the_issuer_stage_files_the_report_under_its_company(
     stub_fdi_env: None,
-    killed: bool,
-    monkeypatch: pytest.MonkeyPatch,
     session_factory: async_sessionmaker[AsyncSession],
     minio_client: Minio,
     postgres_url: str,
 ) -> None:
-    """The worker resolves the Report against the company registry as soon as
-    the issuer stage completes -- stages have no Postgres access, so the
-    linking is the task's job, not the stage's. If it was `killed` in between, its
-    message comes again and the Report is filed then."""
+    """The issuer step makes the `company_link` step due and sends it, and a worker
+    that runs it as it runs every other files the Report."""
     from fdi.infrastructure.storage.artifact_store import ArtifactStore
     from fdi.modules.companies import CompanyRegistry
     from fdi.workers import tasks
@@ -231,22 +227,20 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
             await repo.finish_run(run_id, stage, key)
         await s.commit()
 
-    step_id = await _request(session_factory, doc_id, "issuer")
+    async with session_factory() as s:  # other tests share the limit
+        await close_open_steps(s)
+        await s.commit()
+    step_id, broker = await _request(
+        session_factory, doc_id, "issuer", only={"issuer", "company_link"}), Broker()
 
-    async def deliver() -> None:
+    async def deliver(step_id: str) -> None:
         await tasks._run_step_async(step_id, db_url=postgres_url, client=minio_client,
-                                    store_bucket="test-artifacts", sender=Broker())
+                                    store_bucket="test-artifacts", sender=broker)
 
-    async def nothing(*_: object) -> None: ...
-
-    if killed:
-        with monkeypatch.context() as m:
-            m.setattr(tasks, "_after_step", nothing)
-            await deliver()
-        async with session_factory() as s:
-            companies = await CompanyRegistry(s, store).list_companies()
-        assert cin not in [c.cin for c in companies]
-    await deliver()
+    await deliver(step_id)
+    [link_id] = broker.messages
+    await deliver(link_id)
+    assert broker.messages == [link_id]
 
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
@@ -254,65 +248,3 @@ async def test_completing_the_issuer_stage_files_the_report_under_its_company(
         reports = await registry.company_reports(company.id)
     assert company.name == "Gamma Mills Limited"
     assert [r.doc_id for r in reports] == [doc_id]
-
-
-@pytest.mark.integration
-async def test_facts_are_not_projected_while_the_reasoning_is_being_rebuilt(
-    stub_fdi_env: None,
-    session_factory: async_sessionmaker[AsyncSession],
-    minio_client: Minio,
-    postgres_url: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """#175: with `fog_mapping` still to be rebuilt from a new `fog_objects`, a step
-    that would project the facts must not publish them from the old mapping and the
-    new objects. The `fog_reason` that follows does."""
-    from types import SimpleNamespace
-
-    from fdi.infrastructure.storage.artifact_store import ArtifactStore
-    from fdi.workers import tasks
-
-    projected: list[str] = []
-
-    async def fake_project(*, doc_id: str, **_: object) -> object:
-        projected.append(doc_id)
-        return SimpleNamespace(status="projected", reason="", observations=0)
-
-    monkeypatch.setattr(tasks, "project_document", fake_project)
-    store = ArtifactStore(minio_client, bucket="test-artifacts")
-    await store.ensure_bucket()
-    doc_id = str(uuid.uuid4())
-
-    async def seed(stage: str) -> None:
-        run_id = str(uuid.uuid4())
-        key = f"test/{doc_id}/{stage}-{run_id}.json"
-        await store.put_json(key, {"doc_id": doc_id, "bases": {}})
-        async with session_factory() as s:
-            repo = RegistryRepository(s)
-            await repo.start_run(run_id, doc_id, stage, 1, run_id, "c1")
-            await repo.finish_run(run_id, run_id, key)
-            await s.commit()
-
-    async def reasoning_has_run() -> None:
-        async with tasks.task_runtime(db_url=postgres_url, client=minio_client,
-                                      store_bucket="test-artifacts") as rt:
-            await tasks._after_step("fog_reason", doc_id, rt, {},
-                                    tasks.DagResolver(tasks.REGISTRY.all()))
-
-    async with session_factory() as s:
-        await RegistryRepository(s).create_document(doc_id)
-        await s.commit()
-    await seed("fog_objects")
-    await seed("fog_mapping")
-    await seed("fog_reason")
-    await reasoning_has_run()
-    assert projected == [doc_id]
-
-    await seed("fog_objects")  # rebuilt; `fog_mapping` is still to come
-    await reasoning_has_run()
-    assert projected == [doc_id]
-
-    await seed("fog_mapping")
-    await seed("fog_reason")
-    await reasoning_has_run()
-    assert projected == [doc_id, doc_id]

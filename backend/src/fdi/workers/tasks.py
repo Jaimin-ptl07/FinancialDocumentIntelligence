@@ -35,7 +35,7 @@ app, so a worker with broken config still fails at import, not here.
 """
 
 import asyncio
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -62,11 +62,9 @@ from fdi.modules.agents.infrastructure.langfuse_api import score_sink
 from fdi.modules.agents.ports import AgentClient
 from fdi.modules.agents.runtime.runs import AgentRunService
 from fdi.modules.agents.runtime.specs import RunRejected, RuntimeDeps
-from fdi.modules.companies import ISSUER_STAGE, resolve_and_commit
 from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
-    RegistryRepository,
     StageStatus,
     StepDispatcher,
 )
@@ -75,7 +73,7 @@ from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.dispatching import StepSender, postpone_step
 from fdi.modules.evaluation import CANDIDATES, EvalServices
 from fdi.modules.extraction.services.schema_store import load_schema
-from fdi.modules.facts import FogReasonStage, project_document
+from fdi.modules.facts import project_document
 from fdi.modules.jobs import OutboxPublisher, execute_job, publish_pending
 from fdi.modules.llmops import (
     LlmRegistry,
@@ -135,29 +133,18 @@ async def _record_unstarted(step_id: str, error: Exception, db_url: str | None) 
 async def _deliver_step(step_id: str, rt: TaskRuntime, resolver: DagResolver) -> None:
     async with rt.session_factory() as s:
         step = await StepRepository(s).get_step(step_id)
-    status = step.status if step is not None else None
-    if step is None or not (
-            status == StageStatus.QUEUED
-            or status == StageStatus.DONE and step.stage_name in FOLLOWED_UP):
+    if step is None or step.status != StageStatus.QUEUED:
         # A second message for it, or its Report was deleted. A step found `running` is
         # not touched: if its worker was lost the sweep queues the next attempt.
-        log.info("step.not_queued", step_id=step_id, status=status)
+        log.info("step.not_queued", step_id=step_id, status=step.status if step else None)
         return
-    doc_id, stage = step.doc_id, step.stage_name
-    services = await _step_services(rt, doc_id, stage)
-    if status == StageStatus.QUEUED:
-        await run_step(
-            step_id, session_factory=rt.session_factory, store=rt.store, registry=REGISTRY,
-            resolver=resolver, services=services, database_url=rt.database_url,
-            lease_seconds=rt.settings.step_lease_seconds,
-            azure_model=rt.settings.azure_di_model,
-            running_limit=rt.settings.step_limit_total,
-        )
-        async with rt.session_factory() as s:
-            ended = await StepRepository(s).get_step(step_id)
-        status = ended.status if ended is not None else None
-    if status == StageStatus.DONE:
-        await _after_step(stage, doc_id, rt, services, resolver)
+    services = await _step_services(rt, step.doc_id, step.stage_name)
+    await run_step(
+        step_id, session_factory=rt.session_factory, store=rt.store, registry=REGISTRY,
+        resolver=resolver, services=services, database_url=rt.database_url,
+        lease_seconds=rt.settings.step_lease_seconds, azure_model=rt.settings.azure_di_model,
+        running_limit=rt.settings.step_limit_total,
+    )
 
 
 async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, object]:
@@ -166,12 +153,14 @@ async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, 
     # (`body_services`); it reads through THIS task's sessions.
     _TASK_SESSIONS.set(rt.session_factory)  # this loop's context only
     services["llm_registry"] = llm_registry(rt.settings)
+    services["standard_schema_path"] = rt.settings.standard_schema_path  # the Concepts
     # Unlike the clients, this is I/O (a store read, maybe a file read)
     # rather than inert construction, and it runs on EVERY stage for EVERY
     # document -- including OCR, which has nothing to do with FOG mapping. A
     # bad seed file or an unreachable bucket must degrade to "no schema
     # key" (fog_mapping/fog_reason then map nothing and record that
-    # honestly in their own diagnostics), never take the whole DAG down.
+    # honestly in their own diagnostics, and the facts step fails), never take
+    # the whole DAG down.
     try:
         schema, _schema_source = await load_schema(
             store=rt.store, seed_path=rt.settings.extraction_schema_path
@@ -180,75 +169,6 @@ async def _step_services(rt: TaskRuntime, doc_id: str, stage: str) -> dict[str, 
     except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the DAG
         log.warning("fog.schema_load_failed", doc_id=doc_id, stage=stage, error=repr(exc))
     return services
-
-
-async def _after_step(
-    stage: str, doc_id: str, rt: TaskRuntime, services: Mapping[str, object],
-    resolver: DagResolver,
-) -> None:
-    """What the registry and the facts take from a finished step. Not recorded with it
-    (until Task 6, #217): a worker killed between the two has its message delivered
-    again, which then does only this. Safe to repeat: both read what is current."""
-    if stage == ISSUER_STAGE:
-        # Stages have no Postgres access, so filing the Report under its
-        # Company happens here, once the issuer artifact exists. A failure
-        # leaves the Report unfiled (the backfill re-resolves it), never
-        # fails a stage that itself succeeded.
-        try:
-            link = await resolve_and_commit(
-                session_factory=rt.session_factory, store=rt.store, doc_id=doc_id
-            )
-            log.info(
-                "company.report_resolved",
-                doc_id=doc_id, company_id=link.company_id, reason=link.reason,
-            )
-        except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the stage
-            log.warning("company.resolve_failed", doc_id=doc_id, error=repr(exc))
-    if stage in FACT_PROJECTION_TRIGGERS:
-        # The Financial fact projection (S5) needs BOTH the reasoning
-        # artifact and the Report's Company and Fiscal year, which arrive
-        # from two different stages in either order; whichever completes
-        # second projects, the other records why it could not yet. Same
-        # posture as filing: a failure never fails the stage.
-        await _project_facts(rt.session_factory, rt.store, doc_id, services, chain=resolver)
-
-
-# The stages whose completion can make a Report's facts projectable.
-FACT_PROJECTION_TRIGGERS = frozenset({ISSUER_STAGE, FogReasonStage.name})
-# The stages `_after_step` does something for.
-FOLLOWED_UP = FACT_PROJECTION_TRIGGERS | {ISSUER_STAGE}
-
-
-async def _project_facts(
-    session_factory: async_sessionmaker[AsyncSession],
-    store: ArtifactStore,
-    doc_id: str,
-    services: Mapping[str, object],
-    *,
-    force: bool = False,
-    chain: DagResolver | None = None,
-) -> None:
-    """`chain`: called from the stage DAG, where a reasoning artifact that is
-    being rebuilt is left alone (#175). The stored facts stand until its own
-    completion projects; reading now would mix old and new FOG artifacts."""
-    schema = services.get("schema")
-    try:
-        if chain is not None:
-            async with session_factory() as s:
-                history = await RegistryRepository(s).completed_history(doc_id)
-            reasoning = FogReasonStage.name
-            if history.get(reasoning) and reasoning in chain.unsettled(history):
-                log.info("facts.waiting_on_reasoning", doc_id=doc_id)
-                return
-        outcome = await project_document(
-            session_factory=session_factory, store=store, doc_id=doc_id,
-            formulas_schema=schema if isinstance(schema, Mapping) else {},
-            standard_schema_path=get_settings().standard_schema_path, force=force,
-        )
-        log.info("facts.project_done", doc_id=doc_id, status=outcome.status,
-                 reason=outcome.reason, observations=outcome.observations)
-    except Exception as exc:  # noqa: BLE001 -- degrade, don't fail the stage
-        log.warning("facts.project_failed", doc_id=doc_id, error=repr(exc))
 
 
 # `type: ignore[untyped-decorator]` is NOT optional here, and every stage in
@@ -264,11 +184,14 @@ async def _project_facts(
 # later. `--strict` also implies `warn_unused_ignores`, so if `celery-types` is
 # ever added this comment fails the gate rather than rotting silently.
 #
-# The message of a killed worker is delivered again. If the step was at work that does
-# nothing: `sweep_lost_steps` counts the attempt and queues the next, so a step that kills
-# its worker does not go round. If it had finished, its follow-up is made up for.
+# Unlike the other tasks' (`fdi.workers.app`), the message of a killed process is not
+# delivered again. Postgres is the queue, and knows the step either way: one at work is
+# ended by `sweep_lost_steps`, which counts the attempt, and one not claimed yet is sent
+# again by the relay after `FDI_STEP_RESEND_AFTER_SECONDS`. Delivered again at once, a
+# message whose process dies before its claim, which counts no attempt, would go round and
+# kill one process after another.
 @app.task(name="fdi.run_step", bind=False, ignore_result=True,  # type: ignore[untyped-decorator]
-          reject_on_worker_lost=True)
+          reject_on_worker_lost=False)
 def run_step_task(step_id: str, correlation_id: str = "") -> None:
     """Sync wrapper. Binds correlation BEFORE asyncio.run, clears in finally
     (unconditional bind -- a prefork process reuses across jobs). Its time limit comes
@@ -314,18 +237,21 @@ def run_stage_task(doc_id: str, stage_name: str, correlation_id: str = "") -> No
 
 
 async def _project_facts_async(doc_id: str, *, force: bool = False) -> None:
-    """Re-project one Report's Financial facts outside the stage DAG -- after
-    an Invitee re-files it under another Company or corrects its Fiscal year
-    (S2.3), or for a backfill."""
+    """Project one Report's Financial facts again, outside its Processing runs. A
+    failure is only logged; the `facts` step is what a Report's own facts come from."""
     async with task_runtime(ensure_bucket=False) as rt:
-        services: dict[str, object] = {}
         try:
             schema, _ = await load_schema(store=rt.store,
                                           seed_path=rt.settings.extraction_schema_path)
-            services["schema"] = schema
-        except Exception as exc:  # noqa: BLE001 -- project without composed sums
-            log.warning("facts.schema_load_failed", doc_id=doc_id, error=repr(exc))
-        await _project_facts(rt.session_factory, rt.store, doc_id, services, force=force)
+            outcome = await project_document(
+                session_factory=rt.session_factory, store=rt.store, doc_id=doc_id,
+                formulas_schema=schema,
+                standard_schema_path=rt.settings.standard_schema_path, force=force)
+        except Exception as exc:  # noqa: BLE001 -- see above
+            log.warning("facts.project_failed", doc_id=doc_id, error=repr(exc))
+            return
+        log.info("facts.project_done", doc_id=doc_id, status=outcome.status,
+                 reason=outcome.reason, observations=outcome.observations)
 
 
 @app.task(name="fdi.project_facts", bind=False)  # type: ignore[untyped-decorator]
@@ -503,6 +429,6 @@ def run_agent_task(run_id: str, dispatch_version: int, correlation_id: str = "")
 
 
 __all__ = [
-    "AGENT_QUEUE", "ALL_PROMPTS", "FACT_PROJECTION_TRIGGERS", "project_facts_task",
-    "run_agent_task", "run_job_task", "run_stage_task", "run_step_task",
+    "AGENT_QUEUE", "ALL_PROMPTS", "project_facts_task", "run_agent_task",
+    "run_job_task", "run_stage_task", "run_step_task",
 ]

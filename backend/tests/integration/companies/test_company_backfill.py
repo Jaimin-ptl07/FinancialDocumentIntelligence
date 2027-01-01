@@ -1,5 +1,5 @@
 """The backfill files already-ingested Reports by the same path as new ones:
-the issuer stage, queued for a worker, then `CompanyRegistry.resolve_report`.
+the issuer stage and the step that files the Report, queued for a worker.
 
 The three corpus Reports are rebuilt from passages cut from their real text,
 run through the stage chain up to provenance (as they were ingested before
@@ -20,6 +20,7 @@ from fdi.modules.companies.services.resolution import (
 )
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from tests.integration.conftest import acme_report, fresh_cin, ingest
+from tests.integration.step_worker import StepWorker
 
 pytestmark = pytest.mark.integration
 
@@ -88,19 +89,12 @@ async def steps_queued(session_factory, doc_id: str) -> list[str]:
             .where(StageRun.doc_id == doc_id, StageRun.status == "queued")))
 
 
-async def work_off_the_issuer_stage(session_factory, store, doc_id: str) -> None:
-    """What a worker does with the queued `issuer` step."""
-    from fdi.modules.companies import ISSUER_STAGE
-    from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository
-    from fdi.modules.documents.pipeline.step import run_step
-
-    async with session_factory() as s:
-        run = await RegistryRepository(s).latest_run(doc_id, ISSUER_STAGE)
-        url = s.get_bind().url.render_as_string(hide_password=False)
-    assert run is not None
-    await run_step(run.id, session_factory=session_factory, store=store, registry=REGISTRY,
-                   resolver=DagResolver(REGISTRY.all()), services={}, database_url=url,
-                   lease_seconds=120)
+async def work_off_the_backfill(session_factory, store, doc_id: str) -> None:
+    """What a worker does with the queued `issuer` step and the one it makes due."""
+    worker = StepWorker(session_factory, store, doc_id)
+    for stage in ("issuer", "company_link"):
+        assert await steps_queued(session_factory, doc_id) == [stage]
+        assert (await worker.deliver(stage)).status == "done"
 
 
 async def test_backfill_files_every_corpus_report_under_its_company(
@@ -122,16 +116,16 @@ async def test_backfill_files_every_corpus_report_under_its_company(
     queued = await backfill()
     for doc_id in docs.values():
         assert (queued[doc_id].reason, queued[doc_id].company_id) == (ISSUER_QUEUED, None)
-        assert await steps_queued(session_factory, doc_id) == ["issuer"]
-        await work_off_the_issuer_stage(session_factory, store, doc_id)
+        await work_off_the_backfill(session_factory, store, doc_id)
         # What follows the issuer stage can call Azure, which a backfill must not do.
         assert await steps_queued(session_factory, doc_id) == []
         async with session_factory() as s:
             run = await s.scalar(
                 select(ProcessingRun).where(ProcessingRun.doc_id == doc_id))
-        assert run is not None and (run.plan, run.outcome) == (["issuer"], "complete")
+        assert run is not None and (run.plan, run.outcome) == (
+            ["issuer", "company_link"], "complete")
 
-    filed = await backfill()
+    filed = await backfill()  # filed already: this says where
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
         by_doc = {}
@@ -224,7 +218,7 @@ async def test_backfill_queues_the_issuer_stage_once(session_factory, store, bac
     for reason in (ISSUER_QUEUED, BEING_PROCESSED):
         assert (await backfill())[doc_id].reason == reason
         assert await steps_queued(session_factory, doc_id) == ["issuer"]
-    await work_off_the_issuer_stage(session_factory, store, doc_id)
+    await work_off_the_backfill(session_factory, store, doc_id)
     for _ in range(2):
         assert (await backfill())[doc_id].company_id is not None
 

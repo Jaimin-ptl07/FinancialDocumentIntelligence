@@ -398,7 +398,7 @@ path from step 5.
   `FDI_STEP_LIMIT_TOTAL` at a time → `workers/tasks.py::run_step_task` →
   `modules/documents/pipeline/step.py` claims the row under a lease, runs the stage
   from `REGISTRY` (OCR, structure, AST, ... in
-  `modules/documents/stages/`; issuer in `modules/companies/stages/`; FOG in `modules/facts/stages/`;
+  `modules/documents/stages/`; issuer and filing in `modules/companies/stages/`; FOG and facts in `modules/facts/stages/`;
   chunks, embedding, index, graph load in `modules/retrieval/stages/`). Artifacts are
   content-addressed in object storage (`modules/documents/domain/keys.py`). The end of
   a step and the steps it makes due are one transaction, and the worker then sends
@@ -407,9 +407,13 @@ path from step 5.
   limit starts nothing. Every tick the relay (`fdi-agent relay`) sends what is
   due, a step whose worker was lost is ended and queued again (`sweep_lost_steps`),
   and every five minutes a Processing run with nothing open is settled (`repair_runs`).
-- **Financial facts.** Facts are projected from FOG artifacts by
-  `fdi.project_facts` (`workers/tasks.py`) into `modules/facts`'s tables, and
-  served by `modules/facts/router.py`.
+- **Filing and Financial facts.** Two of those steps write to Postgres instead of making
+  an artifact (`modules/documents/pipeline/effects.py`): `company_link`
+  (`modules/companies/stages/`) files the Report under its Company, and `facts`
+  (`modules/facts/stages/`) projects the FOG artifacts into `modules/facts`'s tables,
+  served by `modules/facts/router.py`. An Invitee's correction
+  (`modules/research/routers/reports.py`) asks for `facts` in its own transaction
+  (`modules/facts/requests.py`).
 
 ## 7. How to add things
 
@@ -436,6 +440,9 @@ path from step 5.
    `REGISTRY.register(...)` at the bottom (see `modules/documents/stages/ping.py`).
 2. Import it from `modules/<m>/stages/__init__.py`. If the module had no
    stages, import its `stages` package in `fdi/workers/composition.py`.
+   A stage whose work is a change in Postgres is an effect: set `effect = True`, write
+   through `effect_access(ctx)`, and call its `check_lease` under the Report's lock before
+   the first write (see `modules/companies/stages/company_link.py`).
 3. Put the pure logic in `modules/<m>/domain/`. Update `stages.json` with the
    freeze update above.
 

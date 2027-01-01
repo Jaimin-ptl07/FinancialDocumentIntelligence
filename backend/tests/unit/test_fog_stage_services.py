@@ -144,6 +144,7 @@ async def test_services_carry_schema_and_extractor_when_available(
     assert isinstance(services, dict)
     assert services["schema"] == schema_doc
     assert "extractor" in services
+    assert services["standard_schema_path"] == get_settings().standard_schema_path
     # Registry R2: the stage pins from the process's resolver, which reads
     # through THIS task's session factory (bound before run_step runs).
     assert services["llm_registry"] is tasks_mod.llm_registry(get_settings())

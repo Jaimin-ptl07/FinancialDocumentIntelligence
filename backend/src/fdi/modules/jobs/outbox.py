@@ -48,7 +48,8 @@ _STOP_AFTER_FAILURES: Final = 3
 
 
 class MessageSender(Protocol):
-    """The slice of a Celery task the outbox needs (see fdi.modules.jobs.dispatch)."""
+    """The slice of a Celery task the outbox needs. `api` may not import a task, so
+    `fdi.lifespan` passes it in; Celery is untyped, and the tests check its parameters."""
 
     def apply_async(self, args: list[object], kwargs: dict[str, object]) -> object: ...
 

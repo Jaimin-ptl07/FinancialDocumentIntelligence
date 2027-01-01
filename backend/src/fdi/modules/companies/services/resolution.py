@@ -1,33 +1,42 @@
 """Resolving Reports against the company registry in their own transactions:
-what the worker runs once the issuer stage completes (`resolve_and_commit`)
+what the `company_link` step runs (`resolve_and_commit`)
 and the backfill of every already-ingested Report (`backfill_companies`,
 `fdi-companies backfill`)."""
+
+from collections.abc import Mapping
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.companies.services.registry import CompanyRegistry
 from fdi.modules.companies.services.reports import ReportLink
+from fdi.modules.companies.stages.company_link import COMPANY_LINK_STAGE
 from fdi.modules.companies.stages.issuer import ISSUER_STAGE, IssuerStage
 from fdi.modules.documents import (
     REGISTRY,
     DagResolver,
+    LeaseCheck,
     RegistryRepository,
     ReportBusy,
     StepDispatcher,
 )
 
-ISSUER_QUEUED = "queued: the worker files it once the issuer stage has run"
+ISSUER_QUEUED = "queued: it is filed once the issuer stage has run"
 BEING_PROCESSED = "skipped: being processed, run this again later"
 
 
 async def resolve_and_commit(
-    *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore, doc_id: str
+    *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore, doc_id: str,
+    issuer: Mapping[str, object] | None = None, check_lease: LeaseCheck | None = None,
 ) -> ReportLink:
-    """`resolve_report` in its own transaction -- what the worker runs once the
-    issuer stage completes, and what the backfill runs per Report."""
+    """`resolve_report` in its own transaction -- what the `company_link` step runs, and
+    what the backfill runs per Report. The step passes the `issuer` result it was given,
+    and the check that it is still its worker's to run."""
     async with session_factory() as s:
-        link = await CompanyRegistry(s, store).resolve_report(doc_id)
+        if check_lease is not None:
+            await RegistryRepository(s).lock_document(doc_id)
+            await check_lease(s)
+        link = await CompanyRegistry(s, store).resolve_report(doc_id, issuer=issuer)
         await s.commit()
     return link
 
@@ -38,7 +47,7 @@ async def backfill_companies(
 ) -> list[ReportLink]:
     """File every already-ingested Report by the same path a new upload takes:
     resolve it against the registry if its issuer stage is current, else queue that
-    stage alone, and the worker files the Report once it has run. Nothing else is
+    stage and the step that files the Report, alone. Nothing else is
     queued: what follows the issuer stage can call a paid service. A Report whose text
     stages have not completed is skipped -- it will be filed when its own chain
     reaches the issuer stage -- and so is one whose text is out of date, with the
@@ -67,7 +76,7 @@ async def backfill_companies(
                 if outdated:
                     reason = f"skipped: {', '.join(outdated)} must be made again first"
                 elif await dispatcher.request(doc_id=doc_id, from_stage=ISSUER_STAGE,
-                                              only={ISSUER_STAGE}):
+                                              only={ISSUER_STAGE, COMPANY_LINK_STAGE}):
                     reason = ISSUER_QUEUED
                 else:
                     reason = "skipped: the Report was deleted"

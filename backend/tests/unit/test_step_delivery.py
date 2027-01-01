@@ -40,7 +40,7 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
                 clients=SimpleNamespace(stage_services=dict),
                 settings=SimpleNamespace(
                     step_lease_seconds=120, step_limit_total=2, azure_di_model="",
-                    extraction_schema_path=""))
+                    extraction_schema_path="", standard_schema_path=""))
 
         async def run_step(step_id: str, **values: object) -> tuple[str, ...]:
             w.did.append(f"run, {values['running_limit']} at once")
@@ -49,9 +49,6 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
             assert w.step is not None
             w.step.status = "done"
             return ()
-
-        async def after(stage: str, *_: object) -> None:
-            w.did.append(f"after {stage}")
 
         async def flush(self: object, *, wait: bool = False) -> None:
             w.did.append(f"flush, wait={wait}")
@@ -65,7 +62,6 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
         monkeypatch.setattr(tasks, "task_runtime", runtime)
         monkeypatch.setattr(tasks, "StepRepository", lambda s: w)
         monkeypatch.setattr(tasks, "run_step", run_step)
-        monkeypatch.setattr(tasks, "_after_step", after)
         monkeypatch.setattr(tasks, "_record_unstarted", record)
         monkeypatch.setattr(tasks, "load_schema", schema)
         monkeypatch.setattr(tasks, "llm_registry", lambda settings: None)
@@ -76,22 +72,18 @@ def worker(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
     return build
 
 
-async def test_a_step_runs_and_is_followed_up(worker) -> None:  # type: ignore[no-untyped-def]
-    assert await worker().deliver() == ["run, 2 at once", "after issuer", "flush, wait=True"]
-
-
-@pytest.mark.parametrize(("stage", "status", "did"), [
-    ("issuer", "done", ["after issuer"]),  # its worker was killed before it filed the Report
-    ("fog_reason", "done", ["after fog_reason"]),
-    ("chunks", "done", []),
-    ("issuer", "running", []),  # killed at work: the sweep counts that, and no loop starts
-    ("issuer", "failed", []),
-    ("issuer", None, []),
-])
-async def test_a_second_delivery_only_makes_up_for_what_was_missed(  # type: ignore[no-untyped-def]
-    worker, stage: str, status: str | None, did: list[str]
+async def test_a_step_runs_and_what_it_made_due_is_sent(  # type: ignore[no-untyped-def]
+    worker,
 ) -> None:
-    assert await worker(stage, status).deliver() == [*did, "flush, wait=True"]
+    assert await worker().deliver() == ["run, 2 at once", "flush, wait=True"]
+
+
+@pytest.mark.parametrize("status", ["done", "running", "failed", None])
+async def test_a_second_delivery_runs_nothing(  # type: ignore[no-untyped-def]
+    worker, status: str | None
+) -> None:
+    """Found `running`, its worker may be lost: the sweep counts that, and no loop starts."""
+    assert await worker("issuer", status).deliver() == ["flush, wait=True"]
 
 
 def test_a_step_waiting_to_be_sent_again_is_not_shown_as_failed() -> None:

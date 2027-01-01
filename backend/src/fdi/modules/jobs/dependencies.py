@@ -1,4 +1,4 @@
-"""Jobs' request-scoped dependencies (ruling R3.7): the dispatchers lifespan
+"""Jobs' request-scoped dependencies (ruling R3.7): the dispatcher lifespan
 builds and the per-Invitee limits. The request's
 correlation id (`CorrelationIdDep`) lives in `fdi.observability.correlation`."""
 
@@ -6,16 +6,8 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from fdi.modules.jobs.dispatch import FactProjectionDispatcher
 from fdi.modules.jobs.limits import RateLimits
 from fdi.modules.jobs.outbox import OutboxDispatcher
-
-
-def get_facts_dispatcher(request: Request) -> FactProjectionDispatcher | None:
-    """The Financial fact re-projection publisher (S5), or None in an app
-    built without one."""
-    dispatcher = getattr(request.app.state, "facts_dispatcher", None)
-    return dispatcher if isinstance(dispatcher, FactProjectionDispatcher) else None
 
 
 def get_job_dispatcher(request: Request) -> OutboxDispatcher:
@@ -33,5 +25,4 @@ def get_rate_limits(request: Request) -> RateLimits:
 
 
 JobDispatcherDep = Annotated[OutboxDispatcher, Depends(get_job_dispatcher)]
-FactsDispatcherDep = Annotated[FactProjectionDispatcher | None, Depends(get_facts_dispatcher)]
 RateLimitsDep = Annotated[RateLimits, Depends(get_rate_limits)]
