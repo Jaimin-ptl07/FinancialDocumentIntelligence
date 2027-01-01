@@ -692,4 +692,4 @@ async def test_an_extraction_and_its_retry_sent_again_are_one_run_each(
         listed = (await client.get(RUNS)).json()["runs"]
     assert retry.status_code == 202, retry.text
     assert (retry_again.status_code, retry_again.json()) == (202, retry.json())
-    assert {r["run_id"] for r in listed} == {first.json()["run_id"], retry.json()["run_id"]}
+    assert {r["id"] for r in listed} == {first.json()["run_id"], retry.json()["run_id"]}
