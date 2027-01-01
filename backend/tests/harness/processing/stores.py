@@ -10,6 +10,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Any
 
 import asyncpg
 import httpx
@@ -87,16 +88,23 @@ class Stores:
         """How many things `table` says twice about the Report."""
         return len(await self.rows(_REPEATS[table], doc_id))
 
+    async def forget_reports(self) -> None:
+        """Delete every Report and all that refers to one, so no work is left for the
+        workers, wherever it is recorded. Not the product's way, which a scenario tests."""
+        await self.rows("TRUNCATE document CASCADE")
+
     # --- MinIO ----------------------------------------------------------------
 
     async def chunk_ids(self, doc_id: str) -> set[str]:
         """The chunks of the Report's latest split, or none if it has none."""
-        latest = [s for s in await self.steps(doc_id)
-                  if s["stage_name"] == "chunks" and s["status"] == "done"]
-        if not latest:
-            return set()
-        body = json.loads(await self._object(str(latest[-1]["artifact_key"])))
-        return {chunk["chunk_id"] for chunk in body["chunks"]}
+        body = await self.result(doc_id, "chunks")
+        return {chunk["chunk_id"] for chunk in body["chunks"]} if body else set()
+
+    async def result(self, doc_id: str, step: str) -> Any:
+        """What the latest finished run of `step` stored; None if it never finished."""
+        done = [s for s in await self.steps(doc_id)
+                if s["stage_name"] == step and s["status"] == "done"]
+        return json.loads(await self._object(str(done[-1]["artifact_key"]))) if done else None
 
     async def objects(self, prefix: str) -> set[str]:
         def listing(store: Minio) -> set[str]:

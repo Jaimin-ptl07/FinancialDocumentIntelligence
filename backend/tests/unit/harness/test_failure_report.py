@@ -41,7 +41,8 @@ def _report(path: Path, *rows: dict[str, object]) -> Path:
 def test_the_measures_are_shown_before_and_after(script: ModuleType, tmp_path: Path) -> None:
     before = _report(
         tmp_path / "before.json",
-        _row("F1", "failed", recovery=40.0), _row("F2", "failed", repeated_paid_calls=6),
+        _row("F1", "failed", recovery=40.0), _row("F2", "failed", repeated_paid_calls=6,
+                                                     next_attempt_seconds=200),
         _row("P1", "passed", reports_per_minute=3.25, p95_report_seconds=150.5))
     after = _report(
         tmp_path / "after.json",
@@ -55,6 +56,7 @@ def test_the_measures_are_shown_before_and_after(script: ModuleType, tmp_path: P
     assert "| reports_per_minute | 3.25 | 3.50 |" in text
     assert "| p95_report_seconds | 150.50 | 140.00 |" in text
     assert "| repeated_paid_calls | 6.00 | 1.00 |" in text
+    assert "| next_attempt_seconds | 200.00 | not measured |" in text
 
 
 def test_one_report_alone_shows_its_measures(script: ModuleType, tmp_path: Path) -> None:

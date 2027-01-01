@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from tests.harness.processing.cluster import Cluster
 from tests.harness.processing.fake_azure import FakeAzure
 from tests.harness.processing.outcomes import setting_up
+from tests.harness.processing.waiting import ReplicaCrashed
 
 # More than the 20 a day an Invitee has by default: many scenarios share a cluster.
 _UPLOADS_PER_DAY = {"FDI_RATE_LIMIT_UPLOADS_PER_DAY": "1000"}
@@ -35,9 +36,9 @@ class SharedCluster:
             self._kind = kind
         return self._cluster
 
-    async def tidy(self) -> None:
-        """After a scenario, whose own result stands: undo what it did, or give the
-        cluster up."""
+    async def tidy(self, *, passed: bool) -> None:
+        """After a scenario: undo what it did, or give the cluster up. Raises
+        `ReplicaCrashed` if one that `passed` has left a crash nobody saw."""
         self._azure.reset()
         if self._cluster is None:
             return
@@ -46,8 +47,11 @@ class SharedCluster:
         except Exception as damage:
             logger.warning("the cluster is replaced: %.300s", damage)
             await self.close(damage)
-        # What the scenario had left to do was counted meanwhile.
-        self._azure.reset()
+            if passed and isinstance(damage, ReplicaCrashed):
+                raise
+        finally:
+            # What the scenario had left to do was counted meanwhile.
+            self._azure.reset()
 
     async def close(self, damage: Exception | None = None) -> None:
         """With `damage`, a crash the scenario has met already is not raised again."""

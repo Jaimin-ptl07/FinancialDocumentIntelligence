@@ -10,6 +10,7 @@ import docker
 import pytest
 import pytest_asyncio
 
+from tests.harness.processing.bounds import REPORT
 from tests.harness.processing.cluster import LABEL, Cluster
 from tests.harness.processing.fake_azure import FakeAzure
 from tests.harness.processing.outcomes import assert_clean, finish
@@ -21,7 +22,7 @@ async def test_a_report_is_processed_by_real_workers(scenario) -> None:
     scenario.row("P0", fault="none", expected="every step done", epic="E2")
     async with FakeAzure() as azure, Cluster(azure) as c:
         doc = await c.upload(REPORT_PDF, year="FY2024-25")
-        await finish(c, doc, within=120)
+        await finish(c, azure, doc, within=REPORT)
         assert azure.ocr_submits == 1
         assert len(azure.chat_calls) == len(set(azure.chat_calls)) > 0
         # `index` also ends as done when a worker has no vector store at all.

@@ -6,10 +6,10 @@ fault has happened is `FaultNotInjected`, which no mark expects.
 """
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 import fdi.workers.composition  # noqa: F401  -- registers every step
 from fdi.modules.documents import REGISTRY, DagResolver
@@ -22,7 +22,11 @@ _RESOLVER = DagResolver(REGISTRY.all())
 STEPS = _RESOLVER.plan("ocr")
 AFTER_SEMANTIC = frozenset(_RESOLVER.plan("semantic")) - {"semantic"}
 
-# With no message and no open step for so long, nothing will happen any more.
+# The sections of the report, for each of which `semantic` asks one label.
+SECTIONS = 8
+
+# With nothing that can move for so long, nothing will happen any more: a message may
+# still be on its way from the outbox.
 _REST_SECONDS = 10.0
 _SETTLE_SECONDS = 3.0
 _SETTLE_TIMEOUT = 30.0
@@ -41,15 +45,12 @@ def setting_up() -> Iterator[None]:
         raise FaultNotInjected(f"before the fault: {exc}") from exc
 
 
-class Until(Protocol):
-    async def __call__(self, predicate: object, timeout_s: float) -> float: ...
-
-
 class System(Protocol):
     """The part of `Cluster` used here."""
 
     stores: Stores
-    until: Until
+
+    async def until(self, predicate: Callable[[Snapshot], bool], timeout_s: float) -> float: ...
 
     async def logs(self) -> str: ...
 
@@ -86,19 +87,20 @@ def describe(snapshot: Snapshot, doc_ids: Sequence[str]) -> str:
 
 
 class AtRest:
-    """A predicate for `until`: nothing is queued, running or on its way for the
-    Reports, and that has been so for a while. A step recorded as running though no
-    worker has it is not rest: whoever should notice it may still do so."""
+    """A predicate for `until`: nothing can move the Reports any more, and that has
+    been so for a while. Today a step is run only for a message, which its worker holds
+    until the step ends; so with an empty queue, a step recorded as running has no
+    worker and never gets one. Once steps have a lease (`lease_token`, E2 Task 5), an
+    open one is swept or sent again without a message, and is waited for."""
 
     def __init__(self, doc_ids: Sequence[str]) -> None:
         self._doc_ids = doc_ids
         self._since: float | None = None
 
     def __call__(self, snapshot: Snapshot) -> bool:
-        quiet = (snapshot.queue is not None and snapshot.queue.empty
-                 and not any(s["status"] in ("queued", "running") for s in snapshot.steps
-                             if s["doc_id"] in self._doc_ids))
-        if not quiet:
+        will_be_swept = any("lease_token" in s and s["status"] in ("queued", "running")
+                            for s in snapshot.steps if s["doc_id"] in self._doc_ids)
+        if snapshot.queue is None or not snapshot.queue.empty or will_be_swept:
             self._since = None
             return False
         if self._since is None:
@@ -106,9 +108,10 @@ class AtRest:
         return time.monotonic() - self._since >= _REST_SECONDS
 
 
-async def finish(c: System, *doc_ids: str, within: float) -> None:
-    """Wait until every step of the Reports is done. Fails as soon as nothing is left
-    that could still finish them, or after `within` seconds."""
+async def finish(c: System, azure: FakeAzure, *doc_ids: str, within: float) -> None:
+    """Wait until every step of the Reports is done, and check that nothing is missing
+    in what they made. Fails as soon as nothing is left that could still finish them,
+    or after `within` seconds."""
     at_rest = AtRest(doc_ids)
     last = Snapshot([])
 
@@ -125,29 +128,100 @@ async def finish(c: System, *doc_ids: str, within: float) -> None:
     if not is_finished(last, doc_ids):
         raise AssertionError(f"processing came to rest unfinished: {describe(last, doc_ids)}\n"
                              f"{await c.logs()}")
+    _assert_all_answered(azure)
+    for doc_id in doc_ids:
+        await _assert_whole(c, doc_id)
 
 
-async def stop(c: System, doc_id: str, step: str, *, within: float) -> dict[str, object]:
-    """Wait until nothing is left to do for the Report; returns the last run of
-    `step`, which must have failed and say why."""
+def _assert_all_answered(azure: FakeAzure) -> None:
+    unanswered = len(set(azure.chat_requests) - set(azure.chat_calls))
+    assert not unanswered, f"{unanswered} question(s) were asked and never answered"
+    labelled = len(set(azure.labels.answered))
+    assert labelled == SECTIONS, f"{labelled} of {SECTIONS} sections were labelled"
+
+
+async def _assert_whole(c: System, doc_id: str) -> None:
+    """Every step is done, which does not say that it did all of its work."""
+    lost = {step: n for step, (n, _) in (await _losses(c, doc_id)).items()}
+    assert not lost, f"finished with failed calls stored as answers: {_listed(lost)}"
+    projections = await c.stores.rows(
+        "SELECT status, observation_count, reason FROM financial_projection WHERE doc_id = $1",
+        doc_id)
+    assert projections and projections[0]["status"] == "projected" and projections[0][
+        "observation_count"], f"finished with no Financial facts: {projections}"
+
+
+async def unreported_losses(c: System, doc_id: str) -> dict[str, int]:
+    """Step -> how much is missing in its result because a call failed, for the steps
+    that are done and do not say so (`gaps`, which E2 adds)."""
+    return {step: n for step, (n, reported) in (await _losses(c, doc_id)).items() if not reported}
+
+
+async def _losses(c: System, doc_id: str) -> dict[str, tuple[int, bool]]:
+    """Of the steps whose latest run is done: step -> (how much failed calls left out,
+    whether the run says so)."""
+    latest = {str(s["stage_name"]): s for s in await c.stores.steps(doc_id)}
+    losses = {}
+    for step, count in _LEFT_OUT.items():
+        run = latest.get(step)
+        if run is not None and run["status"] == "done":
+            left_out = count(await c.stores.result(doc_id, step))
+            if left_out:
+                losses[step] = left_out, bool(run.get("gaps"))
+    return losses
+
+
+def _sections_stored_as_other(semantic: Any) -> int:
+    return int(semantic["failed_sections"])
+
+
+def _lines_nobody_mapped(fog_mapping: Any) -> int:
+    return sum(line["reason"] == "model_call_failed"
+               for basis in fog_mapping["bases"].values() for line in basis["unmapped"])
+
+
+_LEFT_OUT: Mapping[str, Callable[[Any], int]] = {
+    "semantic": _sections_stored_as_other, "fog_mapping": _lines_nobody_mapped}
+
+
+def _listed(counts: Mapping[str, int]) -> str:
+    return ", ".join(f"{name}: {n}" for name, n in counts.items())
+
+
+async def stop(c: System, doc_id: str, step: str, *, within: float,
+               at_most: int | None = None) -> dict[str, object]:
+    """Wait until nothing is left to do for the Report, or until `step` was tried more
+    than `at_most` times; returns its last run, which must have failed and say why."""
     last = Snapshot([])
     at_rest = AtRest([doc_id])
+
+    def runs() -> list[dict[str, object]]:
+        return [s for s in last.steps if s["doc_id"] == doc_id and s["stage_name"] == step]
+
+    def too_often() -> bool:
+        return at_most is not None and attempts(runs()) > at_most
 
     def ended(snapshot: Snapshot) -> bool:
         nonlocal last
         last = snapshot
-        return bool(steps_of(snapshot, doc_id)) and at_rest(snapshot)
+        return too_often() or (bool(steps_of(snapshot, doc_id)) and at_rest(snapshot))
 
     try:
         await c.until(ended, timeout_s=within)
     except TimeoutError as exc:
         raise TimeoutError(f"still trying after {within:.0f} s: "
                            f"{describe(last, [doc_id])}\n{exc}") from exc
-    runs = [s for s in last.steps if s["doc_id"] == doc_id and s["stage_name"] == step]
-    assert runs and runs[-1]["status"] == "failed", (
+    assert not too_often(), f"{attempts(runs())} attempts at {step}, and it goes on"
+    assert runs() and runs()[-1]["status"] == "failed", (
         f"{step} did not stop: {describe(last, [doc_id])}")
-    assert runs[-1]["error"], f"{step} does not say why it stopped"
-    return runs[-1]
+    assert runs()[-1]["error"], f"{step} does not say why it stopped"
+    return runs()[-1]
+
+
+def attempts(runs: Sequence[dict[str, object]]) -> int:
+    """How often a step was tried: its own number, once E2 counts attempts."""
+    numbered = max((int(str(run.get("attempt") or 1)) for run in runs), default=0)
+    return numbered if numbered > 1 else len(runs)
 
 
 async def settle(c: System, doc_id: str) -> None:
@@ -168,6 +242,7 @@ async def assert_clean(c: System, azure: FakeAzure, doc_id: str) -> None:
     running = [s["stage_name"] for s in await c.stores.steps(doc_id) if s["status"] == "running"]
     assert not running, (f"{len(running)} step(s) no worker has are still recorded as running: "
                          f"{', '.join(map(str, running))}")
+    # Unique constraints forbid this today; the check is for a change that drops them.
     repeated = await c.stores.duplicates("financial_fact", doc_id)
     assert repeated == 0, f"{repeated} Financial fact(s) are stored twice"
     stored, expected = azure.vectors_of(doc_id), await c.stores.chunk_ids(doc_id)
@@ -185,7 +260,8 @@ def repeated_paid_calls(azure: FakeAzure, *, reports: int = 1) -> int:
 async def next_attempt_seconds(c: System, doc_id: str, step: str, since: datetime) -> float | None:
     """From `since` until the next attempt of `step` began; None if none did."""
     for run in await c.stores.steps(doc_id):
-        began = run["created_at"]
+        # E2 writes a row when a step is queued, and `started_at` when it is taken.
+        began = run["started_at"] if "started_at" in run else run["created_at"]
         if run["stage_name"] == step and isinstance(began, datetime) and began > since:
             return round((began - since).total_seconds(), 1)
     return None

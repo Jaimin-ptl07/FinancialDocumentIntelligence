@@ -64,6 +64,22 @@ def asks_for_a_label(body: bytes) -> bool:
     return b'"json_object"' not in body
 
 
+@dataclass
+class Questions:
+    """What one kind of question came to. One hash per question, equal for equal
+    requests: those that arrived, and those answered, which are paid for."""
+
+    asked: list[str] = field(default_factory=list)
+    answered: list[str] = field(default_factory=list)
+    faulted: int = 0
+
+
+@dataclass(frozen=True)
+class _Down:
+    reply: Reply
+    only: Callable[[bytes], bool]
+
+
 @dataclass(frozen=True)
 class _Delay:
     seconds: float = 0.0
@@ -110,17 +126,16 @@ class FakeAzure:
         # Times a caller asked for a result that was not ready: proof that it
         # knows its submission was accepted.
         self.ocr_polls = 0
-        # One hash per question, equal for equal requests: those that arrived, and
-        # those answered, which are paid for.
-        self.chat_requests: list[str] = []
-        self.chat_calls: list[str] = []
+        # Apart, because their steps run side by side.
+        self.labels = Questions()
+        self.mappings = Questions()
         # Vector id -> the item upserted. Replaced, never changed, on a write, so
         # it can be read while a worker writes.
         self.vectors: dict[str, dict[str, object]] = {}
         self._replies: dict[Service, deque[Reply]] = {
             "ocr": deque(), "chat": deque(), "vectors": deque()}
         self._delays: dict[Service, _Delay] = {}
-        self._down: dict[Service, Reply] = {}
+        self._down: dict[Service, _Down] = {}
         self._holds: dict[Service, _Hold] = {}
         # Requests answered by a scripted or lasting reply, not normally.
         self.faulted: Counter[Service] = Counter()
@@ -141,6 +156,18 @@ class FakeAzure:
         """The address containers use (they need `host.docker.internal`)."""
         return f"http://host.docker.internal:{self.port}"
 
+    @property
+    def chat_requests(self) -> list[str]:
+        return self.labels.asked + self.mappings.asked
+
+    @property
+    def chat_calls(self) -> list[str]:
+        """Those answered."""
+        return self.labels.answered + self.mappings.answered
+
+    def _questions(self, body: bytes) -> Questions:
+        return self.labels if asks_for_a_label(body) else self.mappings
+
     def vectors_of(self, doc_id: str) -> set[str]:
         """The ids of the Report's chunks that are stored."""
         prefix = f"{doc_id}:"
@@ -160,10 +187,12 @@ class FakeAzure:
         with self._lock:
             self._delays[service] = _Delay(seconds, only)
 
-    def down(self, service: Service, reply: Reply = Reply(status=503)) -> None:  # noqa: B008
+    def down(self, service: Service, reply: Reply = Reply(status=503), *,  # noqa: B008
+             only: Callable[[bytes], bool] = _anything) -> None:
+        """Give every request, or those whose body `only` picks, the same reply."""
         _check_kill(service, reply)
         with self._lock:
-            self._down[service] = reply
+            self._down[service] = _Down(reply, only)
 
     def up(self, service: Service) -> None:
         with self._lock:
@@ -206,7 +235,7 @@ class FakeAzure:
             self._down.clear()
             self.faulted = Counter()
             self.ocr_submits = self.ocr_collects = self.ocr_polls = 0
-            self.chat_requests, self.chat_calls = [], []
+            self.labels, self.mappings = Questions(), Questions()
         self._release_all()
 
     async def __aenter__(self) -> Self:
@@ -226,7 +255,13 @@ class FakeAzure:
             self.check_script_used()
         except UnusedReplies as unused:
             self.mistake(unused)
-        raise_or_note("the fake Azure itself failed", self._mistakes, exc)
+        self.check_mistakes(exc)
+
+    def check_mistakes(self, own: BaseException | None = None) -> None:
+        """Raise what went wrong in the fake itself since the last check, or note it
+        on the test's `own` error."""
+        mistakes, self._mistakes = self._mistakes, []
+        raise_or_note("the fake Azure itself failed", mistakes, own)
 
     def mistake(self, error: Exception) -> None:
         self._mistakes.append(error)
@@ -237,7 +272,7 @@ class FakeAzure:
                  body: bytes = b"") -> _Answer | None:
         """The answer, or None to close the connection without one."""
         with self._lock:
-            reply = self._next_reply(service)
+            reply = self._next_reply(service, body)
             # An OCR submit answers at once: its delay is the job's.
             delay = _Delay() if service == "ocr" else self._delays.get(service, _Delay())
             answer: _Answer | None = None
@@ -258,13 +293,18 @@ class FakeAzure:
             return _Answer(error, reply.status, extra)
         return _Answer(answer.body, answer.status, {**answer.headers, **extra})
 
-    def _next_reply(self, service: Service) -> Reply:
+    def _next_reply(self, service: Service, body: bytes) -> Reply:
+        down = self._down.get(service)
         if self._replies[service]:
             reply = self._replies[service].popleft()
+        elif down is not None and down.only(body):
+            reply = down.reply
         else:
-            reply = self._down.get(service, Reply())
+            reply = Reply()
         if reply != Reply():
             self.faulted[service] += 1
+            if service == "chat":
+                self._questions(body).faulted += 1
         return reply
 
     def handle(self, method: str, target: str, host: str, body: bytes) -> _Answer | None:
@@ -277,7 +317,7 @@ class FakeAzure:
         if method == "POST" and path.endswith("/chat/completions"):
             question = hashlib.sha256(path.encode() + b"\n" + body).hexdigest()
             with self._lock:
-                self.chat_requests.append(question)
+                self._questions(body).asked.append(question)
             return self._respond("chat", lambda: self._chat(question, body), body)
         if path == "/vectors" and method in ("GET", "POST", "DELETE"):
             return self._respond("vectors", lambda: self._vectors(method, url.query, body),
@@ -309,7 +349,7 @@ class FakeAzure:
         return _Answer({"status": "succeeded", "analyzeResult": analyze_result()})
 
     def _chat(self, question: str, body: bytes) -> _Answer:
-        self.chat_calls.append(question)
+        self._questions(body).answered.append(question)
         # A mapping maps nothing. A label is not OTHER, which a failed call also gives.
         answer = "NOTES" if asks_for_a_label(body) else "{}"
         return _Answer({

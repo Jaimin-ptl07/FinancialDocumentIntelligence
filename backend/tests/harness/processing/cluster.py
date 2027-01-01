@@ -280,7 +280,7 @@ class Cluster:
 
     async def tidy(self) -> None:
         """Undo what the last scenario did, so the next one finds everything running
-        and no work left. Raises if a replica crashed."""
+        and no Report left. Raises if a replica crashed or work will not end."""
         for role, index in sorted(self._paused):
             await self.resume(role, index)
         for service in sorted(self._stopped):
@@ -298,6 +298,9 @@ class Cluster:
             await self.take_back_messages()
             await self.purge_queue()
             await self.restore("worker")
+            await hold_still(self.stores.queue, lambda queue: queue.empty,
+                             seconds=3, timeout_s=_TIDY_SECONDS)
+        await self.stores.forget_reports()
 
     async def purge_queue(self) -> None:
         """Lose every message waiting for a pipeline worker. One a worker already

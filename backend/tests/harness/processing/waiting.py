@@ -87,10 +87,14 @@ async def wait_for(read: Callable[[], Awaitable[Snapshot]], predicate: Callable[
     TimeoutError when the state was not reached, and `Unreadable` when it could not
     be read at the end."""
     started = time.monotonic()
-    snapshot, unreadable = Snapshot([]), ""
+    snapshot = Snapshot([])
     while True:
+        reached, unreadable = False, ""
         try:
-            snapshot, unreadable = await read(), ""
+            snapshot = await read()
+            reached = predicate(snapshot)
+            if snapshot.queue is None:
+                unreadable = "\nRabbitMQ cannot be read"
         except transient as exc:
             unreadable = f"\nPostgres cannot be read: {exc!r}"
         elapsed = time.monotonic() - started
@@ -102,7 +106,7 @@ async def wait_for(read: Callable[[], Awaitable[Snapshot]], predicate: Callable[
             report = (f"not reached in {timeout_s} s{unreadable}\n{steps}\n"
                       f"{await asyncio.to_thread(logs)}")
             raise Unreadable(report) if unreadable else TimeoutError(report)
-        if not unreadable and predicate(snapshot):
+        if reached:
             return elapsed
         await asyncio.sleep(_POLL_SECONDS)
 

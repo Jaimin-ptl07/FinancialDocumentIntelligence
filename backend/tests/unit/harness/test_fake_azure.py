@@ -460,3 +460,34 @@ async def test_a_method_the_fake_does_not_know_fails_the_scenario(method: str) -
             answer = await client.request(method, f"{_local(fake)}/vectors")
             assert answer.status_code == 404
     assert failed.group_contains(LookupError, match=f"{method} /vectors")
+
+
+# --- section labels and line mappings, which run side by side ----------------
+
+_LABEL, _MAPPING = b'{"q": "label"}', b'{"response_format": {"type": "json_object"}}'
+
+
+def test_labels_and_mappings_are_counted_apart(azure: FakeAzure) -> None:
+    azure.script("chat", Reply(status=503))
+    for body in (_MAPPING, _MAPPING, _LABEL):
+        _ask(azure, body)
+
+    assert (len(azure.mappings.asked), len(azure.mappings.answered)) == (2, 1)
+    assert azure.mappings.faulted == 1
+    assert (len(azure.labels.asked), len(azure.labels.answered)) == (1, 1)
+    assert azure.labels.faulted == 0
+    assert len(azure.chat_calls) == 2
+
+
+def test_only_one_kind_of_question_can_be_down(azure: FakeAzure) -> None:
+    azure.down("chat", Reply(status=503), only=asks_for_a_label)
+    assert _ask(azure, _MAPPING).status_code == 200
+    assert _ask(azure, _LABEL).status_code == 503
+
+
+async def test_a_mistake_is_raised_once_by_the_scenario_it_belongs_to() -> None:
+    async with FakeAzure() as azure:
+        azure.mistake(LookupError("no such request"))
+        with pytest.raises(ExceptionGroup, match="the fake Azure itself failed"):
+            azure.check_mistakes()
+        azure.check_mistakes()

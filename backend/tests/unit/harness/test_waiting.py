@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from tests.harness.processing.waiting import (
+    Queue,
     Replicas,
     Snapshot,
     Unreadable,
@@ -22,7 +23,8 @@ from tests.harness.processing.waiting import (
 
 
 def _snapshot(status: str) -> Snapshot:
-    return Snapshot([{"doc_id": "d", "stage_name": "ocr", "status": status, "error": None}])
+    return Snapshot([{"doc_id": "d", "stage_name": "ocr", "status": status, "error": None}],
+                    Queue(0, 0))
 
 
 async def _wait(read: object, timeout_s: float) -> float:
@@ -102,6 +104,14 @@ async def test_a_database_unreadable_to_the_end_is_not_a_state_that_was_not_reac
         raise ConnectionRefusedError("postgres is down")
 
     with pytest.raises(Unreadable, match="(?s)postgres is down.*THE LOGS"):
+        await _wait(read, 0.3)
+
+
+async def test_a_queue_nobody_could_read_is_not_a_state_that_was_not_reached() -> None:
+    async def read() -> Snapshot:
+        return Snapshot(_snapshot("running").steps, None)
+
+    with pytest.raises(Unreadable, match="RabbitMQ cannot be read"):
         await _wait(read, 0.3)
 
 

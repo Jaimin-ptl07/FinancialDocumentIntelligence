@@ -37,12 +37,16 @@ async def clusters(_shared: tuple[FakeAzure, SharedCluster],
     """For a scenario that needs a particular kind of cluster."""
     fake, shared = _shared
     yield shared
+    passed = scenario.outcome == "passed"
     try:
         # A failed scenario may have ended before its replies were taken.
-        if scenario.outcome == "passed":
+        if passed:
             fake.check_script_used()
     finally:
-        await shared.tidy()
+        try:
+            await shared.tidy(passed=passed)
+        finally:
+            fake.check_mistakes()
 
 
 @pytest_asyncio.fixture
