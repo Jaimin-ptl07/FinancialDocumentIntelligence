@@ -2721,6 +2721,58 @@
         ]
       ]
     },
+    "daily_quota": {
+      "columns": [
+        [
+          "bucket",
+          "VARCHAR(32)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "user_id",
+          "VARCHAR(36)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "window_start",
+          "DATETIME",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "count",
+          "INTEGER",
+          false,
+          false,
+          null,
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "bucket",
+            "user_id",
+            "window_start"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "document": {
       "columns": [
         [
@@ -7061,6 +7113,223 @@
         ]
       ]
     },
+    "processing_run": {
+      "columns": [
+        [
+          "id",
+          "VARCHAR(36)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "doc_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "filename",
+          "TEXT",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "requested_by",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "from_stage",
+          "VARCHAR(64)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "plan",
+          "JSON",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "requested_steps",
+          "JSON",
+          false,
+          false,
+          "[]",
+          "callable:list",
+          null
+        ],
+        [
+          "retry_of",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "correlation_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "requested_at",
+          "DATETIME",
+          false,
+          false,
+          "now()",
+          null,
+          null
+        ],
+        [
+          "finished_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "outcome",
+          "VARCHAR(16)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "gaps",
+          "JSON",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "cost_inr",
+          "NUMERIC(12, 4)",
+          false,
+          false,
+          "0",
+          "Decimal('0')",
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "CheckConstraint",
+          "ck_processing_run_finished",
+          [],
+          "(finished_at IS NULL) = (outcome IS NULL)"
+        ],
+        [
+          "CheckConstraint",
+          "ck_processing_run_outcome",
+          [],
+          "outcome IN ('complete','with_gaps','stopped','cancelled')"
+        ],
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "doc_id"
+          ],
+          [
+            [
+              "document.id"
+            ],
+            "SET NULL",
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "requested_by"
+          ],
+          [
+            [
+              "app_user.id"
+            ],
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "retry_of"
+          ],
+          [
+            [
+              "processing_run.id"
+            ],
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "id"
+          ]
+        ]
+      ],
+      "indexes": [
+        [
+          "ix_processing_run_doc_id",
+          [
+            "processing_run.doc_id"
+          ],
+          false,
+          "{}"
+        ],
+        [
+          "uq_processing_run_open",
+          [
+            "processing_run.doc_id"
+          ],
+          true,
+          "{\"postgresql_where\": \"finished_at IS NULL\"}"
+        ]
+      ]
+    },
     "refresh_token": {
       "columns": [
         [
@@ -7894,7 +8163,7 @@
         [
           "stage_version",
           "INTEGER",
-          false,
+          true,
           false,
           null,
           null,
@@ -7903,7 +8172,7 @@
         [
           "input_hash",
           "VARCHAR(64)",
-          false,
+          true,
           false,
           null,
           null,
@@ -7971,6 +8240,96 @@
           "now()",
           null,
           "now()"
+        ],
+        [
+          "processing_run_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "attempt",
+          "INTEGER",
+          false,
+          false,
+          "1",
+          "1",
+          null
+        ],
+        [
+          "available_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "dispatched_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "started_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "lease_token",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "heartbeat_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "error_kind",
+          "VARCHAR(32)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "gaps",
+          "JSON",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "rerun_requested",
+          "BOOLEAN",
+          false,
+          false,
+          "false",
+          "False",
+          null
         ]
       ],
       "constraints": [
@@ -7997,6 +8356,22 @@
           ]
         ],
         [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "processing_run_id"
+          ],
+          [
+            [
+              "processing_run.id"
+            ],
+            null,
+            null,
+            null,
+            null
+          ]
+        ],
+        [
           "PrimaryKeyConstraint",
           null,
           [
@@ -8014,12 +8389,29 @@
           "{}"
         ],
         [
+          "ix_stage_run_processing_run_id",
+          [
+            "stage_run.processing_run_id"
+          ],
+          false,
+          "{}"
+        ],
+        [
           "ix_stage_run_stage_name",
           [
             "stage_run.stage_name"
           ],
           false,
           "{}"
+        ],
+        [
+          "uq_stage_run_open",
+          [
+            "stage_run.doc_id",
+            "stage_run.stage_name"
+          ],
+          true,
+          "{\"postgresql_where\": \"status IN ('queued','running') AND processing_run_id IS NOT NULL\"}"
         ]
       ]
     },

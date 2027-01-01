@@ -30,7 +30,7 @@
 | `alembic` | ≥1.18 | 1.18.5 | Migrations; run by the one-shot `migrate` service; CI runs `alembic check` for model/migration drift |
 | `celery` | ≥5.6.3 | 5.6.3 | Stages, jobs and Agent runs; **prefork pool only**, queues `celery` and `fdi.agent` |
 | `kombu` | ≥5.6.2 | 5.6.2 | Declared explicitly because `fdi.infrastructure.broker.health` imports it (the API's `/ready` probes the broker without importing `fdi.workers`) |
-| `redis` | ≥5.2 | 8.0.1 | Celery result backend client; rate-limit counters (`modules/usage/infrastructure/redis_counters.py`) |
+| `redis` | ≥5.2 | 8.0.1 | Celery result backend client (tasks ignore their results) |
 | `minio` | ≥7.2.20 | 7.2.20 | S3-compatible artifact store client |
 | `structlog` | ≥26.1 | 26.1.0 | Structured logging with correlation ids |
 | `python-multipart` | ≥0.0.32 | 0.0.32 | Multipart PDF upload parsing |
@@ -97,7 +97,7 @@ stray file; `pnpm-lock.yaml` is the lockfile.
 | PostgreSQL | `postgres:18.4` | All relational data: documents and stage runs, Companies, Financial facts, Extraction schemas/runs, Agent runs/events/tool calls, Conversations, Research sessions, audit events, usage ledger, LLM registry, the structure graph (`graph_node`/`graph_edge`), and the LangGraph checkpoints (schema `langgraph`) |
 | MinIO | `ghcr.io/jaimin-ptl07/minio:RELEASE.2025-09-07T16-13-09Z@sha256:…` (private GHCR mirror, digest-pinned) | Artifact store (S3 API): PDFs and every stage artifact. Knowingly unpatched CVE-2025-62506 (ADR-0001); never expose the dev compose. Pulling it needs `docker login ghcr.io` |
 | RabbitMQ | `rabbitmq:4.3.2-management` | Celery broker (classic queues) |
-| Redis | `redis:8.8.0` | Celery result backend; rate-limit counters |
+| Redis | `redis:8.8.0` | Celery result backend (nothing is stored there) |
 | Milvus | `milvusdb/milvus:v2.6.20` + `quay.io/coreos/etcd:v3.5.25` | Hybrid retrieval: 384-dim dense + BM25 sparse in one collection (`fdi_chunks_v3` by default, `FDI_MILVUS_COLLECTION`) |
 
 In `docker/compose.prod.yml` the edge is `caddy:2.10.2` (the only service with published

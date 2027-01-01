@@ -105,6 +105,12 @@ class DocumentCostSummary(TypedDict):
     llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
+def _began_at() -> sqlalchemy.ColumnElement[datetime]:
+    """When a run read its inputs. `created_at` is when it was asked for, which
+    for a queued step is earlier; rows from before leases have only that."""
+    return func.coalesce(StageRun.started_at, StageRun.created_at)
+
+
 def _latest_stage_runs() -> sqlalchemy.Subquery:
     """Every `stage_run` tagged with its rank within (doc_id, stage_name),
     newest first, plus its wall-clock duration in seconds.
@@ -125,7 +131,7 @@ def _latest_stage_runs() -> sqlalchemy.Subquery:
         StageRun.stage_name.label("stage_name"),
         StageRun.status.label("status"),
         sqlalchemy.cast(
-            func.extract("epoch", StageRun.updated_at - StageRun.created_at), Float
+            func.extract("epoch", StageRun.updated_at - _began_at()), Float
         ).label("seconds"),
         func.row_number()
         .over(
@@ -300,22 +306,23 @@ class RegistryRepository:
             await self._s.execute(
                 sqlalchemy.select(StageRun)
                 .where(StageRun.doc_id == doc_id, StageRun.status == "done")
-                .order_by(StageRun.created_at)
+                .order_by(_began_at())
             )
         ).scalars().all()
         facts: dict[str, RunFacts] = {}
         for r in rows:  # later done-run for a stage overwrites the earlier
-            facts[r.stage_name] = RunFacts(r.stage_version, r.input_hash, r.output_hash or "")
+            facts[r.stage_name] = RunFacts(
+                r.stage_version or 0, r.input_hash or "", r.output_hash or "")
         return facts
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         """Every completed run of every stage of `doc_id`, oldest first."""
         rows = await self._s.execute(
             select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
-                   StageRun.created_at, StageRun.updated_at)
+                   _began_at(), StageRun.updated_at)
             .where(StageRun.doc_id == doc_id, StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
-            .order_by(StageRun.created_at)
+            .order_by(_began_at())
         )
         history: dict[str, list[CompletedRun]] = {}
         for stage, output, key, began, finished in rows:
@@ -368,7 +375,7 @@ class RegistryRepository:
                     StageRun.status == "done",
                     StageRun.artifact_key.is_not(None),
                 )
-                .order_by(StageRun.created_at.desc())
+                .order_by(_began_at().desc())
                 .limit(1)
             )
         ).scalars().first()

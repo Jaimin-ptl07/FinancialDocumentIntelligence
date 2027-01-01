@@ -97,6 +97,19 @@ def test_retired_neo4j_vars_are_tolerated_not_settings(monkeypatch: pytest.Monke
     assert not any(name.startswith("neo4j") for name in type(s).model_fields)
 
 
+@pytest.mark.parametrize("value", ["", "redis://redis:6379/1"])
+def test_a_retired_quota_redis_url_is_tolerated_not_a_setting(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """The daily quotas left Redis (#230). An existing .env still carries
+    FDI_RATE_LIMIT_REDIS_URL, usually blank: it must keep booting."""
+    for k, v in REQUIRED.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setenv("FDI_RATE_LIMIT_REDIS_URL", value)
+    s = Settings()
+    assert "rate_limit_redis_url" not in type(s).model_fields
+
+
 def test_retired_var_tolerance_does_not_hide_typos(monkeypatch: pytest.MonkeyPatch) -> None:
     for k, v in REQUIRED.items():
         monkeypatch.setenv(k, v)

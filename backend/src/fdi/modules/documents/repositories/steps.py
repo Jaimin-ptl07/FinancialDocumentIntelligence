@@ -1,0 +1,202 @@
+"""Processing runs and their steps (`StepRepository`; E2 spec §4). The caller
+owns the transaction, and holds the Report's lock (`RegistryRepository.lock_document`)
+around every read it bases a write on.
+
+A worker's writes to a running step are conditional on the lease token it claimed
+the step with (ADR-0010): one that lost its lease matches no row and gets
+`LeaseLost`. Every time here is the database's, never the worker's."""
+
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
+from fdi.modules.jobs import LeaseLost
+
+
+@dataclass(frozen=True)
+class ClaimedStep:
+    id: str
+    run_id: str
+    doc_id: str
+    stage: str
+    attempt: int
+    correlation_id: str
+
+
+class StepRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._s = session
+
+    async def get_run(self, run_id: str) -> ProcessingRun | None:
+        """As committed now, not as this session first saw it."""
+        return await self._s.get(ProcessingRun, run_id, populate_existing=True)
+
+    async def open_run(self, doc_id: str) -> ProcessingRun | None:
+        """The Report's Processing run that has not finished; at most one exists."""
+        run: ProcessingRun | None = await self._s.scalar(
+            select(ProcessingRun)
+            .where(ProcessingRun.doc_id == doc_id, ProcessingRun.finished_at.is_(None))
+            .execution_options(populate_existing=True)
+        )
+        return run
+
+    async def create_run(
+        self,
+        *,
+        doc_id: str,
+        filename: str | None,
+        from_stage: str,
+        plan: Sequence[str],
+        requested_by: str | None = None,
+        retry_of: str | None = None,
+        correlation_id: str = "",
+    ) -> ProcessingRun:
+        run = ProcessingRun(
+            id=str(uuid.uuid4()), doc_id=doc_id, filename=filename, from_stage=from_stage,
+            plan=list(plan), requested_by=requested_by, retry_of=retry_of,
+            correlation_id=correlation_id or None,
+        )
+        self._s.add(run)
+        await self._s.flush()
+        return run
+
+    async def close_run(
+        self, run: ProcessingRun, outcome: str, gaps: Mapping[str, object] | None = None
+    ) -> None:
+        run.finished_at, run.outcome = func.clock_timestamp(), outcome
+        run.gaps = dict(gaps) if gaps else None
+        await self._s.flush()
+
+    async def queue_step(
+        self,
+        *,
+        run_id: str,
+        doc_id: str,
+        stage: str,
+        attempt: int = 1,
+        delay_seconds: float = 0,
+        correlation_id: str = "",
+    ) -> str:
+        """Owe one attempt at `stage`, to start no sooner than `delay_seconds` from
+        now by the database's clock. Returns the new row's id."""
+        step_id = str(uuid.uuid4())
+        now = func.clock_timestamp()
+        self._s.add(StageRun(
+            id=step_id, processing_run_id=run_id, doc_id=doc_id, stage_name=stage,
+            status=StageStatus.QUEUED, attempt=attempt, correlation_id=correlation_id or None,
+            created_at=now, updated_at=now,
+            available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, delay_seconds),
+        ))
+        await self._s.flush()
+        return step_id
+
+    async def request_rerun(self, step: StageRun) -> None:
+        step.rerun_requested = True
+        await self._s.flush()
+
+    async def latest_attempts(self, run_id: str) -> dict[str, StageRun]:
+        """The newest attempt at each step of this run, by step name."""
+        rows = await self._s.scalars(
+            select(StageRun)
+            .where(StageRun.processing_run_id == run_id)
+            .distinct(StageRun.stage_name)
+            .order_by(StageRun.stage_name, StageRun.created_at.desc(), StageRun.id.desc())
+            .execution_options(populate_existing=True)
+        )
+        return {row.stage_name: row for row in rows}
+
+    async def get_step(self, step_id: str) -> StageRun | None:
+        return await self._s.get(StageRun, step_id, populate_existing=True)
+
+    async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
+        """Start a queued step that is due, under the lease `token`. None if there is
+        no such step: another delivery took it, or it is gone.
+
+        Call it under the Report's lock: `started_at` says which results of other
+        steps this one can have read."""
+        now = func.clock_timestamp()
+        row = (await self._s.execute(
+            update(StageRun)
+            .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED,
+                   StageRun.processing_run_id.is_not(None),
+                   or_(StageRun.available_at.is_(None), StageRun.available_at <= now))
+            .values(status=StageStatus.RUNNING, lease_token=token, started_at=now,
+                    heartbeat_at=now, updated_at=now)
+            .returning(StageRun.processing_run_id, StageRun.doc_id, StageRun.stage_name,
+                       StageRun.attempt, StageRun.correlation_id)
+            .execution_options(synchronize_session=False)
+        )).one_or_none()
+        if row is None:
+            return None
+        run_id, doc_id, stage, attempt, correlation_id = row
+        return ClaimedStep(step_id, run_id, doc_id, stage, attempt, correlation_id or "")
+
+    async def record_input(
+        self, step_id: str, token: str, *, stage_version: int, input_hash: str
+    ) -> None:
+        """What this attempt is made from, known once it is claimed."""
+        await self._update_running(
+            step_id, token, stage_version=stage_version, input_hash=input_hash)
+
+    async def renew(self, step_id: str, token: str) -> None:
+        await self._update_running(step_id, token, heartbeat_at=func.clock_timestamp())
+
+    async def finish(
+        self, step_id: str, token: str, *, output_hash: str, artifact_key: str,
+        gaps: Mapping[str, object] | None = None,
+    ) -> bool:
+        """Record the result. False if this lease had already recorded it: an earlier
+        commit succeeded although its reply was lost. What was written along with that
+        finish was committed too, so the caller must not write it again."""
+        if not artifact_key:
+            raise ValueError(f"step {step_id} finished without a stored result")
+        try:
+            await self._update_running(
+                step_id, token, status=StageStatus.DONE, output_hash=output_hash,
+                artifact_key=artifact_key, gaps=dict(gaps) if gaps else None)
+        except LeaseLost:
+            if await self._ended_as(step_id, token, StageStatus.DONE):
+                return False
+            raise
+        return True
+
+    async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
+        """Record why the step ended; `error` is the technical text, for admins only.
+        False as for `finish`.
+
+        Without a token it ends a step whose worker is lost, and takes the lease from
+        that worker. The caller must then hold the row's lock since it found the lease
+        stale, or a renewal in between would be ignored."""
+        values: dict[str, object] = {
+            "status": StageStatus.FAILED, "error_kind": kind,
+            "error": error.replace("\x00", ""),  # which a Postgres text column refuses
+        }
+        if token is None:
+            values["lease_token"] = None
+        try:
+            await self._update_running(step_id, token, **values)
+        except LeaseLost:
+            if token is not None and await self._ended_as(step_id, token, StageStatus.FAILED):
+                return False
+            raise
+        return True
+
+    async def _update_running(self, step_id: str, token: str | None, **values: object) -> None:
+        query = update(StageRun).where(
+            StageRun.id == step_id, StageRun.status == StageStatus.RUNNING)
+        if token is not None:
+            query = query.where(StageRun.lease_token == token)
+        updated = await self._s.scalar(
+            query.values(updated_at=func.clock_timestamp(), **values)
+            .returning(StageRun.id).execution_options(synchronize_session=False))
+        if updated is None:
+            raise LeaseLost(step_id)
+
+    async def _ended_as(self, step_id: str, token: str, status: StageStatus) -> bool:
+        return await self._s.scalar(
+            select(StageRun.id).where(StageRun.id == step_id, StageRun.lease_token == token,
+                                      StageRun.status == status)) is not None

@@ -315,7 +315,7 @@ class Settings(BaseSettings):
 
     # Per-Invitee rate limits (productionization T7): they bound what one
     # Invitee can spend on Azure. Checked when a job is submitted
-    # (fdi.modules.jobs.limits). Two daily quotas, kept as Redis counters in a fixed
+    # (fdi.modules.jobs.limits). Two daily quotas, counted in Postgres in a fixed
     # window aligned to the epoch (86400 s => resets at 00:00 UTC):
     # submissions to the expensive job routes (/ask, /eval, Extraction runs
     # and research reports share one quota), and uploads. Plus a cap on
@@ -324,8 +324,7 @@ class Settings(BaseSettings):
     # stale_job_seconds no longer counts, so a lost worker cannot lock an
     # Invitee out for good -- the trade-off being that a job legitimately
     # running longer than that stops holding its slot (workers set no task
-    # time limit to pair it with). redis_url None = FDI_RESULT_BACKEND's Redis.
-    rate_limit_redis_url: str | None = None
+    # time limit to pair it with).
     rate_limit_jobs_per_day: int = Field(default=50, ge=1)
     rate_limit_uploads_per_day: int = Field(default=20, ge=1)
     rate_limit_max_concurrent_jobs: int = Field(default=1, ge=1)
@@ -488,6 +487,8 @@ class Settings(BaseSettings):
 RETIRED_FDI_ENV_VARS: frozenset[str] = frozenset({
     # Neo4j, replaced by Postgres for the structure graph (ADR-0026, #133).
     "FDI_NEO4J_URI", "FDI_NEO4J_USER", "FDI_NEO4J_PASSWORD",
+    # The daily quotas left Redis for Postgres (#230).
+    "FDI_RATE_LIMIT_REDIS_URL",
 })
 
 

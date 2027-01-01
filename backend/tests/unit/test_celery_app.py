@@ -194,3 +194,25 @@ def test_building_the_app_reads_no_settings(monkeypatch: pytest.MonkeyPatch) -> 
     app = create_celery_app()  # no ValidationError: nothing read yet
     with pytest.raises(ValidationError):
         _ = app.conf.broker_url
+
+
+def test_publishing_a_task_never_touches_the_result_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A result nobody reads must not make Redis necessary: with results kept,
+    publishing first subscribes to the task's result channel and so fails
+    while Redis is down."""
+    from fdi.workers.app import create_celery_app
+
+    app = create_celery_app()
+    app.conf.broker_url = "memory://"
+
+    @app.task(name="fdi.test_publish_only", shared=False)
+    def publish_only() -> None:
+        return None
+
+    def redis_is_down(*_: object) -> None:
+        raise ConnectionError("Redis is down")
+
+    monkeypatch.setattr(app.backend, "on_task_call", redis_is_down)
+    publish_only.apply_async()
