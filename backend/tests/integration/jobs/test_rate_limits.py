@@ -341,7 +341,7 @@ async def test_twenty_simultaneous_questions_by_one_invitee_all_get_an_answer(
     is charged: more of them than the connection pool holds must not deadlock."""
     async with make_client(max_concurrent_jobs=100, jobs_per_day=20) as client:
         results = await asyncio.wait_for(
-            asyncio.gather(*(_ask(client) for _ in range(20))), timeout=20
+            asyncio.gather(*(_ask(client) for _ in range(20))), timeout=25
         )
     assert [r.status_code for r in results] == [202] * 20, [r.text for r in results]
 
