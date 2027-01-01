@@ -621,12 +621,12 @@ export const getStoppedRetryCost = (choice: RetryChoice) =>
   request<S.StoppedRetryCost>(`${V1}/processing/stopped/retry-cost${
     qs("kind" in choice ? { kind: choice.kind } : { step_id: choice.stepIds })}`);
 
-/** Retry their Reports, for no more than the cost that was shown. */
-export const retryStopped = (choice: RetryChoice, accepted: Pick<S.StoppedRetryCost, "cost_inr" | "unknown_cost">) =>
+/** Retry the Reports that were counted in the cost, and for no more than that. */
+export const retryStopped = (shown: S.StoppedRetryCost) =>
   request<S.StoppedRetry>(`${V1}/processing/stopped/retry`, json("POST", {
-    ...("kind" in choice ? { kind: choice.kind } : { step_ids: choice.stepIds }),
-    accepted_cost_inr: accepted.cost_inr,
-    accepted_unknown_cost: accepted.unknown_cost,
+    step_ids: shown.step_ids,
+    accepted_cost_inr: shown.cost_inr,
+    accepted_unknown_cost: shown.unknown_cost,
   } satisfies In["RetryStoppedIn"]));
 
 export const listServiceStates = () =>

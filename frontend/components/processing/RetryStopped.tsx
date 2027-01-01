@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button, Dialog, ErrorState, SkeletonText } from "@/components/ui";
 import type { RetryOutcome, StoppedRetry, StoppedRetryCost } from "@/lib/api/schema";
 import { getStoppedRetryCost, retryStopped, type RetryChoice } from "@/lib/api/v1client";
+import { ApiError } from "@/lib/auth";
 import { formatInr } from "@/lib/format";
 import { useSessionGeneration } from "@/lib/llmRegistry";
 
@@ -16,16 +17,21 @@ const reports = (n: number) => (n === 1 ? "1 Report" : `${n.toLocaleString("en-I
 
 const OUTCOMES: Record<RetryOutcome, string> = {
   started: "started",
+  added: "added to the Retry that is under way",
   joined: "already being retried",
   nothing_to_retry: "nothing left to retry",
   being_processed: "being processed already; try again when that is done",
+  in_batch: "part of a Batch that is not finished, and left to it",
   cost_not_accepted: "would cost more than was shown; look at the cost again",
   gone: "deleted since",
   failed: "could not be retried because of an error; try again",
 };
 
+/** A refusal (too many today, or not understood) comes before any is started. */
+const mayHaveStarted = (error: unknown) => !(error instanceof ApiError && error.status < 500);
+
 /** What is not good news is listed by name. */
-const FINE: readonly RetryOutcome[] = ["started", "joined"];
+const FINE: readonly RetryOutcome[] = ["started", "added", "joined"];
 
 function Cost({ cost }: { cost: StoppedRetryCost }) {
   if (cost.reports === 0) return <p className="m-0">None of them can be retried now: they are being processed, or need nothing.</p>;
@@ -44,6 +50,11 @@ function Cost({ cost }: { cost: StoppedRetryCost }) {
       {cost.unknown_cost > 0 ? (
         <p className="m-0"><strong>For {reports(cost.unknown_cost)} the cost is not known.</strong> Retrying accepts whatever it will be.</p>
       ) : null}
+      {cost.from_batch > 0 ? (
+        <p className="m-0">
+          {reports(cost.from_batch)} came from a Batch. This Retry does not count towards its spending limit.
+        </p>
+      ) : null}
       {cost.not_now > 0 ? <p className="m-0 text-fg-muted">{reports(cost.not_now)} cannot be retried now and will be left out.</p> : null}
       {cost.beyond_limit > 0 ? (
         <p className="m-0 text-fg-muted">At most 100 are retried at once. {reports(cost.beyond_limit)} will be left for the next time.</p>
@@ -52,13 +63,15 @@ function Cost({ cost }: { cost: StoppedRetryCost }) {
   );
 }
 
-function Result({ result }: { result: StoppedRetry }) {
+function Result({ result, beyondLimit }: { result: StoppedRetry; beyondLimit: number }) {
   const count = (o: RetryOutcome) => result.reports.filter((r) => r.outcome === o).length;
   const others = result.reports.filter((r) => !FINE.includes(r.outcome));
   return (
     <div role="status" className="flex flex-col gap-2">
       <p className="m-0 font-medium">{reports(count("started"))} started.</p>
-      {count("joined") > 0 ? <p className="m-0">{reports(count("joined"))} {OUTCOMES.joined}.</p> : null}
+      {(["added", "joined"] as const).map((o) => (count(o) > 0 ? (
+        <p key={o} className="m-0">{reports(count(o))} {OUTCOMES[o]}.</p>
+      ) : null))}
       {others.length > 0 ? (
         <ul className="m-0 flex max-h-64 flex-col gap-1 overflow-auto pl-5">
           {others.map((r, i) => (
@@ -68,7 +81,7 @@ function Result({ result }: { result: StoppedRetry }) {
           ))}
         </ul>
       ) : null}
-      {result.beyond_limit > 0 ? <p className="m-0">{reports(result.beyond_limit)} left for the next time.</p> : null}
+      {beyondLimit > 0 ? <p className="m-0">{reports(beyondLimit)} left for the next time.</p> : null}
     </div>
   );
 }
@@ -83,7 +96,7 @@ export function RetryStopped({ choice, onClose }: { choice: RetryChoice; onClose
     gcTime: 0, staleTime: Infinity, refetchOnWindowFocus: false, refetchOnReconnect: false,
   });
   const retry = useMutation({
-    mutationFn: (accepted: StoppedRetryCost) => retryStopped(choice, accepted),
+    mutationFn: retryStopped,
     onSettled: () => Promise.all([
       client.invalidateQueries({ queryKey: ["processing", "stopped"] }),
       client.invalidateQueries({ queryKey: ["processing", "services"] }),
@@ -112,9 +125,10 @@ export function RetryStopped({ choice, onClose }: { choice: RetryChoice; onClose
         ) : null}
         {shown && !retry.data && !retry.isError ? <Cost cost={shown} /> : null}
         {retry.isError ? (
-          <ErrorState compact title="Some may have been started. Close this and look at the list" error={retry.error} />
+          <ErrorState compact title={mayHaveStarted(retry.error)
+            ? "Some may have been started. Close this and look at the list" : "Nothing was started"} error={retry.error} />
         ) : null}
-        {retry.data ? <Result result={retry.data} /> : null}
+        {retry.data ? <Result result={retry.data} beyondLimit={shown?.beyond_limit ?? 0} /> : null}
       </div>
     </Dialog>
   );

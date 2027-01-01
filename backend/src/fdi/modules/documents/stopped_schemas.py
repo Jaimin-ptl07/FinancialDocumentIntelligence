@@ -50,13 +50,17 @@ class RetryCostOut(BaseModel):
     """What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask
     something of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is
     not. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those
-    past the 100 that are retried at once."""
+    past the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to
+    send with the Retry. `from_batch`: how many of these were last processed in a Batch, whose
+    spending limit does not hold this Retry."""
 
     reports: int
     cost_inr: float
     unknown_cost: int
     not_now: int
     beyond_limit: int
+    step_ids: list[str]
+    from_batch: int
 
 
 class RetryStoppedIn(BaseModel):
@@ -76,14 +80,16 @@ class RetryStoppedIn(BaseModel):
         return self
 
 
-RetryOutcome = Literal["started", "joined", "nothing_to_retry", "being_processed",
-                       "cost_not_accepted", "gone", "failed"]
+RetryOutcome = Literal["started", "added", "joined", "nothing_to_retry", "being_processed",
+                       "in_batch", "cost_not_accepted", "gone", "failed"]
 
 
 class RetriedReportOut(BaseModel):
-    """`joined`: a Retry of it was open already. `cost_not_accepted`: it costs more than is
-    left of what was accepted. `failed`: an error of FDI's. `doc_id` is null if only the
-    step's id was known. `cost_inr`: expected, of what was asked for; null if unknown."""
+    """A Retry of it was open already in `added`, which put more steps into it, and in
+    `joined`, which had nothing to add. `in_batch`: it is open in a Batch.
+    `cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error
+    of FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:
+    expected, of what was asked for; null if unknown."""
 
     doc_id: str | None
     filename: str | None

@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse, http } from "msw";
+import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { ServiceState, StoppedRetryCost, StoppedStep } from "@/lib/api/schema";
@@ -29,7 +29,7 @@ const service = (over: Partial<ServiceState> = {}): ServiceState => ({
 const kinds = (n: number) => [{ kind: "timed_out", label: "It took too long", steps: n, reports: n }];
 
 const cost = (over: Partial<StoppedRetryCost> = {}): StoppedRetryCost => ({
-  reports: 1, cost_inr: 0, unknown_cost: 0, not_now: 0, beyond_limit: 0, ...over,
+  reports: 1, cost_inr: 0, unknown_cost: 0, not_now: 0, beyond_limit: 0, step_ids: ["s1"], from_batch: 0, ...over,
 });
 
 function serve(steps: StoppedStep[], services: ServiceState[] = [service()]) {
@@ -55,6 +55,22 @@ describe("the Processing page", () => {
     renderWithQuery(<ProcessingAdmin />);
     expect(await screen.findByText("Processing is for admins")).toBeInTheDocument();
     expect(asked).toBe(0);
+  });
+
+  it("waits for the access check, and repeats it when asked", async () => {
+    serve([step()]);
+    let failing = true;
+    server.use(http.get(CONTEXT, async () => {
+      await delay(20);
+      return failing ? HttpResponse.json({ detail: "bad" }, { status: 400 })
+        : HttpResponse.json({ env: "local", is_admin: true, prices_as_of: "x", known_prices: {}, langfuse_url: null });
+    }));
+    renderWithQuery(<ProcessingAdmin />);
+    expect(screen.getByLabelText("Checking your access")).toBeInTheDocument();
+    expect(await screen.findByText("Could not check your access")).toBeInTheDocument();
+    failing = false;
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("link", { name: "acme-2025.pdf" })).toBeInTheDocument();
   });
 
   it("says so when nothing has stopped", async () => {
@@ -134,13 +150,15 @@ describe("the Retry of many", () => {
     server.use(
       http.get(`${STOPPED}/retry-cost`, ({ request }) => {
         expect(new URL(request.url).searchParams.getAll("step_id")).toEqual(["s1", "s2"]);
-        return HttpResponse.json(cost({ reports: 3, cost_inr: 41.5, unknown_cost: 1 }));
+        return HttpResponse.json(cost({ reports: 3, cost_inr: 41.5, unknown_cost: 1, step_ids: ["s1", "s2", "s9"] }));
       }),
       http.post(`${STOPPED}/retry`, async ({ request }) => {
         sent.push(await request.json());
         return HttpResponse.json({ beyond_limit: 0, reports: [
           { doc_id: "d1", filename: "acme-2025.pdf", outcome: "started", cost_inr: 41.5 },
           { doc_id: "d2", filename: "beta.pdf", outcome: "cost_not_accepted", cost_inr: 90 },
+          { doc_id: "d4", filename: "more.pdf", outcome: "added", cost_inr: 0 },
+          { doc_id: "d5", filename: "held.pdf", outcome: "in_batch", cost_inr: null },
         ] });
       }),
     );
@@ -158,7 +176,9 @@ describe("the Retry of many", () => {
 
     expect(await dialog.findByText("1 Report started.")).toBeInTheDocument();
     expect(dialog.getByText(/beta\.pdf: would cost more than was shown/)).toBeInTheDocument();
-    expect(sent).toEqual([{ step_ids: ["s1", "s2"], accepted_cost_inr: 41.5, accepted_unknown_cost: 1 }]);
+    expect(dialog.getByText("1 Report added to the Retry that is under way.")).toBeInTheDocument();
+    expect(dialog.getByText(/held\.pdf: part of a Batch/)).toBeInTheDocument();
+    expect(sent).toEqual([{ step_ids: ["s1", "s2", "s9"], accepted_cost_inr: 41.5, accepted_unknown_cost: 1 }]);
     await userEvent.click(dialog.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Retry chosen" })).toBeDisabled();
@@ -211,4 +231,56 @@ describe("the Retry of many", () => {
     expect(await dialog.findByText(/Some may have been started/)).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Retry 1 Report" })).toBeDisabled();
   });
+
+  it.each([
+    [429, "Nothing was started"],
+    [503, "Some may have been started. Close this and look at the list"],
+  ])("says after %i what may have happened", async (status, said) => {
+    serve([step()]);
+    server.use(
+      http.get(`${STOPPED}/retry-cost`, () => HttpResponse.json(cost())),
+      http.post(`${STOPPED}/retry`, () => HttpResponse.json({ detail: "no" }, { status })),
+    );
+    renderWithQuery(<ProcessingAdmin />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: /acme-2025.pdf/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry 1 chosen" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(await dialog.findByRole("button", { name: "Retry 1 Report" }));
+    expect(await dialog.findByText(said)).toBeInTheDocument();
+  });
+
+  it("says which are left out, and what a Batch does not pay for", async () => {
+    serve([step()]);
+    server.use(http.get(`${STOPPED}/retry-cost`, () => HttpResponse.json(
+      cost({ reports: 98, not_now: 2, beyond_limit: 7, from_batch: 1 }))));
+    renderWithQuery(<ProcessingAdmin />);
+    await userEvent.click(await screen.findByRole("checkbox", { name: /acme-2025.pdf/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Retry 1 chosen" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("2 Reports cannot be retried now and will be left out.")).toBeInTheDocument();
+    expect(dialog.getByText(/At most 100 are retried at once\. 7 Reports will be left/)).toBeInTheDocument();
+    expect(dialog.getByText(/1 Report came from a Batch\..*spending limit/)).toBeInTheDocument();
+  });
+
+  it("keeps the choice over pages, and takes no more than a hundred", async () => {
+    serve([]);
+    const page = (from: number) => Array.from({ length: 51 }, (_, i) => step({
+      id: `s${from + i}`, doc_id: `d${from + i}`, filename: `r${from + i}.pdf` }));
+    server.use(http.get(STOPPED, ({ request }) => HttpResponse.json(
+      new URL(request.url).searchParams.get("cursor")
+        ? { steps: page(51), next_cursor: null, kinds: kinds(102) }
+        : { steps: page(0), next_cursor: "c", kinds: kinds(102) })));
+    renderWithQuery(<ProcessingAdmin />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Choose all shown" }));
+    expect(screen.getByText("Retry 51 chosen")).toBeEnabled();
+    fireEvent.click(screen.getByText("Load more"));
+    await screen.findByText("r101.pdf");
+    expect(screen.getByText("Retry 51 chosen")).toBeEnabled();
+    fireEvent.click(screen.getByLabelText("Choose all shown"));
+    expect(screen.getByText("Retry 102 chosen").closest("button")).toBeDisabled();
+    expect(screen.getByText("Choose at most 100 at once.")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/^Choose r0\.pdf/));
+    fireEvent.click(screen.getByLabelText(/^Choose r1\.pdf/));
+    expect(screen.getByText("Retry 100 chosen").closest("button")).toBeEnabled();
+  }, 60_000);
 });

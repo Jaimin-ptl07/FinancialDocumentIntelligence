@@ -31,6 +31,13 @@ class Outside:
     def close(self) -> None:
         self._closed = True
 
+    def reopen(self) -> None:
+        """For the next Report of the same request. What is read already is kept, and what
+        could not be read is tried again."""
+        self._closed = self.missed = False
+        self._keys_read = self._keys is not None
+        self._counts = {result: n for result, n in self._counts.items() if n is not None}
+
     async def count(
         self, source: StepFacts | None, key: str, *, for_cost: bool = True
     ) -> int | None:

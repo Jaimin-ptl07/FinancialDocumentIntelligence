@@ -15,6 +15,7 @@ from fdi.modules.documents.pipeline.failures import RetryRules
 from fdi.modules.documents.services.processing_health import service_states
 from fdi.modules.documents.services.stopped_steps import (
     Budget,
+    Retried,
     choose_reports,
     cost_of,
     retry_reports,
@@ -65,7 +66,8 @@ async def stopped_retry_cost(
     step_id: Annotated[list[str] | None, Query(min_length=1, max_length=MOST_REPORTS)] = None,
 ) -> RetryCostOut:
     """What the Retry of these would cost, to be shown before it is asked for. Send either
-    `step_id`, once for each, or `kind`."""
+    `step_id`, once for each, or `kind`. To retry no Report but those counted here, send its
+    `step_ids` then, also for a `kind`: another may have stopped meanwhile."""
     if (step_id is None) == (kind is None):
         raise HTTPException(status_code=422, detail="send either step_id or kind")
     chosen = await choose_reports(session, step_ids=step_id, kind=kind)
@@ -94,19 +96,19 @@ async def retry_stopped_steps(
     chosen = await choose_reports(session, step_ids=body.step_ids, kind=body.kind)
     await session.rollback()  # each Report has a transaction of its own
     quota = await admit_retry(limits, admin_id)
-    asked = 0
+    done = Retried()
     try:
-        done = await retry_reports(
-            session, resolver, statuses, chosen=chosen,
+        await retry_reports(
+            session, resolver, statuses, done, chosen=chosen,
             budget=Budget(body.accepted_cost_inr, body.accepted_unknown_cost),
             user_id=admin_id, correlation_id=correlation_id, kind=body.kind)
-        asked = done.asked
-    finally:
-        if not asked:
+    finally:  # also if it broke off after some were started
+        if done.asked:
+            await dispatcher.flush()
+        else:
             await refund(limits, RETRIES, admin_id, window_start=quota.window_start)
-    if asked:
+    if done.asked:
         set_quota_headers(response, quota)
-        await dispatcher.flush()
     return RetryStoppedOut(reports=done.reports, beyond_limit=chosen.beyond_limit)
 
 

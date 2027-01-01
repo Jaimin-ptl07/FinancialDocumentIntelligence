@@ -25,7 +25,7 @@ _ERROR_READ: Final = 4000
 @dataclass(frozen=True)
 class StoppedStep:
     """`error`: its start. `being_processed`: a run of the Report is open that a Retry cannot
-    join."""
+    join, as it is none, or a Batch's."""
 
     id: str
     doc_id: str
@@ -103,7 +103,7 @@ class StoppedRepository:
             .outerjoin(Company, Company.id == Document.company_id)
             .outerjoin(ProcessingRun, and_(
                 ProcessingRun.doc_id == StageRun.doc_id, ProcessingRun.finished_at.is_(None),
-                ProcessingRun.retry_of.is_(None)))
+                or_(ProcessingRun.retry_of.is_(None), ProcessingRun.batch_id.is_not(None))))
             .where(is_stopped())
             .order_by(StageRun.updated_at.desc(), StageRun.id.desc()).limit(limit))
         if kind is not None:
@@ -138,12 +138,15 @@ class StoppedRepository:
             steps=len(rows), reports=len({doc_id for doc_id, _, _ in rows}),
             by_kind=dict(sorted(by_kind.items())), newest=max(at for _, _, at in rows))
 
-    async def reports_of_kind(self, kind: str, limit: int) -> list[str]:
-        """The Reports with a step that stopped in this way, in the order of the list."""
+    async def reports_of_kind(self, kind: str, limit: int) -> dict[str, str]:
+        """The Reports with a step that stopped in this way, in the order of the list, each
+        with one such step."""
         newest = func.max(StageRun.updated_at)
-        return list(await self._s.scalars(
-            select(StageRun.doc_id).where(is_stopped(), _kind() == kind)
-            .group_by(StageRun.doc_id).order_by(newest.desc(), StageRun.doc_id).limit(limit)))
+        rows = await self._s.execute(
+            select(StageRun.doc_id, func.max(StageRun.id).label("step_id"))
+            .where(is_stopped(), _kind() == kind)
+            .group_by(StageRun.doc_id).order_by(newest.desc(), StageRun.doc_id).limit(limit))
+        return {row.doc_id: row.step_id for row in rows}
 
     async def reports_of_steps(self, step_ids: Collection[str]) -> dict[str, str]:
         """The Report of each step, also of one that was retried since. Without those that are

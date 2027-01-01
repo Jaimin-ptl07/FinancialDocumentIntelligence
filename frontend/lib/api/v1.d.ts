@@ -1703,7 +1703,8 @@ export interface paths {
         /**
          * Stopped Retry Cost
          * @description What the Retry of these would cost, to be shown before it is asked for. Send either
-         *     `step_id`, once for each, or `kind`.
+         *     `step_id`, once for each, or `kind`. To retry no Report but those counted here, send its
+         *     `step_ids` then, also for a `kind`: another may have stopped meanwhile.
          */
         get: operations["stopped_retry_cost_api_v1_processing_stopped_retry_cost_get"];
         put?: never;
@@ -4612,9 +4613,11 @@ export interface components {
         };
         /**
          * RetriedReportOut
-         * @description `joined`: a Retry of it was open already. `cost_not_accepted`: it costs more than is
-         *     left of what was accepted. `failed`: an error of FDI's. `doc_id` is null if only the
-         *     step's id was known. `cost_inr`: expected, of what was asked for; null if unknown.
+         * @description A Retry of it was open already in `added`, which put more steps into it, and in
+         *     `joined`, which had nothing to add. `in_batch`: it is open in a Batch.
+         *     `cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error
+         *     of FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:
+         *     expected, of what was asked for; null if unknown.
          */
         RetriedReportOut: {
             /** Cost Inr */
@@ -4627,7 +4630,7 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "started" | "joined" | "nothing_to_retry" | "being_processed" | "cost_not_accepted" | "gone" | "failed";
+            outcome: "started" | "added" | "joined" | "nothing_to_retry" | "being_processed" | "in_batch" | "cost_not_accepted" | "gone" | "failed";
         };
         /**
          * RetrievalPath
@@ -4681,17 +4684,23 @@ export interface components {
          * @description What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask
          *     something of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is
          *     not. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those
-         *     past the 100 that are retried at once.
+         *     past the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to
+         *     send with the Retry. `from_batch`: how many of these were last processed in a Batch, whose
+         *     spending limit does not hold this Retry.
          */
         RetryCostOut: {
             /** Beyond Limit */
             beyond_limit: number;
             /** Cost Inr */
             cost_inr: number;
+            /** From Batch */
+            from_batch: number;
             /** Not Now */
             not_now: number;
             /** Reports */
             reports: number;
+            /** Step Ids */
+            step_ids: string[];
             /** Unknown Cost */
             unknown_cost: number;
         };

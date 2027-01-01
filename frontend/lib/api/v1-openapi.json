@@ -7688,7 +7688,7 @@
         "type": "object"
       },
       "RetriedReportOut": {
-        "description": "`joined`: a Retry of it was open already. `cost_not_accepted`: it costs more than is\nleft of what was accepted. `failed`: an error of FDI's. `doc_id` is null if only the\nstep's id was known. `cost_inr`: expected, of what was asked for; null if unknown.",
+        "description": "A Retry of it was open already in `added`, which put more steps into it, and in\n`joined`, which had nothing to add. `in_batch`: it is open in a Batch.\n`cost_not_accepted`: it costs more than is left of what was accepted. `failed`: an error\nof FDI's. `doc_id` is null if only the step's id was known. `cost_inr`:\nexpected, of what was asked for; null if unknown.",
         "properties": {
           "cost_inr": {
             "anyOf": [
@@ -7726,9 +7726,11 @@
           "outcome": {
             "enum": [
               "started",
+              "added",
               "joined",
               "nothing_to_retry",
               "being_processed",
+              "in_batch",
               "cost_not_accepted",
               "gone",
               "failed"
@@ -7836,7 +7838,7 @@
         "type": "object"
       },
       "RetryCostOut": {
-        "description": "What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask\nsomething of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is\nnot. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those\npast the 100 that are retried at once.",
+        "description": "What a Retry of the chosen steps' Reports would cost now. `reports`: those it would ask\nsomething of. `cost_inr`: the sum of what is known. `unknown_cost`: for how many it is\nnot. `not_now`: those that are being processed, or need nothing. `beyond_limit`: those\npast the 100 that are retried at once. `step_ids`: one step of each of the `reports`, to\nsend with the Retry. `from_batch`: how many of these were last processed in a Batch, whose\nspending limit does not hold this Retry.",
         "properties": {
           "beyond_limit": {
             "title": "Beyond Limit",
@@ -7846,6 +7848,10 @@
             "title": "Cost Inr",
             "type": "number"
           },
+          "from_batch": {
+            "title": "From Batch",
+            "type": "integer"
+          },
           "not_now": {
             "title": "Not Now",
             "type": "integer"
@@ -7853,6 +7859,13 @@
           "reports": {
             "title": "Reports",
             "type": "integer"
+          },
+          "step_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Step Ids",
+            "type": "array"
           },
           "unknown_cost": {
             "title": "Unknown Cost",
@@ -7864,7 +7877,9 @@
           "cost_inr",
           "unknown_cost",
           "not_now",
-          "beyond_limit"
+          "beyond_limit",
+          "step_ids",
+          "from_batch"
         ],
         "title": "RetryCostOut",
         "type": "object"
@@ -16271,7 +16286,7 @@
     },
     "/api/v1/processing/stopped/retry-cost": {
       "get": {
-        "description": "What the Retry of these would cost, to be shown before it is asked for. Send either\n`step_id`, once for each, or `kind`.",
+        "description": "What the Retry of these would cost, to be shown before it is asked for. Send either\n`step_id`, once for each, or `kind`. To retry no Report but those counted here, send its\n`step_ids` then, also for a `kind`: another may have stopped meanwhile.",
         "operationId": "stopped_retry_cost_api_v1_processing_stopped_retry_cost_get",
         "parameters": [
           {

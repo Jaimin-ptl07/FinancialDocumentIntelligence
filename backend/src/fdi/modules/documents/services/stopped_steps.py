@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Final
 
 import structlog
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.audit import record_audit
@@ -20,8 +21,13 @@ from fdi.modules.documents.repositories.stopped import (
     StoppedRepository,
     StoppedStep,
 )
-from fdi.modules.documents.services.processing import NoSuchRun, ReportBusy, ReportGone
-from fdi.modules.documents.services.report_facts import would_retry
+from fdi.modules.documents.services.processing import (
+    HeldByBatch,
+    NoSuchRun,
+    ReportBusy,
+    ReportGone,
+)
+from fdi.modules.documents.services.report_facts import StatusFacts, would_retry
 from fdi.modules.documents.services.report_retry import (
     AcceptedCost,
     CostNotAccepted,
@@ -92,11 +98,16 @@ def _shown(step: StoppedStep) -> StoppedStepOut:
 
 @dataclass(frozen=True)
 class Chosen:
-    """`gone`: how many of the steps do not exist any more, nor perhaps their Reports."""
+    """`steps`: by Report, one of its steps. `gone`: how many of the steps do not exist any
+    more, nor perhaps their Reports."""
 
-    doc_ids: Sequence[str]
+    steps: Mapping[str, str]
     gone: int = 0
     beyond_limit: int = 0
+
+    @property
+    def doc_ids(self) -> list[str]:
+        return list(self.steps)
 
 
 async def choose_reports(
@@ -107,25 +118,51 @@ async def choose_reports(
     if step_ids is not None:
         reports = await stopped.reports_of_steps(step_ids)
         wanted = list(dict.fromkeys(step_ids))
-        return Chosen(
-            doc_ids=list(dict.fromkeys(reports[i] for i in wanted if i in reports)),
-            gone=sum(i not in reports for i in wanted))
+        return Chosen({reports[i]: i for i in wanted if i in reports},
+                      gone=sum(i not in reports for i in wanted))
     assert kind is not None  # the request has one of them
-    doc_ids = await stopped.reports_of_kind(kind, MOST_REPORTS)
+    steps = await stopped.reports_of_kind(kind, MOST_REPORTS)
     total = next((c.reports for c in await stopped.counts() if c.kind == kind), 0)
-    return Chosen(doc_ids, beyond_limit=max(0, total - len(doc_ids)))
+    return Chosen(steps, beyond_limit=max(0, total - len(steps)))
 
 
 async def cost_of(s: AsyncSession, statuses: ReportStatuses, chosen: Chosen) -> RetryCostOut:
-    costs: list[float | None] = []
-    for facts in (await statuses.facts(s, chosen.doc_ids)).values():
-        if would_retry(facts):
-            costs.append(facts.retry_cost.inr if facts.retry_cost is not None else 0.0)
+    """Of those that a Retry would ask something for; `step_ids` names them."""
+    asked = {doc_id: facts for doc_id, facts in (await _facts(s, statuses, chosen)).items()
+             if would_retry(facts)}
+    costs = [facts.retry_cost.inr if facts.retry_cost is not None else 0.0
+             for facts in asked.values()]
     return RetryCostOut(
+        step_ids=[step_id for doc_id, step_id in chosen.steps.items() if doc_id in asked],
+        from_batch=sum(facts.last_run is not None and facts.last_run.batch is not None
+                       for facts in asked.values()),
         reports=len(costs), cost_inr=round(sum(c for c in costs if c is not None), 2),
         unknown_cost=sum(c is None for c in costs),
         not_now=len(chosen.doc_ids) + chosen.gone - len(costs),
         beyond_limit=chosen.beyond_limit)
+
+
+async def _facts(
+    s: AsyncSession, statuses: ReportStatuses, chosen: Chosen
+) -> dict[str, StatusFacts]:
+    """Without a Report that cannot be looked at. They are read together, and one by one only
+    when that fails for one of them. Not if it is the database that fails."""
+    outside = statuses.outside()
+    try:
+        return await statuses.facts(s, chosen.doc_ids, outside)
+    except SQLAlchemyError:
+        raise
+    except Exception as exc:  # noqa: BLE001 -- the log below says for which
+        log.warning("processing.cost_one_by_one", error_type=type(exc).__name__)
+    found: dict[str, StatusFacts] = {}
+    for doc_id in chosen.doc_ids:
+        try:
+            found |= await statuses.facts(s, [doc_id], outside)
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the others have a cost all the same
+            log.error("processing.no_cost", doc_id=doc_id, error_type=type(exc).__name__)
+    return found
 
 
 # --- the Retry ----------------------------------------------------------------
@@ -158,12 +195,14 @@ class Retried:
 
 
 async def retry_reports(
-    s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, *, chosen: Chosen,
-    budget: Budget, user_id: str, correlation_id: str, kind: str | None,
-) -> Retried:
+    s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, done: Retried, *,
+    chosen: Chosen, budget: Budget, user_id: str, correlation_id: str, kind: str | None,
+) -> None:
     """Retry each Report in a transaction of its own, as `retry_processing` does for one: one
-    that cannot be retried leaves the others as they are, and no lock is held for long."""
-    done = Retried([_gone()] * chosen.gone)
+    that cannot be retried leaves the others as they are, and no lock is held for long.
+    `done` says what was done so far, also if this breaks off."""
+    done.reports += [_gone()] * chosen.gone
+    outside = statuses.outside()
     for doc_id in chosen.doc_ids:
         name: str | None = None
         outcome: RetryOutcome
@@ -174,8 +213,9 @@ async def retry_reports(
             company_id = doc.company_id if doc is not None else None
             retry = await retry_processing(
                 s, resolver, statuses, doc_id=doc_id, user_id=user_id,
-                accepted=budget.accepted(), correlation_id=correlation_id)
-            outcome, cost = "started" if retry.created else "joined", retry.cost.inr
+                accepted=budget.accepted(), correlation_id=correlation_id, outside=outside)
+            outcome = "started" if retry.created else "added" if retry.steps else "joined"
+            cost = retry.cost.inr
             if retry.steps:
                 record_audit(
                     s, action="report.processing_retried", path=AuditPath.FILINGS,
@@ -184,11 +224,13 @@ async def retry_reports(
                     summary=f"retried the processing of Report {name or doc_id}",
                     details={"processing_run_id": retry.run_id, "joined": not retry.created,
                              "steps": list(retry.steps), "expected_cost_inr": cost,
-                             "retried_together": len(chosen.doc_ids), "stopped_kind": kind})
+                             "retried_together": len(chosen.steps), "stopped_kind": kind})
                 # Before the commit: if its reply is lost, the money may be spent.
                 budget.spend(retry)
                 await s.commit()
                 done.asked += 1
+        except HeldByBatch:
+            outcome = "in_batch"
         except ReportBusy:
             outcome = "being_processed"
         except NothingToRetry:
@@ -203,7 +245,6 @@ async def retry_reports(
         await s.rollback()  # lets go of the Report's lock if nothing was asked for
         done.reports.append(RetriedReportOut(
             doc_id=doc_id, filename=name, outcome=outcome, cost_inr=cost))
-    return done
 
 
 def _gone() -> RetriedReportOut:
