@@ -71,6 +71,8 @@ async def retry_processing(
     nothing be paid for that the person was not told.
 
     The cost is worked out here again, under the Report's lock, and has to be `accepted`.
+    Files, prompts and models are read before the lock, which a worker may wait for. If the
+    Report changed in between so that they do not fit, nothing is asked for.
     A prompt or model that an admin publishes between this and the start of a step can
     still change it.
 
@@ -79,8 +81,11 @@ async def retry_processing(
 
     Raises `ReportGone`, `ReportBusy` while a run that is no Retry is open,
     `NothingToRetry` and `CostNotAccepted`."""
+    outside = statuses.outside()
+    await statuses.facts(s, [doc_id], outside)
+    outside.close()
     await RegistryRepository(s).lock_document(doc_id)
-    facts = (await statuses.facts(s, [doc_id])).get(doc_id)
+    facts = (await statuses.facts(s, [doc_id], outside)).get(doc_id)
     if facts is None:
         raise ReportGone(doc_id)
     run, free = facts.open_run, RetryCost(0.0, None)
@@ -92,7 +97,7 @@ async def retry_processing(
             return Retry(run.id, False, (), free)
         raise NothingToRetry(doc_id)
     cost = facts.retry_cost or free
-    if not accepted.covers(cost):
+    if (cost.paid and outside.missed) or not accepted.covers(cost):
         raise CostNotAccepted(await statuses.said(s, facts))
     last = facts.last_run
     asked = [

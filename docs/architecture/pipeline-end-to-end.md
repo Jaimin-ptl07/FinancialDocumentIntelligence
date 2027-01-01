@@ -816,13 +816,24 @@ before the stopped step whose input has changed since.
   price of a call. `fog_mapping`: what it cost this Report before, or else the most it has cost
   for any Report. Never less than one result has cost this Report already. What is read over
   all Reports is kept in the process for 10 minutes.
-- Null if some of it cannot be told. `retry_cost_basis` then has the part that is known.
+- What model calls cost is taken from the ledger (`services/model_prices.py`): each result at
+  what it cost then, or at what the same tokens cost with the model in use now, whichever is
+  more. So a switch to a dearer model shows before the press.
+- Null if some of it cannot be told: nothing is on record for the step, its model has no price
+  (never shown as 0), or the model in use could not be read. `retry_cost_basis` then has the
+  part that is known.
+
+`can_retry` is true when a press would ask for something. That is so during an open Retry too,
+once a step has failed again in it. Where it is false, there is no cost.
 
 The press sends back what the person agreed to: `{"accepted_cost_inr": 412.5}`, or
 `{"accept_unknown_cost": true}` where the cost was null. Without a body only a free Retry
 starts. The cost is worked out again under the Report's lock, and if it is not covered the
 answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
-reasons are `nothing_to_retry` and `being_processed`. One thing stays open: a prompt or model
+reasons are `nothing_to_retry` and `being_processed`. What the cost needs from outside the
+database (the number of sections, the taxonomy, prompts and models; `services/outside.py`) is
+read before the lock, as a worker may be waiting for it. If the Report changed in between so
+that this does not fit, the answer is `cost_not_accepted` too, with an unknown cost. One thing stays open: a prompt or model
 that an admin publishes after the press and before the step starts still changes the cost.
 
 Progress is counted for `semantic` only. Which lines `fog_mapping` has to ask a model about it

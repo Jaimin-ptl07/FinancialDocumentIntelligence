@@ -17,28 +17,32 @@ _READS: Final = {"semantic": "the sections", "fog_mapping": "the lines"}
 
 @dataclass(frozen=True)
 class StepCost:
-    """What a model step has cost a Report. `full_inr`: the most that was paid for one
-    result. `calls` and `all_inr`: every call ever made for it."""
+    """What a model step has cost a Report, or would with the model in use now if that is
+    more (`dearer`). `full_inr`: the most for one result. `calls` and `all_inr`: every call
+    ever made for it."""
 
     full_inr: float
     calls: int
     all_inr: float
+    dearer: bool = False
 
 
 @dataclass(frozen=True)
 class Usual:
-    """What a model step costs over all Reports: the most for one result, and one call on
-    average."""
+    """What a model step costs over all Reports, as `StepCost`: the most for one result, and
+    one call on average."""
 
     highest_inr: float
     call_inr: float
+    dearer: bool = False
 
 
 @dataclass(frozen=True)
 class Money:
     """`pages`, `steps` and `items` are the Report's. `items`: how many calls a step makes
     when nothing is saved, where that is known. `changed`: the steps whose prompt, model,
-    taxonomy or input is not that of their last result, so no saved answer helps them."""
+    taxonomy or input is not that of their last result, so no saved answer helps them.
+    `unknown`: why the cost of these cannot be told, whatever is on record."""
 
     pages: int | None = None
     page_price_inr: float = 1.0
@@ -47,6 +51,7 @@ class Money:
     usual: Mapping[str, Usual] = field(default_factory=dict)
     items: Mapping[str, int] = field(default_factory=dict)
     changed: frozenset[str] = frozenset()
+    unknown: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -74,10 +79,11 @@ def retry_cost(
             known += inr
             parts.append(f"reading the PDF: {how}")
             continue
-        in_full = (step.name not in asked or step.stopped
-                   or not step.needs.isdisjoint(plan))
-        cost = _model_step(step, money, in_full=in_full)
         what = f"reading {_READS.get(step.name, 'the Report')}"
+        if step.name in money.unknown:
+            unknown.append(f"{what} ({money.unknown[step.name]})")
+            continue
+        cost = _model_step(step, money, only_gaps=only_gaps(step, asked, plan))
         if cost is None:
             unknown.append(what)
             continue
@@ -100,6 +106,13 @@ def _ocr(money: Money) -> tuple[float, str]:
     return pages * money.page_price_inr * money.submissions, f"{pages} pages{taken}{times}"
 
 
+def only_gaps(step: "StepFacts", asked: Collection[str], plan: Collection[str]) -> bool:
+    """Whether the step is to answer only what is missing in its result, as long as what it
+    depends on has not changed."""
+    return (bool(_missing(step)) and step.name in asked and not step.stopped
+            and step.needs.isdisjoint(plan))
+
+
 def needs_usual(step: "StepFacts", money: Money) -> bool:
     """Whether what the Report itself has paid for the step does not tell its cost."""
     own = money.steps.get(step.name)
@@ -107,17 +120,20 @@ def needs_usual(step: "StepFacts", money: Money) -> bool:
 
 
 def _model_step(
-    step: "StepFacts", money: Money, *, in_full: bool
+    step: "StepFacts", money: Money, *, only_gaps: bool
 ) -> tuple[float, str] | None:
     own, usual = money.steps.get(step.name), money.usual.get(step.name)
     a_call = (own.all_inr / own.calls if own is not None and own.calls
               else usual.call_inr if usual is not None else None)
-    missing, changed = _missing(step), step.name in money.changed
-    if missing and not in_full and not changed:
+    source = own if own is not None and not needs_usual(step, money) else usual
+    why = (", at the price of the model in use now"
+           if source is not None and source.dearer else "")
+    if only_gaps and step.name not in money.changed:
+        missing = _missing(step)
         return None if a_call is None else (
-            missing * a_call, f"{missing} missing answers at their average price")
-    why = ", all of it again as the prompt, the model, the taxonomy or its input has changed" if (
-        changed and not in_full) else ""
+            missing * a_call, f"{missing} missing answers at their average price{why}")
+    if only_gaps:
+        why += ", all of it again as the prompt, the model, the taxonomy or its input has changed"
     spent = own.full_inr if own is not None else 0.0
     items = money.items.get(step.name)
     if items is not None and a_call is not None:

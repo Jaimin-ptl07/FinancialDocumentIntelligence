@@ -176,6 +176,13 @@ def steps_to_retry(facts: StatusFacts) -> tuple[str, ...]:
     return tuple(s.name for s in facts.steps if s.name in wanted and s.name not in covered)
 
 
+def would_retry(facts: StatusFacts) -> tuple[str, ...]:
+    """What a Retry asked for now would ask for. Nothing while a run that is no Retry is
+    open."""
+    run = facts.open_run
+    return () if run is not None and run.retry_of is None else steps_to_retry(facts)
+
+
 def _can_be_filled(step: StepFacts) -> bool:
     return (step.name in SAVED_ANSWER_STAGES and step.latest is not None
             and step.latest.status == StageStatus.DONE and can_be_filled(step.latest.gaps))
