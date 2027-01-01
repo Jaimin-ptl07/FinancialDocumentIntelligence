@@ -51,7 +51,8 @@ class Report:
 
     async def lock_document(self, doc_id: str) -> None: ...
 
-    async def get_document(self, doc_id: str) -> object:
+    async def get_document(self, doc_id: str, *, fresh: bool = False) -> object:
+        assert fresh, "it may have been deleted while the request waited for the lock"
         return SimpleNamespace(filename="report.pdf")
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
