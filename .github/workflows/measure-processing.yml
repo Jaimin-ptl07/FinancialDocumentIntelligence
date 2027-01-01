@@ -5,7 +5,8 @@
 # GitHub offers the "Run workflow" button only once this file is on the default branch.
 # Until then:  git push origin HEAD:refs/heads/measure/e2-after
 #
-# 12 jobs at once, about 75 minutes. No paid service: Azure is a fake.
+# 12 jobs at once, about 75 minutes. No paid service: Azure is a fake. Runs are compared on
+# one machine each, in an order that turns round from run to run; three are weak evidence.
 name: Measure processing
 
 on:

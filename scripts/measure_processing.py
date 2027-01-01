@@ -1,8 +1,8 @@
 """Measure what the parts of reliable report processing are worth (E2 spec §10; #232).
 
 Each part that stays only if it helps is switched off and on over the same failure
-scenarios (tests/harness/processing), several times, and the medians are compared. What is
-compared runs on one machine, one after another, as no two machines are equally fast. No
+scenarios (tests/harness/processing), several times, and compared within each run: the
+two sides of a run have one machine, one after another, as no two are equally fast. No
 Azure, no cost: every outside service is a fake.
 
     # What .github/workflows/measure-processing.yml does, one job a runner:
@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import failure_matrix
@@ -81,9 +82,9 @@ JOBS: Mapping[str, Job] = {
 
 
 def in_turn(arms: Sequence[str], run: int) -> list[str]:
-    """Each run begins with another arm: the first one on a machine is at a disadvantage."""
-    first = (run - 1) % len(arms)
-    return [*arms[first:], *arms[:first]]
+    """Every second run in reverse, so that of each two arms now the one and now the other
+    goes first: the first on a machine is at a disadvantage."""
+    return list(arms) if run % 2 else list(reversed(arms))
 
 
 def measure(job: str, run: int, out: Path, before: Path | None) -> int:
@@ -129,55 +130,74 @@ def _machine() -> str:
 def combine(measured: Path, *, runs: int = RUNS, commit: str = "") -> dict[str, object]:
     """One JSON of every run found below `measured`. Its `scenarios` are those of the
     defaults, as `failure_matrix.py report` reads them: passed if every run did."""
-    found: dict[str, dict[str, list[dict[str, object]]]] = {name: {} for name in ARMS}
-    machines, missing = {}, []
-    reports = {path.stem: path for path in measured.rglob("*.json")}
-    for path in sorted(measured.rglob("machine__*.txt")):
-        machines[path.stem.removeprefix("machine__")] = path.read_text(encoding="utf-8")
+    files = {path.stem: path for path in measured.rglob("*.json")}
+    reports: dict[tuple[str, str, int], dict[str, Any]] = {}
+    missing = []
     for job, of_job in JOBS.items():
         for run in range(1, runs + 1):
             for arm in of_job.arms:
-                path = reports.get(f"{arm}__{job}__{run}")
-                if path is None:
+                if path := files.get(f"{arm}__{job}__{run}"):
+                    reports[arm, job, run] = json.loads(path.read_text(encoding="utf-8"))
+                else:
                     missing.append(f"{arm}, {job}, run {run}")
-                    continue
-                for row in json.loads(path.read_text(encoding="utf-8"))["scenarios"]:
-                    found[arm].setdefault(str(row["id"] or row["test"]), []).append(row)
-    arms = {name: {"what": ARMS[name].what, "settings": dict(ARMS[name].settings),
-                   "workers": ARMS[name].workers,
-                   "rows": {id: _row(rows) for id, rows in of_arm.items()}}
-            for name, of_arm in found.items()}
-    return {"generated_at": datetime.now(UTC).isoformat(), "commit": commit, "runs": runs,
-            "machines": machines, "missing": missing, "arms": arms,
-            "scenarios": [_as_scenario(rows) for rows in found["defaults"].values()]}
 
-
-def _row(rows: Sequence[dict[str, object]]) -> dict[str, object]:
-    measured: dict[str, list[float]] = {}
-    for row in rows:
-        for name, value in (row.get("measures") or {}).items():  # type: ignore[attr-defined]
-            measured.setdefault(name, []).append(float(value))
-    recoveries = _recoveries(rows)
+    # A scenario that ends before it has said which row it is has only its test's name.
+    rows = [row for report in reports.values() for row in report["scenarios"]]
+    row_of = {row["test"]: row["id"] for row in rows if row["id"]}
+    found: dict[str, dict[str, dict[int, dict[str, Any]]]] = {name: {} for name in ARMS}
+    for (arm, _, run), report in reports.items():
+        for row in report["scenarios"]:
+            found[arm].setdefault(row_of.get(row["test"], row["test"]), {})[run] = row
+    named = {id: next((r for r in rows if r["id"] == id), {}) for id in row_of.values()}
     return {
-        "runs": len(rows), "passed": sum(row["outcome"] == "passed" for row in rows),
-        "recovery_seconds": median(recoveries) if recoveries else None,
-        "recovery_values": recoveries,
-        "measures": {name: median(values) for name, values in measured.items()},
-        "measure_values": measured,
-        "failures": [row["failure"] for row in rows if row.get("failure")]}
+        "generated_at": datetime.now(UTC).isoformat(), "commit": commit, "runs": runs,
+        "machines": {path.stem.removeprefix("machine__"): path.read_text(encoding="utf-8")
+                     for path in sorted(measured.rglob("machine__*.txt"))},
+        "order": _orders(reports), "missing": missing,
+        "arms": {name: {"what": ARMS[name].what, "settings": dict(ARMS[name].settings),
+                        "workers": ARMS[name].workers,
+                        "rows": {id: _row(by_run, runs) for id, by_run in of_arm.items()}}
+                 for name, of_arm in found.items()},
+        "scenarios": [_as_scenario(id, named.get(id, {}), by_run, runs)
+                      for id, by_run in found["defaults"].items()]}
 
 
-def _recoveries(rows: Sequence[dict[str, object]]) -> list[float]:
-    return [float(str(row["recovery_seconds"])) for row in rows
+def _orders(reports: Mapping[tuple[str, str, int], dict[str, Any]]) -> dict[str, list[str]]:
+    """Job and run -> the arms in the order in which they ended on that machine."""
+    ended: dict[str, list[tuple[str, str]]] = {}
+    for (arm, job, run), report in reports.items():
+        ended.setdefault(f"{job}__{run}", []).append((str(report.get("generated_at", "")), arm))
+    return {machine: [arm for _, arm in sorted(arms)] for machine, arms in ended.items()}
+
+
+def _row(by_run: Mapping[int, dict[str, Any]], runs: int) -> dict[str, Any]:
+    """`runs`: how many there should be. One without a report did not pass."""
+    measured: dict[str, list[float]] = {}
+    for row in by_run.values():
+        for name, value in (row.get("measures") or {}).items():
+            measured.setdefault(name, []).append(float(value))
+    took = [float(row["recovery_seconds"]) for row in by_run.values()
             if row.get("recovery_seconds") is not None]
+    return {
+        "runs": runs, "passed": sum(row["outcome"] == "passed" for row in by_run.values()),
+        "recovery_seconds": median(took) if took else None,
+        "measures": {name: median(values) for name, values in measured.items()},
+        "by_run": {str(run): {key: row.get(key) for key in (
+            "outcome", "recovery_seconds", "measures", "failure")}
+            for run, row in sorted(by_run.items())}}
 
 
-def _as_scenario(rows: Sequence[dict[str, object]]) -> dict[str, object]:
-    row = _row(rows)
-    worst = next((r for r in rows if r["outcome"] != "passed"), rows[0])
-    return {**worst, "recovery_seconds": row["recovery_seconds"], "measures": row["measures"],
-            "notes": [f"{row['passed']} of {row['runs']} runs passed"]
-            if row["passed"] != row["runs"] else []}
+def _as_scenario(id: str, named: Mapping[str, Any], by_run: Mapping[int, dict[str, Any]],
+                 runs: int) -> dict[str, Any]:
+    row = _row(by_run, runs)
+    worst = next((r for r in by_run.values() if r["outcome"] != "passed"), None)
+    if worst is None and row["passed"] < runs:
+        worst = {"outcome": "error", "failure": "a run without a report"}
+    any_run = next(iter(by_run.values()))
+    return {**any_run, **{k: named[k] for k in ("fault", "expected", "epic") if k in named},
+            "id": id, **(worst and {k: worst.get(k) for k in ("outcome", "failure")} or {}),
+            "recovery_seconds": row["recovery_seconds"], "measures": row["measures"],
+            "notes": [] if row["passed"] == runs else [f"{row['passed']} of {runs} runs passed"]}
 
 
 # --- the report ---------------------------------------------------------------
@@ -194,98 +214,151 @@ OUTAGE = (
     ("reports_needing_retry", "Reports of 10 that somebody has to retry"),
     ("most_attempts", "Most attempts at one step"),
 )
+# The spec's own margin for speed (§10). Less than this is called no difference.
+MARGIN = 0.05
+
+Body = Mapping[str, Any]
 
 
-def _values(body: Mapping[str, object], arm: str, row: str, measure: str) -> list[float]:
-    rows = body["arms"][arm]["rows"]  # type: ignore[index]
-    return list(rows.get(row, {}).get("measure_values", {}).get(measure, []))
+def _values(body: Body, arm: str, row: str, measure: str) -> dict[str, float]:
+    """Run -> what was measured in it."""
+    by_run = body["arms"][arm]["rows"].get(row, {}).get("by_run", {})
+    return {run: float(seen["measures"][measure]) for run, seen in by_run.items()
+            if measure in (seen["measures"] or {})}
 
 
-def _shown(values: Sequence[float]) -> str:
-    """The median, and every run behind it."""
+def _all_runs(body: Body) -> list[str]:
+    return [str(run) for run in range(1, body["runs"] + 1)]
+
+
+def _shown(values: Mapping[str, float], runs: Sequence[str]) -> str:
+    """The median, and behind it every run in order."""
     if not values:
         return "not measured"
-    return f"**{median(values):.2f}** ({', '.join(f'{v:.2f}' for v in sorted(values))})"
+    each = ", ".join(f"{values[run]:.2f}" if run in values else "none" for run in runs)
+    return f"**{median(values.values()):.2f}** ({each})"
 
 
-def verdict(without: Sequence[float], with_it: Sequence[float], *, more_is_better: bool) -> str:
-    """A difference counts only if no run of one side is among those of the other."""
-    if not without or not with_it:
+def verdict(without: Mapping[str, float], with_it: Mapping[str, float], runs: Sequence[str], *,
+            more_is_better: bool) -> str:
+    """The change within each run, as both sides of a run had the same machine. It is called
+    better or worse only if every run was measured on both sides, all agree in direction,
+    and the median change is more than `MARGIN`."""
+    pairs = [run for run in runs if without.get(run) and run in with_it]
+    if not pairs:
         return "not measured"
-    change = (median(with_it) - median(without)) / median(without) if median(without) else 0.0
-    apart = min(with_it) > max(without) or max(with_it) < min(without)
-    if not apart:
-        return f"{change:+.0%}, no clear difference"
-    return f"{change:+.0%}, {'better' if (change > 0) == more_is_better else 'worse'}"
+    changes = [(with_it[run] - without[run]) / without[run] for run in pairs]
+    change = median(changes)
+    text = f"{change:+.0%} ({', '.join(f'{c:+.0%}' for c in changes)})"
+    if len(pairs) < len(runs):
+        return f"{text}, only {len(pairs)} of {len(runs)} runs to compare: no verdict"
+    agree = all(c > 0 for c in changes) or all(c < 0 for c in changes)
+    if not agree or abs(change) <= MARGIN:
+        return f"{text}, no clear difference"
+    return f"{text}, {'better' if (change > 0) == more_is_better else 'worse'}"
 
 
-def _comparison(body: Mapping[str, object], title: str, without: str, with_it: str,
-                speeds: Sequence[tuple[str, str, str, bool]] = SPEEDS) -> list[str]:
-    arms = body["arms"]
+def _comparison(body: Body, title: str, without: str, with_it: str,
+                speeds: Sequence[tuple[str, str, str, bool]] = SPEEDS, *,
+                every_row: bool = False) -> list[str]:
+    """What two arms measured, which scenarios failed in them, and why. Without `every_row`
+    only the scenarios that are measured are named."""
+    arms, runs = body["arms"], _all_runs(body)
     lines = [f"## {title}", "",
-             f"Without: {arms[without]['what']}. "  # type: ignore[index]
-             f"With: {arms[with_it]['what']}.", "",  # type: ignore[index]
-             "| Measure | Without | With | Change |", "|---|---|---|---|"]
-    for row, measure, name, more in speeds:
-        old, new = _values(body, without, row, measure), _values(body, with_it, row, measure)
-        lines.append(f"| {name} | {_shown(old)} | {_shown(new)} | "
-                     f"{verdict(old, new, more_is_better=more)} |")
-    return [*lines, ""]
+             f"Without: {arms[without]['what']}. With: {arms[with_it]['what']}.", "",
+             "| Measure | Without | With | Change, and in each run |", "|---|---|---|---|"]
+    for row, measure_name, name, more in speeds:
+        old = _values(body, without, row, measure_name)
+        new = _values(body, with_it, row, measure_name)
+        lines.append(f"| {name} | {_shown(old, runs)} | {_shown(new, runs)} | "
+                     f"{verdict(old, new, runs, more_is_better=more)} |")
+    measured = list(dict.fromkeys(row for row, *_ in speeds))
+    every = {**arms[with_it]["rows"], **arms[without]["rows"]}
+    ids = [id for id, _ in failure_matrix._in_order(every)] if every_row else measured
+    return [*lines, "", *_rows_side_by_side(body, without, with_it, ids),
+            *_failures(body, (without, with_it), ids)]
 
 
-def _rows_side_by_side(body: Mapping[str, object], without: str, with_it: str) -> list[str]:
-    def cell(row: Mapping[str, object] | None) -> str:
+def _rows_side_by_side(body: Body, without: str, with_it: str, ids: Sequence[str]) -> list[str]:
+    def cell(row: Mapping[str, Any] | None) -> str:
         if row is None:
             return "not run"
         took = row["recovery_seconds"]
         return (f"{row['passed']} of {row['runs']}"
-                + ("" if took is None else f", {float(str(took)):.1f} s"))
+                + ("" if took is None else f", {float(took):.1f} s"))
 
-    old = body["arms"][without]["rows"]  # type: ignore[index]
-    new = body["arms"][with_it]["rows"]  # type: ignore[index]
-    ids = [id for id, _ in failure_matrix._in_order(dict.fromkeys([*new, *old], {}))]
-    return ["Runs that passed, and the median time to recover:", "",
+    old, new = body["arms"][without]["rows"], body["arms"][with_it]["rows"]
+    return ["Runs that passed, and the median time to recover where there is one:", "",
             "| Row | Without | With |", "|---|---|---|",
             *(f"| {id} | {cell(old.get(id))} | {cell(new.get(id))} |" for id in ids), ""]
 
 
+def _failures(body: Body, arms: Sequence[str], ids: Sequence[str]) -> list[str]:
+    lines = []
+    for arm in arms:
+        for id in ids:
+            row = body["arms"][arm]["rows"].get(id, {"by_run": {}})
+            for run in _all_runs(body):
+                seen = row["by_run"].get(run, {"outcome": "not run", "failure": "not run"})
+                if seen["outcome"] != "passed":
+                    why = str(seen["failure"] or seen["outcome"])[:300]
+                    lines.append(f"- {id}, {body['arms'][arm]['what']}, run {run}: {why}")
+    return ["What failed or is missing:", "", *lines, ""] if lines else ["Nothing failed.", ""]
+
+
+def _limits(body: Body) -> list[str]:
+    machines = sorted(set(body["machines"].values()))
+    return [
+        "## How far to trust this", "",
+        f"- {body['runs']} runs are weak evidence: three runs that differ only by chance still "
+        "agree in direction one time in four.",
+        "- Which side went first on a machine, and so found it cold, differs from run to run but "
+        "cannot be even in an odd number of runs. The order here:",
+        *(f"  - {machine.replace('__', ', run ')}: {', '.join(order)}"
+          for machine, order in sorted(body["order"].items())),
+        "- With the breakers on, P2 always ran before P2 without them.",
+        "- \"Before\" is slightly favoured: filing a Report and storing its figures were no steps "
+        "then, so the time they took after the last step is not in its numbers.",
+        "- Azure is a fake: the speeds compare versions and settings, and do not predict "
+        "production.",
+        f"- Machines: {'; '.join(machines) or 'not recorded'}.", ""]
+
+
 def render(path: Path, baseline: Path | None = None) -> str:
     body = json.loads(path.read_text(encoding="utf-8"))
-    rows = body["arms"]["defaults"]["rows"].values()
+    rows, runs = body["arms"]["defaults"]["rows"].values(), _all_runs(body)
     passed = sum(row["passed"] == row["runs"] for row in rows)
     lines = [
         "# Report processing after E2: what was measured", "",
         f"Commit `{body['commit'] or 'unknown'}`, {body['generated_at'][:10]}. Each number is the "
-        f"median of up to {body['runs']} runs, with every run in brackets. What is compared ran "
-        "on the same machine, one after another. Azure is a fake: the speeds compare versions "
-        "and settings, and do not predict production.", "",
+        f"median of {body['runs']} runs, with the runs in order in brackets. The two sides of a "
+        "run had the same machine, one after the other.", "",
         f"**{passed} of {len(rows)} scenarios passed in every run with the settings as shipped.**",
-        "", "A change is called better or worse only if no run of one side lies among those of "
-        "the other.", ""]
+        "", "A change is called better or worse only if every run was measured on both sides, all "
+        f"runs agree in direction, and the median change is more than {MARGIN:.0%}.", ""]
     if body["missing"]:
-        lines += ["Not measured: " + "; ".join(body["missing"]) + ".", ""]
+        lines += ["No report of: " + "; ".join(body["missing"]) + ".", ""]
     lines += _comparison(body, "Two lanes, with the same number of places",
                          "one-lane-4", "two-lanes-4")
     lines += ["F13b expects that the Batch is hardly further when the ordinary upload is done. "
               "That was written for 2 places; with 4 in one lane a Batch may use 3, so the row "
               "can fail there while its time is still measured.", ""]
-    lines += _comparison(body, "The repair check", "no-repair-check", "defaults")
-    lines += _rows_side_by_side(body, "no-repair-check", "defaults")
+    lines += _comparison(body, "The repair check", "no-repair-check", "defaults", every_row=True)
     lines += ["## The circuit breakers", "",
               "The vector store is away for half an hour (15 times faster), with 10 Reports.", "",
               "| Measure | Without | With |", "|---|---|---|"]
     for measure_name, name in OUTAGE:
-        off, on = (_shown(_values(body, "defaults", row, measure_name))
+        off, on = (_shown(_values(body, "defaults", row, measure_name), runs)
                    for row in ("P2-off", "P2-on"))
         lines.append(f"| {name} | {off} | {on} |")
-    lines += ["", *_comparison(body, "Before and after the epic", "before", "defaults", SPEEDS[:2]),
-              "The target was: not more than 5% slower.", ""]
+    lines += ["", *_failures(body, ("defaults",), ("P2-off", "P2-on"))]
+    lines += _comparison(body, "Before and after the epic", "before", "defaults", SPEEDS[:2])
+    lines += ["The target was: not more than 5% slower.", "", *_limits(body)]
     lines += ["## Every row, as shipped", ""]
     matrix = failure_matrix.render(path, baseline, "E2").splitlines()
     lines += [f"##{line[1:]}" if line.startswith("# ") else f"#{line}" if line.startswith("## ")
               else line for line in matrix]
-    machines = sorted(set(body["machines"].values()))
-    return "\n".join([*lines, "", f"Machines: {'; '.join(machines) or 'not recorded'}."]) + "\n"
+    return "\n".join(lines) + "\n"
 
 
 def main() -> int:

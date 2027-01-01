@@ -43,9 +43,13 @@ def test_the_two_ways_to_share_the_places_have_the_same_number(script: ModuleTyp
     assert one.workers == two.workers + 1  # the harness adds the one for Azure's lane
 
 
-def test_every_arm_has_its_turn_to_be_first(script: ModuleType) -> None:
-    assert [script.in_turn(["a", "b", "c"], run) for run in (1, 2, 3)] == [
-        ["a", "b", "c"], ["b", "c", "a"], ["c", "a", "b"]]
+def test_each_of_two_arms_goes_first_in_turn(script: ModuleType) -> None:
+    for job in script.JOBS.values():
+        orders = [script.in_turn(job.arms, run) for run in (1, 2, 3)]
+        for one in job.arms:
+            for other in set(job.arms) - {one}:
+                first = [order.index(one) < order.index(other) for order in orders]
+                assert first[0] != first[1] != first[2], (one, other)
 
 
 def test_the_scenarios_of_every_job_exist(script: ModuleType) -> None:
@@ -70,10 +74,10 @@ def test_each_arm_runs_with_its_settings_and_a_failed_scenario_is_no_error(
     assert script.measure("speed", 2, tmp_path / "out", tmp_path / "before") == 0
     here, old = str(_ROOT / "backend"), str(tmp_path / "before" / "backend")
     assert ran == [
-        (here, "2", "FDI_STEP_LIMIT_TOTAL=4", False),
-        (here, "1", "FDI_SPLIT_LANES=true FDI_STEP_LIMIT_AZURE=2 FDI_STEP_LIMIT_STEPS=2", False),
-        (here, "1", "FDI_REPAIR_CHECK_ENABLED=false", False),
         (old, "1", "", True),
+        (here, "1", "FDI_REPAIR_CHECK_ENABLED=false", False),
+        (here, "1", "FDI_SPLIT_LANES=true FDI_STEP_LIMIT_AZURE=2 FDI_STEP_LIMIT_STEPS=2", False),
+        (here, "2", "FDI_STEP_LIMIT_TOTAL=4", False),
         (here, "1", "FDI_REPAIR_CHECK_ENABLED=true", False)]
 
 
@@ -95,7 +99,9 @@ def test_the_runs_become_medians_and_what_is_missing_is_named(
     row = body["arms"]["defaults"]["rows"]["P1"]
     assert (row["runs"], row["passed"], row["recovery_seconds"]) == (3, 2, 20.0)
     assert row["measures"] == {"reports_per_minute": 4.0}
-    assert row["measure_values"] == {"reports_per_minute": [3.0, 5.0, 4.0]}
+    assert {run: seen["measures"] for run, seen in row["by_run"].items()} == {
+        "1": {"reports_per_minute": 3.0}, "2": {"reports_per_minute": 5.0},
+        "3": {"reports_per_minute": 4.0}}
     assert "one-lane-4, speed, run 1" in body["missing"]
     assert not [m for m in body["missing"] if m.startswith("defaults, speed")]
     # Passed only if every run did, for `failure_matrix.py` and the next comparison.
@@ -103,17 +109,88 @@ def test_the_runs_become_medians_and_what_is_missing_is_named(
     assert (scenario["outcome"], scenario["measures"]) == ("failed", {"reports_per_minute": 4.0})
 
 
+def _died(id: str) -> dict[str, object]:
+    """As the harness records a scenario that ends before `scenario.row()`."""
+    return {**_row(id, "error"), "id": "", "fault": "", "expected": "", "epic": "S10",
+            "failure": "TimeoutError: the API did not start"}
+
+
+def test_a_run_that_died_early_belongs_to_its_row(script: ModuleType, tmp_path: Path) -> None:
+    for run in (1, 2, 3):
+        _write(tmp_path, "defaults", "speed", run,
+               _died("P1") if run == 1 else _row("P1", reports_per_minute=3))
+        _write(tmp_path, "one-lane-4", "speed", run, _died("P1"))  # known from the other arm
+    body = script.combine(tmp_path)
+
+    assert list(body["arms"]["defaults"]["rows"]) == ["P1"]
+    assert list(body["arms"]["one-lane-4"]["rows"]) == ["P1"]
+    row = body["arms"]["defaults"]["rows"]["P1"]
+    assert (row["runs"], row["passed"]) == (3, 2)
+    [scenario] = body["scenarios"]
+    assert {k: scenario[k] for k in ("id", "fault", "epic", "outcome", "failure", "notes")} == {
+        "id": "P1", "fault": "a fault", "epic": "E2", "outcome": "error",
+        "failure": "TimeoutError: the API did not start", "notes": ["2 of 3 runs passed"]}
+
+
+def test_a_run_without_a_report_did_not_pass(script: ModuleType, tmp_path: Path) -> None:
+    for run in (1, 3):
+        _write(tmp_path, "defaults", "failures", run, _row("F2"))
+    body = script.combine(tmp_path)
+    row = body["arms"]["defaults"]["rows"]["F2"]
+    assert (row["runs"], row["passed"]) == (3, 2)
+    assert body["scenarios"][0]["outcome"] != "passed"
+
+
 @pytest.mark.parametrize(("without", "with_it", "more_is_better", "said"), [
-    ([10, 11, 12], [14, 15, 16], True, "+36%, better"),
-    ([10, 11, 12], [14, 15, 16], False, "+36%, worse"),
-    ([10, 11, 12], [11.5, 14, 15], True, "+27%, no clear difference"),
-    ([], [14], True, "not measured"),
+    ([10, 20, 40], [11, 22, 44], True, "+10% (+10%, +10%, +10%), better"),  # unequal machines
+    ([10, 20, 40], [11, 22, 44], False, "+10% (+10%, +10%, +10%), worse"),
+    ([10, 10, 10], [14, 9, 15], True, "+40% (+40%, -10%, +50%), no clear difference"),
+    ([100, 100, 100], [105, 104, 120], True, "+5% (+5%, +4%, +20%), no clear difference"),
+    ([100, 100, 100], [106, 101, 120], True, "+6% (+6%, +1%, +20%), better"),
+    ([10, 10, 10], [None, 23, None], True,
+     "+130% (+130%), only 1 of 3 runs to compare: no verdict"),
+    ([10, None, 10], [11, 11, 11], True,
+     "+10% (+10%, +10%), only 2 of 3 runs to compare: no verdict"),
+    ([10, None, None], [None, 11, 11], True, "not measured"),
+    ([None] * 3, [14] * 3, True, "not measured"),
 ])
-def test_a_difference_counts_only_if_the_runs_lie_apart(
-    script: ModuleType, without: list[float], with_it: list[float], more_is_better: bool,
-    said: str
+def test_a_difference_counts_only_if_every_run_shows_it(
+    script: ModuleType, without: list[float | None], with_it: list[float | None],
+    more_is_better: bool, said: str
 ) -> None:
-    assert script.verdict(without, with_it, more_is_better=more_is_better) == said
+    old, new = ({str(run): v for run, v in enumerate(values, 1) if v is not None}
+                for values in (without, with_it))
+    assert script.verdict(old, new, ["1", "2", "3"], more_is_better=more_is_better) == said
+
+
+def _rendered(script: ModuleType, measured: Path) -> str:
+    combined = measured / "after.json"
+    combined.write_text(json.dumps(script.combine(measured)), encoding="utf-8")
+    text: str = script.render(combined)
+    return text
+
+
+def test_an_arm_that_lost_runs_is_not_called_better(script: ModuleType, tmp_path: Path) -> None:
+    for run in (1, 2, 3):
+        _write(tmp_path, "one-lane-4", "speed", run, _row("P1", reports_per_minute=4))
+        _write(tmp_path, "two-lanes-4", "speed", run,
+               _row("P1", reports_per_minute=9) if run == 2 else _row("P1", "failed"))
+        _write(tmp_path, "before", "speed", run, _row("P1", "failed"))
+        _write(tmp_path, "defaults", "speed", run, _row("P1", reports_per_minute=3))
+    text = _rendered(script, tmp_path)
+    lanes = text.partition("## Two lanes")[2].partition("\n## ")[0]
+    before = text.partition("## Before and after")[2].partition("\n## ")[0]
+
+    assert ("| **4.00** (4.00, 4.00, 4.00) | **9.00** (none, 9.00, none) | "
+            "+125% (+125%), only 1 of 3 runs to compare: no verdict |") in lanes
+    assert "better" not in lanes
+    assert "| P1 | 3 of 3 | 1 of 3 |" in lanes
+    assert "| F13a | not run | not run |" in lanes
+    for run in (1, 3):
+        assert (f"- P1, {script.ARMS['two-lanes-4'].what}, run {run}: "
+                "AssertionError: late") in lanes
+    assert "| P1 | 0 of 3 | 3 of 3 |" in before
+    assert before.count("AssertionError: late") == 3
 
 
 def test_the_report_compares_what_the_owner_decides(script: ModuleType, tmp_path: Path) -> None:
@@ -129,18 +206,23 @@ def test_the_report_compares_what_the_owner_decides(script: ModuleType, tmp_path
                _row("F2", "passed" if run > 1 else "failed", recovery=50.0))
         _write(tmp_path, "before", "speed", run, _row("P1", reports_per_minute=3))
         _write(tmp_path, "defaults", "speed", run, _row("P1", reports_per_minute=3))
-    combined = tmp_path / "after.json"
-    combined.write_text(json.dumps(script.combine(tmp_path)), encoding="utf-8")
-
-    text = script.render(combined)
+    text = _rendered(script, tmp_path)
 
     assert ("| An ordinary upload during a Batch: seconds | **62.00** (61.00, 62.00, 63.00) | "
-            "**32.00** (31.00, 32.00, 33.00) | -48%, better |") in text
+            "**32.00** (31.00, 32.00, 33.00) | -48% (-49%, -48%, -48%), better |") in text
     assert "| F2 | 2 of 3, 50.0 s | 3 of 3, 5.0 s |" in text
     assert ("| Reports of 10 that somebody has to retry | **10.00** (10.00, 10.00, 10.00) | "
             "**0.00** (0.00, 0.00, 0.00) |") in text
-    assert "+0%, no clear difference" in text
+    assert "+0% (+0%, +0%, +0%), no clear difference" in text
     assert "4 of 4 scenarios passed in every run" in text
+    assert "weak evidence" in text and '"Before" is slightly favoured' in text
+
+
+def test_the_report_names_the_order_on_each_machine(script: ModuleType, tmp_path: Path) -> None:
+    for arm, ended in (("defaults", "T02"), ("no-repair-check", "T01")):
+        (tmp_path / f"{arm}__outages__2.json").write_text(
+            json.dumps({"generated_at": ended, "scenarios": [_row("F5")]}), encoding="utf-8")
+    assert "  - outages, run 2: no-repair-check, defaults" in _rendered(script, tmp_path)
 
 
 def test_the_workflow_runs_every_job_and_never_for_a_pull_request(script: ModuleType) -> None:
