@@ -854,7 +854,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     """One fully-processed document (real chunks artifact + a real Document
     row), for exercising the route's Postgres join / resolve_chunks path --
     NOT the raw synthetic-vector shape /search's own test uses."""
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -867,6 +867,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
     from fdi.modules.retrieval.stages.chunks import ChunksStage
+    from tests.support.run_stage import run_stage
 
     doc_key = f"annual-{uuid.uuid4()}"
     doc = await intake_document(
@@ -1109,7 +1110,7 @@ class _SequencedEmbeddingClient:
 async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     """Three fully-processed documents: A, B near-identical (cosine ~0.99),
     C orthogonal to both -- same numbers as test_resolve_entities.py."""
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -1126,6 +1127,7 @@ async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     from fdi.modules.documents.stages.structure import StructureStage
     from fdi.modules.retrieval.stages.chunks import ChunksStage
     from fdi.modules.retrieval.stages.embedding import EmbeddingStage
+    from tests.support.run_stage import run_stage
 
     reg = StageRegistry()
     reg.register(OcrStage())
@@ -1277,11 +1279,12 @@ async def test_entities_resolve_valid_shape_with_no_corpus_setup(
 
 @pytest.fixture
 async def doc_with_numeric_table(session_factory, store) -> str:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
@@ -1409,11 +1412,12 @@ async def two_version_doc_key_via_api(session_factory, store) -> str:
     version 1 revenue FY24=12,345, version 2 revenue FY25=15,000). Mirrors
     doc_with_numeric_table's OCR shape (RT-6, immediately above) but run
     TWICE under one doc_key to exercise RT-7's cross-version comparison."""
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from tests.support.run_stage import run_stage
 
     def _ocr(header: str, value: str) -> FakeOcrClient:
         return FakeOcrClient({
@@ -1653,7 +1657,7 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
     from fdi.modules.agents.ports import FakeAgentClient
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
@@ -1668,6 +1672,7 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
     from fdi.modules.retrieval.ports.vector import FakeVectorStore
     from fdi.modules.retrieval.stages.chunks import ChunksStage
+    from tests.support.run_stage import run_stage
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()
@@ -1756,10 +1761,11 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
 async def test_document_cost_endpoint_returns_priced_breakdown(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),
@@ -1806,10 +1812,11 @@ async def test_document_cost_endpoint_404s_for_unknown_document(
 async def test_document_cost_events_endpoint_returns_raw_priced_rows(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),
@@ -1858,10 +1865,11 @@ async def test_document_cost_events_endpoint_404s_for_unknown_document(
 async def test_costing_endpoint_lists_document_by_spend_descending(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     reg = StageRegistry()
     reg.register(OcrStage())
@@ -1916,10 +1924,11 @@ async def test_costing_endpoint_lists_document_by_spend_descending(
 async def test_analytics_reports_total_cost_inr(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),

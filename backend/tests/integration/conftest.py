@@ -358,7 +358,7 @@ async def read_through(
     """Run an already-uploaded Report's stage chain up to and including
     `through`, its page N carrying `lines[N-1]` (as `ingest`)."""
     from fdi.modules.companies.stages.issuer import IssuerStage
-    from fdi.modules.documents import BasisStage, DagResolver, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ast import AstStage
@@ -367,6 +367,7 @@ async def read_through(
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.provenance import ProvenanceStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from tests.support.run_stage import run_stage
 
     headings = headings or {}
     paragraphs = [_paragraph("Annual Report", 1, "title")]

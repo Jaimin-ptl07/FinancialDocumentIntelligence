@@ -262,23 +262,6 @@ class RegistryRepository:
         )
         await self._s.flush()
 
-    async def try_claim_artifact(self, artifact_key: str) -> bool:
-        """Claim the right to build `artifact_key` until this session's
-        transaction ends; False if another transaction already holds it.
-
-        A transaction-scoped advisory lock (#59), never a status row: the
-        commit, rollback or closed connection that ends the transaction --
-        including a worker killed mid-run -- releases it, so it cannot go
-        stale. The caller must keep the session open, and must not commit
-        it, for as long as the work it guards runs."""
-        return bool(
-            await self._s.scalar(
-                select(func.pg_try_advisory_xact_lock(
-                    func.hashtextextended(f"stage_run:{artifact_key}", 0)
-                ))
-            )
-        )
-
     async def finish_run(self, run_id: str, output_hash: str, artifact_key: str) -> None:
         run = await self._s.get(StageRun, run_id)
         assert run is not None
@@ -462,7 +445,7 @@ class RegistryRepository:
         about to fail and leave that artifact the only answer there is.
 
         MEASURED: reprocessing RIL from `basis` left `fog_mapping` with a `done`
-        run and a newer `running` one. `run_stage`'s dependency read took the
+        run and a newer `running` one. The next stage's dependency read took the
         newer row, found a NULL key, and `fog_reason` died with a bare
         `AssertionError()`. The same lookup backs
         `GET /documents/{id}/artifacts/{stage}`, so the UI simultaneously showed
@@ -967,7 +950,7 @@ class RegistryRepository:
     async def stage_cost_totals(self, *, prices: UsagePrices) -> dict[str, CorpusCostTotals]:
         """{stage_name: totals} for every stage that cost anything: "ocr"
         (page charges) plus each stage whose LLM calls carry a stage_run_id.
-        /ask and field extraction run outside run_stage, so they have no
+        /ask and field extraction run outside every step, so they have no
         stage_run_id and no stage entry here -- they only ever appear in
         corpus_cost_totals. A stage with zero billable events is simply
         absent from the returned dict.

@@ -105,7 +105,6 @@ class Worker(Report):
         self.charges: list[str] = []  # the ids of the usage records
         self.services: dict[str, object] = {}
         self.pages: list[int] = []
-        self.failed_runs: list[str] = []
         self.running_elsewhere = 0
         self.deleted = False  # the Report
         self.lease = Lease(self)
@@ -246,16 +245,6 @@ class Worker(Report):
         for name, value in values.items():
             setattr(step, name, value)
         return True
-
-    # -- what only `run_stage` calls --------------------------------------------------
-
-    async def try_claim_artifact(self, key: str) -> bool:
-        return True
-
-    async def start_run(self, *_: object) -> None: ...
-
-    async def fail_run(self, run_id: str, error: str) -> None:
-        self.failed_runs.append(run_id)
 
     # -- what a test does --------------------------------------------------------
 
@@ -502,7 +491,7 @@ async def test_no_body_starts_while_the_lease_is_not_safe(worker: Worker) -> Non
 
 
 async def test_ocr_that_could_not_be_stored_is_still_charged(worker: Worker) -> None:
-    """Both runners. The pages were read and billed before the store failed."""
+    """The pages were read and billed before the store failed."""
     async def down(key: str, body: object) -> None:
         raise ConnectionRefusedError("store down")
 
@@ -514,13 +503,6 @@ async def test_ocr_that_could_not_be_stored_is_still_charged(worker: Worker) -> 
     await worker.request("ocr")
     await worker.deliver("ocr")
     assert worker.states("ocr") == ["failed", "queued"] and worker.pages == [3]
-
-    with pytest.raises(ConnectionRefusedError, match="store down"):
-        await run_module.run_stage(
-            doc_id="doc", stage_name="ocr", run_id="legacy", correlation_id=None,
-            session_factory=lambda: worker, store=worker.store,  # type: ignore[arg-type]
-            registry=worker.registry, resolver=worker.resolver)
-    assert worker.failed_runs == ["legacy"] and worker.pages == [3, 3]
 
 
 async def test_a_failure_after_the_lease_was_taken_writes_nothing(worker: Worker) -> None:

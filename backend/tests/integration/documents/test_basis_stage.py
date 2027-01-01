@@ -21,7 +21,6 @@ from fdi.modules.documents import (
     RegistryRepository,
     StageContext,
     intake_document,
-    run_stage,
 )
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.pipeline.registry import StageRegistry
@@ -32,6 +31,7 @@ from fdi.modules.documents.stages.normalize import NormalizeStage
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.structure import StructureStage
+from tests.support.run_stage import run_stage
 
 pytestmark = pytest.mark.integration
 

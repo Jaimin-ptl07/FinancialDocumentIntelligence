@@ -11,7 +11,7 @@ a call-counting fake). The pinned prompt and model config (registry R2,
 
 Each call goes through `services["paid_calls"]` (E2 spec §6.1), which saves the
 answer with its usage and cost as it arrives: another attempt asks only for the
-sections that have none. Without one (`run_stage`), the usage is reported to
+sections that have none. Without one (no Processing run), the usage is reported to
 `services["usage"]` and recorded when the stage returns.
 
 A section whose call fails does not fail the whole Report. Azure's content filter
@@ -96,7 +96,7 @@ class SemanticStage:
         ast = cast(Mapping[str, object], await ctx.read("ast"))
         client = cast(SemanticClient, ctx.services["semantic"])
         usage = cast(UsageAccumulator, ctx.services["usage"])
-        # The versions run_stage pinned for this run (registry R2); none
+        # The versions `body_services` pinned for this run (registry R2); none
         # (no registry wired) is the in-code prompt and the client's own model.
         pinned = cast("PinnedVersions | None", ctx.services.get("llm_pinned"))
         prompt = pinned.prompt_or(CLASSIFY_PROMPT) if pinned is not None else CLASSIFY_PROMPT

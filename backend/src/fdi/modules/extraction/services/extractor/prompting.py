@@ -127,7 +127,7 @@ async def _record_llm_usage(
     """Persist one real ExtractorClient.extract() call's usage -- or, with
     `error_kind`, a call the model-call policy gave up on (a `failed` row,
     no tokens). stage_run_id is always None here -- extract_document runs
-    outside run_stage entirely (it is a synchronous route, not a
+    outside every step (it is a synchronous route, not a
     Celery-dispatched stage)."""
     await RegistryRepository(ctx.session).record_llm_call(
         str(uuid.uuid4()), usage=usage, meta=meta,

@@ -69,7 +69,7 @@ class LlmUsageEvent(Base):
     four call sites (semantic classification, FOG concept mapping, schema-
     driven extraction, the /ask agent loop). `doc_id`/`stage_run_id` are
     nullable: `/ask` is corpus-wide (doc_id NULL), and both `/ask` and
-    field extraction run OUTSIDE run_stage entirely (stage_run_id NULL)
+    field extraction run OUTSIDE every step (stage_run_id NULL)
     -- only the `semantic` and `fog_mapping` stages' calls carry a real
     stage_run_id. Both are also NULL once the Report is deleted. Costing feature
     (docs/superpowers/specs/2026-07-28-

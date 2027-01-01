@@ -12,7 +12,7 @@ class _Registrable(Protocol):
     still requires it on any type checked AGAINST `Stage` directly, which
     would force all ~20 existing stage classes to declare it for no
     behavioural benefit. Registering through this narrower protocol instead
-    keeps that requirement off every stage module; `run_stage` still calls
+    keeps that requirement off every stage module; `stage_input` still calls
     `stage.key_material(...)` through a `contextlib.suppress(Exception)`
     guard, which is exactly what covers a stage that has none."""
 

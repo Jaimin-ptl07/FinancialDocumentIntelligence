@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents import DagResolver, RegistryRepository, intake_document, run_stage
+from fdi.modules.documents import DagResolver, RegistryRepository, intake_document
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -20,6 +20,7 @@ from fdi.modules.documents.stages.graph import GraphStage
 from fdi.modules.documents.stages.normalize import NormalizeStage
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.structure import StructureStage
+from tests.support.run_stage import run_stage
 
 pytestmark = pytest.mark.integration
 

@@ -429,7 +429,7 @@ class FogMappingStage:
         schema = cast(Mapping[str, object], ctx.services.get("schema") or {})
         client = ctx.services.get("extractor")
         usage = cast(UsageAccumulator | None, ctx.services.get("usage"))
-        # The versions run_stage pinned for this run (registry R2); none
+        # The versions `body_services` pinned for this run (registry R2); none
         # (no registry wired) is MAP_PROMPT and the client's own model.
         pinned = cast("PinnedVersions | None", ctx.services.get("llm_pinned"))
         prompt = pinned.prompt_or(MAP_PROMPT) if pinned is not None else MAP_PROMPT

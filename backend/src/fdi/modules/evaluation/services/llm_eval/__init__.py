@@ -36,7 +36,7 @@ Two evals (`fdi.modules.llmops.domain.gate.EVAL_FOR`):
 
 * **FOG** -- for each ground-truth issuer, the `fog_mapping` stage body runs
   on the Report's `fog_objects` artifact, once on live's pin and once on the
-  draft's. `run_stage` is NOT reused: it writes a `stage_run` row under the
+  draft's. `run_step` is NOT reused: it writes a `stage_run` row under the
   document and pins live itself, and an eval must never touch live keys or
   rows (spec sec 2). The stage body is pure over its context, so it is
   called directly and its output stored under `eval/<eval id>/<side>/...`

@@ -1,5 +1,5 @@
 """documents: Report intake, artifact storage keys and reads, the stage framework
-(stage contract, registry, DAG resolver, `run_stage`) and the document-level
+(stage contract, registry, DAG resolver) and the document-level
 stages (OCR through the structure graph), with their pure domain in `domain/`.
 
 The public API of this module: what other modules use, and nothing more. Never ORM
@@ -50,7 +50,6 @@ if TYPE_CHECKING:
     from fdi.modules.documents.pipeline.filling import can_be_filled
     from fdi.modules.documents.pipeline.registry import REGISTRY
     from fdi.modules.documents.pipeline.resolver import DagResolver
-    from fdi.modules.documents.pipeline.run import run_stage
     from fdi.modules.documents.pipeline.stage import StageContext
 
     # Repositories: the stage-run registry (with its usage-cost reads) and intake.
@@ -120,7 +119,6 @@ _EXPORTS: dict[str, str] = {
     "StepFailure": "fdi.modules.documents.pipeline.failures",
     "REGISTRY": "fdi.modules.documents.pipeline.registry",
     "DagResolver": "fdi.modules.documents.pipeline.resolver",
-    "run_stage": "fdi.modules.documents.pipeline.run",
     "StageContext": "fdi.modules.documents.pipeline.stage",
     "DocumentRepository": "fdi.modules.documents.repositories.documents",
     "RegistryRepository": "fdi.modules.documents.repositories.registry",
@@ -196,7 +194,6 @@ __all__ = [
     "FailedCalls",
     "effect_access",
     "is_effect",
-    "run_stage",
     # repositories
     "DocumentRepository",
     "RegistryRepository",

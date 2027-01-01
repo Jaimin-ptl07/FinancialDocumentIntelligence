@@ -10,7 +10,7 @@ import re
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 
-from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+from fdi.modules.documents import BasisStage, DagResolver, intake_document
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
@@ -30,6 +30,7 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
+from tests.support.run_stage import run_stage
 
 _FIELD_PATH = re.compile(r'field_path="([^"]+)"')
 

@@ -22,7 +22,7 @@ from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
 from fdi.modules.agents.ports import FakeAgentClient
-from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+from fdi.modules.documents import BasisStage, DagResolver, intake_document
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
 from fdi.modules.documents.ports.semantic import FakeSemanticClient
@@ -41,6 +41,7 @@ from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import job_services
+from tests.support.run_stage import run_stage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 

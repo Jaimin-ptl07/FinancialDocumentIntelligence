@@ -11,7 +11,6 @@ from fdi.modules.documents import (
     DagResolver,
     RegistryRepository,
     intake_document,
-    run_stage,
 )
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.domain.semantic import SectionType
@@ -30,6 +29,7 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
+from tests.support.run_stage import run_stage
 
 pytestmark = pytest.mark.integration
 
