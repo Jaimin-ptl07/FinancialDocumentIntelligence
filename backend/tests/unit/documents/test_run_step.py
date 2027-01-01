@@ -139,6 +139,11 @@ class Worker(Report):
 
     async def record_input(self, step_id: str, token: str, **values: object) -> None: ...
 
+    async def check_lease(self, step_id: str, token: str) -> None:
+        step = await self.get_step(step_id)
+        if step is None or (step.status, step.lease_token) != ("running", token):
+            raise LeaseLost(step_id)
+
     async def finish(self, step_id: str, token: str, **values: Any) -> bool:
         return await self._end(step_id, token, "done", values)
 

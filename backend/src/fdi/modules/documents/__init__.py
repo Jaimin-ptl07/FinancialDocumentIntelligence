@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
     # The stage framework: other modules' stages register into REGISTRY and run
     # with a StageContext; the worker and the company registry resolve and run them.
+    from fdi.modules.documents.pipeline.effects import LeaseCheck, effect_access, is_effect
     from fdi.modules.documents.pipeline.registry import REGISTRY
     from fdi.modules.documents.pipeline.resolver import DagResolver
     from fdi.modules.documents.pipeline.run import run_stage
@@ -69,6 +70,9 @@ _EXPORTS: dict[str, str] = {
     "ResolverDep": "fdi.modules.documents.dependencies",
     "StoreDep": "fdi.modules.documents.dependencies",
     "StageStatus": "fdi.modules.documents.models",
+    "LeaseCheck": "fdi.modules.documents.pipeline.effects",
+    "effect_access": "fdi.modules.documents.pipeline.effects",
+    "is_effect": "fdi.modules.documents.pipeline.effects",
     "REGISTRY": "fdi.modules.documents.pipeline.registry",
     "DagResolver": "fdi.modules.documents.pipeline.resolver",
     "run_stage": "fdi.modules.documents.pipeline.run",
@@ -115,7 +119,10 @@ __all__ = [
     # stage framework
     "REGISTRY",
     "DagResolver",
+    "LeaseCheck",
     "StageContext",
+    "effect_access",
+    "is_effect",
     "run_stage",
     # repositories
     "DocumentRepository",

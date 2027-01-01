@@ -177,6 +177,15 @@ class StepRepository:
     async def renew(self, step_id: str, token: str) -> None:
         await self._update_running(step_id, token, heartbeat_at=func.clock_timestamp())
 
+    async def check_lease(self, step_id: str, token: str) -> None:
+        """`LeaseLost` unless the step is running under this lease. It takes no lock on
+        the row, which the lease's renewals need."""
+        if await self._s.scalar(
+                select(StageRun.id).where(
+                    StageRun.id == step_id, StageRun.lease_token == token,
+                    StageRun.status == StageStatus.RUNNING)) is None:
+            raise LeaseLost(step_id)
+
     async def finish(
         self, step_id: str, token: str, *, output_hash: str, artifact_key: str,
         gaps: Mapping[str, object] | None = None,

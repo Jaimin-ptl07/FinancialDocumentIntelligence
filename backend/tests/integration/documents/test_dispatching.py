@@ -533,7 +533,7 @@ async def test_closing_everything_sets_a_backfill_apart(report: Report, new_repo
     async with report.sf() as s:
         closed = await close_open_steps(s, report.resolver)
         await s.commit()
-    assert (closed.restart, closed.alone) == ({}, [report.id])
+    assert (closed.restart, closed.backfill) == ({}, [report.id])
     assert await report.outcome() == "stopped"
 
 

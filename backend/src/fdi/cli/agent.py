@@ -65,9 +65,9 @@
   Invitee sees it ended and can resume it from its checkpoint.
 * `close-open-steps` (E2) ends every queued or running step and every open
   Processing run, and prints a line `<report id> <stage>` for each stage an
-  unfinished Report has to be reprocessed from. Reports with an unfinished backfill
-  step are named on stderr instead, with what to run for them. For a rollback to a release
-  without queued steps: stop the workers, the relay and the API first.
+  unfinished Report has to be reprocessed from. Reports with an unfinished backfill,
+  or still to be filed or projected, are named on stderr, with what to run for them. For a
+  rollback to an older release: stop the workers, the relay and the API first.
 * `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
   reachable with the project keys, makes it price every model as the usage
   ledger does -- one model definition per distinct model of the live model
@@ -515,10 +515,11 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
                     print(f"{doc_id}\t{stage}")
             # Apart from the list, which the rollback saves to a file.
             print(f"{len(closed.restart)} unfinished report(s) to reprocess", file=sys.stderr)
-            if closed.alone:
+            if closed.backfill:
                 print("Do not reprocess these from issuer, which would pay for the stages after "
-                      "it. Run `fdi-companies backfill` on the older release for: "
-                      + ", ".join(closed.alone), file=sys.stderr)
+                      "it. On the older release run `fdi-companies backfill` and then "
+                      "`fdi-facts backfill`, for: " + ", ".join(closed.backfill),
+                      file=sys.stderr)
             return 0
     finally:
         await engine.dispose()

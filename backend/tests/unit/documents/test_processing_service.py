@@ -34,6 +34,8 @@ RESOLVER = DagResolver({s.name: s for s in (
 class Report:
     """One Report's rows, standing in for the session and both repositories."""
 
+    resolver = RESOLVER
+
     def __init__(self) -> None:
         self._ticks = itertools.count()
         self.runs: list[ProcessingRun] = []
@@ -95,10 +97,10 @@ class Report:
         self, stage: str, *, only: set[str] | None = None
     ) -> processing.RequestedRun:
         return await processing.request_processing(
-            self, RESOLVER, doc_id="doc", from_stage=stage, only=only)  # type: ignore[arg-type]
+            self, self.resolver, doc_id="doc", from_stage=stage, only=only)  # type: ignore[arg-type]
 
     async def settle(self) -> None:
-        await processing.settle_run(self, RESOLVER, self.runs[-1].id)  # type: ignore[arg-type]
+        await processing.settle_run(self, self.resolver, self.runs[-1].id)  # type: ignore[arg-type]
 
     def _latest(self, stage: str) -> StageRun:
         return [s for s in self.steps if s.stage_name == stage][-1]

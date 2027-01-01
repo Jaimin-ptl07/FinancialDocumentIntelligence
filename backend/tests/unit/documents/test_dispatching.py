@@ -6,6 +6,7 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from types import TracebackType
 from typing import Any
 
@@ -43,6 +44,10 @@ class _S:
 
     async def run(self, ctx: StageContext) -> object:
         return {}
+
+
+class _Effect(_S):
+    effect = True
 
 
 # a -> b, c -> d(b, c)
@@ -473,16 +478,59 @@ async def test_a_rollback_sets_a_step_asked_for_alone_apart(
 ) -> None:
     """Reprocessed from it, the older release would go on to the stages that cost money."""
     found = Open(
-        [OpenRun("full", ["b", "d"], []), OpenRun("alone", ["b"], []),
-         # `a` was asked for alone, and then `c` with what follows it: that is still owed.
-         OpenRun("joined", ["a", "c", "d"], ["c"])],
-        {"full": {"b"}, "alone": {"b"}, "joined": {"a"}, "older": {"c"}})
+        [OpenRun("full", ["b", "d"], []), OpenRun("alone", ["b"], [])],
+        {"full": {"b"}, "alone": {"b"}, "older": {"c"}})
     monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
     monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
     closed = await close_open_steps(object(), RESOLVER)  # type: ignore[arg-type]
-    assert closed.restart == {"full": ["b"], "joined": ["c"], "older": ["c"]}
-    assert closed.alone == ["alone", "joined"]
+    assert closed.restart == {"full": ["b"], "older": ["c"]}
+    assert closed.backfill == ["alone"]
     assert found.closed
+
+
+# a -> paid -> reason; a -> link; (reason, link) -> facts
+WITH_EFFECTS = DagResolver({s.name: s for s in (
+    _S("a"), _S("paid", "a"), _S("reason", "paid"),
+    _Effect("link", "a"), _Effect("facts", "reason", "link"))})
+
+
+@pytest.mark.parametrize(("plan", "alone"), [
+    (["a"], {"a"}), (["a", "link"], {"a"}),
+    (["a", "paid", "reason"], set()),  # stored by the release before the effects
+    (["a", "link", "paid", "reason", "facts"], set()), (["facts"], set()),
+])
+def test_an_effect_does_not_make_a_step_look_asked_for_alone(
+    plan: list[str], alone: set[str]
+) -> None:
+    assert steps_alone(WITH_EFFECTS, plan) == alone
+
+
+async def test_a_rollback_leaves_effects_to_the_backfills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The older release answers 422 for them, and files and projects a Report only
+    when it passes the steps before them."""
+    plan = ["a", "link", "paid", "reason", "facts"]
+    found = Open(
+        [OpenRun("early", plan, []), OpenRun("unfiled", plan, []),
+         OpenRun("unprojected", plan, []), OpenRun("filed", plan, []),
+         OpenRun("backfill", ["a", "link"], []),
+         # A backfill, joined by a request for `reason` and what follows: still owed.
+         OpenRun("joined", ["a", "link", "reason", "facts"], ["reason"])],
+        {"early": {"a"}, "unfiled": {"link", "paid"}, "unprojected": {"facts"},
+         "filed": {"facts", "reason"}, "backfill": {"link"}, "joined": {"a"}})
+    monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
+    monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
+    closed = await close_open_steps(object(), WITH_EFFECTS)  # type: ignore[arg-type]
+    assert closed.restart == {"early": ["a"], "unfiled": ["paid"], "filed": ["reason"],
+                              "joined": ["reason"]}
+    assert closed.backfill == ["backfill", "joined", "unfiled", "unprojected"]
+
+
+def test_an_effect_is_sent_although_what_it_follows_is_running() -> None:
+    steps = [replace(step(stage, run="r", state=state), stage=stage)
+             for stage, state in (("paid", "running"), ("facts", "due"), ("reason", "due"))]
+    assert [s.stage for s in choose_steps(steps, WITH_EFFECTS, 3)] == ["facts"]
 
 
 def test_a_rollback_reprocesses_from_the_topmost_open_steps() -> None:

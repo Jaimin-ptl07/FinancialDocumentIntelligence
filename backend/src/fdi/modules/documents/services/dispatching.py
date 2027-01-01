@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings
 from fdi.infrastructure.db.bounded import BoundedTransactions
-from fdi.modules.documents.pipeline.planning import waits_for
+from fdi.modules.documents.pipeline.planning import must_wait, waits_for, with_effects
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import LANE
@@ -95,7 +95,7 @@ def choose_steps(
 
     def waiting(step: OpenStep) -> bool:
         """It can only run after another open step of its run, so it takes no place."""
-        return waits_for(resolver, step.stage, open_in_run[step.run_id])
+        return must_wait(resolver, step.stage, open_in_run[step.run_id])
 
     free = total - sum(1 for s in open_steps if s.running or s.sent and not waiting(s))
     chosen: list[OpenStep] = []
@@ -309,43 +309,59 @@ def restart_points(resolver: DagResolver, stages: Collection[str]) -> list[str]:
 
 def steps_alone(resolver: DagResolver, plan: Collection[str]) -> set[str]:
     """The steps of a Processing run's `plan` that were asked for without what follows
-    them (`request_processing` with `only`)."""
-    return {step for step in plan if not set(resolver.plan(step)) <= set(plan)}
+    them (`request_processing` with `only`): none of their results goes on to a step that
+    the plan holds to its end.
+
+    A plan keeps only names, so this is told from its shape. One stored before a new step
+    was added lacks that step, and is still whole if it holds another that follows. An
+    effect does not count: every plan that lacks one gets it (`with_effects`)."""
+    alone: set[str] = set()
+    for step in reversed([s for s in resolver.topological_order() if s in plan]):
+        following = {n for n in resolver.successors(step) if not resolver.is_effect(n)}
+        if following and following & set(plan) <= alone:
+            alone.add(step)
+    return alone
 
 
 @dataclass(frozen=True)
 class ClosedSteps:
     """`restart`: the stages to reprocess each unfinished Report from; from any earlier
-    one, results it has would be made, and perhaps paid for, again. `alone`: the Reports
-    with an unfinished step that was asked for alone. Reprocessing starts what follows a
-    stage too, so such a step is not in `restart`."""
+    one, results it has would be made, and perhaps paid for, again. `backfill`: the
+    Reports with an unfinished step that reprocessing is wrong for. That is one asked for
+    alone, as reprocessing starts what follows a stage too, and an effect, which the
+    release before does not know as a step."""
 
     restart: Mapping[str, Sequence[str]]
-    alone: Sequence[str]
+    backfill: Sequence[str]
 
 
 async def close_open_steps(
     s: AsyncSession, resolver: DagResolver | None = None
 ) -> ClosedSteps:
     """End everything that is queued or running, for a rollback to a release that does
-    not know queued steps."""
+    not know queued steps, or not all of these."""
     resolver = resolver or DagResolver(REGISTRY.all())
     queue = DispatchRepository(s)
     owed = await queue.open_stages()
-    with_step_alone: list[str] = []
+    restart = {doc_id: restart_points(resolver, stages) for doc_id, stages in owed.items()}
+    backfill: list[str] = []
     for run in await queue.open_runs():
-        stages, alone = owed.get(run.doc_id, set()), steps_alone(resolver, run.plan)
+        stages = owed.get(run.doc_id, set())
+        alone = steps_alone(resolver, run.plan)
         # Without an open step a row was lost, and the repair check has not run yet.
         # Beside a step that is left out, what waits for it must still be listed.
         if not stages or alone:
             history = await RegistryRepository(s).completed_history(run.doc_id)
-            stages = stages.union(set(run.plan) & resolver.unsettled(history),
-                                  run.requested_steps)
-        if stages & alone:
-            with_step_alone.append(run.doc_id)
-        owed[run.doc_id] = stages - alone
+            stages = stages.union(
+                with_effects(resolver, run.plan) & resolver.unsettled(history),
+                run.requested_steps)
+        effects = {stage for stage in stages if resolver.is_effect(stage)}
+        restart[run.doc_id] = restart_points(resolver, stages - alone - effects)
+        # Reprocessing files and projects the Report when it passes what an effect needs.
+        if stages & alone or any(
+                not waits_for(resolver, effect, restart[run.doc_id]) for effect in effects):
+            backfill.append(run.doc_id)
     await queue.close_everything("ended by fdi-agent close-open-steps")
     return ClosedSteps(
-        restart={doc_id: restart_points(resolver, stages)
-                 for doc_id, stages in sorted(owed.items()) if stages},
-        alone=sorted(with_step_alone))
+        restart={doc_id: stages for doc_id, stages in sorted(restart.items()) if stages},
+        backfill=sorted(backfill))

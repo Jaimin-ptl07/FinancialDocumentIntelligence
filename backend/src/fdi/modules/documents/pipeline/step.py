@@ -21,11 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.models import StageStatus
-from fdi.modules.documents.pipeline.planning import waits_for
+from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect
+from fdi.modules.documents.pipeline.planning import must_wait
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.run import (
     BodyUsage,
+    StageOutput,
     body_services,
     execute_body,
     record_usage,
@@ -72,6 +74,10 @@ async def run_step(
     usage = BodyUsage()
     svcs = await body_services(stage.name, services, usage)
     token = str(uuid.uuid4())
+    if is_effect(stage):
+        svcs |= EffectAccess(
+            session_factory, store,
+            lambda s: StepRepository(s).check_lease(step_id, token)).as_services()
 
     # One short transaction under the Report's lock: no other step can start or finish
     # between the checks, the claim and the key. Locks in this order: the Report, the
@@ -109,7 +115,7 @@ async def run_step(
             due = await settle_run(s, resolver, step.run_id)
             await s.commit()
             return due
-        source = await stage_input(s, stage, step.doc_id, history, svcs)
+        source = await stage_input(s, stage, step.doc_id, history, svcs, run_id=step_id)
         await steps.record_input(step_id, token, stage_version=stage.version,
                                  input_hash=source.input_hash)
         await s.commit()
@@ -124,7 +130,7 @@ async def run_step(
         with lease:
             try:
                 lease.check()  # not `still_ours`: no paid work starts in doubt
-                output = await stored_output(store, source.key)
+                output = await stored_output(store, stage, source.key)
                 if output is None:
                     output = await execute_body(
                         stage, source, doc_id=step.doc_id, run_id=step_id,
@@ -153,16 +159,21 @@ async def _must_wait(steps: StepRepository, resolver: DagResolver, step_id: str)
     if step is None or step.processing_run_id is None:
         return False  # the claim finds nothing
     attempts = await steps.latest_attempts(step.processing_run_id)
-    return waits_for(resolver, step.stage_name,
+    return must_wait(resolver, step.stage_name,
                      [name for name, other in attempts.items() if other.status in OPEN])
 
 
 def _input_problem(resolver: DagResolver, history: RunHistory, stage: str) -> str | None:
     """Why the step cannot be made from what its dependencies hold now. Nothing that
-    could change this is pending, or the step would be waiting."""
-    missing = [d for d in resolver.dependencies(stage) if not history.get(d)]
+    could change this is pending, or the step would be waiting. An effect uses an input
+    that is out of date: Reports read long ago must be correctable, and to make it again
+    could cost money nobody asked to spend."""
+    missing = [d for d in resolver.dependencies(stage)
+               if not history.get(d) and not resolver.is_effect(d)]
     if missing:
         return f"{stage} needs {', '.join(missing)}, which has no completed run"
+    if resolver.is_effect(stage):
+        return None
     unsettled = resolver.unsettled(history)
     outdated = [d for d in resolver.dependencies(stage) if d in unsettled]
     if outdated:
@@ -182,9 +193,10 @@ class _Ending:
         self._resolver, self._usage, self._azure_model = resolver, usage, azure_model
         self._due: tuple[str, ...] = ()
 
-    async def finished(self, output_hash: str, artifact_key: str) -> tuple[str, ...]:
+    async def finished(self, output: StageOutput, artifact_key: str) -> tuple[str, ...]:
         return await self._record(lambda steps: steps.finish(
-            self._step.id, self._token, output_hash=output_hash, artifact_key=artifact_key))
+            self._step.id, self._token, output_hash=output.output_hash,
+            artifact_key=artifact_key, gaps=output.gaps))
 
     async def failed(self, kind: str, error: str) -> tuple[str, ...]:
         # A retry (Task 7) is queued in this same write, after `fail`: `settle_run`

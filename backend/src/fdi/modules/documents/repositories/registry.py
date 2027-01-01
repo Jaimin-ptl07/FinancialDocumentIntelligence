@@ -11,7 +11,7 @@ from sqlalchemy import ColumnElement, Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
-from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.documents.models import Document, ProcessingRun, StageRun
 from fdi.modules.usage import (
     CALL_FAILED,
     CALL_OK,
@@ -165,8 +165,9 @@ class RegistryRepository:
         self._s.add(Document(id=doc_id, checksum=checksum))
         await self._s.flush()
 
-    async def get_document(self, doc_id: str) -> Document | None:
-        return await self._s.get(Document, doc_id)
+    async def get_document(self, doc_id: str, *, fresh: bool = False) -> Document | None:
+        """`fresh`: as committed now, not as this session first saw it."""
+        return await self._s.get(Document, doc_id, populate_existing=fresh)
 
     async def lock_document(self, doc_id: str) -> None:
         """Order this transaction against every other start and finish of a
@@ -334,6 +335,11 @@ class RegistryRepository:
             history.setdefault(stage, []).append(
                 CompletedRun(output or "", key, began, finished))
         return history
+
+    async def processing_plans(self, doc_id: str) -> list[list[str]]:
+        """The steps each Processing run of `doc_id` covers."""
+        return list(await self._s.scalars(
+            select(ProcessingRun.plan).where(ProcessingRun.doc_id == doc_id)))
 
     async def latest_run(self, doc_id: str, stage_name: str) -> StageRun | None:
         """The most recent run of `stage_name`, WHATEVER its status.
