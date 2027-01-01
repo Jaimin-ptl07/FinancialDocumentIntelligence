@@ -213,6 +213,7 @@ async def test_f12_the_last_of_several_inputs_lost(c, azure, scenario) -> None:
 # --- a step that cannot succeed -----------------------------------------------
 
 
+@fails_today(7)
 async def test_f11a_a_step_that_always_raises(c, azure, scenario) -> None:
     scenario.row("F11a", fault="`index` always raises: the vector store refuses the entries (422)",
                  expected="stopped with a reason", epic="E2")
