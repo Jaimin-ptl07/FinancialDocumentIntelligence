@@ -39,10 +39,11 @@ sql() { dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; 
 1. **Settings.** `dc config | grep FDI_EXTRACTION_SCHEMA_PATH` must show a path: without one no figures are made. `FDI_AZURE_DI_POLLING_TIMEOUT_S` was ignored until now: if `.env` has it, it must not be small (the default is 600) and must stay below `FDI_STEP_TIME_LIMIT_OCR_SECONDS`.
 2. **Let paid work end.** A PDF that Azure is reading when its worker stops is sent, and paid for, again.
    ```sh
-   echo "select doc_id, stage_name, started_at from stage_run where status = 'running';" | sql
+   echo "select doc_id, stage_name, created_at, updated_at from stage_run where status = 'running' order by created_at;" | sql
    ```
+   A row whose worker was lost long ago also says `running`, and never ends: the old release does not clear it. Judge by `created_at`, which is when the step began (the old release has no `started_at`), and `updated_at`, and wait only for what began within the last hour or so. Step 10 ends the others.
 3. **Stop everything**: `dc stop`. An old worker that stays up takes messages it does not know and throws them away. `dc ps` shows nothing running.
-4. **Start only the two that are asked next**: `dc up -d postgres rabbitmq`. Nothing may start a worker, the API or the relay before step 7 is clear.
+4. **Start only the two that are asked next**: `dc up -d --wait postgres rabbitmq`. It comes back when both answer; RabbitMQ can take a minute. Nothing may start a worker, the API or the relay before step 7 is clear.
 5. **Back up**, before `migrate`, as the way back drops data:
    ```sh
    dc exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > <a folder outside the repository>/fdi-$(date +%F).dump
@@ -82,7 +83,7 @@ sql() { dc exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'; 
     dc logs --since 15m api worker agent-worker outbox-relay | grep -E "relay_tick_failed|dispatch_failed|publish_failed|legacy"
     ```
     The first two exit with 0 and the last finds nothing. `legacy` is `step.legacy_message_dropped`: an old message for a step or a Report that is gone. `health` may show `stopped_steps` for a step that was cut off at step 3: it clears after a day.
-13. **Ask the questions of step 10 again.** Still 0 Processing runs means that the deploy started nothing. Only then let people in, and upload one Report when it may cost money.
+13. **Ask the questions of step 10 again.** If step 7 left nothing, there are still 0 Processing runs: the deploy started nothing. If you let something run, there are only those that its `fdi.run_stage` messages asked for. Only then let people in, and upload one Report when it may cost money.
 
 ### In the first hour
 
