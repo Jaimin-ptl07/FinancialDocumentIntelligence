@@ -17,9 +17,14 @@ _KEYS: Final = re.compile(
     re.IGNORECASE)
 _NAMED: Final = re.compile(
     r"((?:authorization|(?:api|access|account|subscription|secret|private)[-_ ]?key|credential"
-    r"|signature|secret|token|password|\bsig)(?: provided)?"
+    r"|signature|secret|token|password|pwd|\bsig)(?: provided)?"
     r"\\?['\"]?\s{0,5}[:=]\s{0,5})"
     r"(?:\\?'[^']*(?:'|$)|\\?\"[^\"]*(?:\"|$)|(?:(?:bearer|basic)\s{1,5})?[^\s;&]+)", re.IGNORECASE)
+
+# To the end of the line: it holds several values.
+_COOKIE: Final = re.compile(
+    r"(cookie\\?['\"]?\s{0,5}[:=]\s{0,5})"
+    r"(?:\\?'[^']*(?:'|$)|\\?\"[^\"]*(?:\"|$)|[^\r\n]+)", re.IGNORECASE)
 
 
 def shown_error(text: str | None) -> tuple[str | None, bool]:
@@ -27,6 +32,7 @@ def shown_error(text: str | None) -> tuple[str | None, bool]:
     if not text:
         return None, False
     text = _ADDRESS.sub(_address, text)
+    text = _COOKIE.sub(rf"\g<1>{_HIDDEN}", text)
     text = _KEYS.sub(rf"\g<1>{_HIDDEN}", text)
     text = _NAMED.sub(rf"\g<1>{_HIDDEN}", text)
     return text[:LONGEST_ERROR], len(text) > LONGEST_ERROR

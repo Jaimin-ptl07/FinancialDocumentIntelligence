@@ -11,6 +11,7 @@ import pytest
 
 from fdi.modules.companies.models import Company
 from fdi.modules.documents import stopped_router
+from fdi.modules.documents.repositories.queue import QueueRepository
 from fdi.modules.documents.repositories.stopped import UNRECORDED, StoppedRepository
 from fdi.modules.documents.services import stopped_steps as service
 from fdi.modules.documents.services.outside import StepKeys
@@ -32,6 +33,7 @@ from fdi.modules.usage.models import LlmUsageEvent
 from tests.unit.documents.report_rows import PLAN, RESOLVER
 from tests.unit.documents.test_status_repository import (
     FAILED,
+    T0,
     Database,
     db,  # noqa: F401 -- a fixture
     no_clock,  # noqa: F401 -- a fixture
@@ -86,6 +88,23 @@ async def test_a_step_that_is_tried_again_has_not_stopped(db: Database) -> None:
     db.step("a", "ocr", run="first", at=1, **FAILED)
     db.step("a", "ocr", "queued", 2, run="first")
     assert (await listed(db)).steps == []
+
+
+async def test_a_step_that_waits_for_its_batch_to_get_more_money_has_not_stopped(
+    db: Database,  # noqa: F811
+) -> None:
+    """It is queued, and its kind says why (#228)."""
+    db.batch("b", "running")
+    db.report("a")
+    db.run("a", "first", batch_id="b", **OPEN)
+    at = int((datetime.now(UTC) - T0).total_seconds() // 60)
+    db.step("a", "semantic", run="first", at=at - 1, **FAILED)
+    db.step("a", "semantic", "queued", at, run="first", error_kind="spending_limit")
+    found = await listed(db)
+    assert (found.steps, found.kinds) == ([], [])
+    assert await StoppedRepository(db).lately(24) is None  # type: ignore[arg-type]
+    (step,) = await QueueRepository(db).open_steps()  # type: ignore[arg-type]
+    assert not step.failed_to_start
 
 
 async def test_a_failure_from_before_kinds_is_listed_as_it_is(db: Database) -> None:  # noqa: F811
@@ -160,6 +179,9 @@ def test_an_error_is_shown_without_keys_and_not_at_full_length() -> None:
     ('{"password": "my s3cret phrase"}', "phrase"),
     ('{\\"password\\": \\"my s3cret phrase\\"}', "phrase"),
     ("password=ab,s3cret", "s3cret"),
+    ("Server=db;Uid=fdi;Pwd=s3cret;", "s3cret"),
+    ("Cookie: theme=dark; session=s3cret", "s3cret"),
+    ("{'Set-Cookie': 'a=b; session=s3cret'}", "s3cret"),
 ])
 def test_no_secret_is_shown(text: str, secret: str) -> None:
     shown, _ = shown_error(text)
@@ -175,8 +197,8 @@ def test_what_is_no_secret_is_shown(text: str) -> None:
 
 
 @pytest.mark.parametrize("text", [
-    "a-", "a", "://", "://a@", "token", "token ", "token='", "api key ", "bearer ", "ey-", "sk-",
-    " ", "'", "password=\\", "a://b?"])
+    "a-", "a", "://", "://a@", "token", "token ", "token='", "cookie", "cookie:", "api key ",
+    "bearer ", "ey-", "sk-", " ", "'", "password=\\", "a://b?"])
 def test_an_error_that_quotes_anything_is_read_at_once(text: str) -> None:
     """It is done on the event loop, for up to 100 errors."""
     began = perf_counter()
@@ -200,7 +222,7 @@ async def press(db: Database, chosen: Chosen, *, inr: float = 0.0,  # noqa: F811
     done = service.Retried()
     await retry_reports(
         db, RESOLVER, statuses(step_keys), done, chosen=chosen,  # type: ignore[arg-type]
-        budget=Budget(inr, unknown), user_id="ana", correlation_id="c", kind=None)
+        budget=Budget(inr, unknown), user_id="ana", correlation_id="c")
     return done
 
 

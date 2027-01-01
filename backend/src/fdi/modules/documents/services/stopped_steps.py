@@ -196,7 +196,7 @@ class Retried:
 
 async def retry_reports(
     s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, done: Retried, *,
-    chosen: Chosen, budget: Budget, user_id: str, correlation_id: str, kind: str | None,
+    chosen: Chosen, budget: Budget, user_id: str, correlation_id: str,
 ) -> None:
     """Retry each Report in a transaction of its own, as `retry_processing` does for one: one
     that cannot be retried leaves the others as they are, and no lock is held for long.
@@ -224,7 +224,7 @@ async def retry_reports(
                     summary=f"retried the processing of Report {name or doc_id}",
                     details={"processing_run_id": retry.run_id, "joined": not retry.created,
                              "steps": list(retry.steps), "expected_cost_inr": cost,
-                             "retried_together": len(chosen.steps), "stopped_kind": kind})
+                             "retried_together": len(chosen.steps)})
                 # Before the commit: if its reply is lost, the money may be spent.
                 budget.spend(retry)
                 await s.commit()

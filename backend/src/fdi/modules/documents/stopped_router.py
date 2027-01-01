@@ -101,7 +101,7 @@ async def retry_stopped_steps(
         await retry_reports(
             session, resolver, statuses, done, chosen=chosen,
             budget=Budget(body.accepted_cost_inr, body.accepted_unknown_cost),
-            user_id=admin_id, correlation_id=correlation_id, kind=body.kind)
+            user_id=admin_id, correlation_id=correlation_id)
     finally:  # also if it broke off after some were started
         if done.asked:
             await dispatcher.flush()
