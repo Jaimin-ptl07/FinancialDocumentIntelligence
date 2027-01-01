@@ -1,0 +1,5 @@
+# Only for the new release: the old one has no such service.
+services:
+  azure-worker:
+    image: rehearse232:${RELEASE}
+    extra_hosts: ["host.docker.internal:host-gateway"]

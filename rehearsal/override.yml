@@ -1,0 +1,22 @@
+# Own volumes, own image, one published port. Used with compose.yml of either release.
+x-image: &image
+  image: rehearse232:${RELEASE}
+  extra_hosts: ["host.docker.internal:host-gateway"]
+services:
+  postgres: {ports: !reset []}
+  minio: {ports: !reset []}
+  redis: {ports: !reset []}
+  rabbitmq: {ports: !reset []}
+  milvus: {ports: !reset [], mem_limit: 3g}
+  migrate: {<<: *image}
+  api: {<<: *image, ports: !override ["127.0.0.1:19514:8000"]}
+  worker: {<<: *image}
+  agent-worker: {<<: *image}
+  outbox-relay: {<<: *image}
+volumes:
+  pgdata: {driver_opts: !reset null}
+  miniodata: {driver_opts: !reset null}
+  redisdata: {driver_opts: !reset null}
+  rabbitdata: {driver_opts: !reset null}
+  etcddata: {driver_opts: !reset null}
+  milvusdata: {driver_opts: !reset null}

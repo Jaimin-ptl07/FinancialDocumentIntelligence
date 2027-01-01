@@ -1,0 +1,25 @@
+# The deploy of E2 and the way back, on a fake Azure. Lives on the branch rehearse/e2 only.
+name: Rehearse the deploy
+on:
+  push:
+    branches: ["rehearse/**"]
+permissions:
+  contents: read
+  packages: read
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {ref: ea1b6e96da7005b592fc904a4612ab9517f6c86c, path: before}
+      - uses: astral-sh/setup-uv@v5
+        with: {version: "0.11.28", enable-cache: true}
+      - run: uv sync --project backend --locked
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: bash rehearsal/run.sh
