@@ -40,6 +40,9 @@ class DagResolver:
         deps = self._stages[name].deps
         return 0 if not deps else 1 + max(self._depth(d) for d in deps)
 
+    def dependencies(self, name: str) -> tuple[str, ...]:
+        return self._stages[name].deps
+
     def successors(self, name: str) -> list[str]:
         return sorted(n for n, s in self._stages.items() if name in s.deps)
 

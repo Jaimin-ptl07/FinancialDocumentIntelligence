@@ -39,9 +39,10 @@ if TYPE_CHECKING:
     from fdi.modules.documents.repositories.documents import DocumentRepository
     from fdi.modules.documents.repositories.registry import RegistryRepository
 
-    # Services: intake, the source-file key, and artifact reads.
+    # Services: intake, the source-file key, artifact reads and processing requests.
     from fdi.modules.documents.services.artifacts import read_artifact
     from fdi.modules.documents.services.intake import document_key, intake_document
+    from fdi.modules.documents.services.processing import RequestedRun, request_processing
 
     # Stages other modules run directly (the company registry re-runs basis).
     from fdi.modules.documents.stages.basis import BasisStage
@@ -58,6 +59,8 @@ _EXPORTS: dict[str, str] = {
     "read_artifact": "fdi.modules.documents.services.artifacts",
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
+    "RequestedRun": "fdi.modules.documents.services.processing",
+    "request_processing": "fdi.modules.documents.services.processing",
     "BasisStage": "fdi.modules.documents.stages.basis",
 }
 
@@ -90,9 +93,11 @@ __all__ = [
     "DocumentRepository",
     "RegistryRepository",
     # services
+    "RequestedRun",
     "document_key",
     "intake_document",
     "read_artifact",
+    "request_processing",
     # stages
     "BasisStage",
 ]
