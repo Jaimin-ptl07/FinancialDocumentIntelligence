@@ -3,9 +3,10 @@
 `RegistryRepository.record_ocr_usage` and `DocumentRepository.delete` delegate to
 `UsageRepository` on the same session, and the delete keeps its order: the Report's
 lock, without which a step that ends meanwhile adds rows between the deletes, and its row,
-then what Azure may still charge for, the end of the Processing run, the usage rows, which
-stay without the Report, then stage_run, then document, then one flush. No documents
-file builds or deletes a usage row itself."""
+then what Azure may still charge for, the usage rows, which stay without the Report, then
+stage_run, then document, and last the end of the Processing run, which may lock its Batch.
+Its cost is complete by then, and its row refers to none of those that are gone. No
+documents file builds or deletes a usage row itself."""
 
 import ast
 from pathlib import Path
@@ -99,10 +100,10 @@ async def test_delete_locks_the_report_and_keeps_what_was_spent(
         f"lock:{doc_id}",
         "execute:document WHERE document.id = :id_1 FOR UPDATE",
         f"ocr.charge_before_deletion:{doc_id}",
-        *([] if doc_id == "idle" else [f"close:run of {doc_id}:cancelled"]),
         f"usage.detach_from_document:{doc_id}",
         "execute:stage_run",
         "execute:document",
+        *([] if doc_id == "idle" else [f"close:run of {doc_id}:cancelled"]),
         "flush",
     ]
 
