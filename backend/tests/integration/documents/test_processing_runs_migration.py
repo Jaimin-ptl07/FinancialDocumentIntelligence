@@ -124,6 +124,9 @@ def test_the_batches_can_be_taken_back(own_database: str) -> None:
                   "pause_reason = 'person'"):
         with pytest.raises(sqlalchemy.exc.IntegrityError):
             _execute(own_database, f"UPDATE processing_batch SET {wrong}")
+    with pytest.raises(RuntimeError, match="close-open-steps"):  # it would be started, and paid
+        command.downgrade(alembic, "0046")
+    _execute(own_database, "UPDATE processing_batch SET status = 'finished', finished_at = now()")
     command.downgrade(alembic, "0046")
     command.upgrade(alembic, "0047")
     [run] = _execute(own_database, "SELECT batch_id, cost_inr FROM processing_run")

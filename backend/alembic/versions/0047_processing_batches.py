@@ -7,7 +7,8 @@ Additive, but the release before does not know that a Batch can hold its Reports
 would start every queued step, and pay for it. Before going back to it run
 `fdi-agent close-open-steps` (docs/operations/release-checklist.md).
 
-Downgrade drops the Batches. The Processing runs stay, with what they cost.
+Downgrade drops the Batches. The Processing runs stay, with what they cost. It refuses while
+a Batch has unfinished Reports, which the release before would start and pay for.
 
 Revision ID: 0047
 Revises: 0046
@@ -54,6 +55,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    unfinished = op.get_bind().scalar(sa.text(
+        "SELECT count(*) FROM processing_run r JOIN processing_batch b ON b.id = r.batch_id "
+        "WHERE r.finished_at IS NULL AND b.status <> 'finished'"))
+    if unfinished:
+        raise RuntimeError(f"{unfinished} Report(s) of Batches are unfinished. Run "
+                           "`fdi-agent close-open-steps` first.")
     op.drop_index("ix_processing_run_batch_id", table_name="processing_run")
     op.drop_column("processing_run", "batch_id")
     op.drop_table("processing_batch")
