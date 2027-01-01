@@ -43,10 +43,10 @@ class PdfCost:
 
 async def missing_inr(s: AsyncSession, batch_ids: Collection[str]) -> dict[str, Decimal]:
     """By how much the limit of a Batch must be raised before it has the money to go on:
-    for the smallest PDF that did not fit, or at all. Without those that have it."""
+    for the PDF that is next, or for any question. Without those that have it."""
     batches, found = BatchRepository(s), dict[str, Decimal]()
     if batch_ids:
-        pdfs = await batches.waiting_pdfs(batch_ids)
+        pdfs = await batches.next_to_pay(batch_ids)
         for batch_id, room in (await batches.rooms(batch_ids)).items():
             if short := _short(room, pdfs.get(batch_id)):
                 found[batch_id] = short
@@ -83,7 +83,7 @@ async def expect_room(s: AsyncSession, batch: ProcessingBatch, *, to: str) -> No
     """Raises `LimitReached` if the Batch would stop at once. Call it with the Batch locked."""
     batches = BatchRepository(s)
     room = (await batches.rooms([batch.id]))[batch.id]
-    pdf = (await batches.waiting_pdfs([batch.id])).get(batch.id)
+    pdf = (await batches.next_to_pay([batch.id])).get(batch.id)
     if missing := _short(room, pdf):
         raise LimitReached(missing, limit=batch.spending_limit_inr, room=room, pdf=pdf, to=to)
 

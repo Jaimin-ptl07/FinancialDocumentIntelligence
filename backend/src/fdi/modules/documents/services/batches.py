@@ -40,7 +40,7 @@ from fdi.modules.documents.services.report_retry import (
     retry_processing,
 )
 from fdi.modules.documents.services.report_statuses import ReportStatuses
-from fdi.modules.documents.services.spending import LimitReached, expect_room
+from fdi.modules.documents.services.spending import LimitReached, expect_room, missing_inr
 
 __all__ = ["BatchRefused", "LimitReached"]  # which these functions raise
 
@@ -117,12 +117,21 @@ async def pause_batch(s: AsyncSession, batch_id: str) -> bool:
     return at_limit
 
 
-async def resume_batch(s: AsyncSession, batch_id: str) -> None:
-    """Refused without the money to go on, whoever paused the Batch: it would stop at once."""
+async def resume_batch(s: AsyncSession, batch_id: str) -> Decimal | None:
+    """Without the money to go on the Batch would stop at once. If a person had paused it,
+    that pause ends, and it waits at its spending limit, where what is free goes on. Returns
+    how much is missing then. At its limit already, it is refused."""
     batch = await _locked(s, batch_id)
     _expect(batch, BatchStatus.PAUSED, "can be resumed")
+    batches = BatchRepository(s)
+    if batch.pause_reason == PauseReason.PERSON:
+        missing = (await missing_inr(s, [batch_id])).get(batch_id)
+        if missing is not None:
+            await batches.let_free_steps_go(batch)
+            return missing
     await expect_room(s, batch, to="resume it")
-    await BatchRepository(s).start_now(batch)
+    await batches.start_now(batch)
+    return None
 
 
 async def add_upload_to_batch(

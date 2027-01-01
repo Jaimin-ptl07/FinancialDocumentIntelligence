@@ -195,6 +195,12 @@ class BatchRepository:
         batch.status, batch.pause_reason = BatchStatus.PAUSED, reason
         await self._s.flush()
 
+    async def let_free_steps_go(self, batch: ProcessingBatch) -> None:
+        """A person ends their pause, and there is no money to go on with: from now on only
+        the spending limit holds it."""
+        batch.resumed_at = func.clock_timestamp()
+        await self.pause_now(batch, PauseReason.SPENDING_LIMIT)
+
     async def finish_if_done(self, batch_id: str) -> None:
         """Call it in the transaction that ended a Processing run of the Batch, as the last
         thing that takes a lock. Two that end at the same moment wait for each other here,
@@ -235,21 +241,23 @@ class BatchRepository:
             .where(ProcessingBatch.id.in_(list(batch_ids))))
         return {batch_id: Decimal(room) for batch_id, room in rows}
 
-    async def waiting_pdfs(self, batch_ids: Collection[str]) -> dict[str, Decimal]:
-        """Of each Batch with PDFs that did not fit under its spending limit: what the
-        smallest of them is expected to cost."""
+    async def next_to_pay(self, batch_ids: Collection[str]) -> dict[str, Decimal | None]:
+        """Of each Batch with steps that wait for its spending limit, the one that is sent
+        first once it goes on: what its PDF is expected to cost, or None for a question to a
+        model, whose cost nobody knows. In the order of `DispatchRepository.open_steps`."""
         rows = await self._s.execute(
             select(ProcessingRun.batch_id, StageRun.gaps)
             .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
             .where(ProcessingRun.batch_id.in_(list(batch_ids)),
                    ProcessingRun.finished_at.is_(None),
                    StageRun.status == StageStatus.QUEUED,
-                   StageRun.error_kind == PauseReason.SPENDING_LIMIT,
-                   StageRun.gaps.is_not(None)))
-        found: dict[str, Decimal] = {}
+                   StageRun.error_kind == PauseReason.SPENDING_LIMIT)
+            .order_by(ProcessingRun.requested_at, ProcessingRun.id, StageRun.created_at,
+                      StageRun.id))
+        found: dict[str, Decimal | None] = {}
         for batch_id, gaps in rows:
-            needs = Decimal(str(gaps[NEEDS_INR]))
-            found[batch_id] = min(needs, found.get(batch_id, needs))
+            found.setdefault(
+                batch_id, Decimal(str(gaps[NEEDS_INR])) if gaps is not None else None)
         return found
 
     async def standing(self, step_id: str) -> Standing | None:

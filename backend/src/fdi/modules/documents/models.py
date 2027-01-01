@@ -117,8 +117,8 @@ class ProcessingBatch(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # When it last began to run: its steps were held back until then, and did not wait for
-    # anything else.
+    # When it last began to run, or a person's pause ended at its spending limit: its steps
+    # were held back until then, and did not wait for anything else.
     resumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

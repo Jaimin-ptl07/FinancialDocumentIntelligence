@@ -553,7 +553,15 @@ async def test_the_routes_say_what_ocr_will_cost_and_why_it_stopped(
                 AuditEventRow.subject_id == batch["id"],
                 AuditEventRow.action == "batch.paused"))
         assert event.details == {"reason": "person", "was_at_limit": True}
-        assert (await client.post(f"{one}/resume")).status_code == 409, "the usual rule"
+        r = await client.post(f"{one}/resume")
+        assert (r.status_code, r.json()["status"], r.json()["pause_reason"],
+                r.json()["more_needed_inr"]) == (200, "paused", "spending_limit", 5.01)
+        async with session_factory() as s:
+            [event] = await s.scalars(select(AuditEventRow).where(
+                AuditEventRow.subject_id == batch["id"],
+                AuditEventRow.action == "batch.resumed"))
+        assert event.details == {"pause_reason": "spending_limit", "more_needed_inr": "5.01"}
+        assert (await client.post(f"{one}/resume")).status_code == 409, "at its limit now"
         r = await client.patch(one, json={"spending_limit_inr": 11.01})
         assert r.json()["more_needed_inr"] is None
         r = await client.post(f"{one}/resume")

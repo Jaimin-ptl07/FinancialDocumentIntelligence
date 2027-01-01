@@ -272,7 +272,9 @@ Batch becomes `paused` with the reason `spending_limit`, once, and the step goes
 queue as if it had not begun. What is free goes on. A step that turned out to have to pay is
 marked (`error_kind` `spending_limit` on the queued row) and held until an admin has raised
 the limit and pressed Resume; that is refused (409, `reason: "spending_limit"`) until the
-limit is above what was spent and has room for the smallest PDF that did not fit. What a PDF
+limit is above what was spent and, if the first of the marked steps in send order is to send
+a PDF, has room for that one (`next_to_pay`). Resume of a Batch that a person had paused is
+not refused then: the reason becomes `spending_limit`, and what is free goes on. What a PDF
 needs is kept with its queued step (`gaps.needs_inr`) until the step is claimed.
 `more_needed_inr` in the routes' replies says how much is missing, and the Audit log
 (`batch.paused`) the room, the pages and the amount needed. A person's Pause of such a Batch
