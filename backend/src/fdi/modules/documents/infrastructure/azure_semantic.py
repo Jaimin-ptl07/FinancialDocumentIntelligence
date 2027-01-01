@@ -48,6 +48,8 @@ class AzureOpenAIClient:
         """`system` is the classifier's system prompt text -- the caller's
         pinned version of `semantic_classify` (registry R2), not a constant."""
         start = time.perf_counter()
+        # Saved answers are found by the heading, the text and the system prompt. Change how
+        # they are put together here only with a new version of the prompt.
         messages: list[dict[str, object]] = [
             {"role": "system", "content": system},
             {"role": "user", "content": f"Heading: {heading}\n\n{text}"},
@@ -65,8 +67,8 @@ class AzureOpenAIClient:
             request=ChatRequest(messages=messages, temperature=temperature),
             reply=chat_reply,
         )
-        content = resp.choices[0].message.content
-        label = (content or "").strip().upper()
+        # Also of a reply that holds no message: it is paid for, so its usage must be told.
+        label = (chat_reply(resp).content or "").strip().upper()
         return ClassifyResult(
             label=label,
             usage=call_usage(resp, model=model, deployment=deployment, start=start,

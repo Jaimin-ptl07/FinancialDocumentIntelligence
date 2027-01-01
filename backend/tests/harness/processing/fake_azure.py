@@ -16,16 +16,19 @@ import socket
 import sys
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
-from typing import Literal, Self
+from typing import Final, Literal, Self
 from urllib.parse import parse_qs, urlsplit
 
+from fdi.modules.documents.domain.semantic import CHECK_HEADING
+from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION
 from tests.harness.processing.report import analyze_result
+from tests.harness.processing.stand_ins import KILL_CALLER_HEADER
 from tests.harness.processing.waiting import raise_or_note
 
 Service = Literal["ocr", "chat", "vectors"]
@@ -38,11 +41,61 @@ _POLL_SECONDS = "1"
 class Reply:
     """How one request is answered. A `status` other than 200 refuses it: no work
     is done or counted. `drop` closes the connection without an answer: "before"
-    the work, which is then neither done nor counted, or "after" it."""
+    the work, which is then neither done nor counted, or "after" it. `wait` delays
+    this one answer, in seconds. `kill_caller` makes the process that reads the
+    answer die at once; only the harness's vector store client obeys it."""
 
     status: int = 200
     retry_after: str | None = None
     drop: Literal["before", "after"] | None = None
+    wait: float = 0.0
+    kill_caller: bool = False
+
+
+class UnusedReplies(LookupError):
+    """A fault a scenario scripted never happened: no request came to take it."""
+
+
+def _anything(_: bytes) -> bool:
+    return True
+
+
+def asks_for_a_label(body: bytes) -> bool:
+    """Whether a chat request classifies a section (`semantic`). The only other
+    question processing asks is the line-item mapping, which wants JSON."""
+    return b'"json_object"' not in body
+
+
+# What only a request has that asks whether Azure answers at all, as it stands in the body.
+# One entry for each step that makes such a check.
+_CHECKS: Final = (
+    json.dumps(f"Heading: {CHECK_HEADING}\n\n").encode(), json.dumps(CHECK_QUESTION).encode())
+
+
+def is_check(body: bytes) -> bool:
+    return any(text in body for text in _CHECKS)
+
+
+@dataclass
+class Questions:
+    """What one kind of question came to. One hash per question, equal for equal
+    requests: those that arrived, and those answered, which are paid for."""
+
+    asked: list[str] = field(default_factory=list)
+    answered: list[str] = field(default_factory=list)
+    faulted: int = 0
+
+
+@dataclass(frozen=True)
+class _Down:
+    reply: Reply
+    only: Callable[[bytes], bool]
+
+
+@dataclass(frozen=True)
+class _Delay:
+    seconds: float = 0.0
+    only: Callable[[bytes], bool] = _anything
 
 
 @dataclass(frozen=True)
@@ -50,6 +103,12 @@ class _Answer:
     body: object
     status: int = 200
     headers: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class _Hold:
+    only: Callable[[bytes], bool]
+    over: threading.Event = field(default_factory=threading.Event)
 
 
 class FakeAzure:
@@ -66,20 +125,35 @@ class FakeAzure:
     caller mid-call. An OCR submit answers at once and its result is ready after
     the delay, as at Azure.
 
-    A mistake in this fake, or a request it does not know, must not pass for a
-    network fault: leaving the `async with` raises it."""
+    `down` gives every request of a service the same reply until `up`. `hold` leaves
+    its callers waiting for an answer, their work counted, until `release`.
+
+    A mistake in this fake, a request it does not know, or a scripted reply nobody
+    took must not pass for a network fault or for a fault survived: leaving the
+    `async with` raises it."""
 
     def __init__(self) -> None:
         self.ocr_submits = 0
         self.ocr_collects = 0
-        # One hash per answered question, equal for equal requests.
-        self.chat_calls: list[str] = []
+        # Times a caller asked for a result that was not ready: proof that it
+        # knows its submission was accepted.
+        self.ocr_polls = 0
+        # Apart, because their steps run side by side.
+        self.labels = Questions()
+        self.mappings = Questions()
+        # Of no section or line, and made as often as a step needs one. Not in
+        # `chat_requests` and `chat_calls`.
+        self.checks = Questions()
         # Vector id -> the item upserted. Replaced, never changed, on a write, so
         # it can be read while a worker writes.
         self.vectors: dict[str, dict[str, object]] = {}
         self._replies: dict[Service, deque[Reply]] = {
             "ocr": deque(), "chat": deque(), "vectors": deque()}
-        self._delays: dict[Service, float] = {"ocr": 0.0, "chat": 0.0, "vectors": 0.0}
+        self._delays: dict[Service, _Delay] = {}
+        self._down: dict[Service, _Down] = {}
+        self._holds: dict[Service, _Hold] = {}
+        # Requests answered by a scripted or lasting reply, not normally.
+        self.faulted: Counter[Service] = Counter()
         self._ocr_ready_at: dict[str, float] = {}
         self._job_ids = itertools.count(1)
         self._lock = threading.Lock()
@@ -97,13 +171,89 @@ class FakeAzure:
         """The address containers use (they need `host.docker.internal`)."""
         return f"http://host.docker.internal:{self.port}"
 
+    @property
+    def chat_requests(self) -> list[str]:
+        return self.labels.asked + self.mappings.asked
+
+    @property
+    def chat_calls(self) -> list[str]:
+        """Those answered."""
+        return self.labels.answered + self.mappings.answered
+
+    def _questions(self, body: bytes) -> Questions:
+        if is_check(body):
+            return self.checks
+        return self.labels if asks_for_a_label(body) else self.mappings
+
+    def vectors_of(self, doc_id: str) -> set[str]:
+        """The ids of the Report's chunks that are stored."""
+        prefix = f"{doc_id}:"
+        return {key.removeprefix(prefix) for key in self.vectors if key.startswith(prefix)}
+
+    # --- faults ---------------------------------------------------------------
+
     def script(self, service: Service, *replies: Reply) -> None:
+        for reply in replies:
+            _check_kill(service, reply)
         with self._lock:
             self._replies[service].extend(replies)
 
-    def delay(self, service: Service, seconds: float) -> None:
+    def delay(self, service: Service, seconds: float, *,
+              only: Callable[[bytes], bool] = _anything) -> None:
+        """Delay the answers of `service`, or of those requests whose body `only` picks."""
         with self._lock:
-            self._delays[service] = seconds
+            self._delays[service] = _Delay(seconds, only)
+
+    def down(self, service: Service, reply: Reply = Reply(status=503), *,  # noqa: B008
+             only: Callable[[bytes], bool] = _anything) -> None:
+        """Give every request, or those whose body `only` picks, the same reply."""
+        _check_kill(service, reply)
+        with self._lock:
+            self._down[service] = _Down(reply, only)
+
+    def up(self, service: Service) -> None:
+        with self._lock:
+            self._down.pop(service, None)
+
+    def hold(self, service: Service, *, only: Callable[[bytes], bool] = _anything) -> None:
+        """Answer nobody, or none of those requests whose body `only` picks."""
+        with self._lock:
+            self._holds[service] = _Hold(only)
+
+    def release(self, service: Service) -> None:
+        with self._lock:
+            hold = self._holds.pop(service, None)
+        if hold is not None:
+            hold.over.set()
+
+    def _release_all(self) -> None:
+        for service in list(self._holds):
+            self.release(service)
+
+    def clear_script(self) -> None:
+        """Drop the scripted replies nobody took."""
+        with self._lock:
+            for replies in self._replies.values():
+                replies.clear()
+
+    def check_script_used(self) -> None:
+        """Raises `UnusedReplies` if a scripted reply was not taken."""
+        with self._lock:
+            unused = [f"{service}: {len(replies)}"
+                      for service, replies in self._replies.items() if replies]
+        if unused:
+            raise UnusedReplies(f"scripted replies nobody took -- {', '.join(unused)}")
+
+    def reset(self) -> None:
+        """Work normally again and count from zero. What is stored stays."""
+        self.clear_script()
+        with self._lock:
+            self._delays.clear()
+            self._down.clear()
+            self.faulted = Counter()
+            self.ocr_submits = self.ocr_collects = self.ocr_polls = 0
+            self.labels, self.mappings, self.checks = Questions(), Questions(), Questions()
+        self._release_all()
 
     async def __aenter__(self) -> Self:
         self._server = _Server(("0.0.0.0", 0), _handler(self), self.mistake)
@@ -114,32 +264,65 @@ class FakeAzure:
     async def __aexit__(self, exc_type: type[BaseException] | None,
                         exc: BaseException | None, tb: TracebackType | None) -> None:
         server, self._server = self._server, None
+        self._release_all()
         if server is not None:
             await asyncio.to_thread(server.shutdown)
             server.server_close()
-        raise_or_note("the fake Azure itself failed", self._mistakes, exc)
+        try:
+            self.check_script_used()
+        except UnusedReplies as unused:
+            self.mistake(unused)
+        self.check_mistakes(exc)
+
+    def check_mistakes(self, own: BaseException | None = None) -> None:
+        """Raise what went wrong in the fake itself since the last check, or note it
+        on the test's `own` error."""
+        mistakes, self._mistakes = self._mistakes, []
+        raise_or_note("the fake Azure itself failed", mistakes, own)
 
     def mistake(self, error: Exception) -> None:
         self._mistakes.append(error)
 
     # --- one request, on a server thread --------------------------------------
 
-    def _respond(self, service: Service, work: Callable[[], _Answer]) -> _Answer | None:
+    def _respond(self, service: Service, work: Callable[[], _Answer],
+                 body: bytes = b"") -> _Answer | None:
         """The answer, or None to close the connection without one."""
         with self._lock:
-            reply = self._replies[service].popleft() if self._replies[service] else Reply()
-            wait = 0.0 if service == "ocr" else self._delays[service]
+            reply = self._next_reply(service, body)
+            # An OCR submit answers at once: its delay is the job's.
+            delay = _Delay() if service == "ocr" else self._delays.get(service, _Delay())
             answer: _Answer | None = None
             if reply.drop != "before" and reply.status == 200:
                 answer = work()
-        time.sleep(wait)
+        time.sleep(reply.wait + (delay.seconds if delay.only(body) else 0.0))
+        with self._lock:
+            hold = self._holds.get(service)
+        if hold is not None and hold.only(body):
+            hold.over.wait()
         if reply.drop is not None:
             return None
-        retry = {"Retry-After": reply.retry_after} if reply.retry_after is not None else {}
+        extra = {"Retry-After": reply.retry_after} if reply.retry_after is not None else {}
+        if reply.kill_caller:
+            extra[KILL_CALLER_HEADER] = "1"
         if answer is None:
             error = {"error": {"code": str(reply.status), "message": "scripted by the test"}}
-            return _Answer(error, reply.status, retry)
-        return _Answer(answer.body, answer.status, {**answer.headers, **retry})
+            return _Answer(error, reply.status, extra)
+        return _Answer(answer.body, answer.status, {**answer.headers, **extra})
+
+    def _next_reply(self, service: Service, body: bytes) -> Reply:
+        down = self._down.get(service)
+        if self._replies[service]:
+            reply = self._replies[service].popleft()
+        elif down is not None and down.only(body):
+            reply = down.reply
+        else:
+            reply = Reply()
+        if reply != Reply():
+            self.faulted[service] += 1
+            if service == "chat":
+                self._questions(body).faulted += 1
+        return reply
 
     def handle(self, method: str, target: str, host: str, body: bytes) -> _Answer | None:
         url = urlsplit(target)
@@ -149,25 +332,32 @@ class FakeAzure:
         if method == "GET" and "/analyzeResults/" in path:
             return self._ocr_result(path.rpartition("/")[2])
         if method == "POST" and path.endswith("/chat/completions"):
-            return self._respond("chat", lambda: self._chat(path, body))
-        if path == "/vectors":
-            return self._respond("vectors", lambda: self._vectors(method, url.query, body))
+            question = hashlib.sha256(path.encode() + b"\n" + body).hexdigest()
+            with self._lock:
+                self._questions(body).asked.append(question)
+            return self._respond("chat", lambda: self._chat(question, body), body)
+        if path == "/vectors" and method in ("GET", "POST", "DELETE"):
+            return self._respond("vectors", lambda: self._vectors(method, url.query, body),
+                                 body)
         self.mistake(LookupError(f"the fake does not know {method} {path}"))
         return _Answer({"error": {"code": "404", "message": f"no {method} {path}"}}, 404)
 
     def _submit_ocr(self, path: str, query: str, host: str) -> _Answer:
         self.ocr_submits += 1
         job = str(next(self._job_ids))
-        self._ocr_ready_at[job] = time.monotonic() + self._delays["ocr"]
+        self._ocr_ready_at[job] = time.monotonic() + self._delays.get("ocr", _Delay()).seconds
         result = f"http://{host}{path.removesuffix(':analyze')}/analyzeResults/{job}?{query}"
         return _Answer(None, 202, {"Operation-Location": result, "Retry-After": _POLL_SECONDS})
 
     def _ocr_result(self, job: str) -> _Answer | None:
         with self._lock:
             ready_at = self._ocr_ready_at.get(job)
+            down = "ocr" in self._down
         if ready_at is None:
             return _Answer({"error": {"code": "NotFound", "message": "no such result"}}, 404)
-        if time.monotonic() < ready_at:
+        if time.monotonic() < ready_at and not down:
+            with self._lock:
+                self.ocr_polls += 1
             return _Answer({"status": "running"}, headers={"Retry-After": _POLL_SECONDS})
         return self._respond("ocr", self._collect_ocr)
 
@@ -175,16 +365,15 @@ class FakeAzure:
         self.ocr_collects += 1
         return _Answer({"status": "succeeded", "analyzeResult": analyze_result()})
 
-    def _chat(self, path: str, body: bytes) -> _Answer:
-        self.chat_calls.append(hashlib.sha256(path.encode() + b"\n" + body).hexdigest())
-        # A prompt that asks for JSON is the line-item mapping: map nothing. Any
-        # other asks for a section's label; not OTHER, which a failed call also gives.
-        wants_json = b'"json_object"' in body
+    def _chat(self, question: str, body: bytes) -> _Answer:
+        self._questions(body).answered.append(question)
+        # A mapping maps nothing. A label is not OTHER, which a failed call also gives.
+        answer = "NOTES" if asks_for_a_label(body) else "{}"
         return _Answer({
             "id": f"chatcmpl-{len(self.chat_calls)}", "object": "chat.completion", "created": 0,
             "model": "fake-model",
             "choices": [{"index": 0, "finish_reason": "stop", "message": {
-                "role": "assistant", "content": "{}" if wants_json else "NOTES"}}],
+                "role": "assistant", "content": answer}}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110},
         })
 
@@ -199,6 +388,11 @@ class FakeAzure:
             deleted, self.vectors = len(self.vectors) - len(kept), kept
             return _Answer({"deleted": deleted})
         return _Answer({"count": len(self.vectors)})
+
+
+def _check_kill(service: Service, reply: Reply) -> None:
+    if reply.kill_caller and service != "vectors":
+        raise ValueError("only the vector store's client obeys `kill_caller`")
 
 
 class _Server(ThreadingHTTPServer):
@@ -242,9 +436,10 @@ def _handler(fake: FakeAzure) -> type[BaseHTTPRequestHandler]:
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(payload)
+            if self.command != "HEAD":  # its answer has no body
+                self.wfile.write(payload)
 
-        do_GET = do_POST = do_DELETE = _serve
+        do_GET = do_POST = do_DELETE = do_PUT = do_PATCH = do_HEAD = _serve
 
         def log_message(self, format: str, *args: object) -> None:
             """Quiet: the scenario reads the counters."""

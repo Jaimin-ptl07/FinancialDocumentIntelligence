@@ -6,55 +6,44 @@ Content-addressed on `derived_input_hash([ast.output_hash])` +
 `SemanticStage.version` -- deliberate, since the LLM is non-deterministic: a
 second run against the same `ast` artifact is a store cache hit that does NOT
 call the client again (proven in tests/integration/test_semantic_stage.py with
-a call-counting fake). Each real classify() call reports its LlmCallUsage to
-ctx.services["usage"] (costing feature, docs/superpowers/specs/2026-07-28-
-costing-feature-design.md) -- run_stage persists these as llm_usage_event
-rows after this stage returns, so a cache hit (this method never runs) does
-not bill again either. The pinned prompt and model config (registry R2,
+a call-counting fake). The pinned prompt and model config (registry R2,
 `services["llm_pinned"]`) join the key only once they differ from the seed.
 
-A single section's classify() call can fail against a real provider without
-the whole document being unclassifiable -- observed in production as Azure
-OpenAI content-filter rejections (400 content_filter) on ordinary annual-
-report sections (POSH/safety-incident/geopolitical-risk paragraphs are
-common false-positive triggers), which the SDK raises as an exception, not
-a normal response. On a large filing (1000+ sections) failing the entire
-stage over one flagged paragraph is disproportionate and blocks every
-downstream stage. Each section's classify() call is therefore guarded
-individually: a failure degrades THAT section to SectionType.OTHER and logs
-a warning, matching the "never crash the whole job over one bad input"
-posture fdi.modules.extraction.domain.extractor already uses throughout. No response means no
-usage to bill (costing spec decision 4) -- a guarded failure records
-nothing, exactly like a request that errored before any response arrived.
+Each call goes through `services["paid_calls"]` (E2 spec §6.1), which saves the
+answer with its usage and cost as it arrives: another attempt asks only for the
+sections that have none. Without one (`run_stage`), the usage is reported to
+`services["usage"]` and recorded when the stage returns.
 
-That degradation is bounded (#58). run_stage caches by artifact key alone, so
-an artifact built while the provider was DOWN (auth, quota, network, a wrong
-deployment) labels every section OTHER permanently -- three real Reports sat at
-100% OTHER for months that way. A healthy run fails zero calls; content-filter
-false positives are a handful per filing. So the stage tolerates at most
-`max(1, 5% of sections)` failures and never a run where EVERY call failed;
-past that it raises SemanticClassificationError, run_stage stores no artifact
-and marks the run failed, and a re-dispatch recomputes. It raises as soon as
-the tolerance is exceeded rather than calling a dead provider for every
-remaining section. Within tolerance the artifact records `failed_sections` so
-the degradation stays visible."""
+A section whose call fails does not fail the whole Report. Azure's content filter
+refuses ordinary paragraphs (POSH, safety incidents, geopolitical risk), and a
+filing has up to 1000+ sections. Such a section is labelled OTHER and named in the
+result's `gaps`. One that fails for now is tried again in the step's next attempt,
+and is a gap only after the last. An outage never is one: if nothing was answered after
+a failure, one more short question tells whether the service is there (`FailedCalls`).
+
+That degradation is bounded (#58): a run that labelled every section OTHER because
+the provider was down used to be stored for good. At most `max(1, 5% of sections)`
+may fail, and never all of them; past that the stage raises and nothing is stored."""
 
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, cast
 
 import structlog
 
-from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents.domain.semantic import (
+    CHECK_HEADING,
     CLASSIFY_PROMPT,
     ClassifyResult,
     SectionType,
     build_snippet,
 )
+from fdi.modules.documents.pipeline.failed_calls import FailedCalls
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.ports.semantic import SemanticClient
 from fdi.shared.llm.call import Operation
+from fdi.shared.llm.paid import CallFailed, DirectCalls, PaidCaller
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
@@ -76,6 +65,25 @@ def failure_tolerance(section_count: int) -> int:
     floored at one so a single rejected paragraph never blocks a short report.
     (A run where every call failed is refused separately, whatever this says.)"""
     return max(1, int(section_count * MAX_FAILED_FRACTION))
+
+
+class NotALabel(ValueError):
+    """The model replied with something else. Without the reply: it is not logged."""
+
+
+def _section_type(label: object) -> SectionType:
+    try:
+        return SectionType(cast(str, label))
+    except ValueError:
+        raise NotALabel("the reply is not a section label") from None
+
+
+def _load(saved: object) -> ClassifyResult:
+    """A saved reply, also one that is no label: asking again would be paid for again."""
+    label = cast("Mapping[str, object]", saved)["label"]
+    if not isinstance(label, str):
+        raise TypeError("not a saved label")
+    return ClassifyResult(label=label)
 
 
 class SemanticStage:
@@ -101,7 +109,21 @@ class SemanticStage:
             else []
         )
         tolerance = failure_tolerance(len(sections))
-        failed = 0
+        paid = cast("PaidCaller", ctx.services.get("paid_calls") or DirectCalls(usage))
+        meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
+
+        def classify(heading: str, snippet: str) -> ClassifyResult:
+            return client.classify(heading, snippet, meta=meta, system=prompt.text)
+
+        failed = FailedCalls[str](
+            self.name, source="semantic_classify", meta=meta, paid=paid, usage=usage,
+            check=lambda: classify(CHECK_HEADING, "").usage)
+
+        def ask(heading: str, snippet: str) -> ClassifyResult:
+            result = classify(heading, snippet)
+            failed.answered()
+            return result
+
         for section in sections:
             heading_raw = section.get("heading")
             heading = heading_raw if isinstance(heading_raw, str) else ""
@@ -112,27 +134,27 @@ class SemanticStage:
                 else []
             )
             snippet = build_snippet(paragraphs)
-            meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
             try:
-                result = client.classify(heading, snippet, meta=meta, system=prompt.text)
-            except Exception as exc:
-                if isinstance(exc, ModelCallFailed):
-                    usage.record_failed("semantic_classify", exc.usage(), meta=meta,
-                                        error_kind=exc.reason)
+                result = paid.call(
+                    source="semantic_classify", meta=meta,
+                    request={"heading": heading, "snippet": snippet},
+                    fn=partial(ask, heading, snippet), usage_of=lambda r: r.usage,
+                    dump=lambda r: {"label": r.label}, load=_load)
+                section_type = _section_type(result.label)
+            except (CallFailed, NotALabel) as failure:
+                exc = failure.error if isinstance(failure, CallFailed) else failure
                 log.warning(
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
                 )
-                failed += 1
-                if failed > tolerance:
+                failed.add(heading, exc)
+                if failed.count > tolerance:
+                    failed.settle()
                     raise SemanticClassificationError(
-                        f"{failed} of {len(sections)} sections failed to "
+                        f"{failed.count} of {len(sections)} sections failed to "
                         f"classify (tolerance {tolerance}); last error: {exc!r}"
-                    ) from exc
-                result = ClassifyResult(label=SectionType.OTHER.value)
-            if result.usage is not None:
-                usage.record_llm("semantic_classify", result.usage, meta=meta)
-            section_type = SectionType(result.label)
+                    ) from failed.cause
+                section_type = SectionType.OTHER
             sections_out.append(
                 {
                     "heading": heading_raw,
@@ -141,15 +163,28 @@ class SemanticStage:
                 }
             )
 
-        if sections and failed == len(sections):
+        failed.settle()
+        if sections and failed.count == len(sections):
             raise SemanticClassificationError(
-                f"all {failed} sections failed to classify"
-            )
-        return {
+                f"all {failed.count} sections failed to classify"
+            ) from failed.cause
+        gaps = failed.gaps()
+        body: dict[str, object] = {
             "schema_version": 2,
             "sections": sections_out,
-            "failed_sections": failed,
+            "failed_sections": len(gaps),
         }
+        # Only then: a result without failures keeps the form, and the hash, it always had.
+        return body | {"gaps": {"sections": gaps}} if gaps else body
+
+    def gaps(self, body: object) -> Mapping[str, object] | None:
+        """The headings of the sections without a label of their own. A result from before
+        these were named only says how many."""
+        result = cast("Mapping[str, object]", body)
+        if not result.get("failed_sections"):
+            return None
+        return cast("Mapping[str, object]", result.get("gaps") or {
+            "sections": [], "unnamed": result["failed_sections"]})
 
     def key_material(self, services: Mapping[str, object]) -> str:
         """The pinned prompt and model, once they differ from the seed (spec

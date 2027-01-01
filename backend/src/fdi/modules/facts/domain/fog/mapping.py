@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Final
 
 from fdi.modules.facts.domain.fog.concepts import MAX_CANDIDATES, ConceptCandidate, normalize
 from fdi.modules.facts.domain.fog.line_mapping import lexical_match
@@ -113,6 +114,9 @@ to a tag or to "unmapped".\
 
 # The mapping call's identity in the usage ledger (unversioned until Phase 2).
 MAP_PROMPT = Prompt("fog_mapping", 0, _SYSTEM)
+
+# Asked in place of a unit, only to see whether the service answers.
+CHECK_QUESTION: Final = "There are no rows to map. Answer with an empty JSON object."
 
 # This module's contribution to the prompt catalogue (R3.3): the composition
 # root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.

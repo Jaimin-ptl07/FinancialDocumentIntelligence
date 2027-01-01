@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from fdi.modules.documents import REGISTRY
+from fdi.modules.documents import REGISTRY, is_effect
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.facts import FogMappingStage, FogReasonStage
@@ -94,6 +94,8 @@ def test_every_stage_reading_a_DATA_service_declares_key_material():
     and belongs in NON_DATA_SERVICES with a reason."""
     offenders = {}
     for stage in REGISTRY.all().values():
+        if is_effect(stage):
+            continue  # it always runs: no stored result of it is ever used
         try:
             source = inspect.getsource(type(stage).run)
         except (OSError, TypeError):  # pragma: no cover - defensive

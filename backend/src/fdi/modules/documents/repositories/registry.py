@@ -7,11 +7,12 @@ from datetime import datetime
 from typing import TypedDict
 
 import sqlalchemy
-from sqlalchemy import Float, case, distinct, func, select
+from sqlalchemy import ColumnElement, Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.db.bounded import IDLE_LIMIT
 from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
-from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.documents.models import Document, ProcessingRun, StageRun
 from fdi.modules.usage import (
     CALL_FAILED,
     CALL_OK,
@@ -142,6 +143,10 @@ def _latest_stage_runs() -> sqlalchemy.Subquery:
     ).subquery()
 
 
+def _document_lock(doc_id: str) -> ColumnElement[int]:
+    return func.hashtextextended(f"stage_runs:{doc_id}", 0)
+
+
 class RegistryRepository:
     """Document + stage_run persistence. The caller owns the transaction."""
 
@@ -153,7 +158,8 @@ class RegistryRepository:
         since a forced re-read records another event for the same pages.
         None before OCR has run (or when every read was a cache hit)."""
         count: int | None = await self._s.scalar(
-            select(func.max(OcrUsageEvent.page_count)).where(OcrUsageEvent.doc_id == doc_id)
+            select(func.max(OcrUsageEvent.page_count)).where(
+                OcrUsageEvent.doc_id == doc_id, OcrUsageEvent.uncertain.is_(False))
         )
         return count
 
@@ -161,8 +167,9 @@ class RegistryRepository:
         self._s.add(Document(id=doc_id, checksum=checksum))
         await self._s.flush()
 
-    async def get_document(self, doc_id: str) -> Document | None:
-        return await self._s.get(Document, doc_id)
+    async def get_document(self, doc_id: str, *, fresh: bool = False) -> Document | None:
+        """`fresh`: as committed now, not as this session first saw it."""
+        return await self._s.get(Document, doc_id, populate_existing=fresh)
 
     async def lock_document(self, doc_id: str) -> None:
         """Order this transaction against every other start and finish of a
@@ -172,12 +179,24 @@ class RegistryRepository:
         `DagResolver.unsettled` compares when runs began and finished. Under
         this lock those times (`clock_timestamp()`, read while holding it) are
         the order the transactions really happened in: a run that began after
-        another finished did see its output, and one that began before did not."""
-        await self._s.execute(
-            select(func.pg_advisory_xact_lock(
-                func.hashtextextended(f"stage_runs:{doc_id}", 0)
-            ))
-        )
+        another finished did see its output, and one that began before did not.
+
+        The transaction may not stand idle for longer than `IDLE_LIMIT` from here on: a
+        worker frozen while it holds the lock would stop every other step of the Report."""
+        await self.limit_idling()
+        await self._s.execute(select(func.pg_advisory_xact_lock(_document_lock(doc_id))))
+
+    async def try_lock_document(self, doc_id: str) -> bool:
+        """`lock_document` without waiting. False if another transaction holds it."""
+        await self.limit_idling()
+        return bool(await self._s.scalar(
+            select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
+
+    async def limit_idling(self) -> None:
+        """From here on Postgres ends this transaction once it has stood idle for
+        `IDLE_LIMIT`. Ask for it before the first lock that others wait for."""
+        await self._s.execute(select(
+            func.set_config("idle_in_transaction_session_timeout", IDLE_LIMIT, True)))
 
     async def start_run(
         self,
@@ -319,16 +338,44 @@ class RegistryRepository:
         """Every completed run of every stage of `doc_id`, oldest first."""
         rows = await self._s.execute(
             select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
-                   _began_at(), StageRun.updated_at)
+                   _began_at(), StageRun.updated_at, StageRun.gaps, StageRun.input_hash,
+                   StageRun.stage_version, StageRun.processing_run_id)
             .where(StageRun.doc_id == doc_id, StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
         history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished in rows:
+        for stage, output, key, began, finished, gaps, input_hash, version, run_id in rows:
             history.setdefault(stage, []).append(
-                CompletedRun(output or "", key, began, finished))
+                CompletedRun(output or "", key, began, finished, gaps, input_hash or "",
+                             version or 0, run_id))
         return history
+
+    async def has_llm_call(self, id: str) -> bool:
+        return await self._s.scalar(
+            select(LlmUsageEvent.id).where(LlmUsageEvent.id == id)) is not None
+
+    async def calls_behind_result(self, doc_id: str, stage_name: str) -> int:
+        """How many model calls were paid for to make the latest completed result of a
+        stage: those of every attempt on the same input, as one goes on where another
+        stopped."""
+        last = (
+            select(StageRun.input_hash, StageRun.stage_version)
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   StageRun.status == "done", StageRun.artifact_key.is_not(None))
+            .order_by(_began_at().desc()).limit(1).subquery())
+        return await self._s.scalar(
+            select(func.count(LlmUsageEvent.id))
+            .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
+            .join(last, (last.c.input_hash == StageRun.input_hash)
+                  & (last.c.stage_version == StageRun.stage_version))
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   LlmUsageEvent.status == CALL_OK)) or 0
+
+    async def processing_plans(self, doc_id: str) -> list[list[str]]:
+        """The steps each Processing run of `doc_id` covers."""
+        return list(await self._s.scalars(
+            select(ProcessingRun.plan).where(ProcessingRun.doc_id == doc_id)))
 
     async def latest_run(self, doc_id: str, stage_name: str) -> StageRun | None:
         """The most recent run of `stage_name`, WHATEVER its status.

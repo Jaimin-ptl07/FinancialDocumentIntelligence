@@ -274,13 +274,14 @@ its checksum key. This verifies every one of those objects made it across:
 ### 5d. Rebuild the vector tier
 
 The restored rows say `index` is done, and its receipts are in the bucket — so simply
-re-dispatching it would be a cache hit that writes nothing into the new, empty Milvus.
-`fdi-mirror replay` deletes just those receipts and re-dispatches `index`, reusing the mirrored
+running it again would be a cache hit that writes nothing into the new, empty Milvus.
+`fdi-mirror replay` deletes just those receipts and queues `index` again, reusing the mirrored
 embeddings (no Azure cost). It is the only stage that writes outside the bucket and Postgres, and
 nothing in the DAG runs after it, so re-running `embedding` itself is unnecessary. (The
-structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway (e.g. the broker
-is unreachable), `check` reports the receipts it already deleted as `MISSING` — run `replay`
-again and it re-dispatches every one of them.
+structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway, `check`
+reports the receipts it already deleted as `MISSING` — run `replay` again and it queues every
+one of them. It returns once all are queued in Postgres, broker or no broker; the workers and
+`outbox-relay` then run `FDI_STEP_LIMIT_TOTAL` (2) at a time.
 
 - [ ] Preview, then run:
       ```bash
@@ -442,7 +443,14 @@ When every box is ticked, send the invitations.
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
 | Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; `--force` re-runs Reports that already have a v3 receipt) |
-| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
+| A Report does not move on | Its steps: `select stage_name, status, attempt, error_kind, error, available_at, dispatched_at, owed_since, heartbeat_at from stage_run where doc_id = '<id>' order by created_at`. `owed_since` is when a step was first due that could not be started then, or that an outage had queued again. `queued` and never sent: two others are running, a service it needs is away (next row), or RabbitMQ is down (`step.publish_failed` in `dc logs outbox-relay`). `running` with a `heartbeat_at` older than `FDI_STEP_LEASE_SECONDS` (120): its worker was lost, and the relay queues it again, three attempts in all; for `semantic` and `fog_mapping` the count starts again when it had new answers saved (`select count(*), max(created_at) from paid_answer where doc_id = '<id>'` shows how far it is). `queued` with an `attempt` above 1: the row before it failed (`error_kind`, `error`), and it is tried again at `available_at`. `queued` with an `error`: it could not be started (`error` says why, MinIO for example). It uses no attempt and is sent again at `available_at`, after a wait that grows to at most 15 minutes, until it starts. Nothing open: the relay's repair check settles the run within 5 minutes, if it has one. Otherwise `POST /docs/<id>/reprocess?from=<stage>`. The same request makes a step that waits for its `available_at` due at once: use it after removing the cause |
+| Azure, MinIO or Milvus is away | `select * from service_health where state <> 'closed'` shows which, since when (`unavailable_since`), the last error, and when the next step tries it (`retry_at`). In `dc logs worker outbox-relay`: one `service.breaker_opened` when it starts and one `service.breaker_closed` when it is over, with `service.still_unavailable` for each try between. The steps that need it wait, use no attempt, and go on by themselves, as a rule within 10 minutes of its return, or after the wait the service asked for. It takes one such wait longer each time the step that tries it ends without having asked the service, and up to 5 minutes longer if that step's worker or message is lost. While `azure_ocr` is away each try sends a PDF, unless Azure has accepted that one already, and may be charged for if Azure answers 500, 502 or 504: `select count(*) from ocr_usage_event where uncertain` shows how many charges are uncertain. To try it now: `update service_health set retry_at = now() where state = 'open'`. A step that waited 24 hours stops as `unavailable`: restart it as the next row says. To switch the breakers off, set `FDI_CIRCUIT_BREAKERS_ENABLED=false` in `.env` and `dc up -d api worker outbox-relay` (all three read it): every failure then uses an attempt again, and nothing stops for waiting a day |
+| `ocr` stopped with `uncertain_charge` | Azure was sent the PDF twice and gave no result; each may have been charged. `select state, pages, submitted_at, updated_at, token is not null as has_token from ocr_operation where doc_id = '<id>' order by submitted_at` shows both (do not print `token`: it gives access to the result). Compare with the Azure portal. Reprocessing from `ocr` does not send it again: that needs a Retry of `ocr` by a person, which comes with #224 |
+| `semantic` stops with `sections failed to classify` and `error_kind` `code_error` | More than 5% of the sections (at least 2) got a reply that is no label. Replies are saved, so a restart reads the same ones and stops again, at no cost. Make another prompt version or model for `semantic.classify` live, then `POST /docs/<doc_id>/reprocess?from=semantic`: every section is asked again and paid for |
+| Find and restart stopped Reports | `select r.doc_id, r.outcome, s.stage_name, s.error_kind, s.attempt, s.error from processing_run r join stage_run s on s.processing_run_id = r.id where r.outcome in ('stopped', 'with_gaps') and s.status = 'failed' and not exists (select 1 from processing_run n where n.doc_id = r.doc_id and n.requested_at > r.requested_at) and not exists (select 1 from stage_run l where l.processing_run_id = r.id and l.stage_name = s.stage_name and l.created_at > s.created_at) order by r.finished_at;` lists, for the latest run of each Report, the steps that stopped and why. Remove the cause: `refused` is a key, a permission or a PDF that Azure does not read; `unavailable` and `rate_limited` a service; `missing_input` a stored result that has gone (restore it, or ask for its stage, which costs money for `ocr`, and for what `semantic` and `fog_mapping` have no saved answer for); `code_error` a bug. Then `POST /docs/<doc_id>/reprocess?from=<stage_name>`. What follows the step runs by itself, and what is stored is not paid for again |
+| Run more steps at once | Set `FDI_STEP_LIMIT_TOTAL` in `.env` for more than 2, with enough `FDI_WORKER_CONCURRENCY`, then `dc up -d api worker outbox-relay`: all three send steps, and the worker also refuses one beyond it, so all must know it |
+| The relay restarted itself | `relay.stuck` in its log: a connection to Postgres had gone silent, and nothing was recovered for `FDI_RELAY_STUCK_AFTER_SECONDS` (600). It carries on by itself. If it repeats, look at the network between the containers |
+| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG`. To a release before #216, first run the steps under "Roll back" in [release-checklist.md](release-checklist.md): steps that are queued in Postgres would otherwise stay there |
 
 ## Upgrading a host that ran Neo4j (ADR-0026, #133)
 
@@ -464,7 +472,7 @@ On a host deployed before that change:
 
 **Services.** The agent system adds two:
 - `agent-worker` runs Agent runs from queue `fdi.agent`; size it with `FDI_AGENT_WORKER_CONCURRENCY`.
-- `outbox-relay` (`fdi-agent relay`) publishes queued work, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
+- `outbox-relay` (`fdi-agent relay`) publishes queued work, sends the steps of Reports and recovers the lost ones, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
 
 **Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`. All are idempotent. `seed-registry` seeds the prompt/model registry from code; prod seeds no code drafts. Changing a prompt or model, promoting it from local and rolling it back: [LLM observability, Changing prompts and models](llm-observability.md#changing-prompts-and-models) (ADR-0025).
 

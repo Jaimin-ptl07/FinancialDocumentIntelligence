@@ -48,6 +48,8 @@ dependencies = [
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-httpx>=0.66b2",
     "xlsxwriter>=3.2",
+    # Counts the pages of a PDF, for what OCR may cost (E2 spec §7).
+    "pypdf>=7.4",
     # Permission for corrections (ADR-0029). Not on PyPI yet: see tool.uv.sources.
     "atlas-sdk",
     "opentelemetry-exporter-otlp-proto-http>=1.30",
