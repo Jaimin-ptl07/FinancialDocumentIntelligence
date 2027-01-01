@@ -363,6 +363,9 @@ class Settings(BaseSettings):
     agent_extraction_approval_cells: int = Field(default=20, ge=0)
     # The outbox relay's poll interval.
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
+    # The relay ends itself, to be started again, when none of its statements or duties
+    # has ended for this long although Postgres answers.
+    relay_stuck_after_seconds: float = Field(default=600.0, ge=60)
 
     # E2 (#216): a worker running a step of a Report renews its claim on it every quarter
     # of this; one older than this is a lost worker's, and the relay queues the step

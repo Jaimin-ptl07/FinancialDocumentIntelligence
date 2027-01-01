@@ -43,7 +43,9 @@
   every few ticks it ends the steps whose worker was lost and queues them again,
   and every `FDI_REPAIR_CHECK_INTERVAL_SECONDS` it looks for Processing runs
   with nothing queued or running (`FDI_REPAIR_CHECK_ENABLED`). Each of these
-  duties fails on its own: RabbitMQ being down does not stop the sweeps.
+  duties fails on its own: RabbitMQ being down does not stop the sweeps. If one
+  never ends, because its connection went silent, the relay exits after
+  `FDI_RELAY_STUCK_AFTER_SECONDS` and is started again (`fdi.cli.watchdog`).
   With Atlas configured it also finishes corrections of Extracted values:
   approved ones take effect, lost outcomes are looked up (ADR-0029).
   `--once` does one of each and exits (tests, cron, an operator nudge).
@@ -88,6 +90,7 @@ import sys
 import time
 from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -95,6 +98,7 @@ import structlog
 from atlas import Atlas
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from fdi.cli.watchdog import Watchdog, answers, count_statements
 from fdi.core.config import Settings, get_settings
 from fdi.core.logging import configure_logging
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
@@ -264,31 +268,35 @@ async def _relay(settings: Settings, *, once: bool) -> None:
         resolver = DagResolver(REGISTRY.all())
         sink = AlertSink(cooldown_seconds=settings.alert_cooldown_seconds)
         log.info("outbox.relay_started", interval_s=settings.outbox_relay_interval_seconds)
-        while not stopping.is_set():
-            if once or tick % SWEEP_EVERY_TICKS == 0:
-                await _duty("sweep", sweep_stale(
-                    factory, lease_seconds=settings.agent_lease_seconds))
-            if settings.repair_check_enabled and (once or time.monotonic() >= next_repair):
-                await _duty("repair", repair_runs(factory, resolver))
-                next_repair = time.monotonic() + settings.repair_check_interval_seconds
-            # After the sweeps, so that what they queued again is sent in this tick.
-            await _duty("publish", _publish(factory, publisher))
-            await _duty("dispatch", dispatch_due(
-                factory, run_step_task, limits, resolver=resolver))
-            # Tried again next tick if it fails.
-            if ((once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS)
-                    and await _duty("purge", _housekeeping(settings, factory))):
-                last_purge = time.monotonic()
-            if ((once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS)
-                    and await _duty("alerts", _alerts(settings, factory, sink))):
-                last_alert = time.monotonic()
-            if once:
-                if corrections is not None:
-                    await corrections
-                return
-            tick += 1
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(stopping.wait(), settings.outbox_relay_interval_seconds)
+        watchdog = Watchdog(stuck_after=settings.relay_stuck_after_seconds,
+                            database_answers=partial(answers, settings.database_url))
+        with watchdog, count_statements(watchdog.progress):
+            while not stopping.is_set():
+                if once or tick % SWEEP_EVERY_TICKS == 0:
+                    await _duty("sweep", sweep_stale(
+                        factory, lease_seconds=settings.agent_lease_seconds))
+                if settings.repair_check_enabled and (once or time.monotonic() >= next_repair):
+                    await _duty("repair", repair_runs(factory, resolver))
+                    next_repair = time.monotonic() + settings.repair_check_interval_seconds
+                # After the sweeps, so that what they queued again is sent in this tick.
+                await _duty("publish", _publish(factory, publisher))
+                await _duty("dispatch", dispatch_due(
+                    factory, run_step_task, limits, resolver=resolver))
+                # Tried again next tick if it fails.
+                if ((once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS)
+                        and await _duty("purge", _housekeeping(settings, factory))):
+                    last_purge = time.monotonic()
+                if ((once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS)
+                        and await _duty("alerts", _alerts(settings, factory, sink))):
+                    last_alert = time.monotonic()
+                if once:
+                    if corrections is not None:
+                        await corrections
+                    return
+                watchdog.progress()
+                tick += 1
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(stopping.wait(), settings.outbox_relay_interval_seconds)
         async with factory() as s:
             backlog = await OutboxRepository(s).backlog()
         log.info("outbox.relay_stopped", backlog=backlog)
