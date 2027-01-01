@@ -4,7 +4,7 @@ import { HttpResponse, http } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { rememberWorkspace } from "@/lib/workspace";
-import { companyReport, companySummary } from "@/test/fixtures";
+import { companyReport, companySummary, processingIn } from "@/test/fixtures";
 import { V1, renderWithQuery } from "@/test/render";
 import { router, server, setSearchParams } from "@/test/setup";
 import CompaniesPage from "./page";
@@ -25,8 +25,8 @@ const sun = companySummary({
 const REPORTS: Record<string, ReturnType<typeof companyReport>[]> = {
   "c-ril": [
     companyReport({ doc_id: "r1", company_id: "c-ril", filename: "ril-2025.pdf", fiscal_year: "FY2024-25" }),
-    companyReport({ doc_id: "r2", company_id: "c-ril", filename: "ril-2024.pdf", fiscal_year: "FY2023-24", processing_status: "processing", stages_done: 6 }),
-    companyReport({ doc_id: "r3", company_id: "c-ril", filename: "ril-2023.pdf", fiscal_year: "FY2022-23", processing_status: "failed", failed_stage: "ocr" }),
+    companyReport({ doc_id: "r2", company_id: "c-ril", filename: "ril-2024.pdf", fiscal_year: "FY2023-24", processing: processingIn("processing") }),
+    companyReport({ doc_id: "r3", company_id: "c-ril", filename: "ril-2023.pdf", fiscal_year: "FY2022-23", processing: processingIn("stopped") }),
   ],
   "c-tcs": [companyReport({ doc_id: "t1", company_id: "c-tcs", filename: "tcs-2026.pdf", fiscal_year: "FY2025-26" })],
   "c-sun": [],
@@ -470,7 +470,7 @@ describe("Companies", () => {
     renderWithQuery(<CompaniesPage />);
     const sheet = await screen.findByRole("dialog", { name: ril.name });
     expect(await within(sheet).findByRole("link", { name: "ril-2023.pdf" })).toBeInTheDocument();
-    expect(within(sheet).getByText(/1 of 3 filings extracted, 1 in progress, 1 failed \(at ocr\)/)).toBeInTheDocument();
+    expect(within(sheet).getByText(/1 of 3 filings extracted, 1 in progress, 1 failed/)).toBeInTheDocument();
     await waitFor(() => expect(within(sheet).queryByText("Latest figures")).toBeNull());
   });
 

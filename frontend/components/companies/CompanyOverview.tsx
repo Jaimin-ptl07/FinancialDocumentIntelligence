@@ -14,19 +14,22 @@ import { Upload } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
-import { FilingStatus, reportName } from "@/components/companies/CompanyFilings";
+import { reportName } from "@/components/companies/CompanyFilings";
+import { companyReportsQuery, useReportChanged } from "@/components/companies/companyReports";
 import { EvidenceSheet } from "@/components/companies/EvidenceSheet";
 import { useFilingUploadDrawer } from "@/components/companies/FilingUploads";
 import { BASES, factTarget } from "@/components/companies/FinancialHistory";
 import { Segmented } from "@/components/companies/Segmented";
 import { SourceButton } from "@/components/companies/SourceButton";
+import { ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/Feedback";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { StatCard, type StatChange } from "@/components/ui/StatCard";
+import { StatusPill } from "@/components/ui/StatusPill";
 import type { Basis, CompanyReport, History, MetricResult } from "@/lib/api/schema";
-import { calculateMetric, getFinancialHistory, listCompanyReports, listConversations } from "@/lib/api/v1client";
+import { calculateMetric, getFinancialHistory, listConversations } from "@/lib/api/v1client";
 import {
   type FigureSeries,
   type NumberStyle,
@@ -40,9 +43,10 @@ import {
   shownFigure,
 } from "@/lib/companyFigures";
 import type { EvidenceTarget } from "@/lib/evidence";
-import { groupByFiscalYear, isReading } from "@/lib/filings";
+import { groupByFiscalYear, needsConfirmation } from "@/lib/filings";
 import { formatDateTime, formatFiscalYear, formatRelative } from "@/lib/format";
 import { useNumberPreferences } from "@/lib/preferences";
+import { isMoving } from "@/lib/processing";
 
 /** Revenue is printed gross by some Reports and net by others. */
 const REVENUE = ["RFOGRS", "RFONET"] as const;
@@ -63,11 +67,7 @@ export function CompanyOverview({ companyId }: { companyId: string }) {
   const [evidence, setEvidence] = useState<EvidenceTarget | null>(null);
   const { openUpload } = useFilingUploadDrawer();
 
-  const reports = useQuery({
-    queryKey: ["company-reports", companyId],
-    queryFn: () => listCompanyReports(companyId),
-    refetchInterval: (query) => ((query.state.data?.reports ?? []).some(isReading) ? 5_000 : false),
-  });
+  const reports = useQuery(companyReportsQuery(companyId));
   const reportList = reports.data?.reports ?? [];
 
   const consolidated = useQuery({
@@ -107,7 +107,7 @@ export function CompanyOverview({ companyId }: { companyId: string }) {
   const revenue = history.data ? firstReported(history.data, REVENUE) : null;
   const profit = history.data ? firstReported(history.data, PROFIT) : null;
   // Why a card is empty: still being read, or simply not in the Reports.
-  const empty = reportList.some(isReading)
+  const empty = reportList.some((r) => isMoving(r.processing))
     ? "Not extracted yet: a report is still being processed"
     : "Not reported in the reports read so far";
 
@@ -318,6 +318,7 @@ function LatestReports({
   companyId: string;
   reports: UseQueryResult<{ reports: CompanyReport[] }>;
 }) {
+  const reportChanged = useReportChanged(companyId);
   const newest = groupByFiscalYear(reports.data?.reports ?? [])
     .flatMap((g) => g.reports)
     .slice(0, 4);
@@ -346,18 +347,27 @@ function LatestReports({
       ) : (
         <ul>
           {newest.map((r) => (
-            <li key={r.doc_id} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
-              <span className="tabular w-20 shrink-0 text-sm text-fg-muted">
-                {r.fiscal_year ? formatFiscalYear(r.fiscal_year) : "No year yet"}
+            <li key={r.doc_id} className="flex flex-col gap-1.5 border-b border-line px-4 py-2.5 last:border-b-0">
+              <span className="flex items-center gap-3">
+                <span className="tabular w-20 shrink-0 text-sm text-fg-muted">
+                  {r.fiscal_year ? formatFiscalYear(r.fiscal_year) : "No year yet"}
+                </span>
+                <Link
+                  href={`/companies/${companyId}/reports/${r.doc_id}`}
+                  className="focus-ring min-w-0 flex-1 truncate rounded-sm text-sm font-medium text-fg underline-offset-2 hover:underline"
+                >
+                  {reportName(r)}
+                </Link>
+                {r.page_count ? <span className="tabular shrink-0 text-xs text-fg-subtle">{r.page_count} pages</span> : null}
+                {needsConfirmation(r) ? <StatusPill tone="warning">Awaiting confirmation</StatusPill> : null}
               </span>
-              <Link
-                href={`/companies/${companyId}/reports/${r.doc_id}`}
-                className="focus-ring min-w-0 flex-1 truncate rounded-sm text-sm font-medium text-fg underline-offset-2 hover:underline"
-              >
-                {reportName(r)}
-              </Link>
-              {r.page_count ? <span className="tabular shrink-0 text-xs text-fg-subtle">{r.page_count} pages</span> : null}
-              <FilingStatus report={r} />
+              <ReportProcessing
+                compact
+                docId={r.doc_id}
+                name={reportName(r)}
+                processing={r.processing}
+                onChange={(next) => void reportChanged(r.doc_id, next)}
+              />
             </li>
           ))}
         </ul>

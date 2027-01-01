@@ -9,6 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useRef } from "react";
 
+import { useReportChanged } from "@/components/companies/companyReports";
+import { ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { Identifier } from "@/components/ui/CopyButton";
 import { ErrorState } from "@/components/ui/Feedback";
@@ -21,7 +23,7 @@ import { getCompany, getFinancialHistory } from "@/lib/api/v1client";
 import { groupByFiscalYear, needsConfirmation } from "@/lib/filings";
 import { formatDateTime, formatFiscalYear, formatRelative } from "@/lib/format";
 import { useNumberPreferences } from "@/lib/preferences";
-import { aliasesOf, extractionOf, identifiersQuery, listingsOf, plainError, reportState, reportsQuery } from "./data";
+import { aliasesOf, extractionOf, identifiersQuery, listingsOf, plainError, reportsQuery } from "./data";
 import { HEADLINE_CONCEPTS, headlineFigures, headlineText } from "./figures";
 import { MembershipMenuItems, useMemberships } from "./workspaces";
 
@@ -231,34 +233,32 @@ function LatestFigures({ companyId }: { companyId: string }) {
 // ------------------------------------------------------------------ filings
 
 function FilingRow({ companyId, report }: { companyId: string; report: CompanyReport }) {
-  const state = reportState(report);
+  const reportChanged = useReportChanged(companyId);
   const name = report.filename ?? report.doc_key ?? report.doc_id;
   return (
-    <li className="flex min-h-9 items-center gap-3 border-b border-line px-3 py-1.5 last:border-b-0">
-      <span className="tabular w-20 shrink-0 text-fg-muted">{report.fiscal_year ? formatFiscalYear(report.fiscal_year) : "No year"}</span>
-      <Link
-        href={`/companies/${companyId}/reports/${report.doc_id}`}
-        title={name}
-        className="focus-ring min-w-0 flex-1 truncate rounded-sm text-fg hover:text-accent"
-      >
-        {name}
-      </Link>
-      {needsConfirmation(report) ? (
-        <Link href={`/companies/${companyId}?confirm=${report.doc_id}`} className="focus-ring shrink-0 rounded-full">
-          <StatusPill tone="warning">Confirm</StatusPill>
+    <li className="flex flex-col gap-1.5 border-b border-line px-3 py-2 last:border-b-0">
+      <span className="flex items-center gap-3">
+        <span className="tabular w-20 shrink-0 text-fg-muted">{report.fiscal_year ? formatFiscalYear(report.fiscal_year) : "No year"}</span>
+        <Link
+          href={`/companies/${companyId}/reports/${report.doc_id}`}
+          title={name}
+          className="focus-ring min-w-0 flex-1 truncate rounded-sm text-fg hover:text-accent"
+        >
+          {name}
         </Link>
-      ) : (
-        <ExtractionPill
-          state={state}
-          title={
-            state === "in_progress"
-              ? `${report.stages_done ?? 0} of ${report.stages_total ?? 0} stages done`
-              : state === "failed" && report.failed_stage
-                ? `Failed at ${report.failed_stage.replace(/_/g, " ")}`
-                : undefined
-          }
-        />
-      )}
+        {needsConfirmation(report) ? (
+          <Link href={`/companies/${companyId}?confirm=${report.doc_id}`} className="focus-ring shrink-0 rounded-full">
+            <StatusPill tone="warning">Confirm</StatusPill>
+          </Link>
+        ) : null}
+      </span>
+      <ReportProcessing
+        compact
+        docId={report.doc_id}
+        name={name}
+        processing={report.processing}
+        onChange={(next) => void reportChanged(report.doc_id, next)}
+      />
     </li>
   );
 }

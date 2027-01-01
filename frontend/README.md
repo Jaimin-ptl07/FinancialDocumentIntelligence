@@ -11,7 +11,7 @@ The sidebar groups the screens by what the analyst is doing (ADR-0028, `lib/navi
 | Group | Section | Route | What it's for |
 |---|---|---|---|
 | Analyze | **Companies** | `/companies` | Every Company in one table, with a summary strip (Companies, filings, pending extraction, last activity), search across name, alias, ticker and CIN, and filter chips for sector, latest Fiscal year, extraction status and Workspace. Search, filters and the open preview live in the URL (`?q=`, `?sector=`, `?fy=`, `?status=`, `?workspace=`, `?preview=`). A click or Space opens a preview sheet; Enter opens the Company. Reports awaiting confirmation show as a banner. |
-| | | `/companies/[id]` | A Company's header (name, exchange codes, CIN, ISIN, sector, Workspaces; New research, Upload report, Edit) and five tabs:<br>• *Overview* (`/companies/[id]`): headline figures with year-on-year change and a sparkline, latest Reports, recent research.<br>• *Reports* (`/reports`): Reports by Fiscal year with status and processing progress; upload and confirmation. `/reports/[docId]` opens one in the report viewer.<br>• *Financials* (`/financials`): a statement table by Fiscal year on the chosen basis and units; every figure opens its Evidence in a side sheet; restatements marked; the Metric calculator below. `?concept=` selects a row.<br>• *Research* (`/research`): that Company's Conversations.<br>• *Activity* (`/activity`): the Company's Audit events and record changes. |
+| | | `/companies/[id]` | A Company's header (name, exchange codes, CIN, ISIN, sector, Workspaces; New research, Upload report, Edit) and five tabs:<br>• *Overview* (`/companies/[id]`): headline figures with year-on-year change and a sparkline, latest Reports, recent research.<br>• *Reports* (`/reports`): Reports by Fiscal year with what happens to each in plain words, and Retry, which shows its cost first; upload and confirmation. `/reports/[docId]` opens one in the report viewer.<br>• *Financials* (`/financials`): a statement table by Fiscal year on the chosen basis and units; every figure opens its Evidence in a side sheet; restatements marked; the Metric calculator below. `?concept=` selects a row.<br>• *Research* (`/research`): that Company's Conversations.<br>• *Activity* (`/activity`): the Company's Audit events and record changes. |
 | | **Research** | `/research`, `/research/[conversationId]`, `/research/sessions/[id]` | Three panes: the Conversation list (pinned, Today, Last 7 days, Older), the thread with the composer under it, and a collapsible Evidence pane. A new Conversation starts from a composer with a scope picker (Companies, Fiscal years, basis) and suggested prompts; `?company=` pre-scopes it. Answers carry citation chips, a verified-Claims list and a separate "could not verify" section; actions are Copy, Export (Markdown, or verified figures as CSV), Open in Financials, Ask again and Open as research report. |
 | Data | **Schemas & Extraction** | `/schemas`, `/schemas/[id]` | The FDI system schema (read-only) and user schemas, with Fork. Each schema has three tabs (`?tab=`):<br>• *Editor*: change the draft.<br>• *Versions*: history with change notes.<br>• *Extraction*: run it across Reports, including draft dry runs; retry failed filings; review values; compare runs; export CSV or XLSX. |
 | | **Audit log** | `/audit`, `/audit?run=<id>` | Who did what, and when, grouped by day. Filters and the open event live in the URL; the event or Agent run opens in a side sheet. |
@@ -72,7 +72,7 @@ The Monochrome Ledger token names (`--ink`, `--leaf`, `--tether`, `--state-*`, �
 
 - `ui/`: the primitives (`Button`, `Input`, `Search`, `Select`, `Combobox`, `Tabs`, `Menu`, `Popover`, `Tooltip`, `Dialog`, `Sheet`, `Drawer`, `Toast`, `DataTable`, `StatCard`, `Sparkline`, `StatusPill`, `Skeleton`, `EmptyState`, `Kbd`, `CopyButton` and others), exported from `components/ui/index.ts` and shown at `/design-system`. Build screens on these. `DataTable` is the base for lists: sorting, remembered column visibility, row actions and keyboard row navigation.
 - `shell/`: `AppShell`, `Sidebar`, `TopBar`, `Breadcrumbs`, `CommandPalette`, `ShortcutsDialog`, `AuthGate`.
-- One folder per area: `companies/` (with `companies/list/` for the Companies list), `research/` (with `research/chat/`), `evidence/`, `fog/` (the report viewer), `viewer/`, `schemas/`, `extraction/`, `audit/`, `activity/`, `prompts/`, `reports/`, `data/`, `design-system/`.
+- One folder per area: `companies/` (with `companies/list/` for the Companies list), `processing/` (what happens to a Report, and Retry), `research/` (with `research/chat/`), `evidence/`, `fog/` (the report viewer), `viewer/`, `schemas/`, `extraction/`, `audit/`, `activity/`, `prompts/`, `reports/`, `data/`, `design-system/`.
 
 ## Develop
 
@@ -102,7 +102,7 @@ Or run the frontend inside the stack with `--profile ui` (see the root README).
 | `pnpm test` | Vitest (jsdom, Testing Library, msw). Tests sit next to the code as `*.test.ts(x)`; guard tests are in `test/`. In CI: `pnpm exec vitest run`. |
 | `pnpm gen:api` | regenerate `lib/api/v1.d.ts` from the snapshot |
 | `pnpm check:api` | fail if `v1.d.ts` is out of date with the snapshot |
-| `pnpm e2e` | Playwright workflows in `e2e/` (extraction, investigation, comparison) |
+| `pnpm e2e` | Playwright workflows in `e2e/` (extraction, investigation, comparison, report processing) |
 
 CI runs lint, typecheck, `check:api`, vitest and build.
 
@@ -110,6 +110,17 @@ The Playwright e2e suite is opt-in and not run in CI:
 - It skips unless `E2E_BASE_URL`, `E2E_EMAIL` and `E2E_PASSWORD` are set.
 - It needs the full stack running.
 - It makes real Azure calls, so it spends money.
+
+`report-processing` is the exception: it runs against the backend's processing harness, whose Azure is a fake. Start that first (needs Docker), then the web app with the address it prints:
+
+```powershell
+cd backend; uv run python -m tests.harness.processing.serve           # prints the three values below
+$env:NEXT_PUBLIC_API_URL="http://localhost:<port>"; pnpm dev --port 3100   # in frontend/
+$env:E2E_BASE_URL="http://localhost:3100"; $env:E2E_EMAIL="..."; $env:E2E_PASSWORD="..."
+pnpm e2e report-processing                                            # a fresh harness for each run
+```
+
+With `E2E_MOCK_API=1` and only `E2E_BASE_URL` it runs against made-up answers, without a backend. `PW_CHANNEL=msedge` uses the installed Edge.
 
 ### Screenshots and accessibility checks
 

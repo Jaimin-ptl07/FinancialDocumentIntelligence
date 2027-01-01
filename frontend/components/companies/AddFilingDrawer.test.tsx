@@ -4,14 +4,25 @@ import { HttpResponse, http } from "msw";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
 
-import { companyReport } from "@/test/fixtures";
-import { STAGES } from "@/lib/stages";
+import { companyReport, processingIn } from "@/test/fixtures";
+import type { CompanyReport } from "@/lib/api/schema";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
 import { AddFilingDrawer, useFilingUploads } from "./AddFilingDrawer";
 
-const API = "http://localhost:8000";
 const pdf = (name: string) => new File(["%PDF-1.7"], name, { type: "application/pdf" });
+
+/** The Company's Reports as one request brings them; counts how often it is asked. */
+function listed(reports: () => CompanyReport[]) {
+  const asked = { times: 0 };
+  server.use(
+    http.get(`${V1}/companies/c1/reports`, () => {
+      asked.times += 1;
+      return HttpResponse.json({ reports: reports() });
+    }),
+  );
+  return asked;
+}
 
 /** The drawer as the Company page holds it: the uploads outlive it. */
 function Harness() {
@@ -41,17 +52,13 @@ describe("AddFilingDrawer", () => {
           { status: 201 },
         );
       }),
-      http.get(`${API}/documents/:docId/stages`, ({ params }) =>
-        HttpResponse.json({
-          stages:
-            params.docId === "doc-ar-2023-24.pdf"
-              ? [{ name: "ocr", status: "failed", error: "Azure returned 429" }]
-              : [
-                  { name: "ocr", status: "done", error: null },
-                  { name: "normalize", status: "running", error: null },
-                  // Not in STAGES, so not counted.
-                  { name: "company_link", status: "done", error: null },
-                ],
+    );
+    // No request per Report: one for `/reports/{id}/processing` would fail the test.
+    const asked = listed(() =>
+      sent.map(({ name }) =>
+        companyReport({
+          doc_id: `doc-${name}`, filename: name,
+          processing: processingIn(name === "ar-2023-24.pdf" ? "stopped" : "processing"),
         }),
       ),
     );
@@ -80,9 +87,10 @@ describe("AddFilingDrawer", () => {
       ]),
     );
     const progress = within(drawer).getByRole("region", { name: "Uploads" });
-    expect(await within(progress).findByText("Stopped at ocr")).toBeInTheDocument();
-    expect(within(progress).getByText("Azure returned 429")).toBeInTheDocument();
-    expect((await within(progress).findAllByText(`1/${STAGES.length} stages`)).length).toBe(2);
+    expect(await within(progress).findByText("This PDF could not be read. Upload another copy")).toBeInTheDocument();
+    expect(within(progress).getByRole("button", { name: "Retry ar-2023-24.pdf" })).toBeInTheDocument();
+    expect(within(progress).getAllByText("Reading sections: 412 of 1,040")).toHaveLength(2);
+    expect(asked.times).toBeLessThanOrEqual(4);
   });
 
   it("keeps following the uploads after the drawer is closed and reopened", async () => {
@@ -90,20 +98,32 @@ describe("AddFilingDrawer", () => {
       http.post(`${V1}/companies/c1/reports`, () =>
         HttpResponse.json({ report: companyReport({ doc_id: "doc-1" }), created: true, ingestion_started: true }, { status: 201 }),
       ),
-      http.get(`${API}/documents/doc-1/stages`, () =>
-        HttpResponse.json({ stages: [{ name: "ocr", status: "running", error: null }] }),
-      ),
     );
+    listed(() => [companyReport({ doc_id: "doc-1", processing: processingIn("processing") })]);
     renderWithQuery(<Harness />);
     await userEvent.upload(screen.getByLabelText("Annual report PDFs"), pdf("ar-2024-25.pdf"));
     await userEvent.click(screen.getByRole("button", { name: "Upload filing" }));
-    expect(await screen.findByText(`0/${STAGES.length} stages`)).toBeInTheDocument();
+    expect(await screen.findByText("Reading sections: 412 of 1,040")).toBeInTheDocument();
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add filing" })).toBeNull());
     await userEvent.click(screen.getByRole("button", { name: "Reopen" }));
     const progress = within(screen.getByRole("region", { name: "Uploads" }));
     expect(progress.getByText("ar-2024-25.pdf")).toBeInTheDocument();
+  });
+
+  it("asks for a Report by itself once it is filed under another Company", async () => {
+    server.use(
+      http.post(`${V1}/companies/c1/reports`, () =>
+        HttpResponse.json({ report: companyReport({ doc_id: "doc-1" }), created: true, ingestion_started: true }, { status: 201 }),
+      ),
+      http.get(`${V1}/reports/doc-1/processing`, () => HttpResponse.json(processingIn("finished"))),
+    );
+    listed(() => []);
+    renderWithQuery(<Harness />);
+    await userEvent.upload(screen.getByLabelText("Annual report PDFs"), pdf("ar-2024-25.pdf"));
+    await userEvent.click(screen.getByRole("button", { name: "Upload filing" }));
+    expect(await screen.findByText("Figures ready")).toBeInTheDocument();
   });
 
   it("refuses a Fiscal year it cannot read, and says why an upload failed", async () => {
@@ -148,10 +168,11 @@ describe("AddFilingDrawer", () => {
           { status: 201 },
         );
       }),
-      http.get(`${API}/documents/:docId/stages`, () =>
-        HttpResponse.json({ stages: [{ name: "ocr", status: "running", error: null }] }),
-      ),
     );
+    listed(() => [
+      companyReport({ doc_id: "doc-ar-2023-24.pdf", processing: processingIn("processing") }),
+      companyReport({ doc_id: "doc-ar-2024-25.pdf", processing: processingIn("waiting") }),
+    ]);
     renderWithQuery(<Harness />);
     await userEvent.upload(screen.getByLabelText("Annual report PDFs"), [pdf("ar-2024-25.pdf"), pdf("ar-2023-24.pdf")]);
     await userEvent.click(screen.getByRole("button", { name: "Upload 2 filings" }));
@@ -160,7 +181,7 @@ describe("AddFilingDrawer", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Not uploaded yet");
     expect(alert).toHaveTextContent("FY2024-25 already has a report here: first.pdf");
-    expect(await screen.findByText(`0/${STAGES.length} stages`)).toBeInTheDocument();
+    expect(await screen.findByText("Reading sections: 412 of 1,040")).toBeInTheDocument();
     expect(sent).toHaveLength(2);
 
     await userEvent.click(within(alert).getByRole("button", { name: "Replace first.pdf with ar-2024-25.pdf" }));

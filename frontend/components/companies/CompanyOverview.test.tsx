@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setNumberPreferences } from "@/lib/preferences";
 import { history, metricResult } from "@/test/companyFixtures";
-import { companyReport } from "@/test/fixtures";
+import { companyReport, processingIn } from "@/test/fixtures";
 import { V1, renderWithQuery } from "@/test/render";
 import { server } from "@/test/setup";
 import { CompanyOverview } from "./CompanyOverview";
@@ -140,14 +140,14 @@ describe("CompanyOverview", () => {
 
   it("says a figure is not extracted yet while a Report is still being processed", async () => {
     world({
-      reports: [companyReport({ processing_status: "processing", stages_done: 4, stages_total: 15 })],
+      reports: [companyReport({ processing: processingIn("processing") })],
       consolidated: { RFOGRS: {}, RFONET: {}, PATR: {} },
     });
     mount();
     expect(
       await card("Revenue from operations").findByText("Not extracted yet: a report is still being processed"),
     ).toBeInTheDocument();
-    expect(card("Latest reports").getByText("Processing")).toBeInTheDocument();
+    expect(card("Latest reports").getByText("Reading sections: 412 of 1,040")).toBeInTheDocument();
   });
 
   it("falls back to standalone figures for a Company that reports no consolidated ones, and says so", async () => {

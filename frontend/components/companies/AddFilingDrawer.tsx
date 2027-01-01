@@ -3,7 +3,7 @@
 /** Add filing (UX2, #83): annual reports dropped into a Company, several
  *  years at once. Each file gets its own Fiscal year (pre-filled from its
  *  name when it says one) and report type, is uploaded into the Company and
- *  starts reading; its stages are then followed live, file by file.
+ *  starts reading; its processing is then followed live, file by file.
  *
  *  The drawer is not modal, and the uploads live in the Company page
  *  (`useFilingUploads`), not in the drawer: closing it, or working beside
@@ -13,13 +13,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
+import { companyReportsKey, companyReportsQuery, useReportChanged } from "@/components/companies/companyReports";
+import { ReportProcessing } from "@/components/processing/ReportProcessing";
 import { Button } from "@/components/ui/Button";
 import { Drawer } from "@/components/ui/Drawer";
 import { FileDrop } from "@/components/ui/FileDrop";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { StatusPill } from "@/components/ui/StatusPill";
-import { getStages } from "@/lib/api";
 import type { CompanyReport, ExistingReport } from "@/lib/api/schema";
 import { uploadCompanyReport } from "@/lib/api/v1client";
 import {
@@ -30,7 +32,6 @@ import {
   guessFiscalYear,
 } from "@/lib/filings";
 import { formatBytes, formatDateTime } from "@/lib/format";
-import { STAGES, TERMINAL_STAGE } from "@/lib/stages";
 
 export interface UploadItem {
   key: string;
@@ -88,6 +89,12 @@ export function useFilingUploads(companyId: string) {
               reportType: f.reportType,
               replaces,
             });
+            // In the list before the row asks for it, so it needs no request of its own.
+            queryClient.setQueryData<{ reports: CompanyReport[] }>(
+              companyReportsKey(companyId),
+              (list) =>
+                list && { reports: [done.report, ...list.reports.filter((r) => r.doc_id !== done.report.doc_id)] },
+            );
             patch(f.key, { status: "uploaded", docId: done.report.doc_id, created: done.created });
           } catch (error) {
             const report = existingReportOf(error);
@@ -97,7 +104,7 @@ export function useFilingUploads(companyId: string) {
               existing: report ? { report, pending: f } : undefined,
             });
           } finally {
-            void queryClient.invalidateQueries({ queryKey: ["company-reports", companyId] });
+            void queryClient.invalidateQueries({ queryKey: companyReportsKey(companyId) });
             void queryClient.invalidateQueries({ queryKey: ["companies"] });
           }
         }),
@@ -110,7 +117,7 @@ export function useFilingUploads(companyId: string) {
     () => setItems((all) => all.filter((i) => i.status === "uploading")),
     [],
   );
-  return { items, start, clearFinished };
+  return { companyId, items, start, clearFinished };
 }
 
 export function AddFilingDrawer({
@@ -133,7 +140,7 @@ export function AddFilingDrawer({
       description={
         replaces
           ? `A corrected copy of ${replaces.filename ?? "this Report"} becomes its next version.`
-          : "Annual report PDFs, one or several years at once. Each is filed under this Company and read stage by stage; you can keep working while they run."
+          : "Annual report PDFs, one or several years at once. Each is filed under this Company and read step by step; you can keep working while they run."
       }
     >
       {/* Keyed so a different Report (or none) starts a fresh form. */}
@@ -253,7 +260,15 @@ function AddFilingForm({
 }
 
 function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> }) {
+  const reports = useQuery({
+    ...companyReportsQuery(uploads.companyId),
+    enabled: uploads.items.some((i) => i.status === "uploaded"),
+  });
+  const reportChanged = useReportChanged(uploads.companyId);
   if (uploads.items.length === 0) return null;
+  // One request follows them all. A Report that has left the Company (it was
+  // filed under another one) asks for itself.
+  const statusOf = (docId: string) => reports.data?.reports.find((r) => r.doc_id === docId)?.processing;
   return (
     <section aria-label="Uploads" className="mt-6 flex flex-col gap-2">
       <div className="flex items-center justify-between gap-3">
@@ -301,8 +316,15 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
               {item.status === "uploaded" && item.docId ? (
                 item.created === false ? (
                   <StatusPill tone="neutral">Already filed here: the same file</StatusPill>
+                ) : reports.isPending ? (
+                  <Skeleton width="8rem" height="1.25rem" />
                 ) : (
-                  <ReadingProgress docId={item.docId} />
+                  <ReportProcessing
+                    docId={item.docId}
+                    name={item.filename}
+                    processing={statusOf(item.docId)}
+                    onChange={(next) => void reportChanged(item.docId!, next)}
+                  />
                 )
               ) : null}
             </div>
@@ -313,36 +335,3 @@ function UploadList({ uploads }: { uploads: ReturnType<typeof useFilingUploads> 
   );
 }
 
-/** One Report's reading, followed stage by stage (the same stage polling
- *  the Report pages use). Stops on its own once the last stage settles or
- *  any stage fails -- never a silent give-up that looks like success. */
-export function ReadingProgress({ docId }: { docId: string }) {
-  const { data } = useQuery({
-    queryKey: ["stages", docId],
-    queryFn: () => getStages(docId),
-    refetchInterval: (query) => {
-      const stages = query.state.data?.stages ?? [];
-      const failed = stages.some((s) => s.status === "failed");
-      const finished = stages.find((s) => s.name === TERMINAL_STAGE)?.status === "done";
-      return failed || finished ? false : 2_000;
-    },
-  });
-  const stages = data?.stages ?? [];
-  // The backend has steps that STAGES does not list: filing the Report, and its facts.
-  const done = stages.filter(
-    (s) => s.status === "done" && STAGES.some((known) => known.name === s.name),
-  ).length;
-  const failed = stages.find((s) => s.status === "failed");
-  const finished = stages.find((s) => s.name === TERMINAL_STAGE)?.status === "done";
-  return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <StatusPill tone={finished ? "positive" : failed ? "negative" : "running"}>
-        {finished ? "Read" : failed ? `Stopped at ${failed.name}` : "Reading"}
-      </StatusPill>
-      <span className="tabular text-xs text-fg-muted">
-        {done}/{STAGES.length} stages
-      </span>
-      {failed?.error ? <span className="text-xs text-fg-muted">{failed.error}</span> : null}
-    </div>
-  );
-}
