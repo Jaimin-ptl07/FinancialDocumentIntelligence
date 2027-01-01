@@ -153,23 +153,22 @@ async def erase_report(
     services: Mapping[str, object],
     hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """Erase a Report from every store it can leave data in: the artifact
-    store (its stage artifacts and extraction records), each erase hook's
-    store (Milvus), and its Postgres row with its stage history -- its
-    structure graph goes with the row (graph_node/graph_edge ON DELETE
-    CASCADE, ADR-0026), inside the caller's transaction. The caller records
-    the Audit event, commits and then calls `after_erase`. The two MinIO
-    prefixes go before the row, so a crash mid-way leaves an orphaned prefix
-    (harmless, re-deletable) rather than a row with no artifacts behind it.
+    """Erase a Report from each erase hook's store (Milvus) and, inside the caller's
+    transaction, its Postgres row with its stage history and structure graph (ON DELETE
+    CASCADE, ADR-0026). The caller records the Audit event, commits and then calls
+    `after_erase`, which deletes its files.
 
-    The Report's lock is taken after that: MinIO and Milvus can be slow, and no step could
-    record its end meanwhile. One that fails in between, for want of a deleted input, leaves
-    rows that go with the rest; what one stores in between, `after_erase` removes. Then the
-    hooks' locks: the Financial facts of a Company go with the Report's Observations, and
-    whoever derives them locks the Company first."""
+    The files wait for the commit: if this fails, the Report stays, and to make its stored
+    results again would pay for OCR again. Its search entries may then be gone; `index`
+    writes them again for free. MinIO is asked first whether it answers, so that a
+    deletion is refused while the files could not be deleted after it.
+
+    The Report's lock is taken after MinIO and Milvus have answered: they can be slow, and
+    no step could record its end meanwhile. Then the hooks' locks: the Financial facts of a
+    Company go with the Report's Observations, and whoever derives them locks the Company
+    first."""
     registered = _registered(hooks)
-    await store.delete_prefix(artifact_prefix(doc.id))
-    await store.delete_prefix(f"extractions/{doc.id}/")
+    await store.has_any(artifact_prefix(doc.id))
     ctx = EraseContext(session=session, store=store, doc_id=doc.id,
                        company_id=doc.company_id, services=services)
     for hook in registered:
@@ -193,10 +192,10 @@ async def after_erase(
     services: Mapping[str, object],
     hooks: ReportEraseHooks = ERASE_HOOKS,
 ) -> None:
-    """After an erased Report's deletion committed: remove its PDF and what its steps
-    stored meanwhile, then each erase hook's after-commit step, in registration order
-    (retrieval removes late search entries; facts re-derives the Company's Financial
-    facts from what remains)."""
+    """After an erased Report's deletion committed: delete its stored results, extraction
+    records and PDF, with what its steps stored until then, then run each erase hook's
+    after-commit step, in registration order (retrieval removes late search entries; facts
+    re-derives the Company's Financial facts from what remains)."""
     registered = _registered(hooks)
     await _delete_files(session, store, doc_id=doc_id, checksum=checksum)
     ctx = EraseContext(session=session, store=store, doc_id=doc_id,
@@ -210,9 +209,11 @@ async def _delete_files(
     session: AsyncSession, store: ArtifactStore, *, doc_id: str, checksum: str | None
 ) -> None:
     """The Report is deleted by now, so a failure is only logged: with what to delete by
-    hand, as nothing else refers to these files any more."""
+    hand, as nothing else refers to these files any more. If the process ends before this,
+    only the Audit event `report.deleted` says what they were."""
     try:
         await store.delete_prefix(artifact_prefix(doc_id))
+        await store.delete_prefix(f"extractions/{doc_id}/")
         if checksum is not None:
             await delete_source(session, store, checksum)
             await session.commit()

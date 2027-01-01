@@ -1,8 +1,8 @@
 """What a step leaves behind when its Report was deleted while it worked (E2 spec §10, F20).
 
-The deletion removes the stored results and the search entries, then the rows, and once
-that has committed the results and entries again. So whatever a step stored before the
-commit is removed by the deletion. A step that stores something after it finds no row to
+The deletion removes the search entries, then the rows, and once that has committed the
+stored results, and the entries again. So whatever a step stored before the commit is
+removed by the deletion. A step that stores something after it finds no row to
 end, and removes it here.
 
 It can only be this Report's: an id is never given twice, so the same PDF uploaded again is

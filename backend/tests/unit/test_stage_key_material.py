@@ -67,13 +67,17 @@ def test_both_schema_readers_agree_on_the_same_schema():
 # (useless) or an address (a cache miss every run). A stage reading only these
 # is correctly exempt from key_material.
 #
+# `still_ours` is a CONTROL CALLBACK: it raises if the worker has lost its step,
+# and returns nothing. It can stop a stage, not change what it makes.
+#
 # Known residual risk, recorded rather than hidden: `embedder` and `ocr` carry
 # a MODEL choice that does change their stage's output. That choice comes from
 # Settings and changes only on redeploy, so it is not per-run cache poisoning,
 # but swapping the embedding model without bumping EmbeddingStage.version WOULD
 # serve vectors from the old model. Out of scope here; see the FOG review list.
 NON_DATA_SERVICES = frozenset(
-    {"embedder", "extractor", "graph_store", "ocr", "semantic", "usage", "vector_store"}
+    {"embedder", "extractor", "graph_store", "ocr", "semantic", "still_ours", "usage",
+     "vector_store"}
 )
 
 _SERVICE_READ = re.compile(r"""services(?:\.get\(|\[)["']([a-z_]+)["']""")

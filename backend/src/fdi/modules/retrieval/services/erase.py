@@ -2,7 +2,7 @@
 
 Registered at boot (`fdi.workers.composition`) as an erase hook, so the
 Company-side erase (`fdi.modules.companies.services.filings`) names no retrieval store. It runs
-after the artifact prefixes and before the Postgres row, inside the caller's
+before the Postgres row is deleted, inside the caller's
 transaction -- and once more when that has committed: until then an `index` step
 at work could still write entries and end as if nothing had happened.
 """

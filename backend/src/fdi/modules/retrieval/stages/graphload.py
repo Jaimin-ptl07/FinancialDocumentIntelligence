@@ -14,7 +14,9 @@ node also carries a `doc_id` property, so `GraphStore.document_structure`/
 Version history: v2 (RT-5) namespaced ids; v3 moved the store to Postgres --
 the bump makes every Report's old receipt a cache miss, so its next
 `graph_load` (or `fdi-graph backfill`) really writes the new tables.
-`GraphStore.load` replaces a Report's graph, so a re-run is harmless."""
+`GraphStore.load` replaces a Report's graph, so a re-run is harmless. A step
+always loads (`reuses_result`): the receipt of an earlier, equal graph does not
+say that no other was loaded since."""
 
 from collections.abc import Mapping
 from typing import cast
@@ -48,6 +50,7 @@ class GraphLoadStage:
     name = "graph_load"
     version = 3
     deps: tuple[str, ...] = ("graph",)
+    reuses_result = False
 
     async def run(self, ctx: StageContext) -> object:
         graph = cast(Mapping[str, object], await ctx.read("graph"))

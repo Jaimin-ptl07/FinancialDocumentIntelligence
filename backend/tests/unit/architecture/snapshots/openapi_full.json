@@ -18648,7 +18648,7 @@
     },
     "/documents/{doc_id}": {
       "delete": {
-        "description": "Erase a filing so the same file can be re-uploaded and re-run from\nscratch -- Document.checksum is unique, so without this a re-upload of\nthe same PDF just 404s into the old row instead of starting fresh.\n\nFans out to every store a document can leave data in: Postgres (this\nrow + its stage_run history), the artifact store (both the DAG-stage\nartifacts and any persisted extraction records), and Milvus; the\nstructure graph goes with the row (ON DELETE CASCADE, ADR-0026). The\ntwo doc-scoped MinIO prefixes are deleted before the Postgres row, so a\ncrash mid-delete leaves an orphaned MinIO prefix (harmless, re-deletable)\nrather than a Postgres row with no artifacts behind it.",
+        "description": "Erase a filing so the same file can be re-uploaded and re-run from\nscratch -- Document.checksum is unique, so without this a re-upload of\nthe same PDF just 404s into the old row instead of starting fresh.\n\nFans out to every store a document can leave data in: Postgres (this\nrow + its stage_run history), the artifact store (both the DAG-stage\nartifacts and any persisted extraction records), and Milvus; the\nstructure graph goes with the row (ON DELETE CASCADE, ADR-0026). The\nfiles are deleted once the row's deletion has committed, so a deletion\nthat fails loses nothing that was paid for; a crash between the two\nleaves files that the Audit event names.",
         "operationId": "delete_document_documents__doc_id__delete",
         "parameters": [
           {
