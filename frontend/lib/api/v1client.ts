@@ -607,3 +607,27 @@ export async function rollbackRegistryVersion(kind: RegistryKind, name: string, 
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryChange;
 }
+
+// ------------------------------------------------- Report processing (admin)
+
+/** Steps that stopped, the last one first (#226). */
+export const listStoppedSteps = (kind: string | null, cursor: string | null) =>
+  request<S.StoppedSteps>(`${V1}/processing/stopped${qs({ kind, cursor })}`);
+
+/** What a Retry is for: some steps, or all that stopped in one way. */
+export type RetryChoice = { stepIds: string[] } | { kind: string };
+
+export const getStoppedRetryCost = (choice: RetryChoice) =>
+  request<S.StoppedRetryCost>(`${V1}/processing/stopped/retry-cost${
+    qs("kind" in choice ? { kind: choice.kind } : { step_id: choice.stepIds })}`);
+
+/** Retry their Reports, for no more than the cost that was shown. */
+export const retryStopped = (choice: RetryChoice, accepted: Pick<S.StoppedRetryCost, "cost_inr" | "unknown_cost">) =>
+  request<S.StoppedRetry>(`${V1}/processing/stopped/retry`, json("POST", {
+    ...("kind" in choice ? { kind: choice.kind } : { step_ids: choice.stepIds }),
+    accepted_cost_inr: accepted.cost_inr,
+    accepted_unknown_cost: accepted.unknown_cost,
+  } satisfies In["RetryStoppedIn"]));
+
+export const listServiceStates = () =>
+  request<{ services: S.ServiceState[] }>(`${V1}/processing/services`);

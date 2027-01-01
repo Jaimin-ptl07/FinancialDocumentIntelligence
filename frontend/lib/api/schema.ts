@@ -50,6 +50,15 @@ export type ComparedCell = Schemas["CompareCellOut"];
 
 // The prompt & model registry (admin only, spec 2026-12-02 sec 5.6).
 export type RegistryContext = Schemas["ContextOut"];
+
+// Report processing, for admins (#226)
+export type StoppedStep = Schemas["StoppedStepOut"];
+export type StoppedKind = Schemas["StoppedKindOut"];
+export type StoppedSteps = Schemas["StoppedStepsOut"];
+export type StoppedRetryCost = Schemas["RetryCostOut"];
+export type StoppedRetry = Schemas["RetryStoppedOut"];
+export type RetryOutcome = Schemas["RetriedReportOut"]["outcome"];
+export type ServiceState = Schemas["ServiceStateOut"];
 export type RegistryOperation = Schemas["OperationOut"];
 export type RegistryDraftSummary = Schemas["DraftSummaryOut"];
 export type RegistryGate = Schemas["GateOut"];

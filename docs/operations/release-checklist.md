@@ -59,6 +59,8 @@ No migration. A Report that already stopped is not started again by the deploy: 
 
 **A person sees what happened, and can retry it (#224).** No migration. #218 to #224 go live in one release. In this order: let running `ocr` steps finish; build the image again (`pypdf`, #222); migrate to 0046 (0043 #219, 0044 #220, 0045 #222, 0046 #223); start `api`, `worker`, `agent-worker` and `outbox-relay` from the same image; then the frontend. Optional settings: `FDI_RATE_LIMIT_RETRIES_PER_DAY` (20) and `FDI_DISPLAY_TIME_ZONE` (Asia/Kolkata). Afterwards open a Report that had stopped: `GET /api/v1/reports/<id>/processing` says so and offers a Retry with its cost. Nothing is retried by the deploy. `GET /documents/<id>/stages` shows the technical text to admins only from now on. Rolling back #224 alone needs nothing, but then nobody can retry an `uncertain_charge`: a Retry that is open goes on.
 
+**Admins see every stopped step, and are alerted (#226).** No migration. It adds the page Processing for admins and three alerts, and goes live with #224 or after it: `api`, `outbox-relay` and the frontend from the same release. Optional settings: `FDI_ALERT_STOPPED_STEPS_HOURS` (24), `FDI_ALERT_SERVICE_UNAVAILABLE_SECONDS` (300) and `FDI_ALERT_PROCESSING_WAIT_SECONDS` (3600). Afterwards open Processing: what stopped before the release and never succeeded is listed, and nothing of it is retried by the deploy. `fdi-agent health` exits 1 while one of the new alerts holds. Rolling back needs nothing.
+
 **Roll back.** The old release does not know queued steps, or not `company_link` and `facts`. It would leave them, and their Reports would stay "being processed" for ever, so end them first, with the NEW image:
 
 1. `dc stop api worker agent-worker outbox-relay`

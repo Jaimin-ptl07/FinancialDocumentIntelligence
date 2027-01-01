@@ -839,7 +839,53 @@ that an admin publishes after the press and before the step starts still changes
 Progress is counted for `semantic` only. Which lines `fog_mapping` has to ask a model about it
 finds out by looking for their Concepts itself, group after group, so there is no total before.
 
-### 7.9 The test stage
+### 7.9 Stopped steps, services and alerts, for admins (#226)
+
+The Processing page (`frontend/components/processing/`) and its routes
+(`documents/stopped_router.py`) are for admins: everyone else gets 403.
+
+`GET /api/v1/processing/stopped?kind=&cursor=` lists the steps that stopped, the last one
+first (`repositories/stopped.py`). A step is listed by its latest attempt over all Processing
+runs, if that failed and no open run has the step still to make. So a step that succeeded
+later is not in it, nor one of a deleted Report. A failure from before kinds were recorded is
+listed as `unrecorded`. Nothing is retried by being listed. The technical error is shown
+without the keys and passwords found in it and cut at 2,000 characters
+(`services/technical_text.py`); it may still quote the Report, and is not logged again.
+
+`POST /api/v1/processing/stopped/retry` takes `step_ids` or a `kind`, and retries their Reports,
+100 at most (`services/stopped_steps.py`). A Report is retried as a whole, as on its own page.
+
+- `GET …/stopped/retry-cost` first says for how many Reports something would be asked, what
+  that costs together, and for how many it is not known. The press sends these numbers back
+  (`accepted_cost_inr`, `accepted_unknown_cost`).
+- Each Report has a transaction, a lock and an Audit event of its own. Its cost is worked out
+  again under the lock and taken from what is left of the accepted sum. One that no longer
+  fits is `cost_not_accepted`; no more is ever started than was accepted.
+- The answer says for each: `started`, `joined`, `nothing_to_retry`, `being_processed`,
+  `cost_not_accepted`, `gone` or `failed`. None of them undoes another.
+- One press counts as one of the admin's 20 Retries of the day, however many Reports it is for,
+  and as none if it asked for nothing.
+
+`GET /api/v1/processing/services` shows the breakers of §7.7. `unavailable_since` and `retry_at`
+are given only between two tests. `not_tried` means that the time for the next test has come and
+no step has made it: the service may be back.
+
+The relay checks three alerts with the others, once a minute (`agents/runtime/ops.py`, over the
+functions of `documents/services/processing_health.py`):
+
+| Alert | Holds while | Setting |
+|---|---|---|
+| `stopped_steps` | a step stopped in the last 24 hours and was not retried | `FDI_ALERT_STOPPED_STEPS_HOURS` |
+| `service_unavailable` | a service has been away for over 5 minutes, and is being tried or waited for | `FDI_ALERT_SERVICE_UNAVAILABLE_SECONDS` |
+| `processing_backlog` | a step was due over an hour ago and has not started, or its worker gave no sign of life for an hour | `FDI_ALERT_PROCESSING_WAIT_SECONDS` |
+
+Each is sent once, and again only if another step stops, another service goes away, or it had
+cleared. The third counts a step that is tried and cannot be started, as when MinIO refuses
+the key. It leaves out a Report with a step at work, one that waits for the time of its next
+attempt, and one that waits for a service that is away. An alert names no Report and has no
+technical text.
+
+### 7.10 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It
