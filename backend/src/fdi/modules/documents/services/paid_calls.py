@@ -78,6 +78,22 @@ class PaidCallSettings:
 DEFAULT_SETTINGS: Final = PaidCallSettings()
 
 
+def save_in_time[T](
+    lease: LeaseThread, step_id: str, fn: Callable[[AsyncSession], Awaitable[T]]
+) -> T:
+    """Run `fn` on the lease's thread, again while Postgres is away, until the lease is
+    not safe any more and once after that: the row decides, as for a step's end."""
+    while True:
+        last_try = not lease.safe()
+        try:
+            return lease.run(fn)
+        except Exception as exc:
+            if last_try or not connection_failed(exc):
+                raise
+            log.warning("paid_call.save_retry", step_id=step_id, error=type(exc).__name__)
+            time.sleep(SAVE_RETRY_SECONDS)
+
+
 class PaidCalls:
     """The `PaidCaller` of one claimed step. Call `load` first, once.
 
@@ -173,15 +189,4 @@ class PaidCalls:
             raise
 
     def _in_time[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
-        """Run `fn` on the lease's thread, again while Postgres is away, until the lease is
-        not safe any more and once after that: the row decides, as for a step's end."""
-        while True:
-            last_try = not self._lease.safe()
-            try:
-                return self._lease.run(fn)
-            except Exception as exc:
-                if last_try or not connection_failed(exc):
-                    raise
-                log.warning("paid_call.save_retry", step_id=self._step.id,
-                            error=type(exc).__name__)
-                time.sleep(SAVE_RETRY_SECONDS)
+        return save_in_time(self._lease, self._step.id, fn)

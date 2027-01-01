@@ -101,12 +101,11 @@ REFUSED_CONNECTION = urllib3.exceptions.MaxRetryError(None, "/", None)  # type: 
     (from_azure(408), K.UNAVAILABLE, OCR),
     (from_azure(429), K.RATE_LIMITED, OCR),
     (from_azure(503), K.UNAVAILABLE, OCR),
-    (from_azure(200, "InternalServerError"), K.UNAVAILABLE, OCR),
     (from_azure(200, "InvalidContent"), K.REFUSED, OCR),
     (azure.ServiceRequestError("x"), K.UNAVAILABLE, OCR),
-    (azure.ServiceResponseError("x"), K.UNCERTAIN_CHARGE, OCR),
-    (azure.ServiceResponseTimeoutError("x"), K.UNCERTAIN_CHARGE, OCR),
-    (azure.IncompleteReadError("x"), K.UNCERTAIN_CHARGE, OCR),
+    (azure.ServiceResponseError("x"), K.UNAVAILABLE, OCR),
+    (azure.ServiceResponseTimeoutError("x"), K.UNAVAILABLE, OCR),
+    (azure.IncompleteReadError("x"), K.UNAVAILABLE, OCR),
     (from_s3("NoSuchKey", 404), K.MISSING_INPUT, STORE),
     (from_s3("AccessDenied", 403), K.REFUSED, STORE),
     (from_s3("SlowDown", 503), K.UNAVAILABLE, STORE),
@@ -148,10 +147,6 @@ def test_each_error_has_its_kind_and_service(
 ) -> None:
     failure = classify(exc, "ocr")
     assert (failure.kind, failure.service) == (kind, service)
-
-
-def test_a_lost_reply_is_an_uncertain_charge_only_where_pages_are_paid_for() -> None:
-    assert classify(azure.ServiceResponseError("x"), "semantic").kind is K.UNAVAILABLE
 
 
 def test_an_error_raised_from_a_known_one_has_its_kind_and_its_own_text() -> None:

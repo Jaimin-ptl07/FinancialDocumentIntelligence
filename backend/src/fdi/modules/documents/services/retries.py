@@ -20,6 +20,7 @@ from fdi.modules.documents.pipeline.failures import (
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.run import PAID_STAGES, SAVED_ANSWER_STAGES
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
@@ -72,6 +73,8 @@ async def fail_step(
         got_further = await _got_further(s, row, failure)
         wait = (retry_delay(failure, 1, rand=rand, rules=rules) if got_further
                 else await _next_wait(steps, row, failure, rules, rand))
+        if row.stage_name == "ocr":
+            wait = await _for_ocr(s, step, failure, wait, rules)
         if wait is not None:
             await steps.queue_step(
                 run_id=step.run_id, doc_id=step.doc_id, stage=row.stage_name,
@@ -93,6 +96,24 @@ async def _got_further(s: AsyncSession, row: StageRun, failure: Failure) -> bool
             and row.stage_name in SAVED_ANSWER_STAGES and row.started_at is not None
             and await PaidAnswerRepository(s).gained_since(
                 row.doc_id, row.stage_name, row.started_at))
+
+
+async def _for_ocr(
+    s: AsyncSession, step: RunningStep, failure: Failure, wait: float | None, rules: RetryRules
+) -> float | None:
+    """The wait before the next attempt at `ocr`, or None.
+
+    A PDF that may have been charged for is sent once more per Report, whatever this run
+    still allows (`OcrOperations` counts the same way). And if the step stops with one
+    unfinished at Azure, its charge is counted now: nobody may ever ask for the result."""
+    operations = OcrOperationRepository(s)
+    if failure.kind is FailureKind.UNCERTAIN_CHARGE and (
+            await operations.lost_count(step.doc_id) >= rules.attempts.get(failure.kind, 1)):
+        wait = None
+    if wait is None and (operation := await operations.open(step.doc_id)) is not None:
+        await operations.charge(operation, run_id=step.run_id, uncertain=True,
+                                correlation_id=step.correlation_id or None)
+    return wait
 
 
 async def on_last_attempt(

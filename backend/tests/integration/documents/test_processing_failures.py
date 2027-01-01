@@ -95,7 +95,6 @@ async def test_f2_a_worker_killed_during_semantic(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(11)
 async def test_f3_a_worker_killed_after_ocr_was_accepted(c, azure, scenario) -> None:
     scenario.row("F3", fault="worker killed after Azure accepted the OCR",
                  expected="recovered; no second OCR charge", epic="E2")
@@ -113,7 +112,6 @@ async def test_f3_a_worker_killed_after_ocr_was_accepted(c, azure, scenario) -> 
     await assert_clean(c, azure, doc)
 
 
-@fails_today(11)
 async def test_f4_a_worker_killed_while_ocr_was_being_sent(c, azure, scenario) -> None:
     scenario.row("F4", fault="worker killed while the OCR was being sent: Azure has it, "
                              "its reply is lost",

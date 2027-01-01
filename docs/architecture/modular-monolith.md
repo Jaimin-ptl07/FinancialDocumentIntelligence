@@ -55,7 +55,7 @@ backend/src/fdi/
 │   ├── storage/         artifact_store.py (MinIO / S3)
 │   ├── broker/          health.py
 │   ├── llm/             model_policy.py (retry, backoff, budget, chat helpers)
-│   ├── ocr/             azure.py (Azure Document Intelligence)
+│   ├── ocr/             azure.py (Azure Document Intelligence), page_count.py
 │   └── embeddings/      bge.py (local BGE-small)
 ├── observability/       tracing, sentry, langfuse, correlation
 ├── core/                app plumbing: config.py (Settings), logging.py, security.py
@@ -411,7 +411,9 @@ path from step 5.
   records it, queued again with a later `available_at`, or left stopped
   (`services/retries.py`); a result that has gone is made again once if that is free
   (`services/lost_results.py`). A step's model calls go through `services/paid_calls.py`,
-  which saves each answer with its usage and cost as it arrives (only `semantic` so far). The run then ends `complete`, `with_gaps` or `stopped`
+  which saves each answer with its usage and cost as it arrives (only `semantic` so far),
+  and the submission of `ocr` through `services/ocr_operations.py`, which records it before
+  it is sent. The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.

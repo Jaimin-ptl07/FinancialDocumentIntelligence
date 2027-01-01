@@ -13,7 +13,7 @@ already stored."""
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Final
+from typing import Final, cast
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -44,9 +44,15 @@ from fdi.modules.documents.pipeline.run import (
     stage_input,
     stored_output,
 )
+from fdi.modules.documents.ports.ocr import OcrClient
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.lost_results import lost_results, not_paid_again
+from fdi.modules.documents.services.ocr_operations import (
+    DEFAULT_OCR_SETTINGS,
+    OcrOperations,
+    OcrSettings,
+)
 from fdi.modules.documents.services.paid_calls import (
     DEFAULT_SETTINGS,
     PaidCalls,
@@ -71,6 +77,7 @@ async def run_step(
     database_url: str, lease_seconds: int, azure_model: str = "",
     running_limit: int | None = None, rules: RetryRules = DEFAULT_RULES,
     paid_settings: PaidCallSettings = DEFAULT_SETTINGS,
+    ocr_settings: OcrSettings = DEFAULT_OCR_SETTINGS,
 ) -> tuple[str, ...]:
     """Deliver one queued step. Returns the ids of the steps its end made due; () when
     it was not this delivery's to run, or its lease was lost.
@@ -142,7 +149,12 @@ async def run_step(
         # In another thread, because this loop may hold a lock the renewal waits for.
         await asyncio.to_thread(lease.wait_until_safe)
 
-    ending = _Ending(step, token, lease, resolver, usage, azure_model, rules)
+    ocr: OcrOperations | None = None
+    if stage.name == "ocr" and (client := svcs.get("ocr")) is not None:
+        ocr = OcrOperations(cast(OcrClient, client), lease, step, token=token,
+                            azure_model=azure_model, rules=rules, settings=ocr_settings)
+        svcs["ocr"], usage.counts_ocr = ocr, False
+    ending = _Ending(step, token, lease, resolver, usage, azure_model, rules, ocr)
     try:
         with lease:
             try:
@@ -232,17 +244,23 @@ class _Ending:
 
     def __init__(
         self, step: ClaimedStep, token: str, lease: LeaseThread, resolver: DagResolver,
-        usage: BodyUsage, azure_model: str, rules: RetryRules,
+        usage: BodyUsage, azure_model: str, rules: RetryRules, ocr: OcrOperations | None,
     ) -> None:
         self._step, self._token, self._lease = step, token, lease
         self._resolver, self._usage, self._azure_model = resolver, usage, azure_model
-        self._rules = rules
+        self._rules, self._ocr = rules, ocr
         self._due: tuple[str, ...] = ()
 
     async def finished(self, output: StageOutput, artifact_key: str) -> tuple[str, ...]:
-        return await self._record(lambda s: StepRepository(s).finish(
-            self._step.id, self._token, output_hash=output.output_hash,
-            artifact_key=artifact_key, gaps=output.gaps))
+        async def end(s: AsyncSession) -> bool:
+            new = await StepRepository(s).finish(
+                self._step.id, self._token, output_hash=output.output_hash,
+                artifact_key=artifact_key, gaps=output.gaps)
+            if new and self._ocr is not None:
+                await self._ocr.collected(s)
+            return new
+
+        return await self._record(end)
 
     async def failed(self, failure: Failure, lost: frozenset[str]) -> tuple[str, ...]:
         return await self._record(lambda s: fail_step(

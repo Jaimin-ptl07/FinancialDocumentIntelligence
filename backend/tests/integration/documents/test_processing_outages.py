@@ -10,7 +10,7 @@ from collections import Counter
 import httpx
 import pytest
 
-from tests.harness.processing.bounds import LOST_STEP, REPORT, RETRIED
+from tests.harness.processing.bounds import BACKOFF, LOST_STEP, REPORT, RETRIED
 from tests.harness.processing.cluster import Refused
 from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
@@ -112,6 +112,7 @@ async def test_f7a_minio_down(c, azure, scenario) -> None:
     with scenario.recovering():
         await finish(c, azure, doc, within=RETRIED)
     await measure_attempts(c, scenario, doc, "ocr")
+    assert azure.ocr_submits == 1, f"OCR was paid for {azure.ocr_submits} times"
     await assert_clean(c, azure, doc)
 
 
@@ -136,15 +137,17 @@ async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
 async def test_f8_short_faults_of_azure(c, azure, scenario) -> None:
     scenario.row("F8-short", fault="one 429 asking for 2 s, one dropped connection and one 503, "
                                    "each on a model call; one 503 on OCR",
-                 expected="recovered within the step, by the quick attempts of each call",
+                 expected="recovered: the model calls within the step, by their quick attempts; "
+                          "the OCR, which is never sent twice by itself, in its next attempt",
                  epic="E2")
     azure.script("ocr", Reply(status=503))
     azure.script("chat", Reply(status=429, retry_after="2"), Reply(drop="before"),
                  Reply(status=503))
     doc = await upload(c)
 
-    await finish(c, azure, doc, within=REPORT)
+    await finish(c, azure, doc, within=BACKOFF[0] + REPORT)
     prove("every fault happened", azure.faulted == {"ocr": 1, "chat": 3})
+    assert azure.ocr_submits == 1, f"OCR was paid for {azure.ocr_submits} times"
     await assert_clean(c, azure, doc)
 
 
