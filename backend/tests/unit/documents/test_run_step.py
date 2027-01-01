@@ -184,8 +184,11 @@ class Worker(Report):
 
     async def lock_claims(self, lane: str) -> None: ...
 
-    async def count_running(self) -> int:
-        return self.running_elsewhere + sum(s.status == "running" for s in self.steps)
+    batch_steps_elsewhere = 0
+
+    async def count_running(self, *, of_batches: bool = False) -> int:
+        elsewhere = self.batch_steps_elsewhere if of_batches else self.running_elsewhere
+        return elsewhere + sum(s.status == "running" for s in self.steps)
 
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         step = await self.get_step(step_id)
@@ -207,6 +210,13 @@ class Worker(Report):
         step = await self.get_step(step_id)
         if step is None or (step.status, step.lease_token) != ("running", token):
             raise LeaseLost(step_id)
+
+    async def give_back(self, step_id: str, token: str) -> None:
+        await self.check_lease(step_id, token)
+        step = await self.get_step(step_id)
+        assert step is not None
+        step.status, step.lease_token, step.started_at = "queued", None, None
+        step.rerun_requested = False
 
     async def finish(self, step_id: str, token: str, **values: Any) -> bool:
         return await self._end(step_id, token, "done", values)

@@ -70,7 +70,7 @@ from fdi.modules.documents.schemas import (
     UsageEventView,
 )
 from fdi.modules.documents.services.intake import document_key, intake_document
-from fdi.modules.documents.services.processing import request_processing
+from fdi.modules.documents.services.processing import HeldByBatch, request_processing
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
@@ -103,6 +103,8 @@ async def _start(
     try:
         await request_processing(session, resolver, doc_id=doc_id, from_stage=stage,
                                  requested_by=user_id, correlation_id=correlation_id)
+    except HeldByBatch:  # 409 (`fdi.api.errors`)
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found") from exc
     await session.commit()

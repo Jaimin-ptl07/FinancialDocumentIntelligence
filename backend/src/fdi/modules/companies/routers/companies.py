@@ -19,7 +19,7 @@ from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.companies.dependencies import EraseServicesDep
+from fdi.modules.companies.dependencies import BatchUploadDep, EraseServicesDep
 from fdi.modules.companies.presenters import (
     change_out,
     company_out,
@@ -50,10 +50,12 @@ from fdi.modules.companies.services.reports import (
     IdentifierView,
 )
 from fdi.modules.documents import (
+    BatchRefused,
     DispatcherDep,
     DocumentRepository,
     ResolverDep,
     StoreDep,
+    add_upload_to_batch,
     request_processing,
 )
 from fdi.modules.documents.models import Document
@@ -350,6 +352,7 @@ async def upload_report(
     correlation_id: CorrelationIdDep,
     response: Response,
     invitee_id: CurrentUserDep,
+    batch_id: BatchUploadDep,
     file: UploadFile = File(...),
     fiscal_year: str | None = Form(default=None),
     report_type: str = Form(default=REPORT_TYPE_ANNUAL),
@@ -366,6 +369,10 @@ async def upload_report(
     Company's CIN, or a Fiscal year another Report holds, awaits confirmation
     here rather than being re-filed or replacing it.
 
+    With `batch_id`, which is for admins, it is read when that Batch runs, and does not
+    count against the daily upload limit. The same bytes again are not added to the Batch:
+    `POST /batches/{id}/reports` does that.
+
     201 with the new Report; 200 when the same bytes were already this
     Company's Report; 404 no such Company; 409 the bytes are a Report filed
     elsewhere, or the Fiscal year already has a Report; 413 too large; 415 not
@@ -378,7 +385,11 @@ async def upload_report(
         raise HTTPException(status_code=413, detail=f"file exceeds {cap_mb} MB")
     fy = fiscal_year.strip() if fiscal_year and fiscal_year.strip() else None
     # Metered only once the upload is acceptable: a 415/413 costs nothing.
-    quota = await admit_upload(limits, invitee_id)
+    quota = await admit_upload(limits, invitee_id) if batch_id is None else None
+
+    async def give_back() -> None:
+        if quota is not None:
+            await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
 
     async def record_and_request(s: AsyncSession, doc: Document) -> None:
         record_audit(
@@ -390,11 +401,15 @@ async def upload_report(
             details={"filename": doc.filename, "doc_key": doc.doc_key, "version": doc.version,
                      "byte_size": doc.byte_size, "checksum": doc.checksum,
                      "fiscal_year": fy, "report_type": report_type,
-                     "replaces": replaces},
+                     "replaces": replaces} | ({"batch_id": batch_id} if batch_id else {}),
         )
         # Commits with the Report: none is stored that nobody will read.
-        await request_processing(s, resolver, doc_id=doc.id, from_stage="ocr",
-                                 requested_by=invitee_id, correlation_id=correlation_id)
+        if batch_id is not None:
+            await add_upload_to_batch(s, resolver, batch_id, doc_id=doc.id,
+                                      requested_by=invitee_id, correlation_id=correlation_id)
+        else:
+            await request_processing(s, resolver, doc_id=doc.id, from_stage="ocr",
+                                     requested_by=invitee_id, correlation_id=correlation_id)
 
     try:
         upload = await upload_into_company(
@@ -404,12 +419,15 @@ async def upload_report(
             on_created=record_and_request,
         )
     except (CompanyCurationError, FiledElsewhere) as exc:
-        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
+        await give_back()
         raise _upload_refused(exc) from exc
+    except BatchRefused as exc:  # it finished since `BatchUploadDep` asked
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception:
-        await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
+        await give_back()
         raise
-    set_quota_headers(response, quota)
+    if quota is not None:
+        set_quota_headers(response, quota)
 
     if upload.created:
         await dispatcher.flush()
@@ -419,7 +437,8 @@ async def upload_report(
     if report is None:  # deleted between the upload and this read
         raise HTTPException(status_code=404, detail=f"report {upload.doc.id} not found")
     return CompanyUploadOut(
-        report=report_out(report), created=upload.created, ingestion_started=upload.created
+        report=report_out(report), created=upload.created,
+        ingestion_started=upload.created and batch_id is None,
     )
 
 

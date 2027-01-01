@@ -30,6 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import Response
 
 from fdi.core.logging import get_correlation_id
+from fdi.modules.documents import HeldByBatch
 from fdi.modules.retrieval import RetrievalUnavailable, VectorStoreUnreachable
 from fdi.modules.usage import DailySpendExceeded
 
@@ -182,6 +183,11 @@ async def _daily_spend(_: Request, exc: Exception) -> Response:
     )
 
 
+async def _held_by_batch(_: Request, exc: Exception) -> Response:
+    """Whatever asked for the Report's processing, it waits in a Batch (#227)."""
+    return problem(409, str(exc))
+
+
 async def _search_unavailable(_: Request, exc: Exception) -> Response:
     """#173: the vector store failed, most often because Milvus is down. Logged
     as an error, because a lasting fault (an outdated collection) lands here too."""
@@ -200,6 +206,7 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, _http_exc)
     app.add_exception_handler(RequestValidationError, _validation_exc)
     app.add_exception_handler(DailySpendExceeded, _daily_spend)
+    app.add_exception_handler(HeldByBatch, _held_by_batch)
     app.add_exception_handler(RetrievalUnavailable, _search_unavailable)
     app.add_exception_handler(VectorStoreUnreachable, _search_unavailable)
     app.add_exception_handler(Exception, _unhandled)

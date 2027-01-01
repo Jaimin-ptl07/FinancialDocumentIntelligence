@@ -525,6 +525,12 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
                       "it. On the older release run `fdi-companies backfill` and then "
                       "`fdi-facts backfill`, for: " + ", ".join(closed.backfill),
                       file=sys.stderr)
+            if closed.held:
+                print("These waited in a Batch that had not started or was paused. To reprocess "
+                      "them may cost much, so that is for whoever owns the Batch to decide:",
+                      file=sys.stderr)
+                for doc_id, stages in closed.held.items():
+                    print(f"{doc_id}\t{', '.join(stages)}", file=sys.stderr)
             return 0
     finally:
         await engine.dispose()

@@ -57,6 +57,12 @@ if TYPE_CHECKING:
     # Services: intake, the source-file key, artifact reads, processing requests and
     # sending the steps they queue.
     from fdi.modules.documents.services.artifacts import read_artifact
+    from fdi.modules.documents.services.batches import (
+        BatchRefused,
+        NoSuchBatch,
+        add_upload_to_batch,
+        check_batch_open,
+    )
     from fdi.modules.documents.services.dispatching import (
         DispatchLimits,
         StepDispatcher,
@@ -72,6 +78,7 @@ if TYPE_CHECKING:
     )
     from fdi.modules.documents.services.outages import stop_waiting_steps
     from fdi.modules.documents.services.processing import (
+        HeldByBatch,
         NoSuchRun,
         ReportBusy,
         RequestedRun,
@@ -102,6 +109,10 @@ _EXPORTS: dict[str, str] = {
     "DocumentRepository": "fdi.modules.documents.repositories.documents",
     "RegistryRepository": "fdi.modules.documents.repositories.registry",
     "read_artifact": "fdi.modules.documents.services.artifacts",
+    "BatchRefused": "fdi.modules.documents.services.batches",
+    "NoSuchBatch": "fdi.modules.documents.services.batches",
+    "add_upload_to_batch": "fdi.modules.documents.services.batches",
+    "check_batch_open": "fdi.modules.documents.services.batches",
     "DispatchLimits": "fdi.modules.documents.services.dispatching",
     "StepDispatcher": "fdi.modules.documents.services.dispatching",
     "close_open_steps": "fdi.modules.documents.services.dispatching",
@@ -112,6 +123,7 @@ _EXPORTS: dict[str, str] = {
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
     "stop_waiting_steps": "fdi.modules.documents.services.outages",
+    "HeldByBatch": "fdi.modules.documents.services.processing",
     "NoSuchRun": "fdi.modules.documents.services.processing",
     "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
@@ -158,12 +170,17 @@ __all__ = [
     "DocumentRepository",
     "RegistryRepository",
     # services
+    "BatchRefused",
     "DispatchLimits",
+    "HeldByBatch",
+    "NoSuchBatch",
     "NoSuchRun",
     "ReportBusy",
     "RequestedRun",
     "StepDispatcher",
+    "add_upload_to_batch",
     "artifact_prefix",
+    "check_batch_open",
     "close_open_steps",
     "delete_source",
     "dispatch_due",

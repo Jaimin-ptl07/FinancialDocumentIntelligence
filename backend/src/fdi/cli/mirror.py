@@ -130,7 +130,7 @@ async def _replay(settings: Settings, *, dry_run: bool) -> list[tuple[str, str, 
             await store.delete(key)
             if not await dispatcher.request(doc_id=doc_id, from_stage=stage,
                                             correlation_id=correlation_id):
-                print(f"{doc_id}\tskipped: deleted meanwhile")
+                print(f"{doc_id}\tskipped: deleted meanwhile, or held by a Batch")
         await dispatcher.flush()
     finally:
         await engine.dispose()

@@ -108,7 +108,7 @@ containers =
     fdi.modules.research
     fdi.modules.evaluation
 layers =
-    (routers) | (router) | (cli)
+    (routers) | (router) | (batch_router) | (cli)
 # R11.5: presenters (response mappers, refusal helpers) sit beside the
 # request dependencies, above the services whose values they map.
     (dependencies) : (presenters)
@@ -118,7 +118,7 @@ layers =
     (repository) : (repositories) : (infrastructure)
 # evaluation's built-in eval candidates are pure (they import only its
 # domain types), below the runner that registers them.
-    (ports) : (models) : (schemas) : (erase) : (candidates)
+    (ports) : (models) : (schemas) : (batch_schemas) : (erase) : (candidates)
     (domain)
 
 # --- Rule 3: domain purity (replaces and generalises the old core-no-langgraph /
@@ -362,6 +362,7 @@ name = documents is reached only through its __init__ and domain
 type = protected
 protected_modules =
     fdi.modules.documents.router
+    fdi.modules.documents.batch_router
     fdi.modules.documents.dependencies
     fdi.modules.documents.services
     fdi.modules.documents.pipeline
@@ -370,6 +371,7 @@ protected_modules =
     fdi.modules.documents.infrastructure
     fdi.modules.documents.ports
     fdi.modules.documents.schemas
+    fdi.modules.documents.batch_schemas
 allowed_importers =
     fdi.modules.documents
     fdi.main

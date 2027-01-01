@@ -21,7 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents.models import StageStatus
+from fdi.modules.documents.domain.batch import batch_share
+from fdi.modules.documents.models import ProcessingRun, StageStatus
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
@@ -47,6 +48,7 @@ from fdi.modules.documents.pipeline.run import (
     stored_output,
 )
 from fdi.modules.documents.ports.ocr import OcrClient
+from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.lost_results import lost_results, not_paid_again
@@ -65,6 +67,7 @@ from fdi.modules.documents.services.processing import OPEN, settle_run
 from fdi.modules.documents.services.retries import fail_step, last_attempt_for
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.observability.sentry import capture_failure
+from fdi.shared.llm.paid import StepYield
 
 log = structlog.get_logger(__name__)
 
@@ -86,7 +89,9 @@ async def run_step(
     it was not this delivery's to run, or its lease was lost.
 
     With `running_limit` steps running already it is given back. The dispatcher keeps to
-    the same limit, but after an outage more messages wait than it allows at once.
+    the same limit, but after an outage more messages wait than it allows at once. So is
+    one whose Batch has been paused since its message was sent. One that makes paid calls
+    stops between two of them when that happens, and is queued again as it was.
 
     A body that fails is an outcome, recorded and logged, not raised: `rules` say whether
     and when it is tried again. What is raised is a failure to claim the step or to record
@@ -107,10 +112,14 @@ async def run_step(
     # One short transaction under the Report's lock: no other step can start or finish
     # between the checks, the claim and the key. Locks in this order: the Report, the
     # step's row, the claims of the lane. Whoever holds the last waits for nothing more.
-    # (A step that ends takes its services' rows after its own: `repositories/health.py`.)
+    # (A step that ends takes its services' rows after its own, and then the Batch's:
+    # `repositories/health.py`, `repositories/batches.py`.)
     async with session_factory() as s:
         registered, steps = RegistryRepository(s), StepRepository(s)
         await registered.lock_document(queued.doc_id)
+        run = (await steps.get_run(queued.processing_run_id)
+               if queued.processing_run_id is not None else None)
+        in_batch = run is not None and run.batch_id is not None
         if await _must_wait(steps, resolver, step_id):
             # This message is used up. Without another the step would wait out the
             # resend time after the other one has finished.
@@ -120,6 +129,12 @@ async def run_step(
             return ()
         if not await steps.lock_queued(step_id):
             return ()
+        if in_batch and await BatchRepository(s).holds(step_id):
+            await steps.unsend(step_id)  # as above
+            await s.commit()
+            log.info("step.batch_holds", step_id=step_id, doc_id=queued.doc_id,
+                     stage=stage.name)
+            return ()
         if await must_wait_for_service(s, step_id, stage.name, rules.breakers):
             await steps.unsend(step_id)  # as above
             await s.commit()
@@ -128,7 +143,8 @@ async def run_step(
             return ()
         if running_limit is not None:
             await steps.lock_claims(LANE)
-            if await steps.count_running() >= running_limit:
+            if await steps.count_running() >= running_limit or in_batch and (
+                    await steps.count_running(of_batches=True) >= batch_share(running_limit)):
                 await steps.unsend(step_id)  # as above
                 await s.commit()
                 log.info("step.no_place", step_id=step_id, doc_id=queued.doc_id,
@@ -150,7 +166,7 @@ async def run_step(
                        and stage.name in await not_paid_again(steps, step.run_id))
         source = await stage_input(
             s, stage, step.doc_id, history, svcs, run_id=step_id,
-            retry_run=None if only_stored else await _retry_run(steps, step))
+            retry_run=step.run_id if not only_stored and _fills_gaps(run) else None)
         await steps.record_input(step_id, token, stage_version=stage.version,
                                  input_hash=source.input_hash)
         last_for = (await last_attempt_for(steps, step.run_id, stage.name, rules)
@@ -180,7 +196,7 @@ async def run_step(
                     output = None
                 if output is None and stage.name in SAVED_ANSWER_STAGES:
                     paid = PaidCalls(lease, step, token=token, last_attempt_for=last_for,
-                                     may_pay=not only_stored,
+                                     may_pay=not only_stored, in_batch=in_batch,
                                      tells_outages=rules.breakers.enabled,
                                      settings=paid_settings)
                     await asyncio.to_thread(paid.load)
@@ -199,6 +215,10 @@ async def run_step(
                         usage=usage, before_store=still_ours)
             except LeaseLost:
                 raise
+            except StepYield as stop:
+                log.info("step.yielded", step_id=step_id, doc_id=step.doc_id,
+                         stage=step.stage, reason=stop.reason)
+                return await ending.given_back()
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
@@ -215,10 +235,10 @@ async def run_step(
         return ()
 
 
-async def _retry_run(steps: StepRepository, step: ClaimedStep) -> str | None:
-    """The step's Processing run if that is a Retry, which fills gaps."""
-    run = await steps.get_run(step.run_id)
-    return run.id if run is not None and run.retry_of is not None else None
+def _fills_gaps(run: ProcessingRun | None) -> bool:
+    """Whether a step of this run that has a result with gaps asks for what is missing: of a
+    Retry, and of a Batch, which is given a Report to complete it."""
+    return run is not None and (run.retry_of is not None or run.batch_id is not None)
 
 
 async def _renew(step_id: str, token: str, use: ServiceUse, s: AsyncSession) -> None:
@@ -297,6 +317,18 @@ class _Ending:
 
         return await self._record(end, lambda s: self._use.report_end(s, made))
 
+    async def given_back(self) -> tuple[str, ...]:
+        """The step stopped between two paid calls because its Batch may not go on. It waits
+        as if this attempt had not begun. To its services this says what it has seen of
+        them; a test that saw nothing is over, as the step is not running (`take_test`)."""
+        async def write(s: AsyncSession) -> None:
+            await RegistryRepository(s).lock_document(self._step.doc_id)
+            await StepRepository(s).give_back(self._step.id, self._token)
+            await self._record_usage(s)
+            await self._use.report(s)
+
+        return await self._write(write)
+
     async def failed(self, failure: Failure, lost: frozenset[str]) -> tuple[str, ...]:
         return await self._record(lambda s: fail_step(
             s, self._resolver, self._step, failure, token=self._token, rules=self._rules,
@@ -304,19 +336,25 @@ class _Ending:
 
     async def _record(
         self, end: Callable[[AsyncSession], Awaitable[bool]],
-        last: Callable[[AsyncSession], Awaitable[None]] | None = None,
+        services: Callable[[AsyncSession], Awaitable[None]] | None = None,
     ) -> tuple[str, ...]:
         async def write(s: AsyncSession) -> None:
             await RegistryRepository(s).lock_document(self._step.doc_id)
             if not await end(s):
                 return  # an earlier try was committed, and `_due` is what it queued
-            await record_usage(
-                s, self._usage, doc_id=self._step.doc_id, run_id=self._step.id,
-                correlation_id=self._step.correlation_id or None, azure_model=self._azure_model)
+            await self._record_usage(s)
+            if services is not None:
+                await services(s)
             self._due = await settle_run(s, self._resolver, self._step.run_id)
-            if last is not None:
-                await last(s)
 
+        return await self._write(write)
+
+    async def _record_usage(self, s: AsyncSession) -> None:
+        await record_usage(
+            s, self._usage, doc_id=self._step.doc_id, run_id=self._step.id,
+            correlation_id=self._step.correlation_id or None, azure_model=self._azure_model)
+
+    async def _write(self, write: Callable[[AsyncSession], Awaitable[None]]) -> tuple[str, ...]:
         while True:
             # Tried once more after the lease stops being safe. The row decides, and a
             # commit whose reply was lost can itself be why the renewals stopped.

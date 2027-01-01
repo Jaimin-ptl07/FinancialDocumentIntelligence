@@ -229,9 +229,22 @@ class Cluster:
             return list(await asyncio.gather(
                 *(self._upload(api, pdf, year) for pdf, year in reports)))
 
-    async def _upload(self, api: httpx.AsyncClient, pdf: bytes, year: str) -> str:
+    async def start_batch(self, reports: Sequence[tuple[bytes, str]]) -> tuple[str, list[str]]:
+        """Upload every (pdf, year) into a Batch and start it, as an admin does; returns its
+        id and theirs in order."""
+        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self._email)
+        created = await self.request(
+            "POST", "/api/v1/batches", {"name": "A Batch", "spending_limit_inr": 10000})
+        batch_id = str(created.json()["id"])
+        async with self._api() as api:
+            docs = list(await asyncio.gather(
+                *(self._upload(api, pdf, year, batch_id=batch_id) for pdf, year in reports)))
+        await self.request("POST", f"/api/v1/batches/{batch_id}/start")
+        return batch_id, docs
+
+    async def _upload(self, api: httpx.AsyncClient, pdf: bytes, year: str, **form: str) -> str:
         response = await api.post(
-            f"/api/v1/companies/{self.company_id}/reports", data={"fiscal_year": year},
+            f"/api/v1/companies/{self.company_id}/reports", data={"fiscal_year": year, **form},
             files={"file": ("report.pdf", pdf, "application/pdf")})
         _check(response)
         return str(response.json()["report"]["doc_id"])

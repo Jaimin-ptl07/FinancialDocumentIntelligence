@@ -116,7 +116,8 @@ class ServiceUse:
 
     async def report_end(self, s: AsyncSession, made: StageOutput | None) -> None:
         """The step is done. `made`: the result, unless it was stored already. Call it
-        last in the transaction that ends the step."""
+        after all else in the transaction that ends the step, but before `settle_run`: that
+        may lock the Batch."""
         if not self._rules.enabled:
             return
         health, served = HealthRepository(s, self._rules), self.served(made)

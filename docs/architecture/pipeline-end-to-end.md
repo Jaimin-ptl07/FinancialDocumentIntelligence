@@ -252,6 +252,15 @@ documents by `doc_key` and always takes the **latest** version.
 read and collide on `UNIQUE(checksum)`. The loser catches `IntegrityError`,
 re-reads, and returns the winner's row rather than failing the request.
 
+**An upload into a Batch** (form field `batch_id`, admins only, #227) queues `ocr` too, but
+it waits until the Batch is started. It does not count against the daily upload limit; each
+API process stores 4 of them at a time. Reports that FDI holds already are added with
+`POST /api/v1/batches/{id}/reports`, and then only what they lack is made: steps that never
+finished or stopped, and sections or lines that `semantic` and `fog_mapping` had to leave
+out. What is finished stays, whatever prompt, model or stage version made it. While the Batch
+is a draft or paused, any other request to process one of its Reports gets a 409 that names
+it.
+
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
 from there. (The Company upload queues `ocr` for you.)

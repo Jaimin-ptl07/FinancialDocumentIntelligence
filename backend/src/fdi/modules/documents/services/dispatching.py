@@ -6,9 +6,9 @@ every step by itself. Whoever finished or requested something dispatches at once
 relay does the same every few seconds, from what the database holds.
 
 Every transaction takes these locks in this order: the Report's, a step's row, the
-claims of the lane (only `run_step`), a service's (`repositories/health.py`). The
-dispatcher takes the lane's, then rows, then services'; it never waits for a row, and
-nobody waits for the lane while holding another lock."""
+claims of the lane (only `run_step`), a service's (`repositories/health.py`), the Batch's
+(`repositories/batches.py`). The dispatcher takes the lane's, then rows, then services';
+it never waits for a row, and nobody waits for the lane while holding another lock."""
 
 import asyncio
 from collections import defaultdict
@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fdi.core.config import Settings
 from fdi.infrastructure.db.bounded import BoundedTransactions
+from fdi.modules.documents.domain.batch import batch_share
 from fdi.modules.documents.domain.health import Away, HealthView
 from fdi.modules.documents.pipeline.breakers import is_held_back, services_to_try
 from fdi.modules.documents.pipeline.failures import (
@@ -45,6 +46,7 @@ from fdi.modules.documents.services.outages import (
     start_tests,
 )
 from fdi.modules.documents.services.processing import (
+    HeldByBatch,
     ReportGone,
     request_processing,
     settle_run,
@@ -101,7 +103,8 @@ def choose_steps(
     away: Away | None = None,
 ) -> list[OpenStep]:
     """The steps to send now, given every open step in the order to send them. One that
-    needs a service that is `away` is sent only to try it, one step for each service."""
+    needs a service that is `away` is sent only to try it, one step for each service.
+    Batches together get no more than their share of `total`."""
     away = dict(away or {})
     stages = set(resolver.topological_order())
     open_in_run: defaultdict[str, list[str]] = defaultdict(list)
@@ -119,18 +122,23 @@ def choose_steps(
         return step.running or step.sent and not waiting(step) and not is_held_back(
             step.stage, step.id, away)
 
-    free = total - sum(map(takes_place, open_steps))
+    taken = [step for step in open_steps if takes_place(step)]
+    free = total - len(taken)
+    for_batches = batch_share(total) - sum(step.in_batch for step in taken)
     chosen: list[OpenStep] = []
     for step in open_steps:
         if len(chosen) >= free:
             break
         if not step.due or step.stage not in stages or waiting(step):
             continue
+        if step.in_batch and for_batches <= 0:
+            continue
         tests = services_to_try(step.stage, away)
         if tests is None:
             continue
         away |= dict.fromkeys(tests, HealthView(test_step_id=step.id))
         chosen.append(step)
+        for_batches -= step.in_batch
     return chosen
 
 
@@ -218,7 +226,7 @@ class StepDispatcher:
     ) -> bool:
         """Queue a stage in a transaction of its own, for a command that goes through
         many Reports: it calls `flush` once, at the end. False if the Report was deleted
-        since the command listed it."""
+        since the command listed it, or is held by a Batch: the log says which."""
         try:
             async with self._session_factory() as s:
                 await request_processing(
@@ -227,6 +235,9 @@ class StepDispatcher:
                 await s.commit()
         except ReportGone:
             log.warning("step.report_gone", doc_id=doc_id, stage=from_stage)
+            return False
+        except HeldByBatch as exc:
+            log.warning("step.report_held", doc_id=doc_id, stage=from_stage, reason=str(exc))
             return False
         return True
 
@@ -364,10 +375,12 @@ class ClosedSteps:
     one, results it has would be made, and perhaps paid for, again. `backfill`: the
     Reports with an unfinished step that reprocessing is wrong for. That is one asked for
     alone, as reprocessing starts what follows a stage too, and an effect, which the
-    release before does not know as a step."""
+    release before does not know as a step. `held`: as `restart`, for the Reports that a
+    Batch held back. Nobody has started them, and to reprocess them may cost much."""
 
     restart: Mapping[str, Sequence[str]]
     backfill: Sequence[str]
+    held: Mapping[str, Sequence[str]] = field(default_factory=dict)
 
 
 async def close_open_steps(
@@ -380,7 +393,10 @@ async def close_open_steps(
     owed = await queue.open_stages()
     restart = {doc_id: restart_points(resolver, stages) for doc_id, stages in owed.items()}
     backfill: list[str] = []
+    held: set[str] = set()
     for run in await queue.open_runs():
+        if run.held:
+            held.add(run.doc_id)
         stages = owed.get(run.doc_id, set())
         alone = steps_alone(resolver, run.plan)
         history = await RegistryRepository(s).completed_history(run.doc_id)
@@ -397,6 +413,9 @@ async def close_open_steps(
                 not waits_for(resolver, effect, restart[run.doc_id]) for effect in effects):
             backfill.append(run.doc_id)
     await queue.close_everything("ended by fdi-agent close-open-steps")
+    unfinished_reports = {
+        doc_id: stages for doc_id, stages in sorted(restart.items()) if stages}
     return ClosedSteps(
-        restart={doc_id: stages for doc_id, stages in sorted(restart.items()) if stages},
-        backfill=sorted(backfill))
+        restart={d: stages for d, stages in unfinished_reports.items() if d not in held},
+        backfill=sorted(backfill),
+        held={d: stages for d, stages in unfinished_reports.items() if d in held})

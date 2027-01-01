@@ -418,6 +418,16 @@ path from step 5.
   (`domain/health.py`, `services/outages.py`, and the table `service_health` that all
   workers share). The run then ends `complete`, `with_gaps` or `stopped`
   (`settle_run`).
+  An admin can have Reports processed together in a Batch (`services/batches.py`, routes in
+  `batch_router.py`). Its first steps are queued from the start and stay there while the
+  Batch is a draft or paused: `held_back` in `repositories/batches.py` is the one definition
+  of that, used by the dispatcher, the claim and the check for steps that waited a day. A
+  step that makes paid calls also asks before each (`PaidCalls._ask_batch`), and gives its
+  place back as if the attempt had not begun (`StepYield`). Everyday steps are sent first,
+  and Batches leave one place free (`batch_share`). The Batch finishes in the transaction
+  that ends its last Processing run.
+  Locks are taken in this order: the Report, a step's row, the claims of the lane, services'
+  rows, the Batch's row. Whoever holds the last waits for nothing more.
   A transaction that holds a Report's lock is ended by Postgres after standing idle for
   60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.
 - **Filing and Financial facts.** Two of those steps write to Postgres instead of making

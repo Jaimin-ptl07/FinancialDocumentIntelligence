@@ -129,7 +129,7 @@ async def reindex(
         for doc_id in ready:
             if not await dispatcher.request(doc_id=doc_id, from_stage=IndexStage.name,
                                             correlation_id=correlation_id):
-                print(f"{doc_id}\tskipped: deleted meanwhile")
+                print(f"{doc_id}\tskipped: deleted meanwhile, or held by a Batch")
     print(f"collection {settings.milvus_collection}\tcorrelation_id {correlation_id}")
     return ready
 
@@ -199,7 +199,7 @@ async def _backfill(
                 await artifacts.delete(receipt)
             if not await dispatcher.request(doc_id=doc_id, from_stage=GRAPH_LOAD,
                                             correlation_id=correlation_id):
-                print(f"{doc_id}\tskipped: deleted meanwhile")
+                print(f"{doc_id}\tskipped: deleted meanwhile, or held by a Batch")
     print(f"correlation_id {correlation_id}")
     return len(plan)
 
