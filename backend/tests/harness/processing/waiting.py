@@ -5,6 +5,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 
 import httpx
 
@@ -13,11 +14,25 @@ _POLL_SECONDS = 0.2
 logger = logging.getLogger(__name__)
 
 
-class Snapshot:
-    """Every step of every Report at one moment, oldest first."""
+@dataclass(frozen=True)
+class Queue:
+    """The pipeline's messages: waiting for a worker, and held by one."""
 
-    def __init__(self, steps: Sequence[dict[str, object]]) -> None:
+    waiting: int
+    held: int
+
+    @property
+    def empty(self) -> bool:
+        return self.waiting == self.held == 0
+
+
+class Snapshot:
+    """Every step of every Report at one moment, oldest first, and the queue, or
+    None when RabbitMQ did not say."""
+
+    def __init__(self, steps: Sequence[dict[str, object]], queue: Queue | None = None) -> None:
         self.steps = steps
+        self.queue = queue
 
     def latest(self, doc_id: str, step: str) -> str | None:
         """The status of the newest run of `step`, or None if it never started."""
@@ -27,6 +42,11 @@ class Snapshot:
 
 class ReplicaCrashed(RuntimeError):
     """A worker, API or relay exited though no scenario killed it."""
+
+
+class Unreadable(RuntimeError):
+    """The state of the cluster could not be read, so nothing is known about it.
+    Never an `AssertionError` or `TimeoutError`: it says nothing about the product."""
 
 
 class Replicas:
@@ -45,17 +65,27 @@ class Replicas:
         """The one killed first."""
         return next((id for of, id in self._killed if of == role), None)
 
-    def crashed(self, names: Mapping[str, str], exited: Collection[str]) -> list[str]:
-        """The names (id -> name) of those that exited by themselves."""
-        killed = {id for _, id in self._killed}
+    def crashed(self, names: Mapping[str, str],
+                list_exited: Callable[[], Collection[str]]) -> list[str]:
+        """The names (id -> name) of those that exited by themselves. One that a
+        scenario kills or starts while they are listed has not crashed: it is
+        known as killed before the listing, or after it."""
+        killed = self._killed_ids()
+        exited = list_exited()
+        killed |= self._killed_ids()
         return [name for id, name in names.items() if id in exited and id not in killed]
+
+    def _killed_ids(self) -> set[str]:
+        return {id for _, id in self._killed}
 
 
 async def wait_for(read: Callable[[], Awaitable[Snapshot]], predicate: Callable[[Snapshot], bool],
                    timeout_s: float, *, transient: tuple[type[Exception], ...],
                    logs: Callable[[], str]) -> float:
     """Wait until `predicate` holds; returns the seconds it took. A `transient`
-    error means the steps cannot be read just now; any other ends the wait."""
+    error means the steps cannot be read just now; any other ends the wait. Raises
+    TimeoutError when the state was not reached, and `Unreadable` when it could not
+    be read at the end."""
     started = time.monotonic()
     snapshot, unreadable = Snapshot([]), ""
     while True:
@@ -69,11 +99,29 @@ async def wait_for(read: Callable[[], Awaitable[Snapshot]], predicate: Callable[
             steps = "\n".join(
                 f"{s['doc_id']} {s['stage_name']}: {s['status']} {s['error'] or ''}"
                 for s in snapshot.steps) or "(no steps)"
-            raise TimeoutError(f"not reached in {timeout_s} s{unreadable}\n{steps}\n"
-                               f"{await asyncio.to_thread(logs)}")
+            report = (f"not reached in {timeout_s} s{unreadable}\n{steps}\n"
+                      f"{await asyncio.to_thread(logs)}")
+            raise Unreadable(report) if unreadable else TimeoutError(report)
         if not unreadable and predicate(snapshot):
             return elapsed
         await asyncio.sleep(_POLL_SECONDS)
+
+
+async def hold_still[T](read: Callable[[], Awaitable[T]], settled: Callable[[T], bool],
+                        *, seconds: float, timeout_s: float) -> T:
+    """Wait until what `read` gives is `settled` and stays the same for `seconds`.
+    One look is not enough: a moment between two steps looks like the end."""
+    deadline = time.monotonic() + timeout_s
+    state = await read()
+    since = time.monotonic()
+    while not settled(state) or time.monotonic() - since < seconds:
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"it does not settle within {timeout_s:.0f} s: {state}")
+        await asyncio.sleep(_POLL_SECONDS)
+        latest = await read()
+        if latest != state:
+            state, since = latest, time.monotonic()
+    return state
 
 
 async def find_connection(client: httpx.AsyncClient, check_inside: Callable[[], None],
