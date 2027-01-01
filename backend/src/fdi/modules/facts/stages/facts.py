@@ -33,7 +33,7 @@ class FactsStage:
     async def run(self, ctx: StageContext) -> object:
         access = effect_access(ctx)
         schema = ctx.services.get("schema")
-        if not isinstance(schema, Mapping):
+        if not isinstance(schema, Mapping) or not schema:
             # Without its formulas the composed sums would be dropped without a word.
             # It was read from the store before the step began, and may be next time.
             raise StepFailure(FailureKind.UNAVAILABLE, "the taxonomy document could not be read")

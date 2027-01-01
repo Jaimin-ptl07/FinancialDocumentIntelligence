@@ -27,6 +27,7 @@ def test_progress_is_counted_over_what_was_asked_for() -> None:
     old = _stages_of([])
     assert old >= ACROSS
     assert not {"company_link", "facts"} & old
+    assert "ping" not in old, "no Report is ever read by the test stage"
     assert _stages_of([["facts"]]) == old | {"facts"}, "corrected since"
     assert _stages_of([["ocr", "issuer", "company_link"], ["facts"]]) == {
         "ocr", "issuer", "company_link", "facts"}

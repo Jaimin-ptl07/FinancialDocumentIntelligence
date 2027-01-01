@@ -9,8 +9,9 @@ there is one way a Report gets its Company (ADR-0003). Idempotent; run it again 
 see how the queued ones were filed.
 
 Only the issuer stage is queued, never the ones after it: some call Azure. A Report
-whose text is out of date is skipped with the reason; reprocess it. So is one that is
-being processed when its issuer stage is needed; run this again later. For figures filed
+whose text is out of date is skipped with the reason; reprocess it. One that is being
+processed is filed at once too if its issuer stage is current, and else skipped; run this
+again later. For figures filed
 under a Company that changed, run `fdi-facts backfill` afterwards.
 
 The console script `fdi-companies` (`fdi.cli.companies`) is a thin root that delegates

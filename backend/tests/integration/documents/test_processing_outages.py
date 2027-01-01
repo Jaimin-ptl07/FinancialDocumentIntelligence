@@ -17,6 +17,7 @@ from tests.harness.processing.outcomes import (
     SECTIONS,
     assert_clean,
     finish,
+    repeated_paid_calls,
     stop,
     unreported_losses,
 )
@@ -57,6 +58,7 @@ async def test_f6a_postgres_down_during_a_step(c, azure, scenario) -> None:
 
     with scenario.recovering():
         await finish(c, azure, doc, within=LOST_STEP)
+    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
     await assert_clean(c, azure, doc)
 
 
@@ -76,6 +78,7 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 
     with scenario.recovering():
         await finish(c, azure, doc, within=LOST_STEP)
+    scenario.measure(repeated_paid_calls=repeated_paid_calls(azure))
     await assert_clean(c, azure, doc)
 
 

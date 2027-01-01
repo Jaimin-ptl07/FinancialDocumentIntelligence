@@ -7,12 +7,14 @@ import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any
 
 import pytest
 
 from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.domain.run_facts import CompletedRun
 from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
 from fdi.modules.documents.repositories.dispatch import (
     DispatchRepository,
@@ -476,8 +478,11 @@ def test_a_step_asked_for_alone_is_told_by_what_is_missing_after_it(
 class Open:
     """What is open at a rollback, standing in for both repositories."""
 
-    def __init__(self, runs: list[OpenRun], stages: dict[str, set[str]]) -> None:
+    def __init__(self, runs: list[OpenRun], stages: dict[str, set[str]],
+                 done: dict[str, str] | None = None) -> None:
+        """`done`: the finished steps of a Report, in order."""
         self.runs, self.stages, self.closed = runs, stages, False
+        self.done = done or {}
 
     async def open_stages(self) -> dict[str, set[str]]:
         return self.stages
@@ -485,8 +490,11 @@ class Open:
     async def open_runs(self) -> list[OpenRun]:
         return self.runs
 
-    async def completed_history(self, doc_id: str) -> dict[str, list[object]]:
-        return {}
+    async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
+        start = datetime(2027, 1, 1, tzinfo=UTC)
+        return {name: [CompletedRun(name, name, start + timedelta(minutes=2 * i),
+                                    start + timedelta(minutes=2 * i + 1))]
+                for i, name in enumerate(self.done.get(doc_id, "").split())}
 
     async def close_everything(self, error: str) -> None:
         self.closed = True
@@ -537,13 +545,26 @@ async def test_a_rollback_leaves_effects_to_the_backfills(
          # A backfill, joined by a request for `reason` and what follows: still owed.
          OpenRun("joined", ["a", "link", "reason", "facts"], ["reason"])],
         {"early": {"a"}, "unfiled": {"link", "paid"}, "unprojected": {"facts"},
-         "filed": {"facts", "reason"}, "backfill": {"link"}, "joined": {"a"}})
+         "filed": {"facts", "reason"}, "backfill": {"link"}, "joined": {"a"}},
+        {"filed": "a link paid"})
     monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
     monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
     closed = await close_open_steps(object(), WITH_EFFECTS)  # type: ignore[arg-type]
     assert closed.restart == {"early": ["a"], "unfiled": ["paid"], "filed": ["reason"],
                               "joined": ["reason"]}
     assert closed.backfill == ["backfill", "joined", "unfiled", "unprojected"]
+
+
+async def test_a_rollback_names_a_report_whose_filing_had_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing of it is open, and reprocessing from `reason` would not file it."""
+    found = Open([OpenRun("r", ["a", "link", "paid", "reason", "facts"], [])],
+                 {"r": {"reason"}}, {"r": "a paid"})
+    monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: found)
+    monkeypatch.setattr(dispatching, "RegistryRepository", lambda s: found)
+    closed = await close_open_steps(object(), WITH_EFFECTS)  # type: ignore[arg-type]
+    assert (closed.restart, closed.backfill) == ({"r": ["reason"]}, ["r"])
 
 
 def test_an_effect_is_sent_although_what_it_follows_is_running() -> None:

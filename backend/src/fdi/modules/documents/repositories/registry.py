@@ -182,16 +182,18 @@ class RegistryRepository:
 
         The transaction may not stand idle for longer than `IDLE_LIMIT` from here on: a
         worker frozen while it holds the lock would stop every other step of the Report."""
-        await self._limit_idling()
+        await self.limit_idling()
         await self._s.execute(select(func.pg_advisory_xact_lock(_document_lock(doc_id))))
 
     async def try_lock_document(self, doc_id: str) -> bool:
         """`lock_document` without waiting. False if another transaction holds it."""
-        await self._limit_idling()
+        await self.limit_idling()
         return bool(await self._s.scalar(
             select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
 
-    async def _limit_idling(self) -> None:
+    async def limit_idling(self) -> None:
+        """From here on Postgres ends this transaction once it has stood idle for
+        `IDLE_LIMIT`. Ask for it before the first lock that others wait for."""
         await self._s.execute(select(
             func.set_config("idle_in_transaction_session_timeout", IDLE_LIMIT, True)))
 

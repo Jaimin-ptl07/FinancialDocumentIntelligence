@@ -36,6 +36,7 @@ from tests.harness.processing.outcomes import (
     assert_clean,
     attempts,
     finish,
+    is_processed,
     repeated_paid_calls,
     settle,
     steps_of,
@@ -167,8 +168,11 @@ async def test_f5a_rabbitmq_restarted(c, azure, scenario) -> None:
     assert (first["stage_name"], first["status"], first["dispatched_at"]) == (
         "ocr", "queued", None), f"the upload did not leave its first step to be sent: {first}"
 
+    # In two parts, each shorter than the time after which a message is sent again
+    # (`RESEND`): RabbitMQ keeps its messages, so none may need that.
     with scenario.recovering():
-        await finish(c, azure, doc, late, within=LOST_STEP + REPORT)
+        await c.until(lambda s: is_processed(s, [doc]), timeout_s=REPORT)
+        await finish(c, azure, doc, late, within=REPORT)
     for report in (doc, late):
         await assert_clean(c, azure, report)
 
@@ -519,6 +523,10 @@ async def test_f17_one_of_two_apis_relays_and_workers_killed(clusters, azure, sc
 
     await recover(c, azure, scenario, *docs, step="ocr", since=killed_at,
                   within=NEXT_ATTEMPT + 2 * REPORT)
+    repeated, ocr_again = (repeated_paid_calls(azure, reports=len(docs)),
+                           azure.ocr_submits - len(docs))
+    assert ocr_again <= 2, f"{ocr_again} OCRs were repeated; the killed worker had two"
+    assert repeated == ocr_again, f"{repeated - ocr_again} model calls were paid for twice"
     for doc in docs:
         await assert_clean(c, azure, doc)
 

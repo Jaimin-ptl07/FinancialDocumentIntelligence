@@ -26,7 +26,8 @@ they can always be regenerated:
 Runs in-process (no broker): `docker compose exec api fdi-facts backfill`.
 Nothing here calls a model or Azure. Prints one line per Report to STDOUT,
 `failed` for one whose artifacts cannot be read (its facts stay as they are);
-exit 0 unless the database is unreachable.
+exit 0 unless the database is unreachable or the taxonomy cannot be read, and then
+nothing is changed.
 """
 
 import argparse
@@ -80,7 +81,7 @@ async def project(
     try:
         session_factory = make_session_factory(engine)
         store = await _store(settings)
-        schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
+        schema = await _taxonomy(settings, store)
         if doc_ids is None:
             async with session_factory() as s:
                 doc_ids = await DocumentRepository(s).filed_document_ids()
@@ -106,7 +107,15 @@ async def project(
     return projected
 
 
+async def _taxonomy(settings: Settings, store: ArtifactStore) -> dict[str, object]:
+    schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
+    if not schema:
+        raise SystemExit("the taxonomy document could not be read: nothing was changed")
+    return schema
+
+
 async def rebuild(settings: Settings) -> list[str]:
+    await _taxonomy(settings, await _store(settings))  # before the facts are dropped
     engine = make_engine(settings.database_url)
     try:
         async with make_session_factory(engine)() as s:

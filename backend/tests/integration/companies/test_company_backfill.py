@@ -209,6 +209,18 @@ async def test_one_report_failing_does_not_stop_the_others(
     assert "failed" in links[broken].reason
 
 
+async def test_a_current_report_is_filed_although_it_is_being_processed(
+    session_factory, store, backfill
+) -> None:
+    doc_id = await ingest(
+        session_factory, store, doc_key=f"busy-{uuid.uuid4()}", lines=acme_report(fresh_cin()))
+    worker = StepWorker(session_factory, store, doc_id)
+    await worker.request("company_link")
+    assert (await backfill())[doc_id].company_id is not None
+    assert await worker.queued() == ["company_link"], "its run goes on"
+    assert (await worker.deliver("company_link")).status == "done"
+
+
 async def test_backfill_queues_the_issuer_stage_once(session_factory, store, backfill) -> None:
     """Nothing more while it is queued, nor once its result is current."""
     doc_id = await ingest(

@@ -342,14 +342,14 @@ async def close_open_steps(
     for run in await queue.open_runs():
         stages = owed.get(run.doc_id, set())
         alone = steps_alone(resolver, run.plan)
+        history = await RegistryRepository(s).completed_history(run.doc_id)
+        unfinished = with_effects(resolver, run.plan) & resolver.unsettled(history)
         # Without an open step a row was lost, and the repair check has not run yet.
         # Beside a step that is left out, what waits for it must still be listed.
         if not stages or alone:
-            history = await RegistryRepository(s).completed_history(run.doc_id)
-            stages = stages.union(
-                with_effects(resolver, run.plan) & resolver.unsettled(history),
-                run.requested_steps)
-        effects = {stage for stage in stages if resolver.is_effect(stage)}
+            stages = stages.union(unfinished, run.requested_steps)
+        # Also one that failed, or is not due yet: nothing of it is open.
+        effects = {stage for stage in stages | unfinished if resolver.is_effect(stage)}
         restart[run.doc_id] = restart_points(resolver, stages - alone - effects)
         # Reprocessing files and projects the Report when it passes what an effect needs.
         if stages & alone or any(

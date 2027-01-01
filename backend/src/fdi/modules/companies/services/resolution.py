@@ -51,7 +51,9 @@ async def backfill_companies(
     queued: what follows the issuer stage can call a paid service. A Report whose text
     stages have not completed is skipped -- it will be filed when its own chain
     reaches the issuer stage -- and so is one whose text is out of date, with the
-    reason. One that is being processed keeps its run as it is and is skipped too.
+    reason. A Report that is being processed is filed here as well when its issuer stage
+    is current, which its run can repeat without harm. Only when that stage would have
+    to be queued is it skipped: its run is kept as it is.
     Each Report commits on its own: one that fails is
     reported as unfiled with the error, and the rest are still filed."""
     async with session_factory() as s:
