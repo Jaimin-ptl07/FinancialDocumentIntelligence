@@ -50,15 +50,16 @@ export function NewBatch({ sendOnce, onClose }: {
       setProblem(problemText(error, "the draft may have been made"));
       underWay.current = false;
       setPending(false);
+      nameInput.current?.focus(); // the busy button has lost the focus
     }
   };
 
   return (
-    <Dialog open onClose={onClose} title="New Batch"
+    <Dialog open onClose={pending ? () => {} : onClose} title="New Batch"
       description="A draft to gather Reports in. Nothing is processed until you start it."
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={pending} onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form={form} busy={pending} busyLabel="Creating">Create draft</Button>
         </>
       }>

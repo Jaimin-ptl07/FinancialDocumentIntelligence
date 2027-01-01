@@ -116,4 +116,20 @@ describe("a new Batch", () => {
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBe(keys[1]);
   });
+
+  it("cannot be cancelled while it is being created", async () => {
+    serve([]);
+    let answer = () => {};
+    server.use(http.post(BATCHES, async () => {
+      await new Promise<void>((done) => { answer = done; });
+      return HttpResponse.json({ detail: "The name is taken." }, { status: 422 });
+    }));
+    renderWithQuery(<BatchList />);
+    const dialog = await fill("Ten banks", "5000");
+    await userEvent.click(dialog.getByRole("button", { name: "Create draft" }));
+    expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    answer();
+    expect(await dialog.findByText("The name is taken.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Cancel" })).toBeEnabled();
+  });
 });

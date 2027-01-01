@@ -1,7 +1,7 @@
 "use client";
 
 /** PDFs on their way into a Batch, kept by its page: a few at a time, the
- *  others wait their turn. */
+ *  others wait their turn. Leaving the page drops those that wait. */
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
@@ -10,11 +10,14 @@ import { companyReportsKey } from "@/components/companies/companyReports";
 import type { PendingFile } from "@/components/companies/uploadParts";
 import type { ExistingReport } from "@/lib/api/schema";
 import { uploadCompanyReport } from "@/lib/api/v1client";
+import { ApiError } from "@/lib/auth";
 import { useBatchCache, wordsOf } from "@/lib/batches";
 import { existingReportOf, fiscalYearLabel } from "@/lib/filings";
 
 /** As many as one API process takes at once (`BATCH_UPLOADS_AT_ONCE`). */
 const AT_ONCE = 4;
+
+const SEND_AGAIN = "Send it again: the same file is never filed twice.";
 
 export interface BatchUpload {
   pending: PendingFile;
@@ -31,12 +34,17 @@ export interface BatchUpload {
 
 type Job = Pick<BatchUpload, "pending" | "company"> & { replaces?: string };
 
+export type BatchUploads = ReturnType<typeof useBatchUploads>;
+
 export function useBatchUploads(batchId: string) {
   const client = useQueryClient();
   const cache = useBatchCache(batchId);
   const [items, setItems] = useState<BatchUpload[]>([]);
   const queue = useRef<Job[]>([]);
   const underWay = useRef(0);
+  // Kept here too, so that Start can wait for them. Those chosen are of this Company.
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<PendingFile[]>([]);
 
   async function send({ pending, company, replaces }: Job): Promise<Partial<BatchUpload>> {
     try {
@@ -50,7 +58,7 @@ export function useBatchUploads(batchId: string) {
       const reason = wordsOf(error);
       return {
         status: "failed", existing: existingReportOf(error) ?? undefined, again: reason === null,
-        reason: reason ?? "No answer came. Send it again: the same file is never filed twice.",
+        reason: reason ?? `${error instanceof ApiError ? "The file could not be taken." : "No answer came."} ${SEND_AGAIN}`,
       };
     }
   }
@@ -85,6 +93,8 @@ export function useBatchUploads(batchId: string) {
     pump();
   };
 
+  useEffect(() => () => { queue.current = []; }, []);
+
   const left = items.filter((i) => i.status === "waiting" || i.status === "uploading").length;
   // A reload would lose those that wait.
   useEffect(() => {
@@ -94,5 +104,10 @@ export function useBatchUploads(batchId: string) {
     return () => window.removeEventListener("beforeunload", ask);
   }, [left]);
 
-  return { items, start, left };
+  const chooseCompany = (id: string | null) => {
+    setCompanyId(id);
+    setChosen([]);
+  };
+
+  return { items, start, left, companyId, chooseCompany, chosen, setChosen };
 }

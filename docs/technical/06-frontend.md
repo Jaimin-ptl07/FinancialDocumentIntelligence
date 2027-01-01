@@ -227,7 +227,8 @@ top bar, the command palette and the shortcuts dialog.
    with the published version's run, publish, run again, export CSV/XLSX.
 8. **Process many Reports together** (admins): "New Batch" under Processing asks for a name and a
    spending limit and opens the draft. Choose a Company, tick Reports FDI holds or drop its PDFs
-   (four are uploaded at a time; each that is refused says why), then the next Company. Start
+   (four are uploaded at a time; each that is refused says why; leaving
+   the page drops those that still wait), then the next Company. Start
    shows the estimate for reading the PDFs and the limit before anything is sent. At its limit
    the Batch is paused: raise the limit, then press Resume. Retry of its Reports is paid for by
    the Batch.
@@ -243,7 +244,7 @@ top bar, the command palette and the shortcuts dialog.
 |---|---|
 | `ui/` | The design-system primitives, exported from `index.ts` and shown at `/design-system`: `Button`/`IconButton` (an icon-only button requires a label), `Input`, `Search`, `Select`, `Combobox`, `Tabs`, `Menu`, `Popover`, `Tooltip`, `Dialog`, `Sheet`, `Drawer`, `Toast`, `Table`, `DataTable`, `StatCard`, `Sparkline`, `StatusPill`/`ExtractionPill`, `StatusMark`/`Badge`, `Skeleton`, `EmptyState`, `ErrorState`/`PageTitle` (`Feedback.tsx`), `FileDrop`, `Kbd`/`Shortcut`, `CopyButton`/`Identifier`, `Crumbs`. `overlay.tsx` holds the focus and Escape mechanics Dialog, Sheet and Drawer share. `DataTable` is the base for lists: client-side sorting, column visibility remembered per table, all-empty columns hidden by default, row actions, keyboard row navigation, loading, error and empty states |
 | `shell/` | `AppShell`, `Sidebar`, `TopBar`, `Breadcrumbs`, `CommandPalette`, `ShortcutsDialog`, `AuthGate`, `Panels` (§3) |
-| `processing/` | `ReportProcessing`: a Report's state, its Search and its Figures, its steps, in the API's words; `RetryProcessing`: Retry, which shows the cost and asks first unless it is free. `Announcements`: the page's one live region for a changed status. None knows a screen: give them the status a list has, or they ask for it. `BatchList`, `NewBatch` and `BatchDetail` (with `AddReports`, `BatchReports`, `StartBatch`, `LimitDialog`) are the Batch screen; `ProcessingGate` keeps the area to admins |
+| `processing/` | `ReportProcessing`: a Report's state, its Search and its Figures, its steps, in the API's words; `RetryProcessing`: Retry, which shows the cost and asks first unless it is free. `Announcements`: the page's one live region for a changed status. None knows a screen: give them the status a list has, or they ask for it. `BatchList`, `NewBatch` and `BatchDetail` (with `AddReports`, `UploadList`, `BatchReports`, `StartBatch`, `LimitDialog`) are the Batch screen; `ProcessingGate` keeps the area to admins |
 | `companies/` | `CompanyShell`, `CompanyOverview`, `CompanyFilings`, `AddFilingDrawer`, `FilingUploads`, `CompanyForm`, `ConfirmLink`, `FinancialHistory`, `EvidenceSheet`, `MetricWorkbench`, `CompanyResearch`, `CompanyActivity`, `Segmented`, `SourceButton` |
 | `companies/list/` | The Companies list: `FilterBar`, `SummaryStrip`, `AwaitingBanner`, `CompanyPreview`, `UploadFiling`, `cells`, `workspaces`, `useListParams` (URL state), `data` and `figures` (per-row lookups and preview figures) |
 | `research/` | `chat/` (`ResearchChat`, `ConversationList`, `ChatMessage`, `Composer`, `ScopePicker`, `PromptCards`, `ActivityBlock`, `ApprovalCard`, `ComparisonTable`, `Markdown`), `AnswerView`, `CitationMark` (with `CitationChip`), `SidePane`, `ResearchSessionView`, `Timeline`, `StatusMark` (a Claim's verification mark) |

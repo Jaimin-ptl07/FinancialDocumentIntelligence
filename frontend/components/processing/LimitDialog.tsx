@@ -11,7 +11,6 @@ import { parseInr } from "@/lib/batches";
 import { formatInr } from "@/lib/format";
 
 import { LimitField } from "./LimitField";
-import { problemText } from "./batchParts";
 
 const AFTERWARDS: Record<Batch["status"], string | null> = {
   draft: null,
@@ -24,7 +23,8 @@ export function LimitDialog({ batch, enough, onSave, onClose }: {
   batch: Batch;
   /** What the Batch needs to go on; null if it lacks nothing. */
   enough: number | null;
-  onSave: (limit: number) => Promise<unknown>;
+  /** What went wrong, or null. */
+  onSave: (limit: number) => Promise<string | null>;
   onClose: () => void;
 }) {
   const form = useId();
@@ -44,23 +44,20 @@ export function LimitDialog({ batch, enough, onSave, onClose }: {
     underWay.current = true;
     setPending(true);
     setProblem(null);
-    try {
-      await onSave(limit);
-      onClose();
-    } catch (error) {
-      setProblem(problemText(error, "the limit may have been changed"));
-      setPending(false);
-    } finally {
-      underWay.current = false;
-    }
+    const wrong = await onSave(limit);
+    underWay.current = false;
+    setPending(false);
+    if (wrong === null) return onClose();
+    setProblem(wrong);
+    input.current?.focus(); // the busy button has lost the focus
   };
 
   return (
-    <Dialog open onClose={onClose} title="Spending limit"
+    <Dialog open onClose={pending ? () => {} : onClose} title="Spending limit"
       description={`Now ${formatInr(batch.spending_limit_inr)}, of which ${formatInr(batch.spent_inr)} is spent.`}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
+          <Button disabled={pending} onClick={onClose}>Cancel</Button>
           <Button variant="primary" type="submit" form={form} busy={pending} busyLabel="Saving">Save limit</Button>
         </>
       }>

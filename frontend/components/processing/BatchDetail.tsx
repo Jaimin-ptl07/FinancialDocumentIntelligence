@@ -23,13 +23,16 @@ import { BatchReports } from "./BatchReports";
 import { LimitDialog } from "./LimitDialog";
 import { Outdated } from "./ReportProcessing";
 import { Estimate, StartBatch } from "./StartBatch";
+import { UploadList } from "./UploadList";
 import { BatchStatus, atLimit, problemText, statusWords } from "./batchParts";
-import { useBatchUploads } from "./batchUploads";
+import { type BatchUploads, useBatchUploads } from "./batchUploads";
 
 /** Key it by the Batch. */
 export function BatchDetail({ batchId }: { batchId: string }) {
   const [offset, setOffset] = useState(0);
   const query = useBatch(batchId, offset);
+  // Above the branches below: an upload outlives a Batch that did not load.
+  const uploads = useBatchUploads(batchId);
   const batch = query.data;
   if (query.gone) {
     return (
@@ -48,32 +51,42 @@ export function BatchDetail({ batchId }: { batchId: string }) {
   // Its last page went away with the last Report on it.
   const last = Math.max(0, Math.ceil(reportCount(batch) / PAGE_SIZE) - 1) * PAGE_SIZE;
   if (offset > last) setOffset(last);
-  return <Shown batch={batch} outdated={query.isError} offset={offset} onTurn={setOffset} turning={query.isPlaceholderData} />;
+  return <Shown batch={batch} uploads={uploads} outdated={query.isError} offset={offset} onTurn={setOffset} turning={query.isPlaceholderData} />;
 }
 
 interface ShownProps {
   batch: Detail;
+  uploads: BatchUploads;
   outdated: boolean;
   offset: number;
   onTurn: (offset: number) => void;
   turning: boolean;
 }
 
-/** `problem`: it has to be read at once. */
-type Notice = { text: string; problem: boolean };
+/** `problem`: it has to be read at once. `at`: the state of the Batch it is about. */
+type Notice = { text: string; problem: boolean; at: string };
 
-function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
+function Shown({ batch, uploads, outdated, offset, onTurn, turning }: ShownProps) {
   const { act, pending } = useBatchAction(batch.id);
-  const uploads = useBatchUploads(batch.id);
   const sendOnce = useSendOnce();
   const [starting, setStarting] = useState(false);
   const [limiting, setLimiting] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  // What a refusal said the limit lacks. The Batch itself may not say it yet.
-  const [lacking, setLacking] = useState<number | null>(null);
+  // The limit that a refusal said is enough. The Batch itself may not say it yet.
+  const [raiseTo, setRaiseTo] = useState<number | null>(null);
   const top = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const words = statusWords(batch);
+
+  const asking = starting && batch.status === "draft"; // somebody may have started it
+  const dialog = asking || limiting;
+
+  // What was said of another state would now be wrong of this one.
+  const [seen, setSeen] = useState(words);
+  if (seen !== words) {
+    setSeen(words);
+    if (notice?.at !== words) setNotice(null);
+  }
 
   const before = useRef(words);
   useEffect(() => {
@@ -89,13 +102,13 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
     wasPending.current = pending;
     // On the page or on this frame: the second half of a double click lands there.
     const lost = document.activeElement === document.body || document.activeElement === top.current;
-    if (over && lost) (button.current ?? top.current)?.focus();
-  }, [pending]);
+    if (over && lost && !dialog) (button.current ?? top.current)?.focus();
+  }, [pending, dialog]);
 
-  const enough = enoughLimit(batch, batch.more_needed_inr ?? lacking);
+  const enough = enoughLimit(batch) ?? (raiseTo !== null && raiseTo > batch.spending_limit_inr ? raiseTo : null);
 
-  const say = (text: string) => {
-    setNotice({ text, problem: false });
+  const say = (text: string, at: string) => {
+    setNotice({ text, problem: false, at });
     announce(`batch-${batch.id}-notice`, text);
   };
   /** True: it went through. */
@@ -106,8 +119,8 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
     } catch (error) {
       const refused = error instanceof ApiError
         ? (error.problem as { reason?: string; more_needed_inr?: number } | undefined) : undefined;
-      if (refused?.reason === "spending_limit") setLacking(refused.more_needed_inr ?? null);
-      setNotice({ text: problemText(error, maybe), problem: true });
+      if (refused?.reason === "spending_limit") setRaiseTo(enoughLimit(batch, refused.more_needed_inr));
+      setNotice({ text: problemText(error, maybe), problem: true, at: words });
       return null;
     }
   };
@@ -121,19 +134,27 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
   const resume = async () => {
     const now = await change("resume", () => resumeBatch(batch.id), "it may have been resumed");
     if (now?.status === "paused") {
-      say("Your Resume ended the pause, but the Batch now waits at its spending limit. Only what costs nothing goes on.");
-    } else if (now) setLacking(null);
+      say("Your Resume ended the pause, but the Batch now waits at its spending limit. Only what costs nothing goes on.", statusWords(now));
+    } else if (now) setRaiseTo(null);
   };
-  const saveLimit = async (limit: number) => {
+  /** What went wrong, or null. */
+  const saveLimit = async (limit: number): Promise<string | null> => {
     setNotice(null);
-    const now = await act("limit", () => changeBatch(batch.id, { spending_limit_inr: limit }));
-    setLacking(null);
-    if (now) announce(`batch-${batch.id}-notice`, `The limit is now ${formatInr(now.spending_limit_inr)}.`);
+    try {
+      const now = await act("limit", () => changeBatch(batch.id, { spending_limit_inr: limit }));
+      if (!now) return "Another change of the Batch is under way, so this one was not sent. Save again in a moment.";
+      announce(`batch-${batch.id}-notice`, `The limit is now ${formatInr(now.spending_limit_inr)}.`);
+      return null;
+    } catch (error) {
+      return problemText(error, "the limit may have been changed");
+    }
   };
 
   const reports = reportCount(batch);
+  const chosen = uploads.chosen.map((p) => p.file.name);
   const whyNot =
     uploads.left > 0 ? `${uploads.left} PDF${uploads.left === 1 ? " is" : "s are"} still being uploaded.`
+      : chosen.length > 0 ? `Chosen but not uploaded: ${chosen.join(", ")}. Upload or remove ${chosen.length === 1 ? "it" : "them"} first.`
       : batch.outcomes.unfinished === 0 ? "Add a Report before you start it."
         : batch.spending_limit_inr > 0 ? null : "Set a spending limit before you start it.";
   // One element for all three, so the keyboard keeps its place. The rest of a
@@ -165,14 +186,15 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {main ? (
-            <Button ref={button} variant={raise ? "secondary" : "primary"} disabled={main.disabled}
+            <Button ref={button} variant={raise ? "secondary" : "primary"} disabled={main.disabled || pending !== null}
               aria-describedby={whyNot && batch.status === "draft" ? "why-not-start" : undefined}
               busy={pending === "pause" || pending === "resume"} busyLabel={main.busyLabel}
+              onKeyDown={(event) => { if (event.repeat) event.preventDefault(); }}
               onClick={(event) => { if (event.detail <= 1) main.press(); }}>
               {main.label}
             </Button>
           ) : null}
-          <Button variant={raise ? "primary" : "secondary"} onClick={() => setLimiting(true)}>
+          <Button variant={raise ? "primary" : "secondary"} disabled={pending !== null} onClick={() => setLimiting(true)}>
             {raise ? "Raise the limit" : "Change limit"}
           </Button>
           {atLimit(batch) ? (
@@ -182,7 +204,7 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
       </header>
 
       {outdated ? <Outdated /> : null}
-      {notice && !(starting && notice.problem) ? (
+      {notice && notice.at === words && !(asking && notice.problem) ? (
         <p role={notice.problem ? "alert" : undefined}
           className="max-w-prose rounded-md border border-line bg-surface-2 p-3 text-sm text-fg">{notice.text}</p>
       ) : null}
@@ -200,14 +222,15 @@ function Shown({ batch, outdated, offset, onTurn, turning }: ShownProps) {
       {batch.status !== "finished" && reports > 0 ? <Estimate batch={batch} /> : null}
 
       {batch.status === "draft" ? <AddReports batchId={batch.id} uploads={uploads} /> : null}
+      <UploadList uploads={uploads} draft={batch.status === "draft"} />
       <BatchReports batch={batch} offset={offset} onTurn={onTurn} turning={turning}
-        raiseLimit={(more) => { setLacking(more ?? null); setLimiting(true); }} />
+        raiseLimit={(more) => { setRaiseTo(enoughLimit(batch, more)); setLimiting(true); }} />
 
-      {starting && batch.status === "draft" ? (
+      {asking ? (
         <StartBatch batch={batch} pending={pending === "start"} problem={notice?.problem ? notice.text : null}
           onStart={() => void start()} onClose={() => { setStarting(false); setNotice(null); }} />
       ) : null}
-      {limiting ? <LimitDialog batch={batch} enough={enough} onSave={saveLimit} onClose={() => setLimiting(false)} /> : null}
+      {limiting ? <LimitDialog batch={batch} enough={enough} onSave={saveLimit} onClose={() => { setLimiting(false); setRaiseTo(null); }} /> : null}
     </div>
   );
 }

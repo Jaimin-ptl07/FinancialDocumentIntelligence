@@ -2,6 +2,8 @@
 
 /** What starting a Batch costs, as far as it is known, and the question before it. */
 
+import { useEffect, useRef } from "react";
+
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import type { Batch } from "@/lib/api/schema";
@@ -34,12 +36,15 @@ export function StartBatch({ batch, problem, pending, onStart, onClose }: {
   onClose: () => void;
 }) {
   const limit = formatInr(batch.spending_limit_inr);
+  const button = useRef<HTMLButtonElement>(null);
+  // Busy, it has lost the focus.
+  useEffect(() => { if (problem && !pending) button.current?.focus(); }, [problem, pending]);
   return (
-    <Dialog open onClose={onClose} title="Start this Batch?"
+    <Dialog open onClose={pending ? () => {} : onClose} title="Start this Batch?"
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={pending} busyLabel="Starting" onClick={onStart}>
+          <Button disabled={pending} onClick={onClose}>Cancel</Button>
+          <Button ref={button} variant="primary" busy={pending} busyLabel="Starting" onClick={onStart}>
             Start {reportsWord(batch.outcomes.unfinished)}
           </Button>
         </>
