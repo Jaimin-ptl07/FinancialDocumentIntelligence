@@ -10,7 +10,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import type { Processing } from "@/lib/api/schema";
 import { formatInr } from "@/lib/format";
-import { type RetryOffer, type RetryProblem, offerOf, useRetry } from "@/lib/processing";
+import { type RetryOffer, type RetryProblem, type RetryRefusal, type RetryRoute, offerOf, useRetry } from "@/lib/processing";
 
 const PROBLEMS: Record<RetryProblem, string> = {
   used_up: "You have used up today's Retries.",
@@ -18,7 +18,18 @@ const PROBLEMS: Record<RetryProblem, string> = {
   starting: "This Retry is still being started. Try again in a moment.",
   failed: "The Retry could not be started. Try again in a moment.",
   unknown: "No answer came, so the Retry may have started. Look again in a moment.",
+  in_batch: "The Report is part of a Batch that holds it.",
+  spending_limit: "The Batch has no room under its spending limit.",
 };
+
+/** Of these it is known that nothing was started. */
+const NOTHING_STARTED: readonly RetryProblem[] = ["in_batch", "spending_limit"];
+
+/** A Batch's Retry: where it is sent, and what to do when its money is used up. */
+export interface BatchRetry extends RetryRoute {
+  /** `moreNeededInr`: by how much the limit has to be raised, if known. */
+  raiseLimit: (moreNeededInr: number | undefined) => void;
+}
 
 /** How long a changed cost is shown before it can be accepted: a second click
  *  meant for the old one must not accept it. */
@@ -31,6 +42,7 @@ export function RetryProcessing({
   docId,
   name,
   processing,
+  batch,
   onStatus,
   onGone,
   onLeave,
@@ -38,15 +50,17 @@ export function RetryProcessing({
   docId: string;
   name: string;
   processing: Processing;
+  /** The Batch that pays, if this is not the Report's own Retry. */
+  batch?: BatchRetry;
   /** The API answered with a newer status. */
   onStatus: (processing: Processing) => void;
   onGone: () => void;
   /** This goes away, or has no button left, while the keyboard is in it. */
   onLeave: () => void;
 }) {
-  const { retry, pending } = useRetry(docId, processing);
+  const { retry, pending } = useRetry(docId, processing, batch);
   const [question, setQuestion] = useState<Question | null>(null);
-  const [problem, setProblem] = useState<RetryProblem | null>(null);
+  const [problem, setProblem] = useState<RetryRefusal | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const leaving = useRef(onLeave);
@@ -83,7 +97,7 @@ export function RetryProcessing({
     setQuestion(null);
     if (outcome.kind === "status") onStatus(outcome.processing);
     else {
-      setProblem(outcome.problem);
+      setProblem(outcome);
       if (outcome.problem === "gone") onGone();
     }
   };
@@ -109,7 +123,7 @@ export function RetryProcessing({
 
   return (
     <div ref={root} className="flex max-w-full flex-col items-start gap-2">
-      {problem === "gone" ? null : (
+      {problem?.problem === "gone" ? null : (
         <Button
           ref={button}
           size="sm"
@@ -132,8 +146,14 @@ export function RetryProcessing({
       ) : null}
       {problem ? (
         <p role="alert" className="text-xs text-fg">
-          {PROBLEMS[problem]}
+          {problem.said ? `${problem.said}.` : PROBLEMS[problem.problem]}
+          {NOTHING_STARTED.includes(problem.problem) ? " Nothing has been started." : ""}
         </p>
+      ) : null}
+      {batch && problem?.problem === "spending_limit" ? (
+        <Button size="sm" onClick={() => batch.raiseLimit(problem.moreNeededInr)}>
+          Raise the limit for this Retry
+        </Button>
       ) : null}
     </div>
   );

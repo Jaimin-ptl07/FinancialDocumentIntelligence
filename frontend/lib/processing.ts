@@ -6,7 +6,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 
-import type { Processing } from "./api/schema";
+import type { Processing, RetryRequest } from "./api/schema";
 import { getProcessing, retryProcessing } from "./api/v1client";
 import { ApiError } from "./auth";
 import { useSendOnce } from "./sendOnce";
@@ -73,45 +73,80 @@ export interface RetryOffer {
 
 export const offerOf = (p: Processing): RetryOffer => ({ inr: p.retry_cost_inr, basis: p.retry_cost_basis });
 
-export type RetryProblem = "used_up" | "gone" | "starting" | "failed" | "unknown";
+export type RetryProblem =
+  | "used_up" | "gone" | "starting" | "failed" | "unknown"
+  /** A Batch holds the Report, or would have to pay. */
+  | "in_batch"
+  /** The Batch that is to pay has no money left. */
+  | "spending_limit";
+
+/** `said`: the API's own words. `moreNeededInr`: what the Batch's limit lacks. */
+export interface RetryRefusal {
+  problem: RetryProblem;
+  said?: string;
+  moreNeededInr?: number;
+}
 
 type RetryOutcome =
   | { kind: "status"; processing: Processing }
   | { kind: "cost_changed"; processing: Processing }
-  | { kind: "problem"; problem: RetryProblem };
+  | ({ kind: "problem" } & RetryRefusal);
+
+/** Where a Retry is sent, and where the Report's status is read then: for the
+ *  Report itself, or for the Batch that pays for it. */
+export interface RetryRoute {
+  send: (agreed: RetryRequest, key: string) => Promise<Processing>;
+  read: () => Promise<Processing>;
+}
+
+const ownRoute = (docId: string): RetryRoute => ({
+  send: (agreed, key) => retryProcessing(docId, agreed, key),
+  read: () => getProcessing(docId),
+});
 
 /** One press of Retry, having accepted `offer`, and what came of it. */
 async function sendRetry(
-  sendOnce: ReturnType<typeof useSendOnce>, docId: string, offer: RetryOffer, before: Processing,
+  sendOnce: ReturnType<typeof useSendOnce>, route: RetryRoute, docId: string, offer: RetryOffer, before: Processing,
 ): Promise<RetryOutcome> {
   const agreed = offer.inr === null ? { accept_unknown_cost: true } : { accepted_cost_inr: offer.inr };
   // What the Report's last attempt left behind tells this press from one after the next.
   const action = [docId, agreed, before.state, before.cost_inr, before.steps, before.gaps];
+  let inBatch: string | undefined;
   try {
-    return { kind: "status", processing: await sendOnce(action, (key) => retryProcessing(docId, agreed, key)) };
+    return { kind: "status", processing: await sendOnce(action, (key) => route.send(agreed, key)) };
   } catch (error) {
     if (isGone(error)) return { kind: "problem", problem: "gone" };
     const status = error instanceof ApiError ? error.status : null;
     if (status === 429) return { kind: "problem", problem: "used_up" };
-    if (status !== 409) return howItWent(docId);
-    const conflict = (error as ApiError).problem as { reason?: string; processing?: Processing } | undefined;
+    if (status !== 409) return howItWent(route);
+    const conflict = (error as ApiError).problem as
+      | { reason?: string; detail?: string; processing?: Processing; more_needed_inr?: number }
+      | undefined;
     if (conflict?.reason === "request_in_progress") return { kind: "problem", problem: "starting" };
     if (conflict?.reason === "cost_not_accepted" && conflict.processing) {
       return { kind: "cost_changed", processing: conflict.processing };
     }
+    if (conflict?.reason === "spending_limit") {
+      return { kind: "problem", problem: "spending_limit", moreNeededInr: conflict.more_needed_inr };
+    }
+    if (conflict?.reason === "in_batch") inBatch = conflict.detail;
   }
   // It is being processed, or has nothing to retry any more: show how things are.
   try {
-    return { kind: "status", processing: await getProcessing(docId) };
+    const processing = await route.read();
+    // Where Retry is still offered, the status does not say why it was refused.
+    return inBatch && processing.can_retry
+      ? { kind: "problem", problem: "in_batch", said: inBatch }
+      : { kind: "status", processing };
   } catch (error) {
     return { kind: "problem", problem: isGone(error) ? "gone" : "failed" };
   }
 }
 
 /** The Retry failed, or only its answer was lost: the status tells which. */
-async function howItWent(docId: string): Promise<RetryOutcome> {
+async function howItWent(route: RetryRoute): Promise<RetryOutcome> {
   try {
-    const processing = await getProcessing(docId);
+    const processing = await route.read();
     return processing.can_retry ? { kind: "problem", problem: "failed" } : { kind: "status", processing };
   } catch (error) {
     return { kind: "problem", problem: isGone(error) ? "gone" : "unknown" };
@@ -119,7 +154,7 @@ async function howItWent(docId: string): Promise<RetryOutcome> {
 }
 
 /** Sends a Retry, one at a time however often it is pressed. Null: one was under way. */
-export function useRetry(docId: string, processing: Processing) {
+export function useRetry(docId: string, processing: Processing, route: RetryRoute = ownRoute(docId)) {
   // Goes with the Retry button, which is not there while the Report is processed: so a
   // Report that stops again is retried with a new key.
   const sendOnce = useSendOnce();
@@ -130,7 +165,7 @@ export function useRetry(docId: string, processing: Processing) {
     underWay.current = true;
     setPending(true);
     try {
-      return await sendRetry(sendOnce, docId, offer, processing);
+      return await sendRetry(sendOnce, route, docId, offer, processing);
     } finally {
       underWay.current = false;
       setPending(false);
