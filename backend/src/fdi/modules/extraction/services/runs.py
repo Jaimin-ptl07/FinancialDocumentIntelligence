@@ -318,8 +318,8 @@ class ExtractionService:
         for doc_id in ids:
             if await docs.get(doc_id) is None:
                 raise ReportNotFound(f"report {doc_id} not found")
-            index = await registry.latest_run(doc_id, "index")
-            if index is None or index.status != "done":
+            # It stays searchable while it is processed again.
+            if await registry.latest_completed_run(doc_id, "index") is None:
                 raise RunRejected(
                     f"report {doc_id} has not finished indexing; retrieval would find nothing"
                 )

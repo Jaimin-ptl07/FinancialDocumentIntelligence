@@ -19,6 +19,7 @@ x-langfuse: &langfuse
 services:
   api: *langfuse
   worker: *langfuse
+  azure-worker: *langfuse
   agent-worker: *langfuse
   outbox-relay: *langfuse
 

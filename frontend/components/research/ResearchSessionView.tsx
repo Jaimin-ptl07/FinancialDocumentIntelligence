@@ -24,6 +24,7 @@ import {
 import type { EvidenceTarget } from "@/lib/evidence";
 import { formatFiscalYear } from "@/lib/format";
 import { useEvidencePaneOpen } from "@/lib/researchPrefs";
+import { useSendOnce } from "@/lib/sendOnce";
 import { EvidencePanel } from "@/components/evidence/EvidencePanel";
 import { ResearchReports } from "@/components/reports/ResearchReports";
 import {
@@ -75,8 +76,12 @@ export function ResearchSessionView({ sessionId }: { sessionId: string }) {
     return { evidence_id: id, doc_id: s?.doc_id ?? null, page: s?.page ?? null, label: claim.text, value: claim.value };
   };
 
+  const sendOnce = useSendOnce();
   const proceed = useMutation({
-    mutationFn: () => postSessionMessage(sessionId, { message: question.trim() }),
+    mutationFn: () => {
+      const body = { message: question.trim() };
+      return sendOnce(body, (key) => postSessionMessage(sessionId, body, key));
+    },
     onSuccess: (posted) => router.push(`/research/${posted.conversation_id}`),
   });
   const archive = useMutation({

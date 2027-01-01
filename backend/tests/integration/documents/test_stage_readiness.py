@@ -15,9 +15,10 @@ import sqlalchemy
 import fdi.workers.composition  # noqa: F401 - registers every module's stages
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository, StageContext, run_stage
+from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository, StageContext
 from fdi.modules.documents.models import StageRun
 from fdi.modules.documents.pipeline.registry import StageRegistry
+from tests.support.run_stage import run_stage, try_claim_artifact
 
 pytestmark = pytest.mark.integration
 
@@ -252,7 +253,7 @@ async def test_a_duplicate_exits_only_while_its_twin_is_still_running(
     async with session_factory() as s:
         done = await RegistryRepository(s).latest_completed_run(fog.doc, "fog_mapping")
     async with session_factory() as holder:
-        assert await RegistryRepository(holder).try_claim_artifact(done.artifact_key)
+        assert await try_claim_artifact(holder, done.artifact_key)
         duplicate = asyncio.create_task(fog.deliver("fog_mapping"))
         await asyncio.sleep(0.5)
         assert not duplicate.done()

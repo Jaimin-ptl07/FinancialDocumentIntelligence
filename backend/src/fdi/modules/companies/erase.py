@@ -33,12 +33,15 @@ class EraseContext:
 @dataclass(frozen=True)
 class ReportEraseHook:
     """Another module's part of erasing a Report. `purge` runs inside the
-    caller's transaction, after the artifact prefixes and before the
-    Postgres row is deleted; `after_commit` runs once the caller has
+    caller's transaction, before the Postgres row is deleted, and may only
+    remove what is free to make again, as the deletion can still fail;
+    `lock` then takes the locks that deleting the module's rows needs, once
+    the Report's own is held; `after_commit` runs once the caller has
     committed the deletion."""
 
     name: str
     purge: Callable[[EraseContext], Awaitable[None]] | None = None
+    lock: Callable[[EraseContext], Awaitable[None]] | None = None
     after_commit: Callable[[EraseContext], Awaitable[None]] | None = None
 
 

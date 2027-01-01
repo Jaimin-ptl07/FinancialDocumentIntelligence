@@ -15,13 +15,14 @@ FDI_WORKER_CONCURRENCY, so a CLI flag there would silently win over the env var
 and make it a lie.
 """
 
-from typing import Final
+from typing import Any, Final
 
-from celery import Celery
+from celery import Celery, signals
 from sentry_sdk.integrations.celery import CeleryIntegration
 
 import fdi.infrastructure.db.models_registry  # noqa: F401  -- every ORM class on Base.metadata
 from fdi.core.config import get_settings
+from fdi.modules.documents.domain.lanes import SHARED_QUEUE, queues_beside_jobs
 from fdi.observability.sentry import init_sentry, tag_celery_correlation_ids
 from fdi.observability.tracing import instrument_libraries, setup_process_tracing
 
@@ -31,7 +32,7 @@ from fdi.observability.tracing import instrument_libraries, setup_process_tracin
 # slot an uploaded Report needs, and each pool has its own concurrency, time
 # limits and memory limit.
 AGENT_QUEUE: Final = "fdi.agent"
-DEFAULT_QUEUE: Final = "celery"
+DEFAULT_QUEUE: Final = SHARED_QUEUE
 
 
 def create_celery_app() -> Celery:
@@ -88,8 +89,6 @@ def _configure(app: Celery) -> None:
     # each prefork child: instrumentation patches modules per process (the
     # Langfuse batch processor re-creates its export thread after fork).
     if setup_process_tracing("fdi-worker", sentry_active=sentry_on, celery=True):
-        from celery import signals
-
         signals.worker_process_init.connect(
             lambda **_: instrument_libraries(celery=True), weak=False)
     # A config SOURCE, not `app.conf.update(...)`: this runs inside Celery's
@@ -108,6 +107,17 @@ def _configure(app: Celery) -> None:
         "worker_prefetch_multiplier": 1,
         "worker_max_tasks_per_child": 50,
         "broker_connection_retry_on_startup": True,
+        # A worker that lost RabbitMQ keeps trying. By default it stops for good after
+        # 100 tries, and at once when only its channel failed.
+        "broker_connection_max_retries": None,
+        "broker_channel_error_retry": True,
+        # A publisher does not: it gives up within seconds, and the outbox or the
+        # step's own row is sent by the relay. Each connection attempt takes up to
+        # `broker_connection_timeout` (4 s).
+        "broker_transport_options": {
+            "max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.2},
+        "task_publish_retry_policy": {
+            "max_retries": 1, "interval_start": 0, "interval_step": 0.2, "interval_max": 0.2},
         "task_serializer": "json",
         "result_serializer": "json",
         "accept_content": ["json"],
@@ -129,5 +139,16 @@ def _configure(app: Celery) -> None:
         }},
     })
 
+
+def _read_the_queues_of_steps(instance: Any, **_: object) -> None:
+    """Have the worker that was told to read the default queue read those of the steps too.
+    Here and not in its command, as it depends on a setting which ones (`domain/lanes.py`)."""
+    queues = instance.app.amqp.queues
+    if DEFAULT_QUEUE in queues.consume_from:
+        queues.select([*queues.consume_from,
+                       *queues_beside_jobs(split=get_settings().split_lanes)])
+
+
+signals.celeryd_after_setup.connect(_read_the_queues_of_steps, weak=False)
 
 app = create_celery_app()

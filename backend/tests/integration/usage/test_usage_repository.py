@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.usage import UsagePrices, UsageRepository
+from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
 
 pytestmark = pytest.mark.integration
 
@@ -85,23 +86,21 @@ async def test_llm_usage_with_no_doc_or_stage_run_is_allowed(session_factory) ->
     assert totals["llm_output_tokens"] >= 10
 
 
-async def test_document_delete_removes_usage_events_too(session_factory) -> None:
+async def test_usage_events_outlive_their_document(session_factory) -> None:
     """DocumentRepository.delete must not violate ocr_usage_event/
-    llm_usage_event's FKs to stage_run/document -- both tables' rows are
-    children of stage_run (which is itself a child of document), so they
-    must be deleted before stage_run, which must be deleted before
-    document. Regression test: this previously raised
+    llm_usage_event's FKs to stage_run/document: their rows are detached
+    first, and stay, as the money was spent (E2 spec 4.1). Regression test: this previously raised
     ForeignKeyViolationError on a document with any real usage history."""
     doc_id, run_id = await _make_document_and_stage_run(session_factory)
     async with session_factory() as s:
         repo = RegistryRepository(s)
         await repo.record_ocr_usage(
-            str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
+            ocr_id := str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             correlation_id="corr1", page_count=3,
             azure_model="prebuilt-layout", duration_ms=100,
         )
         await UsageRepository(s).record_llm_usage(
-            str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
+            llm_id := str(uuid.uuid4()), doc_id=doc_id, stage_run_id=run_id,
             source="semantic_classify", correlation_id="corr1",
             model="gpt-4o", input_tokens=10, output_tokens=5, duration_ms=50,
         )
@@ -114,7 +113,12 @@ async def test_document_delete_removes_usage_events_too(session_factory) -> None
     async with session_factory() as s:
         assert await DocumentRepository(s).get(doc_id) is None
         rows = await RegistryRepository(s).document_cost_by_source(doc_id, prices=PRICES)
+        ocr = await s.get(OcrUsageEvent, ocr_id)
+        llm = await s.get(LlmUsageEvent, llm_id)
     assert rows == []
+    assert ocr is not None and llm is not None
+    assert (ocr.doc_id, ocr.stage_run_id, ocr.page_count) == (None, None, 3)
+    assert (llm.doc_id, llm.stage_run_id, llm.input_tokens) == (None, None, 10)
 
 
 async def test_document_usage_events_returns_raw_per_call_rows_newest_first(

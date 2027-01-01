@@ -7,9 +7,9 @@ import subprocess
 import sys
 
 import pytest
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 
-from fdi.modules.extraction.models import ValueCorrection, ValueReview
+from fdi.modules.extraction.models import FieldRead, ValueCorrection, ValueReview
 from fdi.modules.extraction.services import corrections
 from fdi.modules.extraction.services.corrections import advance, settle_corrections
 from tests.integration.atlas_support import make_atlas
@@ -173,8 +173,37 @@ async def test_nothing_is_saved_after_a_lookup_found_nothing(scene) -> None:
                         .where(ValueCorrection.id == row.id))
         await s.commit()
     with pytest.raises(corrections._TooLate):
-        await corrections._apply(scene.sessions, row.id, row.epoch, "an-action")
+        await corrections._apply(scene.sessions, row.id, row.read_id, row.epoch, "an-action")
     assert await scene.reviews() == []
+
+
+async def test_a_correction_waits_for_a_deletion_and_holds_nothing_it_needs(scene) -> None:
+    """A deletion locks the value first and its corrections after it. The other way round,
+    each would wait for the other."""
+    await scene.correct()
+    row = await scene.row()
+    async with scene.sessions() as deletion:
+        await deletion.execute(
+            select(FieldRead.id).where(FieldRead.id == row.read_id).with_for_update())
+        pid = await deletion.scalar(select(func.pg_backend_pid()))
+        applied = asyncio.create_task(corrections._apply(
+            scene.sessions, row.id, row.read_id, row.epoch, "an-action"))
+        try:
+            async with scene.sessions() as s, asyncio.timeout(30):
+                while not await s.scalar(text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE :pid = ANY(pg_blocking_pids(pid))"), {"pid": pid}):
+                    assert not applied.done(), "it did not wait for the value"
+                    await s.rollback()  # the next reading is a new one
+                    await asyncio.sleep(0.05)
+            await deletion.execute(
+                select(ValueCorrection.id).where(ValueCorrection.id == row.id)
+                .with_for_update(nowait=True))
+        finally:
+            await deletion.rollback()
+            await asyncio.wait({applied}, timeout=30)
+    assert await applied
+    assert await scene.reviews() == [1420.5]
 
 
 DIES = """

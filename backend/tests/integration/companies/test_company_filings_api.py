@@ -12,26 +12,40 @@ Fiscal year that already has a Report, without naming it, is refused (#183)."""
 import uuid
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
 from fdi.modules.companies import CompanyRegistry
+from fdi.modules.documents.models import StageRun
 from tests.integration.conftest import acme_report, fresh_cin, read_through
 
 pytestmark = pytest.mark.integration
 
 
+class Started:
+    """What the API started reading since the test began."""
+
+    def __init__(self, session_factory, before: set[str]) -> None:
+        self._session_factory, self._before = session_factory, before
+
+    async def steps(self) -> list[tuple[str, str]]:
+        """Every (doc_id, stage) it queued, oldest first."""
+        async with self._session_factory() as s:
+            rows = await s.scalars(
+                select(StageRun).where(StageRun.processing_run_id.is_not(None))
+                .order_by(StageRun.created_at))
+            return [(r.doc_id, r.stage_name) for r in rows if r.id not in self._before]
+
+
 @pytest.fixture
-def dispatched(monkeypatch) -> list[tuple[str, str]]:
-    """Every (doc_id, stage) the API queued, instead of publishing to Celery."""
-    from fdi.modules.jobs import StageDispatcher
+async def started(session_factory, monkeypatch) -> Started:
+    """The steps are queued for real; nothing is published."""
+    from fdi.modules.documents import StepDispatcher
 
-    calls: list[tuple[str, str]] = []
+    async def publish_nothing(self) -> None: ...
 
-    def record(self, doc_id: str, stage_name: str, correlation_id: str) -> None:
-        calls.append((doc_id, stage_name))
-
-    monkeypatch.setattr(StageDispatcher, "dispatch", record)
-    return calls
+    monkeypatch.setattr(StepDispatcher, "flush", publish_nothing)
+    async with session_factory() as s:
+        return Started(session_factory, set(await s.scalars(select(StageRun.id))))
 
 
 def pdf(tag: str | None = None) -> bytes:
@@ -83,7 +97,7 @@ async def audit_actions(session_factory, doc_id: str) -> list[tuple[str, str, st
 
 
 async def test_an_upload_files_the_report_under_the_company_and_starts_reading_it(
-    make_client, invitee, session_factory, store, dispatched
+    make_client, invitee, session_factory, store, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -107,7 +121,7 @@ async def test_an_upload_files_the_report_under_the_company_and_starts_reading_i
     assert report["uploaded_at"] is not None
     assert report["stages_total"] > 0
     doc_id = report["doc_id"]
-    assert dispatched == [(doc_id, "ocr")]
+    assert await started.steps() == [(doc_id, "ocr")]
     assert await changes(session_factory, doc_id) == ["assert_company"]
     assert await audit_actions(session_factory, doc_id) == [
         ("report.uploaded", "user", company["id"])
@@ -127,7 +141,7 @@ async def test_an_upload_files_the_report_under_the_company_and_starts_reading_i
 
 
 async def test_three_years_uploaded_at_once_list_newest_fiscal_year_first(
-    make_client, invitee, dispatched
+    make_client, invitee, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -139,14 +153,14 @@ async def test_three_years_uploaded_at_once_list_newest_fiscal_year_first(
 
     assert [r["fiscal_year"] for r in reports["reports"]] == [
         "FY2025-26", "FY2024-25", "FY2023-24"]
-    assert len(dispatched) == 3
+    assert len(await started.steps()) == 3
     (listed,) = [c for c in companies if c["id"] == company["id"]]
     assert (listed["report_count"], listed["latest_fiscal_year"]) == (3, "FY2025-26")
     assert listed["last_activity_at"] is not None
 
 
 async def test_a_report_printing_another_companys_cin_awaits_confirmation_under_this_one(
-    make_client, invitee, session_factory, store, dispatched
+    make_client, invitee, session_factory, store, started
 ) -> None:
     async with make_client(invitee) as client:
         acme = await create_company(client)
@@ -198,7 +212,7 @@ async def test_a_report_printing_another_companys_cin_awaits_confirmation_under_
 
 
 async def test_a_report_printing_no_cin_stays_where_the_invitee_uploaded_it(
-    make_client, invitee, session_factory, store, dispatched
+    make_client, invitee, session_factory, store, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -219,7 +233,7 @@ async def test_a_report_printing_no_cin_stays_where_the_invitee_uploaded_it(
 
 
 async def test_a_year_already_filed_is_refused_until_the_upload_names_what_it_replaces(
-    make_client, invitee, session_factory, store, dispatched
+    make_client, invitee, session_factory, store, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -239,7 +253,7 @@ async def test_a_year_already_filed_is_refused_until_the_upload_names_what_it_re
     assert asked.json()["existing_report"]["doc_id"] == first["doc_id"]
     assert "already has a Report for FY2024-25: annual-report.pdf" in asked.json()["detail"]
     assert [r["doc_id"] for r in unchanged["reports"]] == [first["doc_id"]]
-    assert len(dispatched) == 3
+    assert len(await started.steps()) == 3
     assert second.status_code == 201, second.text
     assert third.status_code == 201, third.text
     v2, v3 = second.json()["report"], third.json()["report"]
@@ -250,7 +264,7 @@ async def test_a_year_already_filed_is_refused_until_the_upload_names_what_it_re
 
 
 async def test_a_report_read_onto_a_year_already_filed_waits_and_is_confirmed(
-    make_client, invitee, session_factory, store, dispatched
+    make_client, invitee, session_factory, store, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -288,7 +302,7 @@ async def test_a_report_read_onto_a_year_already_filed_waits_and_is_confirmed(
 
 
 async def test_the_same_bytes_again_is_the_same_report_and_starts_nothing(
-    make_client, invitee, dispatched
+    make_client, invitee, started
 ) -> None:
     body = pdf()
     async with make_client(invitee) as client:
@@ -302,12 +316,12 @@ async def test_the_same_bytes_again_is_the_same_report_and_starts_nothing(
     assert again.status_code == 200
     assert again.json()["report"]["doc_id"] == first.json()["report"]["doc_id"]
     assert (again.json()["created"], again.json()["ingestion_started"]) == (False, False)
-    assert len(dispatched) == 1
+    assert len(await started.steps()) == 1
     assert elsewhere.status_code == 409
 
 
 async def test_uploads_that_cannot_be_filed_are_refused_and_store_nothing(
-    make_client, invitee, dispatched
+    make_client, invitee, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -325,11 +339,11 @@ async def test_uploads_that_cannot_be_filed_are_refused_and_store_nothing(
     assert (bad_year.status_code, bad_type.status_code, not_ours.status_code) == (422, 422, 422)
     assert not_pdf.status_code == 415
     assert reports["reports"] == []
-    assert dispatched == []
+    assert await started.steps() == []
 
 
 async def test_a_report_is_deleted_from_within_its_company_only(
-    make_client, invitee, session_factory, dispatched
+    make_client, invitee, session_factory, started
 ) -> None:
     async with make_client(invitee) as client:
         company = await create_company(client)
@@ -348,6 +362,11 @@ async def test_a_report_is_deleted_from_within_its_company_only(
     assert listed[0]["report_count"] == 0
     assert [a for a, _, _ in await audit_actions(session_factory, doc_id)] == [
         "report.uploaded", "report.deleted"]
+    async with session_factory() as s:
+        recorded = set(await s.scalars(text(
+            "SELECT details->>'checksum' FROM audit_event "
+            "WHERE subject_type = 'report' AND subject_id = :d"), {"d": doc_id}))
+    assert len(recorded) == 1 and None not in recorded, "it names the PDF, as the upload does"
 
 
 async def test_a_company_is_created_with_its_sector_and_aliases_or_not_at_all(
@@ -375,7 +394,7 @@ async def test_a_company_is_created_with_its_sector_and_aliases_or_not_at_all(
 
 
 async def test_the_company_list_counts_each_fiscal_year_once_without_a_query_per_company(
-    make_client, invitee, session_factory, dispatched
+    make_client, invitee, session_factory, started
 ) -> None:
     from sqlalchemy import event
     from sqlalchemy.engine import Engine

@@ -18,6 +18,7 @@ import {
   startExtraction,
 } from "@/lib/api/v1client";
 import { filingsByYear, serverMessage } from "@/lib/extraction";
+import { useSendOnce } from "@/lib/sendOnce";
 import { Button, ErrorState, Search, Select, Skeleton, StatusPill } from "@/components/ui";
 import { Check } from "@/components/schemas/controls";
 
@@ -82,8 +83,10 @@ export function RunPanel({
   };
   const reset = () => setPlan(null);
   const planning = useMutation({ mutationFn: () => planExtraction(body), onSuccess: setPlan });
+  const sendOnce = useSendOnce();
   const starting = useMutation({
-    mutationFn: () => startExtraction(body),
+    // The request says "the draft" or "the latest", not which that is now.
+    mutationFn: () => sendOnce([body, draft ? schema.draft.revision : latest], (key) => startExtraction(body, key)),
     onSuccess: (accepted) => {
       setPlan(null);
       onStarted(accepted.run_id);

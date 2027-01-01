@@ -144,7 +144,8 @@ async def _advance(factory: SessionFactory, atlas: sdk.Atlas, correction_id: str
             resource=sdk.Resource("extracted_value", read_id), input=request,
         ) as attempt:
             try:
-                review_id = await _apply(factory, correction_id, epoch, str(attempt.action.id))
+                review_id = await _apply(
+                    factory, correction_id, read_id, epoch, str(attempt.action.id))
             except _TooLate:
                 attempt.mark_not_applied(reason="Started too late", retriable=True)
             except (_Superseded, RunRejected, DraftValue, ReadNotFound) as exc:
@@ -165,11 +166,13 @@ async def _advance(factory: SessionFactory, atlas: sdk.Atlas, correction_id: str
 
 
 async def _apply(
-    factory: SessionFactory, correction_id: str, epoch: int, action_id: str
+    factory: SessionFactory, correction_id: str, read_id: str, epoch: int, action_id: str
 ) -> str:
-    """The change, and the proof of it, in one transaction."""
+    """The change, and the proof of it, in one transaction. The value is locked before its
+    correction, as a deletion does."""
     async with factory() as s:
         repo = ExtractionRepository(s)
+        await repo.lock_read(read_id)
         row = await repo.correction(correction_id, lock=True)
         if row is None:
             raise _Superseded("the Report was deleted")
@@ -177,7 +180,6 @@ async def _apply(
             return row.review_id
         if row.epoch != epoch or row.status != "waiting":
             raise _TooLate
-        await repo.lock_read(row.read_id)
         latest = (await repo.latest_reviews([row.read_id])).get(row.read_id)
         if (latest.id if latest else None) != row.base_review_id:
             raise _Superseded("the value was reviewed again after this was requested")

@@ -1,6 +1,6 @@
 /** Pure readers over the three Financial Object Graph artifacts.
  *
- *  No fetching and no React, matching `lib/stages.ts`: the artifact bodies have
+ *  No fetching and no React, like `lib/filings.ts`: the artifact bodies have
  *  changed shape ten times across backend phases 2-6, and every change should
  *  break one focused test file rather than a component tree.
  *

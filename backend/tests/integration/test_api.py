@@ -98,6 +98,19 @@ async def client(make_client):
 
 
 @pytest.fixture
+async def admin(invitee, session_factory) -> None:
+    """Makes the Invitee that `client` is logged in as an admin."""
+    from fdi.modules.identity.repository import UserRepository
+
+    async with session_factory() as s:
+        users = UserRepository(s)
+        user = await users.get_by_email(invitee[0])
+        assert user is not None
+        await users.set_admin(user.id, admin=True)
+        await s.commit()
+
+
+@pytest.fixture
 def session_factory(migrated_engine):
     from fdi.infrastructure.db.engine import make_session_factory
 
@@ -297,14 +310,10 @@ async def test_accepted_request_id_reaches_the_synchronous_response_and_log(
     """The accepted id is real, not just validated; prove it survives to the
     two places that are synchronously true right after `POST /ping-job`.
 
-    Under the stage framework, `/ping-job` only creates a `document` row --
-    the row that carries a `correlation_id` column is `stage_run`, and that is
-    written by the worker, which this test does not run. So the id no longer
-    reaches Postgres synchronously (a document row does not carry a
-    correlation id at all). What IS still synchronously true, and still worth
-    pinning: the accepted `X-Request-ID` is echoed as `correlation_id` in the
-    202 body, and it appears in the `pipeline.queued` log line emitted before
-    the response is returned.
+    The id also reaches Postgres, on the queued step
+    (tests/integration/documents/test_dispatching.py). Pinned here: the accepted
+    `X-Request-ID` is echoed as `correlation_id` in the 202 body, and it appears in
+    the `pipeline.queued` log line emitted before the response is returned.
 
     `configure_logging()` here, in the test body, is load-bearing -- see
     `test_log_line_cannot_be_forged_through_the_header` below for why.
@@ -500,15 +509,59 @@ async def test_stale_reflects_recorded_runs(
     assert "ping" not in (await client.get(f"/docs/{doc_id}/stale")).json()["stale"]
 
 
-async def test_reprocess_dispatches_from_stage(client: AsyncClient, _alembic_applied) -> None:
+async def test_reprocess_dispatches_from_stage(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     doc_id = (await client.post("/ping-job")).json()["job_id"]
     r = await client.post(f"/docs/{doc_id}/reprocess?from=ping")
     assert r.status_code == 202
     assert r.json()["dispatched"] == ["ping"]
 
 
+async def test_reprocess_refuses_a_stage_that_does_not_exist(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
+    """It was accepted, and its message then failed in the worker."""
+    doc_id = (await client.post("/ping-job")).json()["job_id"]
+    r = await client.post(f"/docs/{doc_id}/reprocess?from=no-such-stage")
+    assert r.status_code == 422
+
+
+async def test_a_step_that_waits_to_be_tried_again_is_not_shown_as_failed(
+    client: AsyncClient, _alembic_applied, session_factory
+) -> None:
+    from fdi.modules.documents import RegistryRepository
+    from fdi.modules.documents.services.dispatching import postpone_step
+
+    doc_id = (await client.post("/ping-job")).json()["job_id"]
+    async with session_factory() as s:
+        step = await RegistryRepository(s).latest_run(doc_id, "ping")
+        assert await postpone_step(s, step.id, "no MinIO")
+        await s.commit()
+    stages = (await client.get(f"/documents/{doc_id}/stages")).json()["stages"]
+    assert stages == [{"name": "ping", "status": "queued", "error": None}]
+
+
+async def test_only_an_admin_starts_a_step_by_its_name(
+    client: AsyncClient, _alembic_applied, session_factory
+) -> None:
+    """It may cost money, and asks for no quota and no consent to the cost."""
+    from fdi.modules.documents.repositories.steps import StepRepository
+
+    pdf = f"PDF-NOT-AN-ADMIN-{uuid.uuid4()}".encode()
+    up = await client.post("/documents", files={"file": ("a.pdf", pdf, "application/pdf")})
+    doc_id = up.json()["id"]
+    for path in (f"/docs/{doc_id}/reprocess?from=ocr", f"/documents/{doc_id}/ocr",
+                 f"/documents/{doc_id}/semantic", f"/documents/{doc_id}/embedding",
+                 f"/documents/{doc_id}/graph_load"):
+        r = await client.post(path)
+        assert r.status_code == 403, (path, r.text)
+    async with session_factory() as s:
+        assert await StepRepository(s).open_run(doc_id) is None
+
+
 async def test_reprocess_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post(
         "/docs/00000000-0000-0000-0000-000000000000/reprocess?from=ping"
@@ -631,7 +684,7 @@ async def test_non_pdf_is_415(client: AsyncClient, _alembic_applied) -> None:
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied, admin) -> None:
     pdf = f"PDF-OCR-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -643,7 +696,7 @@ async def test_trigger_ocr_on_a_document(client: AsyncClient, _alembic_applied) 
 
 
 async def test_trigger_ocr_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/ocr")
     assert r.status_code == 404
@@ -654,7 +707,7 @@ async def test_trigger_ocr_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_applied, admin) -> None:
     pdf = f"PDF-SEMANTIC-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -666,7 +719,7 @@ async def test_trigger_semantic_on_a_document(client: AsyncClient, _alembic_appl
 
 
 async def test_trigger_semantic_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/semantic")
     assert r.status_code == 404
@@ -677,7 +730,9 @@ async def test_trigger_semantic_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_embedding_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_embedding_on_a_document(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     pdf = f"PDF-EMBEDDING-{uuid.uuid4()}".encode()
     up = await client.post(
         "/documents", files={"file": ("a.pdf", pdf, "application/pdf")}
@@ -689,7 +744,7 @@ async def test_trigger_embedding_on_a_document(client: AsyncClient, _alembic_app
 
 
 async def test_trigger_embedding_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/embedding")
     assert r.status_code == 404
@@ -700,7 +755,9 @@ async def test_trigger_embedding_unknown_document_is_404(
 # --------------------------------------------------------------------------
 
 
-async def test_trigger_graph_load_on_a_document(client: AsyncClient, _alembic_applied) -> None:
+async def test_trigger_graph_load_on_a_document(
+    client: AsyncClient, _alembic_applied, admin
+) -> None:
     pdf = f"PDF-GRAPHLOAD-{uuid.uuid4()}".encode()
     up = await client.post("/documents", files={"file": ("a.pdf", pdf, "application/pdf")})
     doc_id = up.json()["id"]
@@ -710,7 +767,7 @@ async def test_trigger_graph_load_on_a_document(client: AsyncClient, _alembic_ap
 
 
 async def test_trigger_graph_load_unknown_document_is_404(
-    client: AsyncClient, _alembic_applied
+    client: AsyncClient, _alembic_applied, admin
 ) -> None:
     r = await client.post("/documents/00000000-0000-0000-0000-000000000000/graph_load")
     assert r.status_code == 404
@@ -834,7 +891,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     """One fully-processed document (real chunks artifact + a real Document
     row), for exercising the route's Postgres join / resolve_chunks path --
     NOT the raw synthetic-vector shape /search's own test uses."""
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -847,6 +904,7 @@ async def _seed_processed_doc(session_factory, store) -> dict[str, object]:
     from fdi.modules.documents.stages.semantic import SemanticStage
     from fdi.modules.documents.stages.structure import StructureStage
     from fdi.modules.retrieval.stages.chunks import ChunksStage
+    from tests.support.run_stage import run_stage
 
     doc_key = f"annual-{uuid.uuid4()}"
     doc = await intake_document(
@@ -1089,7 +1147,7 @@ class _SequencedEmbeddingClient:
 async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     """Three fully-processed documents: A, B near-identical (cosine ~0.99),
     C orthogonal to both -- same numbers as test_resolve_entities.py."""
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.domain.semantic import SectionType
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -1106,6 +1164,7 @@ async def resolved_corpus_via_api(session_factory, store) -> dict[str, str]:
     from fdi.modules.documents.stages.structure import StructureStage
     from fdi.modules.retrieval.stages.chunks import ChunksStage
     from fdi.modules.retrieval.stages.embedding import EmbeddingStage
+    from tests.support.run_stage import run_stage
 
     reg = StageRegistry()
     reg.register(OcrStage())
@@ -1257,11 +1316,12 @@ async def test_entities_resolve_valid_shape_with_no_corpus_setup(
 
 @pytest.fixture
 async def doc_with_numeric_table(session_factory, store) -> str:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-pdf-body-{uuid.uuid4()}\n".encode(),
@@ -1389,11 +1449,12 @@ async def two_version_doc_key_via_api(session_factory, store) -> str:
     version 1 revenue FY24=12,345, version 2 revenue FY25=15,000). Mirrors
     doc_with_numeric_table's OCR shape (RT-6, immediately above) but run
     TWICE under one doc_key to exercise RT-7's cross-version comparison."""
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
     from fdi.modules.documents.stages.structure import StructureStage
+    from tests.support.run_stage import run_stage
 
     def _ocr(header: str, value: str) -> FakeOcrClient:
         return FakeOcrClient({
@@ -1633,7 +1694,7 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.agents.dependencies import get_agent_client
     from fdi.modules.agents.domain.responses import AgentResponse, ToolCall
     from fdi.modules.agents.ports import FakeAgentClient
-    from fdi.modules.documents import BasisStage, DagResolver, intake_document, run_stage
+    from fdi.modules.documents import BasisStage, DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.ports.semantic import FakeSemanticClient
@@ -1648,6 +1709,7 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
     from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
     from fdi.modules.retrieval.ports.vector import FakeVectorStore
     from fdi.modules.retrieval.stages.chunks import ChunksStage
+    from tests.support.run_stage import run_stage
 
     marker = uuid.uuid4().hex
     reg = StageRegistry()
@@ -1736,10 +1798,11 @@ async def test_ask_returns_cited_answer_with_fake_agent_client_override(
 async def test_document_cost_endpoint_returns_priced_breakdown(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),
@@ -1786,10 +1849,11 @@ async def test_document_cost_endpoint_404s_for_unknown_document(
 async def test_document_cost_events_endpoint_returns_raw_priced_rows(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),
@@ -1838,10 +1902,11 @@ async def test_document_cost_events_endpoint_404s_for_unknown_document(
 async def test_costing_endpoint_lists_document_by_spend_descending(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     reg = StageRegistry()
     reg.register(OcrStage())
@@ -1896,10 +1961,11 @@ async def test_costing_endpoint_lists_document_by_spend_descending(
 async def test_analytics_reports_total_cost_inr(
     client: AsyncClient, _alembic_applied, session_factory, store
 ) -> None:
-    from fdi.modules.documents import DagResolver, intake_document, run_stage
+    from fdi.modules.documents import DagResolver, intake_document
     from fdi.modules.documents.pipeline.registry import StageRegistry
     from fdi.modules.documents.ports.ocr import FakeOcrClient
     from fdi.modules.documents.stages.ocr import OcrStage
+    from tests.support.run_stage import run_stage
 
     doc = await intake_document(
         pdf=f"%PDF-1.7\n%fake-{uuid.uuid4()}\n".encode(),

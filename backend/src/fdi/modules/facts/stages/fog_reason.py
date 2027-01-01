@@ -19,6 +19,7 @@ from typing import cast
 
 from fdi.modules.documents import REGISTRY, StageContext
 from fdi.modules.facts.domain.fog.reason import reason
+from fdi.modules.facts.stages.taxonomy import needed_taxonomy
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.serialization import canonical_json_bytes
 
@@ -47,7 +48,7 @@ class FogReasonStage:
     async def run(self, ctx: StageContext) -> object:
         fog = cast(Mapping[str, object], await ctx.read("fog_objects"))
         mapping = cast(Mapping[str, object], await ctx.read("fog_mapping"))
-        schema = cast(Mapping[str, object], ctx.services.get("schema") or {})
+        schema = needed_taxonomy(ctx)
         return build_reasoning(fog, mapping, schema)
 
     def key_material(self, services: Mapping[str, object]) -> str:

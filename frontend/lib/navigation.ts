@@ -3,7 +3,7 @@
  *  path under them. Pure data and functions, so the sidebar, the command
  *  palette, the breadcrumbs and their tests agree on one list. */
 
-import { Building2, History, type LucideIcon, MessagesSquare, SlidersHorizontal, TableProperties } from "lucide-react";
+import { Activity, Building2, History, type LucideIcon, MessagesSquare, SlidersHorizontal, TableProperties } from "lucide-react";
 
 export interface Section {
   href: string;
@@ -30,6 +30,7 @@ export const SECTIONS: readonly Section[] = [
 /** Sections only an admin sees. */
 export const ADMIN_SECTIONS: readonly Section[] = [
   { href: "/prompts", label: "Prompts & models", icon: SlidersHorizontal },
+  { href: "/processing", label: "Processing", icon: Activity },
 ] as const;
 
 export const NAV_GROUPS: readonly NavGroup[] = [
@@ -98,6 +99,8 @@ export function breadcrumbsFor(pathname: string): Crumb[] {
     crumbs.push({ label: "Conversation" });
   } else if (parts[0] === "schemas" && parts[1]) {
     crumbs.push({ label: "Schema", schemaId: parts[1] });
+  } else if (parts[0] === "processing" && parts[1]) {
+    crumbs.push({ label: "Batch" });
   }
 
   // The last crumb is the page itself: not a link.

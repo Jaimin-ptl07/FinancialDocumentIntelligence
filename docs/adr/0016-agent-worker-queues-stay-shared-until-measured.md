@@ -19,6 +19,8 @@ Design §15 proposed separate `fdi.extraction` and `fdi.reporting` worker queues
   - Agent concurrency is bounded per Invitee (T7: concurrent-job cap) and by `FDI_AGENT_WORKER_CONCURRENCY`.
   - The Gated demo's expected concurrency is a handful of runs.
 
+- **This is about Agent work only.** The steps of Reports can have two queues of their own, also off until measured ([ADR-0031](0031-report-steps-are-leased-and-dispatched-from-postgres.md)).
+
 ## Consequences
 
 - No new compose service or queue route.

@@ -273,14 +273,14 @@ its checksum key. This verifies every one of those objects made it across:
 
 ### 5d. Rebuild the vector tier
 
-The restored rows say `index` is done, and its receipts are in the bucket — so simply
-re-dispatching it would be a cache hit that writes nothing into the new, empty Milvus.
-`fdi-mirror replay` deletes just those receipts and re-dispatches `index`, reusing the mirrored
+The restored rows say `index` is done, but the new Milvus is empty.
+`fdi-mirror replay` deletes the receipts of `index` and queues it again, reusing the mirrored
 embeddings (no Azure cost). It is the only stage that writes outside the bucket and Postgres, and
 nothing in the DAG runs after it, so re-running `embedding` itself is unnecessary. (The
-structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway (e.g. the broker
-is unreachable), `check` reports the receipts it already deleted as `MISSING` — run `replay`
-again and it re-dispatches every one of them.
+structure graph needs nothing here: its `graph_node`/`graph_edge` rows came with the dump.) Replay is safe to repeat: if it stops partway, `check`
+reports the receipts it already deleted as `MISSING` — run `replay` again and it queues every
+one of them. It returns once all are queued in Postgres, broker or no broker; the workers and
+`outbox-relay` then run `FDI_STEP_LIMIT_TOTAL` (2) at a time.
 
 - [ ] Preview, then run:
       ```bash
@@ -302,8 +302,7 @@ again and it re-dispatches every one of them.
       `GET /api/documents/<doc_id>/graph/structure` returns sections for a mirrored Report (§8
       shows how to get a token). If a Report's graph is missing, reload it from its stored
       `graph` artifact (no Azure): `dc exec worker fdi-graph backfill --dry-run`, then
-      `dc exec worker fdi-graph backfill` (`--force` also re-runs Reports that already have a
-      `graph_load` receipt).
+      `dc exec worker fdi-graph backfill`. It loads every Report's graph again.
 - [ ] Remove the bundle from the VM once 5c and 5d pass: `sudo rm -rf mirror fdi-mirror.tgz`.
 
 ---
@@ -322,6 +321,11 @@ The dump carried over the dev box's accounts.
       ```bash
       dc exec api fdi-admin create-user --email you@example.com
       dc exec api fdi-admin create-user --email invitee@example.org
+      ```
+- [ ] Make **your own** account an admin, and no Invitee's. Starting a step by its name, retrying
+      stopped steps and the page Processing are for admins; without this they answer 403:
+      ```bash
+      dc exec api fdi-admin grant-admin --email you@example.com
       ```
 
 ---
@@ -438,11 +442,12 @@ When every box is ticked, send the invitations.
 | Status | `dc ps` |
 | Logs (host journal, retention per §1) | Recent: `dc logs -f --since 1h api worker` (Docker's local cache — small, and lost on recreate). Anything older: `journalctl CONTAINER_NAME=fdi-worker-1 --since -7d` |
 | Log retention depth | `journalctl --disk-usage`; oldest kept line: `journalctl -o short-iso \| head -1` — should reach ≥ 14 days back once the box is that old |
-| Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d` |
+| Upgrade to a new commit | `git fetch && git checkout <sha>`, set `IMAGE_TAG=sha-<short>` in `.env`, `dc pull && dc up -d`. To the release with migrations 0041 to 0048: by [its own list](release-checklist.md#steps-of-reports-sent-from-postgres-216), everything stopped first |
 | Revoke an Invitee | `dc exec api fdi-admin deactivate-user --email <x>` (refresh refused at once; access token expires ≤ 15 min) |
 | Re-verify storage | `dc exec api fdi-mirror check` |
-| Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; `--force` re-runs Reports that already have a v3 receipt) |
-| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG` |
+| Reload structure graphs (ADR-0026) | `dc exec worker fdi-graph backfill [--dry-run] [--force]` (from the stored `graph` artifacts; it can be repeated, and `--force` is not needed) |
+| A Report or a Batch does not move on, a step stopped, a service is away, more steps at once | [report-processing.md](report-processing.md) |
+| Roll back | restore the §9 snapshot, or check out the previous SHA and set its `IMAGE_TAG`. To a release before #216, first run the steps under "Roll back" in [release-checklist.md](release-checklist.md): steps that are queued in Postgres would otherwise stay there |
 
 ## Upgrading a host that ran Neo4j (ADR-0026, #133)
 
@@ -464,13 +469,14 @@ On a host deployed before that change:
 
 **Services.** The agent system adds two:
 - `agent-worker` runs Agent runs from queue `fdi.agent`; size it with `FDI_AGENT_WORKER_CONCURRENCY`.
-- `outbox-relay` (`fdi-agent relay`) publishes queued work, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
+- `outbox-relay` (`fdi-agent relay`) publishes queued work, sends the steps of Reports and recovers the lost ones, re-dispatches runs whose worker was lost, purges checkpoints, summarises old run activity and checks the alerts every minute.
 
 **Deploy step.** `migrate` runs `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry`. All are idempotent. `seed-registry` seeds the prompt/model registry from code; prod seeds no code drafts. Changing a prompt or model, promoting it from local and rolling it back: [LLM observability, Changing prompts and models](llm-observability.md#changing-prompts-and-models) (ADR-0025).
 
 | Task | Command |
 |---|---|
-| Health of the agent system | `dc exec api fdi-agent health`: prints stuck runs, the outbox backlog, the failure rate and today's spend; exits 1 if any alert holds |
+| Health of the agent system | `dc exec api fdi-agent health`: prints stuck runs, the outbox backlog, the failure rate, today's spend and the alerts on Reports (next row); exits 1 if any alert holds |
+| Alerts `stopped_steps`, `service_unavailable`, `processing_backlog` | [report-processing.md, Alerts](report-processing.md#alerts) |
 | Outbox relay alive | `dc logs --since 10m outbox-relay` shows `outbox.published` and no repeated `outbox.relay_tick_failed`; `fdi-agent health` shows no `outbox_backlog` |
 | A run looks stuck | `fdi-agent health` lists stuck run ids. If its worker died, the relay re-dispatches it within one lease (`FDI_AGENT_LEASE_SECONDS`) and it resumes from its checkpoint. If its worker is alive but wedged, run `dc exec api fdi-agent fail-run <run_id> --reason "<why>"`. The Invitee sees the run failed and can resume it. |
 | Resume a failed run (for an Invitee) | `POST /api/v1/agent-runs/{run_id}/resume` as that Invitee. Runs whose checkpoints were purged (after `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`) cannot be resumed. |

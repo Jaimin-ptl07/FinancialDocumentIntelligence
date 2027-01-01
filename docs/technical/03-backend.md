@@ -87,8 +87,8 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 | **audit** | Append-only audit log written in the same transaction as the change (ADR-0018); `@audited` route decorator; `fdi-audit backfill` | `audit/domain/events.py`, `audit/dependencies.py`, `audit/repositories/` | `audit_event` |
 | **llmops** | Prompt and model registry: drafts, eval gate, admin approval, rollback, promotion between environments; run quality | `llmops/services/{resolver,gate,promotion,seed,rules}.py`, `llmops/domain/{gate,model_config,model_prices,run_quality}.py` | `llm_prompt_version`, `llm_model_config`, `llm_eval_run` |
 | **usage** | OCR and LLM usage ledger, INR pricing, per-user daily spend cap, daily quota counters | `usage/service.py`, `usage/repository.py` | `ocr_usage_event`, `llm_usage_event`, `daily_quota` |
-| **jobs** | API jobs, admission (`submit_job`), per-user limits, transactional outbox, leases, `StageDispatcher` | `jobs/{submission,limits,outbox,leases,dispatch,service}.py` | `api_job`, `outbox_event` |
-| **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run` |
+| **jobs** | API jobs, admission (`submit_job`), per-user limits, transactional outbox, leases, the facts task's sender | `jobs/{submission,limits,outbox,leases,dispatch,service}.py` | `api_job`, `outbox_event` |
+| **documents** | Report intake, artifact keys, the stage framework, document-level stages, costing routes | `documents/pipeline/`, `documents/services/intake.py`, `documents/domain/`, `documents/stages/` | `document`, `stage_run`, `service_health` |
 | **companies** | Company registry keyed by CIN (ADR-0003), name resolution, filings, Report erase, Workspaces, the `issuer` stage | `companies/services/{registry,resolution,filings,workspaces}.py`, `companies/stages/issuer.py` | `company`, `company_identifier`, `company_change`, `report_link_change`, `workspace`, `workspace_company` |
 | **facts** | Financial Object Graph (FOG) stages and rules, taxonomy and Concepts, the Financial facts projection, Metrics, comparisons | `facts/domain/fog/`, `facts/domain/{projection,financial_facts,calculation,comparison}.py`, `facts/service.py` | `concept`, `financial_projection`, `financial_observation`, `financial_fact`, `financial_validation` |
 | **retrieval** | `RetrievalService` and Evidence, Milvus vector store, Postgres structure graph, chunk/embedding/index/graph-load stages | `retrieval/services/unified.py`, `retrieval/infrastructure/{milvus,postgres_graph}.py`, `retrieval/ports/` | `graph_node`, `graph_edge` |
@@ -113,8 +113,8 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
   (best-effort `ensure_bucket`); `BgeEmbeddingClient`, `MilvusVectorStore.from_settings`
   (may be `None` when unconfigured or down), `PostgresGraphStore`; the Azure agent and
   extractor clients; a best-effort import of the standard Extraction schema if the
-  database has none; the `DagResolver`; `StageDispatcher`, `OutboxDispatcher`
-  (publishing `fdi.run_agent` / `fdi.run_job`) and `FactProjectionDispatcher`; the
+  database has none; the `DagResolver`; `StepDispatcher` and `OutboxDispatcher`
+  (publishing `fdi.run_agent` / `fdi.run_job`); the
   agent budget and graph catalogue (`research/graphs.py::default_graphs`); the
   `RunEventNotifier` (one Postgres `LISTEN` for SSE wake-ups); the `LlmRegistry`
   resolver (listens for registry `NOTIFY`); eval `CANDIDATES`; `RateLimits` (daily
@@ -138,9 +138,10 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 - Config: prefork only (pool set on the compose command line), `worker_concurrency =
   FDI_WORKER_CONCURRENCY` (never a `--concurrency` flag; the `agent-worker` service maps
   `FDI_AGENT_WORKER_CONCURRENCY` onto it), `task_acks_late`,
-  `task_reject_on_worker_lost`, prefetch 1, `worker_max_tasks_per_child=50`, JSON only,
+  `task_reject_on_worker_lost` (not for `fdi.run_step`: Postgres is its queue), prefetch 1, `worker_max_tasks_per_child=50`, JSON only,
   UTC.
-- Queues: default `celery` (stages, projections, API jobs) and `fdi.agent` (routed:
+- Queues: default `celery` (stages, projections, API jobs), `fdi.azure` and `fdi.steps` for
+  the stages when `FDI_SPLIT_LANES` is on (off by default), and `fdi.agent` (routed:
   `task_routes = {"fdi.run_agent": {"queue": "fdi.agent"}}`). `fdi.run_agent` has soft
   and hard time limits (`FDI_AGENT_SOFT_TIME_LIMIT_SECONDS` 1200 /
   `FDI_AGENT_TIME_LIMIT_SECONDS` 1260) above every run's own wall-clock budget.
@@ -149,8 +150,9 @@ Lowest first. Tables are the module's own ORM tables (`M/<m>/models.py`).
 
 | Task | What it runs |
 |---|---|
-| `fdi.run_stage(doc_id, stage_name)` | `run_stage` for one stage, then enqueues each successor. After `issuer` it files the Report under its Company; after `issuer` or `fog_reason` it projects Financial facts. Both side steps log and never fail the stage. |
-| `fdi.project_facts(doc_id, force)` | Re-projects one Report's facts outside the DAG (after re-filing, a Fiscal-year correction, or a backfill). |
+| `fdi.run_step(step_id)` | One queued step of a Processing run (`pipeline/step.py`), then sends the steps that are due. Its hard time limit comes with the message: OCR 30 min, `semantic` 4 h, others 1 h. Filing the Report (`company_link`) and storing its Financial facts (`facts`) are steps too. |
+| `fdi.run_stage(doc_id, stage_name)` | For messages sent before #216, and for one release only: turns each into a request. |
+| `fdi.project_facts(doc_id, force)` | Re-projects one Report's facts outside its steps. Nothing publishes it now: it is kept for messages already sent, and for use by hand. |
 | `fdi.run_job(job_id)` | One API job, dispatched by kind from `JOB_HANDLERS`: `ask`, `eval`, `llm_eval`, `extraction`, `research_report`. The retired kinds `extract` and `factsheet` (#62) end `failed` with a message. |
 | `fdi.run_agent(run_id, dispatch_version)` | One Agent run on the agent runtime (section 9). |
 
@@ -167,12 +169,12 @@ Pinned in `snapshots/console_scripts.json`; declared in `backend/pyproject.toml`
 | Script | Subcommands |
 |---|---|
 | `fdi-admin` | `create-user --email [--password]` (prints a generated password once), `grant-admin`, `revoke-admin`, `deactivate-user`, `activate-user`, `list-users` |
-| `fdi-agent` | `setup-checkpoints`, `seed-registry`, `registry-export`, `registry-import`, `relay`, `purge-checkpoints`, `purge-activity`, `fail-run`, `health`, `costs`, `setup-langfuse`, `purge-langfuse` |
+| `fdi-agent` | `setup-checkpoints`, `seed-registry`, `registry-export`, `registry-import`, `relay`, `purge-checkpoints`, `purge-activity`, `fail-run`, `close-open-steps`, `health`, `costs`, `setup-langfuse`, `purge-langfuse` |
 | `fdi-facts` | `seed-concepts`, `project`, `backfill`, `export`, `rebuild` (needs `--yes`) |
 | `fdi-mirror` | `check` (every recorded artifact and source is in the store), `replay` (rebuild Milvus by re-running `index`) |
-| `fdi-retrieval` | `reindex [--dry-run]` (publish `index` for every Report into the configured collection) |
-| `fdi-graph` | `backfill [--dry-run] [--force]` (publish `graph_load` for every Report with a completed `graph`) |
-| `fdi-companies` | `backfill` |
+| `fdi-retrieval` | `reindex [--dry-run]` (queue `index` for every Report into the configured collection) |
+| `fdi-graph` | `backfill [--dry-run] [--force]` (queue `graph_load` for every Report with a completed `graph`) |
+| `fdi-companies` | `backfill` (file each Report, or queue its `issuer` and `company_link` steps) |
 | `fdi-schemas` | `import-standard` |
 | `fdi-audit` | `backfill` |
 
@@ -195,8 +197,22 @@ class Stage(Protocol):
 `StageContext` gives `read(stage)` (an upstream artifact), `read_source()` (the PDF
 bytes) and `services` (injected clients: OCR, semantic, extractor, embedder, vector and
 graph stores, the taxonomy schema, the pinned LLM versions, a usage accumulator). A
-stage has no database session. `run_stage` ([`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py))
-owns everything else:
+stage has no database session.
+
+The live pipeline runs a stage through `run_step`
+([`step.py`](../../backend/src/fdi/modules/documents/pipeline/step.py)): a `queued`
+`stage_run` row is claimed under a lease (`FDI_STEP_LEASE_SECONDS`), renewed while the
+stage works, and ended in one transaction with its charges and the rows it makes due.
+[`dispatching.py`](../../backend/src/fdi/modules/documents/services/dispatching.py) sends
+due rows to workers, at most `FDI_STEP_LIMIT_TOTAL` at once, and recovers lost ones. A
+step that fails is tried again after a wait, or stops, by kind of failure
+([`failures.py`](../../backend/src/fdi/modules/documents/pipeline/failures.py),
+[`retries.py`](../../backend/src/fdi/modules/documents/services/retries.py)). While
+a service it needs is away, a step waits and uses no attempt
+([`health.py`](../../backend/src/fdi/modules/documents/domain/health.py)). The
+claim checks the limit and the services too, because messages sent earlier may wait. The
+input hash, the key and the usage below are
+[`run.py`](../../backend/src/fdi/modules/documents/pipeline/run.py)'s:
 
 1. **Input hash.** Root stage: hash of the document checksum. Derived stage: hash of
    its declared deps' recorded output hashes, in declared order, mixed with
@@ -213,21 +229,21 @@ owns everything else:
 5. **Miss**: `stage.run(ctx)`, reject NaN/Inf, `put_json`, record. OCR writes an
    `ocr_usage_event`; every LLM call the stage reported becomes an `llm_usage_event`,
    flushed on success and failure.
-6. Return `resolver.successors(name)`; the Celery wrapper enqueues each. One dispatch
-   chains the whole DAG.
+6. Return `resolver.successors(name)`. (`run_step` queues them instead: one request
+   carries the whole DAG.)
 
 Bumping a stage's `version` is the re-run mechanism: every document misses on the new
 key. Staleness (`DagResolver.stale`, `GET /docs/{id}/stale`) is computed from recorded
-run facts only. `POST /docs/{id}/reprocess?from=<stage>` dispatches one stage, plus
+run facts only. `POST /docs/{id}/reprocess?from=<stage>` (admins only) queues one stage, plus
 any stage it needs whose own re-run failed or was lost, and the successors follow.
 
 Ingestion starts with `POST /api/v1/companies/{id}/reports` (which dispatches `ocr`) or
-the legacy `POST /documents` + `POST /documents/{id}/ocr`. Progress:
+the legacy `POST /documents` + `POST /documents/{id}/ocr` (admins only). Progress:
 `GET /documents/{id}/stages`.
 
 ## 5. Stage catalogue
 
-23 stages (including the test stage `ping`), from
+25 stages (including the test stage `ping`), from
 [`snapshots/stages.json`](../../backend/tests/unit/architecture/snapshots/stages.json).
 Depth = longest path from a root. Versions are the current class attributes.
 
@@ -246,16 +262,18 @@ Depth = longest path from a root. Versions are the current class attributes.
 | 4 | `quality` | 3 | documents | ast, ontology, structure | AST, table-shape and BS/P&L/CF reconciliation checks | none |
 | 4 | `graph_load` | 3 | retrieval | graph | replaces the Report's rows in Postgres `graph_node`/`graph_edge`; ids `{doc_id}:{bare}` | Postgres |
 | 5 | `basis` | 2 | documents | ast, provenance | standalone / consolidated page regions (SA 700, notes and LODR anchors) | none |
-| 5 | `issuer` | 3 | companies | ast, provenance | CIN, Fiscal year and period, name candidates; the worker then files the Report under its Company | none |
+| 5 | `issuer` | 3 | companies | ast, provenance | CIN, Fiscal year and period, name candidates | none |
 | 5 | `knowledge` | 2 | documents | ontology, quality, semantic | one consolidated per-document record | none |
 | 6 | `chunks` | 4 | retrieval | ast, basis, provenance, semantic, structure | section chunks `s{i}` and table cards `t{i}` tagged with basis | none |
 | 6 | `statement_index` | 4 | facts | basis, ocr, structure | per-basis statement faces found by table-content anchors | none |
 | 6 | `note_index` | 3 | facts | basis, ocr, structure | per-basis note-reference index (ref → page) | none |
+| 6 | `company_link` | 1 | companies | issuer | an effect: files the Report under its Company | Postgres |
 | 7 | `embedding` | 2 | retrieval | chunks | one 384-dim vector per chunk | local BGE-small |
 | 7 | `fog_objects` | 6 | facts | note_index, ocr, statement_index, structure | the deterministic FOG: statements, notes, LineItems, CONTAINS/REFERENCES edges | none |
 | 8 | `index` | 4 | retrieval | basis, chunks, embedding | Milvus upsert with metadata `text`, `doc_id`, `section_type`, `page`, `basis`, `kind` | Milvus |
 | 8 | `fog_mapping` | 11 | facts | fog_objects | `MAPS_TO` edges LineItem → taxonomy Concept (memory → lexical → model) | Azure OpenAI (the only billed FOG stage) |
 | 9 | `fog_reason` | 4 | facts | fog_mapping, fog_objects | arbitrate, compose, validate, calibrate confidence, coverage | none |
+| 10 | `facts` | 1 | facts | company_link, fog_reason | an effect: stores the Observations and Financial facts | Postgres |
 
 Stage classes live in `M/<module>/stages/<name>.py` (`graph_load` is `graphload.py`).
 An unconfigured optional backend (Milvus) makes `index` record a skip receipt rather
@@ -301,10 +319,9 @@ and Invitee-accepted or corrected Extracted values (`extraction_accepted` /
 OCR cells and kept only when it parses back to the graph's value. Values are exact
 decimals.
 
-When it runs: the worker calls `project_document` after `issuer` or `fog_reason`
-(whichever completes second can project: it needs both the reasoning artifact and the
-Report's Company and Fiscal year), `fdi.project_facts` re-projects after a re-filing or
-Fiscal-year correction, and `fdi-facts project|backfill|rebuild` cover operations.
+When it runs: the `facts` step calls `project_document` after both `fog_reason` and
+`company_link` (it needs the reasoning artifact and the Report's Company and Fiscal year),
+a re-filing or Fiscal-year correction asks for that step again (`M/facts/requests.py`), and `fdi-facts project|backfill|rebuild` cover operations.
 
 **Selection** (`facts/domain/financial_facts.py::select_facts`), per Company × Concept ×
 Fiscal year × basis, only each Report's latest Document version:
@@ -538,7 +555,9 @@ Research chat streams only text that passed the policy (ADR-0019).
   model configs (`llm_model_config`, with per-model prices). `LlmRegistry.pin()`
   (`services/resolver.py`) returns the live versions, cached and invalidated by a Postgres
   `NOTIFY`, and falls back to the in-code prompts and the settings model, never to a
-  draft. Runs and model-calling stages pin versions at start.
+  draft. Runs and model-calling stages pin versions at start. A step that is paid for does
+  not begin with that fallback, as its saved answers would not match: it waits, and uses no
+  attempt (`body_services`, `pipeline/run.py`).
 - **Lifecycle**: draft → eval → admin approval → live; rollback. The gate
   (`domain/gate.py::EVAL_FOR`) maps each Operation to an eval: an S1 benchmark subset
   for the agent operations, a FOG eval over TCS/RIL/REMC for `fog.mapping`, review-only
@@ -565,7 +584,7 @@ Research chat streams only text that passed the policy (ADR-0019).
   `/jobs/{id}/usage`, `/api/v1/usage/today`; CLI `fdi-agent costs`.
 - **Limits** (`M/jobs/limits.py`, `M/usage/service.py`). Per user: daily job quota
   shared by the expensive routes (`FDI_RATE_LIMIT_JOBS_PER_DAY` 50), upload quota
-  (`..._UPLOADS_PER_DAY` 20), jobs in flight (`..._MAX_CONCURRENT_JOBS` 1), and a daily
+  (`..._UPLOADS_PER_DAY` 20), retries (`..._RETRIES_PER_DAY` 20), jobs in flight (`..._MAX_CONCURRENT_JOBS` 1), and a daily
   INR spend cap (`FDI_DAILY_COST_CAP_INR` 500) checked at submit and converted to a token
   allowance for each run. Refusals are 429s (`daily_quota`, `concurrency`,
   `daily_cost_cap`). Quota counters are in Postgres (`daily_quota`).

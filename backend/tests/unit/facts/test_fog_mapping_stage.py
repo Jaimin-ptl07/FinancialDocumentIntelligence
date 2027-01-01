@@ -3,7 +3,13 @@ tiers could not settle."""
 
 from collections.abc import Mapping
 
+import pytest
+
+from fdi.modules.documents import FailureKind
+from fdi.modules.documents.pipeline.failures import classify
 from fdi.modules.extraction.services.extractor.prompting import FakeExtractorClient
+from fdi.shared.llm.paid import CallsFailed
+from tests.unit.documents.test_failures import from_openai
 
 _SCHEMA = {
     "modules": [{
@@ -151,7 +157,7 @@ async def test_a_failing_llm_call_degrades_only_that_unit():
         calls: list[tuple[str, str]] = []
 
         def extract(self, *, system: str, user: str, meta: object = None):
-            raise RuntimeError("azure is down")
+            raise from_openai(401)
 
     body = await _run(Boom())
     # The lexical tier still produced its edge.
@@ -172,7 +178,7 @@ async def test_a_failing_call_is_attempted_but_not_billed():
         calls: list[tuple[str, str]] = []
 
         def extract(self, *, system: str, user: str, meta: object = None):
-            raise RuntimeError("azure is down")
+            raise from_openai(401)
 
     body = await _run(Boom())
     d = body["diagnostics"]["consolidated"]
@@ -180,25 +186,19 @@ async def test_a_failing_call_is_attempted_but_not_billed():
     assert d["llm_calls_billed"] == 0
 
 
-async def test_a_result_without_usage_degrades_the_unit_not_raises():
-    """Decision 10: `result.usage` used to be read OUTSIDE the model call's
-    try/except, so a client returning a malformed result -- `.data` present,
-    `.usage` missing entirely -- raised past the guard instead of degrading
-    just this unit."""
+async def test_a_malformed_result_is_an_error_of_ours():
+    """A client whose result has no `.usage` is a bug. The step says so, as every call
+    failed by it, and stores no mapping."""
     class NoUsageResult:
         data = {"1": "FACEXP"}
-        # deliberately no `.usage` attribute
 
     class NoUsageClient:
         def extract(self, *, system: str, user: str, meta: object = None):
             return NoUsageResult()
 
-    body = await _run(NoUsageClient())
-    entry = next(
-        u for u in body["bases"]["consolidated"]["unmapped"]
-        if u["label"] == "Facility expenses"
-    )
-    assert entry["reason"] == "model_call_failed"
+    with pytest.raises(CallsFailed) as failed:
+        await _run(NoUsageClient())
+    assert classify(failed.value, "fog_mapping").kind is FailureKind.CODE_ERROR
 
 
 async def test_prompt_candidates_dropped_is_recorded_when_the_cap_bites():
@@ -340,7 +340,7 @@ async def test_a_refusal_and_an_outage_are_distinguishable():
         calls: list[tuple[str, str]] = []
 
         def extract(self, *, system: str, user: str, meta: object = None):
-            raise RuntimeError("azure is down")
+            raise from_openai(401)
 
     refused = build_mapping(
         _FOG, _SCHEMA,

@@ -11,7 +11,6 @@ from fdi.modules.documents import (
     DagResolver,
     RegistryRepository,
     intake_document,
-    run_stage,
 )
 from fdi.modules.documents.domain.keys import artifact_key, derived_input_hash
 from fdi.modules.documents.domain.semantic import SectionType
@@ -30,6 +29,7 @@ from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
 from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
+from tests.support.run_stage import run_stage
 
 pytestmark = pytest.mark.integration
 
@@ -126,7 +126,8 @@ async def test_index_stage_chains_off_embedding_and_chunks_and_caches(
     )
     index_services = {"vector_store": fake_store}
     await run_stage(stage_name="index", run_id=str(uuid.uuid4()), services=index_services, **common)
-    # Second run: content-addressed cache hit -- must NOT call the fake store twice.
+    # Second run: `run_stage` takes the stored receipt. A step (`run_step`) does not: see
+    # `IndexStage.reuses_result`.
     await run_stage(stage_name="index", run_id=str(uuid.uuid4()), services=index_services, **common)
     assert fake_store.calls == 1
 

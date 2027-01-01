@@ -38,7 +38,9 @@ committed OpenAPI document [`frontend/lib/api/v1-openapi.json`](../../frontend/l
   on every `/auth/refresh`. There is no sign-up route; users are created with
   `fdi-admin create-user`.
 - Admin-only: every `/api/v1/admin/llm-registry/...` route takes `AdminUserDep`
-  (403 unless the user's admin flag is set, `fdi-admin grant-admin`). The audit log
+  (403 unless the user's admin flag is set, `fdi-admin grant-admin`). So do the five routes
+  that start a step by its name (`/docs/{id}/reprocess` and the triggers below
+  `/documents/{id}/`): they cost money without a quota or a question. The audit log
   returns everyone's events to an admin and only the caller's own events to others.
 
 ### Errors: RFC 9457 problem+json
@@ -104,8 +106,8 @@ frontend reads them with `fetch`, not `EventSource`, so it can send the Bearer t
 - The 45 unversioned routes are the original pipeline, retrieval, extraction and
   evaluation surface (`/documents`, `/retrieve`, `/ask`,
   `/schema`, `/eval`, ...). They remain, behind the same token gate, and are used by
-  scripts and tests. Note `POST /documents` does **not** start processing; call
-  `POST /documents/{id}/ocr`. Uploading into a Company
+  scripts and tests. Note `POST /documents` does **not** start processing; an admin
+  calls `POST /documents/{id}/ocr`. Uploading into a Company
   (`POST /api/v1/companies/{id}/reports`) dispatches OCR itself.
 
 ### No Swagger UI; OpenAPI is generated offline
@@ -168,15 +170,15 @@ Listed in registration order within each group (the order FastAPI matches in).
 | Method | Path | Success | Owner | Notes |
 |---|---|---|---|---|
 | GET | `/docs/{doc_id}/stale` | 200 | `documents/router` | stale stages, from recorded run facts only |
-| POST | `/docs/{doc_id}/reprocess` | 202 | `documents/router` | `?from=<stage>`; successors chain themselves |
+| POST | `/docs/{doc_id}/reprocess` | 202 | `documents/router` | admins only; `?from=<stage>`; what depends on it follows; 422 for an unknown stage |
 | POST | `/documents` | 201 | `documents/router` | legacy upload (PDF, size cap, checksum dedup); does NOT start the pipeline |
 | GET | `/documents/{doc_id}` | 200 | `documents/router` |  |
 | GET | `/documents` | 200 | `documents/router` |  |
 | DELETE | `/documents/{doc_id}` | 204 | `companies/routers/erase` | erase a Report from MinIO, Milvus and Postgres (graph rows cascade); erase hooks rebuild facts |
-| POST | `/documents/{doc_id}/ocr` | 202 | `documents/router` | dispatch `ocr`; the whole DAG chains from it |
-| POST | `/documents/{doc_id}/semantic` | 202 | `documents/router` |  |
-| POST | `/documents/{doc_id}/embedding` | 202 | `documents/router` |  |
-| POST | `/documents/{doc_id}/graph_load` | 202 | `documents/router` |  |
+| POST | `/documents/{doc_id}/ocr` | 202 | `documents/router` | admins only; queue `ocr`; the whole DAG follows |
+| POST | `/documents/{doc_id}/semantic` | 202 | `documents/router` | admins only |
+| POST | `/documents/{doc_id}/embedding` | 202 | `documents/router` | admins only |
+| POST | `/documents/{doc_id}/graph_load` | 202 | `documents/router` | admins only |
 | GET | `/documents/{doc_id}/stages` | 200 | `documents/router` | latest run per stage; what the UI polls |
 | GET | `/documents/{doc_id}/artifacts/{stage}` | 200 | `documents/router` | raw artifact JSON of the latest completed run |
 | GET | `/documents/{doc_id}/cost` | 200 | `documents/router` |  |

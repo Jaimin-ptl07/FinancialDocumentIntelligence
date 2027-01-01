@@ -6,6 +6,8 @@ status: accepted
 
 Until S6, a queued request was committed to Postgres and then published to RabbitMQ as a second step. A crash or broker outage between the two left a job `queued` forever. Now every Agent run and every API job is written together with an `outbox_event` row in one transaction, and only then published. Consumers are idempotent by lease, so publishing at least once is safe. This decides the design's §9.1 "transactional dispatch" for S6 (#35).
 
+> The steps of Reports do not go through this outbox: their rows in `stage_run` are the queue ([ADR-0031](0031-report-steps-are-leased-and-dispatched-from-postgres.md)). It keeps serving Agent runs and API jobs.
+
 ## Decisions
 
 - **Write, then publish** (`fdi.pipeline.outbox`):

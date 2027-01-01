@@ -51,7 +51,7 @@ jobs), an `agent-worker` on queue `fdi.agent` (Agent runs), and an `outbox-relay
 ```
   PDF ──POST /api/v1/companies/{id}/reports──▶ intake (checksum, doc_key, version) ──▶ dispatch "ocr"
                                                                                           │
-  ╔══════════ INGESTION DAG (Celery fdi.run_stage, 23 stages incl. test stage `ping`) ═════▼═══════╗
+  ╔══════════ INGESTION DAG (Celery fdi.run_step,  25 stages incl. test stage `ping`) ═════▼═══════╗
   ║ d0 ocr (Azure DI)                                                                             ║
   ║ d1 normalize · structure (chrome, cross-page tables) · linking (figures/captions/footnotes)  ║
   ║ d2 ast                                                                                        ║
@@ -62,8 +62,9 @@ jobs), an `agent-worker` on queue `fdi.agent` (Agent runs), and an `outbox-relay
   ║ d7 embedding (BGE-small, local) · fog_objects (deterministic FOG)                             ║
   ║ d8 index (Milvus dense + BM25) · fog_mapping (memory → lexical → Azure OpenAI)                ║
   ║ d9 fog_reason (compose · validate · calibrate)                                                ║
+  ║ effects: company_link (after issuer) · facts (after fog_reason AND company_link)              ║
   ╚═══════════════╤═══════════════════════════════════════════════╤══════════════════════════════╝
-                  │ after issuer: file Report under its Company   │ after issuer AND fog_reason
+                  │ company_link: file Report under its Company   │ facts: store its figures
                   ▼                                               ▼
         Company registry (CIN, ADR-0003/0020)       FACTS PROJECTION → Observations, Financial facts
                                                     (Postgres; rebuildable, ADR-0006)
@@ -87,7 +88,7 @@ jobs), an `agent-worker` on queue `fdi.agent` (Agent runs), and an `outbox-relay
 A content-addressed, cached Celery DAG. Each stage declares `name`, `version` and `deps`
 and registers itself in the stage `REGISTRY` (`backend/src/fdi/modules/documents/pipeline/`).
 When a stage finishes, the worker dispatches its ready successors as further
-`fdi.run_stage` tasks. Every artifact is stored in MinIO at
+`fdi.run_step` tasks. Every artifact is stored in MinIO at
 `artifacts/{doc_id}/{stage}/v{version}/{input_hash}.json`
 (`modules/documents/domain/keys.py`), where the input hash folds in the upstream output
 hashes. Re-running a stage on the same input is a cache hit; bumping a stage's `version`
@@ -95,8 +96,8 @@ regenerates it and everything downstream without re-paying for OCR. The full dep
 table is the committed snapshot `backend/tests/unit/architecture/snapshots/stages.json`.
 
 Stages live in the module whose domain they compute: `ocr` … `knowledge` in
-`modules/documents/stages/`, `issuer` in `modules/companies/stages/`, the FOG stages and
-the statement/note indexes in `modules/facts/stages/`, and chunks/embedding/index/graph_load
+`modules/documents/stages/`, `issuer` and `company_link` in `modules/companies/stages/`, the FOG
+stages, `facts` and the statement/note indexes in `modules/facts/stages/`, and chunks/embedding/index/graph_load
 in `modules/retrieval/stages/`.
 
 The stages that call a paid service are `ocr` (Azure DI), `semantic` and `fog_mapping`
@@ -105,16 +106,18 @@ only the residue to the model. `embedding` runs BGE-small locally on CPU.
 
 ### 2.2 Facts projection
 
-Stages have no Postgres access, so two things happen in the worker after a stage
-succeeds (`backend/src/fdi/workers/tasks.py`):
+Two steps write to Postgres instead of making an artifact
+(`backend/src/fdi/modules/documents/pipeline/effects.py`):
 
-- after `issuer`, the Report is filed under its Company by CIN (or left
+- `company_link`, after `issuer`, files the Report under its Company by CIN (or leaves it
   *Awaiting confirmation*);
-- after whichever of `issuer` and `fog_reason` finishes second, `project_document`
-  writes the Report's Observations and recomputes the affected Financial facts.
-  A failure here is logged and never fails the stage.
+- `facts`, after `fog_reason` and `company_link`, writes the Report's Observations and
+  recomputes the affected Financial facts (`project_document`).
 
-Facts are a rebuildable projection of artifacts (ADR-0006): the `fdi.project_facts` task
+They fail, and are tried again, like every other step. A correction by an Invitee asks for
+`facts` again.
+
+Facts are a rebuildable projection of artifacts (ADR-0006): the `facts` step
 and `fdi-facts project|backfill|rebuild --yes` regenerate them. Selection is by fixed
 rule: a correction beats everything; otherwise the latest Report wins, preferring
 statement face > note > accepted Extracted value > composed subtotal. Restatements and
@@ -207,7 +210,7 @@ results exported as CSV or XLSX. The older routes `POST /extract/document` and
    Intake stores the PDF content-addressed by sha256, dedups on checksum, and gives the
    upload a `doc_id` (UUID) under a `doc_key` + `version` business identity. The route
    dispatches `ocr` immediately. (The legacy `POST /documents` does **not** dispatch;
-   call `POST /documents/{doc_id}/ocr` after it.)
+   an admin calls `POST /documents/{doc_id}/ocr` after it.)
 2. **OCR** — Azure Document Intelligence `prebuilt-layout` (API `2024-11-30`). The
    artifact keeps a stable subset: pages, paragraphs with roles/spans/bounding regions,
    tables with cells, sections, figures.

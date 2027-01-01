@@ -69,6 +69,7 @@ build).
 | | | `/schemas/[schemaId]` — tabs **Editor** (draft: Save, Validate, Publish with a change note, Discard), **Versions**, **Extraction** (run a version or the draft as a dry run, retry failed filings, review values, compare runs, export). The tab is `?tab=`; `?company=` narrows Extraction to one Company | `components/schemas/SchemaWorkspace.tsx`, `ExtractionTab.tsx` |
 | | **Audit log** | `/audit` — Audit events grouped by day; filters, `?event=` and `?run=` in the URL; the event (or Agent run) opens in a side sheet; CSV export; "Load more" | `components/audit/AuditLog.tsx`, `AuditEventDetail.tsx`, `components/activity/RunDetail.tsx` |
 | Configure (admins only) | **Prompts & models** | `/prompts` — every LLM Operation with its live prompt and model and pending drafts. `?op=` selects one: the list narrows to the left and the editor opens beside it with tabs (`?tab=`) Prompt, Model, Test (the draft's eval run and approval; absent in prod) and History (with rollback) | `components/prompts/` |
+| | **Processing** | `/processing` — tab Batches: every Batch with its state, money and counts; "New Batch" makes a draft. `?tab=stopped`: every stopped step with its technical reason and Retry, and the services. `/processing/:batchId` — one Batch: fill the draft, Start, Pause, Resume, the spending limit, its Reports | `components/processing/` |
 
 Other routes:
 
@@ -92,7 +93,7 @@ menu with **Edit company** and **Extraction results** — and five tabs (`COMPAN
 | Tab | Route | Component |
 |---|---|---|
 | Overview | `/companies/[companyId]` — headline figures (revenue, PAT, EBITDA margin, PAT margin) with Fiscal year, year-on-year change, sparkline and source; latest Reports; recent research. `?confirm=<doc>` forwards to the Reports tab | `CompanyOverview.tsx` |
-| Reports | `/companies/[companyId]/reports` — Reports by Fiscal year with type, bases, status, processing progress and page count; open, upload a new version, delete. `?confirm=<doc>` opens that Report's confirmation | `CompanyFilings.tsx`, `AddFilingDrawer.tsx`, `ConfirmLink.tsx` |
+| Reports | `/companies/[companyId]/reports` — Reports by Fiscal year with type, bases, what happens to each (with Retry) and page count; open, upload a new version, delete. `?confirm=<doc>` opens that Report's confirmation | `CompanyFilings.tsx`, `AddFilingDrawer.tsx`, `ConfirmLink.tsx` |
 | Financials | `/companies/[companyId]/financials` — a statement table, Concepts down the side and Fiscal years across, on the chosen basis and units; each figure opens its Evidence in a non-modal side sheet; restated figures keep the first-printed value one click away; `?concept=` selects a row. The Metric calculator sits below | `FinancialHistory.tsx`, `EvidenceSheet.tsx`, `MetricWorkbench.tsx` |
 | Research | `/companies/[companyId]/research` — the user's Conversations whose scope includes this Company, each opening in Research. An old `?conversation=` link forwards to `/research/[id]` | `CompanyResearch.tsx` |
 | Activity | `/companies/[companyId]/activity` — the Audit log narrowed to this Company, beside the Company's own change record (`/companies/{id}/changes`) | `CompanyActivity.tsx` |
@@ -206,7 +207,7 @@ top bar, the command palette and the shortcuts dialog.
 3. **Upload Reports** with **Upload report** in the Company header (or from the Companies
    list): drop one or more PDFs, set each file's Fiscal year (guessed from the file name)
    and report type, upload. Each file goes to `POST /api/v1/companies/{id}/reports`,
-   which also starts processing; the drawer then follows each Report's stages, and keeps
+   which also starts processing; the drawer then follows each Report's processing, and keeps
    following them while the user moves between tabs (`FilingUploads.tsx`). If the CIN the
    Report prints contradicts the Company, the Report waits for confirmation
    (`ConfirmLink`).
@@ -224,7 +225,14 @@ top bar, the command palette and the shortcuts dialog.
    Financials, Ask again (re-sends the question), Open as research report.
 7. **Extraction**: edit a schema draft, run it as a dry run over chosen filings, compare
    with the published version's run, publish, run again, export CSV/XLSX.
-8. **Audit**: `/audit` lists what was done; admins see everyone's events.
+8. **Process many Reports together** (admins): "New Batch" under Processing asks for a name and a
+   spending limit and opens the draft. Choose a Company, tick Reports FDI holds or drop its PDFs
+   (four are uploaded at a time; each that is refused says why; leaving
+   the page drops those that still wait), then the next Company. Start
+   shows the estimate for reading the PDFs and the limit before anything is sent. At its limit
+   the Batch is paused: raise the limit, then press Resume. Retry of its Reports is paid for by
+   the Batch.
+9. **Audit**: `/audit` lists what was done; admins see everyone's events.
 
 ---
 
@@ -236,6 +244,7 @@ top bar, the command palette and the shortcuts dialog.
 |---|---|
 | `ui/` | The design-system primitives, exported from `index.ts` and shown at `/design-system`: `Button`/`IconButton` (an icon-only button requires a label), `Input`, `Search`, `Select`, `Combobox`, `Tabs`, `Menu`, `Popover`, `Tooltip`, `Dialog`, `Sheet`, `Drawer`, `Toast`, `Table`, `DataTable`, `StatCard`, `Sparkline`, `StatusPill`/`ExtractionPill`, `StatusMark`/`Badge`, `Skeleton`, `EmptyState`, `ErrorState`/`PageTitle` (`Feedback.tsx`), `FileDrop`, `Kbd`/`Shortcut`, `CopyButton`/`Identifier`, `Crumbs`. `overlay.tsx` holds the focus and Escape mechanics Dialog, Sheet and Drawer share. `DataTable` is the base for lists: client-side sorting, column visibility remembered per table, all-empty columns hidden by default, row actions, keyboard row navigation, loading, error and empty states |
 | `shell/` | `AppShell`, `Sidebar`, `TopBar`, `Breadcrumbs`, `CommandPalette`, `ShortcutsDialog`, `AuthGate`, `Panels` (§3) |
+| `processing/` | `ReportProcessing`: a Report's state, its Search and its Figures, its steps, in the API's words; `RetryProcessing`: Retry, which shows the cost and asks first unless it is free. `Announcements`: the page's one live region for a changed status. None knows a screen: give them the status a list has, or they ask for it. `BatchList`, `NewBatch` and `BatchDetail` (with `AddReports`, `UploadList`, `BatchReports`, `StartBatch`, `LimitDialog`) are the Batch screen; `ProcessingGate` keeps the area to admins |
 | `companies/` | `CompanyShell`, `CompanyOverview`, `CompanyFilings`, `AddFilingDrawer`, `FilingUploads`, `CompanyForm`, `ConfirmLink`, `FinancialHistory`, `EvidenceSheet`, `MetricWorkbench`, `CompanyResearch`, `CompanyActivity`, `Segmented`, `SourceButton` |
 | `companies/list/` | The Companies list: `FilterBar`, `SummaryStrip`, `AwaitingBanner`, `CompanyPreview`, `UploadFiling`, `cells`, `workspaces`, `useListParams` (URL state), `data` and `figures` (per-row lookups and preview figures) |
 | `research/` | `chat/` (`ResearchChat`, `ConversationList`, `ChatMessage`, `Composer`, `ScopePicker`, `PromptCards`, `ActivityBlock`, `ApprovalCard`, `ComparisonTable`, `Markdown`), `AnswerView`, `CitationMark` (with `CitationChip`), `SidePane`, `ResearchSessionView`, `Timeline`, `StatusMark` (a Claim's verification mark) |
@@ -263,7 +272,7 @@ top bar, the command palette and the shortcuts dialog.
   attaches the bearer and retries once after a silent refresh on 401. `ApiError` carries
   the HTTP status so retry policy branches on data.
 - **`lib/api.ts`**: `request<T>()` wrapper plus the few legacy, non-`/api/v1` calls still
-  used (`/documents`, stages, artifacts, `pdfUrl` → `GET /documents/{id}/file`, proxied
+  used (`/documents`, artifacts, `pdfUrl` → `GET /documents/{id}/file`, proxied
   through the API so MinIO needs no CORS).
 - **`lib/api/v1client.ts`**: the `/api/v1` endpoint catalogue. Every request and response
   type comes from the generated `lib/api/v1.d.ts` via `lib/api/schema.ts`, which names
@@ -309,7 +318,8 @@ top bar, the command palette and the shortcuts dialog.
 | `comparison.ts` | The comparison table built from an answer's verified figure Claims |
 | `answerExport.ts` | An answer as Markdown with numbered sources, and its verified figures as CSV |
 | `filings.ts` | Report types, CIN validation/normalisation, Fiscal-year guessing and grouping |
-| `stages.ts` | Client copy of the stage DAG (21 stages, terminal `fog_reason`), used by `AddFilingDrawer` to show progress. It does not list the backend's `issuer` stage |
+| `processing.ts` | What happens to a Report: `useProcessing` (one Report, followed while it moves), `pollInterval`/`listPollInterval` (how often to ask) and `useRetry`. The words and the step list come from the API |
+| `batches.ts` | Batches: the queries and how often they ask, the counts, one change at a time (`useBatchAction`), and the amounts (`parseInr`, `enoughLimit`) |
 | `fog.ts` | Never-throwing readers over the three FOG artifacts (basis choice, facts, contested, unmapped, health) |
 | `extraction.ts`, `schemaDraft.ts` | Extraction run helpers; local schema-draft editing |
 | `audit.ts` | Audit log filters and URL state |
@@ -320,7 +330,9 @@ top bar, the command palette and the shortcuts dialog.
 
 - Live data uses SSE (§6.2). Everything else polls with TanStack Query `refetchInterval`
   functions that stop when the data is terminal — for example a Company's Reports every
-  5 s while one is still being read, extraction runs every 2 s and run results every 4 s
+  5 s while one is being processed and every 15 s while all that move only wait (a retry, a
+  service, Reports ahead); one request brings every Report's status, and the upload drawer
+  reads the same one (`components/companies/companyReports.ts`). Also extraction runs every 2 s and run results every 4 s
   while live, Research reports every 3 s while generating, run detail every 3 s while
   active.
 - The Companies list looks up what its endpoint does not carry (exchange codes, extraction
@@ -424,6 +436,9 @@ against it (they need a live backend):
 ```sh
 E2E_BASE_URL=http://localhost:3000 E2E_EMAIL=... E2E_PASSWORD=... pnpm run e2e
 ```
+
+`report-processing` and `batch` run against the backend's processing harness instead, whose
+Azure is a fake, or with `E2E_MOCK_API=1` against made-up answers (`frontend/README.md`).
 
 ### 8.3 Screenshots and accessibility
 

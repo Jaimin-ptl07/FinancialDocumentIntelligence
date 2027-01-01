@@ -37,8 +37,8 @@ Those tables are a deterministic projection of the artifacts plus Invitee-review
   - So a difference on the same face line (same label, beyond half a printed step of each) is a Restatement. Any other cross-Report difference is recorded as **sources differ**: both values kept, latest wins, never called a restatement.
 - **A Company's facts are re-derived from all its Observations** in the same transaction that changes them. The transaction holds a row lock on the Company (and on the previous Company, when a Report was re-filed), taken in id order, so concurrent projections of one Company serialise and never deadlock.
 - **Projection runs when its inputs can change:**
-  - after `fog_reason` completes, or after the issuer stage files the Report (whichever comes second);
-  - after an Invitee re-files a Report or corrects its Fiscal year (a `fdi.project_facts` task);
+  - after `fog_reason` completes and the Report is filed (whichever comes second): the `facts` step (#217);
+  - after an Invitee re-files a Report or corrects its Fiscal year: the same step, asked for in the correction's own transaction;
   - after a document is deleted (its Company's facts are re-derived from what remains);
   - on demand (`fdi-facts`).
   

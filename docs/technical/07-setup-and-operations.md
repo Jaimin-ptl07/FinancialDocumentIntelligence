@@ -95,6 +95,7 @@ The maintainer's machine remaps postgres → 9512, redis → 9510, api → 9514 
 | `migrate` | backend image | — | One-shot: `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry` |
 | `api` | backend image | 8000 | FastAPI (`uvicorn fdi.main:app`) |
 | `worker` | backend image | — | Celery, queue `celery` (stages, jobs) |
+| `azure-worker` | backend image | — | Profile **`lanes`**: the steps that wait for Azure, queue `fdi.azure` ([two lanes](../operations/report-processing.md#two-lanes)) |
 | `agent-worker` | backend image | — | Celery, queue `fdi.agent` (agent runs), node `agent@%h`, `mem_limit: 2g` |
 | `outbox-relay` | backend image | — | `fdi-agent relay`: publishes outbox rows, re-dispatches lost work, purges old checkpoints and activity |
 | `etcd` | `quay.io/coreos/etcd:v3.5.25` | — | Milvus metadata |
@@ -179,6 +180,7 @@ with dev values.
 | Auth | `FDI_AUTH_SECRET`, `FDI_AUTH_ACCESS_TTL_SECONDS` (900), `FDI_AUTH_REFRESH_TTL_SECONDS`, `FDI_AUTH_COOKIE_PATH` (`/auth` in dev, `/api/auth` behind the edge) |
 | Limits | `FDI_RATE_LIMIT_*` (jobs/day 50, uploads/day 20, concurrent jobs 1, window, stale-job seconds), `FDI_DAILY_COST_CAP_INR` (500; 0 turns it off) |
 | Agent runtime | `FDI_AGENT_*` budgets, lease and time limits, checkpoint and activity retention, `FDI_AGENT_EXTRACTION_APPROVAL_CELLS`, `FDI_OUTBOX_RELAY_INTERVAL_SECONDS` |
+| Steps of Reports | `FDI_STEP_*`, `FDI_SPLIT_LANES`, `FDI_CIRCUIT_BREAKER*`, `FDI_REPAIR_CHECK_*`, `FDI_RELAY_STUCK_AFTER_SECONDS`: with their defaults in [`report-processing.md`](../operations/report-processing.md#settings) |
 | Model-call policy | `FDI_MODEL_TIMEOUT_SECONDS`, `FDI_MODEL_MAX_ATTEMPTS`, `FDI_MODEL_BACKOFF_*`, `FDI_MODEL_RETRY_AFTER_MAX_SECONDS`, `FDI_AGENT_MAX_MODEL_RETRIES` |
 | Observability | `FDI_SENTRY_DSN`, `FDI_TRACE_SAMPLE_RATIO`, `FDI_TRACE_CONTENT`, `FDI_LLM_TRACE_CONTENT`, `FDI_LLM_TRACE_CONTENT_MAX_CHARS`, `FDI_LANGFUSE_HOST`/`PUBLIC_KEY`/`SECRET_KEY`/`RETENTION_DAYS`/`UI_URL`, `FDI_ENV` (`local` or `prod`; `prod` refuses registry drafting), `FDI_RELEASE` |
 | Alerts | `FDI_ALERT_*` thresholds (stuck runs, outbox backlog/age, error rate, daily spend, LLM failure/retry rate, zero-tool research, policy-replaced answers, cooldown) |
@@ -342,6 +344,7 @@ Python scripts run through the backend environment, e.g.
 - `llm-observability.md` — Langfuse setup, dashboards, retention, registry flow (draft →
   eval → approve), promotion with `registry-export`/`registry-import`, rollback.
 - `release-checklist.md` — checks required before deploying agent changes.
+- `report-processing.md` — stopped steps, outages, Batches, alerts, settings.
 - `deploy-day-runbook.md` — standing up `compose.prod.yml` on a VM.
 - `failure-matrix/` — recorded failure-matrix reports.
 

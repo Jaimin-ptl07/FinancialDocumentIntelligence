@@ -48,6 +48,7 @@ This is the map of everything under `docs/`. For what FDI is and how to run it, 
 | [0028](adr/0028-quiet-precision-design-system-and-grouped-navigation.md) | Quiet precision: one accent, semantic tokens, grouped navigation |
 | [0029](adr/0029-corrections-need-permission-from-atlas.md) | Corrections of Extracted values need permission from Atlas (pilot, off by default) |
 | [0030](adr/0030-a-cut-off-figure-is-put-back-when-it-is-read.md) | A figure the model cut off at a separator is put back when it is read |
+| [0031](adr/0031-report-steps-are-leased-and-dispatched-from-postgres.md) | The steps of a Report are leased and dispatched from Postgres |
 
 ## `technical/`: code-level reference
 
@@ -91,9 +92,10 @@ The current plan. Each epic is also a GitHub issue labelled `epic`.
 | [`atlas-corrections.md`](operations/atlas-corrections.md) | Corrections that need approval in Atlas: turning it on, stuck ones, testing |
 | [`laptop-stack.md`](operations/laptop-stack.md) | Running on a laptop: the overlay, memory measurements, WSL2 settings |
 | [`deploy-day-runbook.md`](operations/deploy-day-runbook.md) | Production deploy with `docker/compose.prod.yml` behind Caddy |
+| [`report-processing.md`](operations/report-processing.md) | Stopped steps, outages, Batches, alerts, settings |
 | [`release-checklist.md`](operations/release-checklist.md) | What to run before a release (eval suites, failure matrix) |
 | [`llm-observability.md`](operations/llm-observability.md) | The self-hosted Langfuse stack: setup, retention, the registry workflow |
-| [`failure-matrix/`](operations/failure-matrix/) | Measured fault-injection results (S10) |
+| [`failure-matrix/`](operations/failure-matrix/) | Measured fault-injection results (S10, E2) |
 
 ## `redesign/`: the frontend redesign
 

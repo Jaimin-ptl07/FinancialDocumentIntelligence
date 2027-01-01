@@ -23,7 +23,6 @@ from fdi.modules.documents import (
     DagResolver,
     RegistryRepository,
     intake_document,
-    run_stage,
 )
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.ports.ocr import FakeOcrClient
@@ -42,6 +41,7 @@ from fdi.modules.retrieval.stages.embedding import EmbeddingStage
 from fdi.modules.retrieval.stages.index import IndexStage
 from fdi.modules.usage import UsagePrices
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.support.run_stage import run_stage
 
 pytestmark = pytest.mark.integration
 

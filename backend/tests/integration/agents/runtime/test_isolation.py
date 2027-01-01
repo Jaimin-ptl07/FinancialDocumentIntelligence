@@ -8,7 +8,7 @@ not know fails it until it is classified here.
 
 Public resources (Companies, Reports, Financial facts, Evidence, schemas to
 read) are shared by design (#16, ADR-0004) and are not probed. Admin-only
-routes (`ADMIN_ONLY`, by path prefix: the prompt and model registry) name no
+routes (`ADMIN_ONLY`, by path prefix: the model registry, Batches) name no
 per-Invitee resource -- they answer 403 to every non-admin, which their own
 suite checks route by route -- so they are not probed either; each one
 skipped must really depend on `require_admin`, so a per-Invitee route
@@ -56,7 +56,12 @@ COVERED_ELSEWHERE = {
 ADMIN_ONLY = {
     "/api/v1/admin/llm-registry/":
         "tests/integration/test_llm_registry_api.py::test_non_admin_gets_403_everywhere",
-}
+    "/api/v1/batches/":
+        "tests/integration/documents/test_batches.py::test_batches_are_for_admins",
+} | dict.fromkeys(
+    ("/docs/{doc_id}/reprocess", "/documents/{doc_id}/ocr", "/documents/{doc_id}/semantic",
+     "/documents/{doc_id}/embedding", "/documents/{doc_id}/graph_load"),
+    "tests/integration/test_api.py::test_only_an_admin_starts_a_step_by_its_name")
 # A body each mutating route accepts, so the ownership check -- not request
 # validation -- is what answers.
 BODIES: dict[tuple[str, str], object] = {
