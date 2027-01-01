@@ -113,8 +113,11 @@ async def test_what_waited_for_the_deletion_finds_nothing_to_do(report: Report) 
             await DocumentRepository(deleting).delete(report.id)
 
             async def ask() -> None:
-                await request_processing(
-                    asking, report.resolver, doc_id=report.id, from_stage="a")
+                try:
+                    await request_processing(
+                        asking, report.resolver, doc_id=report.id, from_stage="a")
+                finally:
+                    await asking.rollback()  # as its route does, which gives the lock back
 
             async def postpone() -> bool:
                 async with report.sf() as s:
