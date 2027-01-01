@@ -1615,9 +1615,13 @@ export interface paths {
         put?: never;
         /**
          * Retry Report Processing
-         * @description Ask again for what failed or is missing. What is saved is not paid for again; the
-         *     status shows beforehand what the rest may cost (`retry_cost_inr`). 409 when nothing
-         *     needs it, or the Report is being processed. One that is refused uses up no retry.
+         * @description Ask again for what failed or is missing. What is saved is not paid for again.
+         *
+         *     Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
+         *     was null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be
+         *     told; `processing` has the new status), `nothing_to_retry` or `being_processed`. What is
+         *     refused uses up none of the day's retries, nor does a press that finds all of it asked
+         *     for already.
          */
         post: operations["retry_report_processing_api_v1_reports__doc_id__processing_retry_post"];
         delete?: never;
@@ -4227,6 +4231,23 @@ export interface components {
              * @default []
              */
             targets: components["schemas"]["StructuralTarget"][];
+        };
+        /**
+         * RetryIn
+         * @description What the person agreed to pay, as it was shown. Without it, only what is free.
+         *     `accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.
+         */
+        RetryIn: {
+            /**
+             * Accept Unknown Cost
+             * @default false
+             */
+            accept_unknown_cost: boolean;
+            /**
+             * Accepted Cost Inr
+             * @default 0
+             */
+            accepted_cost_inr: number;
         };
         /** ReviewIn */
         ReviewIn: {
@@ -8134,7 +8155,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RetryIn"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             202: {

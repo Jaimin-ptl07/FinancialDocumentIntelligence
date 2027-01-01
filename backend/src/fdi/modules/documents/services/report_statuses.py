@@ -4,6 +4,7 @@
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
+from time import monotonic
 from typing import Final
 
 import structlog
@@ -13,10 +14,11 @@ from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
+from fdi.modules.documents.pipeline.planning import run_plan
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.run import LLM_STAGES, PAID_STAGES
-from fdi.modules.documents.repositories.registry import RegistryRepository
+from fdi.modules.documents.repositories.registry import RegistryRepository, StepCallCost
 from fdi.modules.documents.repositories.status import StatusRepository
 from fdi.modules.documents.schemas import ProcessingOut, ProgressOut
 from fdi.modules.documents.services.report_facts import (
@@ -25,7 +27,13 @@ from fdi.modules.documents.services.report_facts import (
     status_facts,
     steps_to_retry,
 )
-from fdi.modules.documents.services.retry_cost import Money, StepCost, retry_cost
+from fdi.modules.documents.services.retry_cost import (
+    Money,
+    StepCost,
+    Usual,
+    needs_usual,
+    retry_cost,
+)
 from fdi.modules.documents.services.status import report_status
 from fdi.modules.usage import UsagePrices
 
@@ -34,7 +42,12 @@ log = structlog.get_logger(__name__)
 # The prompts, models and taxonomy a model step would use now: what `key_material` reads.
 StepKeys = Callable[[], Awaitable[Mapping[str, object]]]
 
+# For how many seconds `_usual` keeps what it read.
+USUAL_COSTS_KEPT: Final = 600.0
+
 # The result whose items a model step reads, one call each, and where they are in it.
+# Not for `fog_mapping`: which lines it has to ask a model about it only finds out by looking
+# for their Concepts itself, group after group, so their number is not known before.
 _ITEMS: Final = {"semantic": ("ast", "sections")}
 
 
@@ -57,6 +70,8 @@ class ReportStatuses:
     ) -> None:
         self._registry, self._resolver, self._store = registry, resolver, store
         self._settings, self._step_keys = settings, step_keys
+        self._usual_costs: Mapping[str, Usual] | None = None
+        self._usual_read_at = 0.0
 
     async def one(self, s: AsyncSession, doc_id: str) -> ProcessingOut | None:
         return (await self.of(s, [doc_id])).get(doc_id)
@@ -66,16 +81,28 @@ class ReportStatuses:
         on how many there are."""
         if not doc_ids:
             return {}
+        facts = await self.facts(s, doc_ids)
+        now = await self._now(s)
+        return {doc_id: report_status(f, now) for doc_id, f in facts.items()}
+
+    async def facts(
+        self, s: AsyncSession, doc_ids: Collection[str]
+    ) -> dict[str, StatusFacts]:
+        """What is known of each, with what a Retry of it would cost now."""
         statuses, rules = StatusRepository(s), self._settings.rules
         reports = await statuses.reports(doc_ids)
         outages = await statuses.outages() if rules.breakers.enabled else {}
-        now = (await statuses.now()).astimezone(self._settings.time_zone)
         facts = {doc_id: status_facts(rows, self._resolver, outages=outages, rules=rules)
                  for doc_id, rows in reports.items()}
         progress = await self._progress(statuses, facts)
         facts = {doc_id: replace(f, progress=progress.get(doc_id)) for doc_id, f in facts.items()}
-        facts = await self._with_costs(s, statuses, facts)
-        return {doc_id: report_status(f, now) for doc_id, f in facts.items()}
+        return await self._with_costs(s, statuses, facts)
+
+    async def said(self, s: AsyncSession, facts: StatusFacts) -> ProcessingOut:
+        return report_status(facts, await self._now(s))
+
+    async def _now(self, s: AsyncSession) -> datetime:
+        return (await StatusRepository(s).now()).astimezone(self._settings.time_zone)
 
     async def _progress(
         self, statuses: StatusRepository, facts: Mapping[str, StatusFacts]
@@ -87,9 +114,11 @@ class ReportStatuses:
             totals: dict[str, int] = {}
             for doc_id, f in facts.items():
                 step, run = f.step(name), f.open_run
-                running = next((other.latest for other in f.steps if other.latest is not None
-                                and other.latest.status == StageStatus.RUNNING), None)
-                if step is None or run is None or running is None or running.stage != name:
+                if step is None or run is None:
+                    continue
+                running = step.latest
+                if running is None or running.status != StageStatus.RUNNING or (
+                        running.run_id != run.id):
                     continue
                 total = await self._count(f.step(source), key)
                 if total is None:
@@ -122,37 +151,67 @@ class ReportStatuses:
         ledger, settings = RegistryRepository(s), self._settings
         spent = await ledger.step_costs(facts, prices=settings.prices)
         pages, old_pages = await ledger.ocr_pages(facts)
-        wanted = {doc_id: () if f.open_run else steps_to_retry(f) for doc_id, f in facts.items()}
-        sent: Mapping[str, int] = {}
-        typical: dict[str, float] = {}
-        keys: Mapping[str, object] | None = None
-        if any(_may_pay(f, wanted[doc_id]) for doc_id, f in facts.items()):
-            sent = await statuses.pages_sent(facts)
-            typical = {stage: usd * settings.usd_to_inr for stage, usd in
-                       (await ledger.typical_step_costs(prices=settings.prices)).items()}
-            keys = await self._keys()
+        asked = {doc_id: steps for doc_id, f in facts.items()
+                 if _may_be_retried(f) and (steps := steps_to_retry(f))}
+        plans = await self._plans(ledger, asked)
+        paying = {doc_id for doc_id, plan in plans.items() if not PAID_STAGES.isdisjoint(plan)}
+        sent = await statuses.pages_sent(paying)
+        keys = await self._keys() if paying else None
         out: dict[str, StatusFacts] = {}
         for doc_id, f in facts.items():
             costs = spent.get(doc_id, [])
             before_runs = sum(c["cost_usd"] for c in costs if not c["in_run"])
-            total = (f.report.runs_cost_inr + before_runs * settings.usd_to_inr
-                     + old_pages.get(doc_id, 0) * settings.page_price_inr)
-            steps = {
-                stage: StepCost(
-                    full_inr=max(c["cost_usd"] for c in own) * settings.usd_to_inr,
-                    calls=sum(c["calls"] for c in own),
-                    all_inr=sum(c["cost_usd"] for c in own) * settings.usd_to_inr)
-                for stage in LLM_STAGES if (own := [c for c in costs if c["stage"] == stage])}
-            money = Money(
-                pages=sent.get(doc_id) or pages.get(doc_id),
-                page_price_inr=settings.page_price_inr,
-                submissions=settings.rules.attempts.get(FailureKind.UNCERTAIN_CHARGE, 1),
-                steps=steps, typical=typical, changed=self._changed(f, keys))
-            steps_wanted = wanted[doc_id]
+            out[doc_id] = replace(f, cost_inr=(
+                f.report.runs_cost_inr + before_runs * settings.usd_to_inr
+                + old_pages.get(doc_id, 0) * settings.page_price_inr))
+            if doc_id not in asked:
+                continue
+            money = Money(page_price_inr=settings.page_price_inr)
+            if doc_id in paying:
+                money = Money(
+                    pages=sent.get(doc_id) or pages.get(doc_id),
+                    page_price_inr=settings.page_price_inr,
+                    submissions=settings.rules.attempts.get(FailureKind.UNCERTAIN_CHARGE, 1),
+                    steps=self._own_costs(costs), items=await self._items(f, plans[doc_id]),
+                    changed=self._changed(f, keys))
+                if any(needs_usual(step, money) for step in f.steps
+                       if step.name in LLM_STAGES and step.name in plans[doc_id]):
+                    money = replace(money, usual=await self._usual(ledger))
             out[doc_id] = replace(
-                f, cost_inr=total,
-                retry_cost=retry_cost(f, steps_wanted, money) if steps_wanted else None)
+                out[doc_id], retry_cost=retry_cost(f, asked[doc_id], plans[doc_id], money))
         return out
+
+    async def _plans(
+        self, ledger: RegistryRepository, asked: Mapping[str, Collection[str]]
+    ) -> dict[str, frozenset[str]]:
+        """What each Retry would have made, as `request_processing` plans it."""
+        histories = await ledger.completed_histories(asked) if asked else {}
+        return {doc_id: frozenset[str]().union(*(
+                    run_plan(self._resolver, histories.get(doc_id, {}), step) for step in steps))
+                for doc_id, steps in asked.items()}
+
+    def _own_costs(self, costs: Collection[StepCallCost]) -> dict[str, StepCost]:
+        rate = self._settings.usd_to_inr
+        return {stage: StepCost(
+                    full_inr=max(c["cost_usd"] for c in own) * rate,
+                    calls=sum(c["calls"] for c in own),
+                    all_inr=sum(c["cost_usd"] for c in own) * rate)
+                for stage in LLM_STAGES if (own := [c for c in costs if c["stage"] == stage])}
+
+    async def _items(self, f: StatusFacts, plan: Collection[str]) -> dict[str, int]:
+        return {name: n for name, (source, key) in _ITEMS.items()
+                if name in plan and (n := await self._count(f.step(source), key)) is not None}
+
+    async def _usual(self, ledger: RegistryRepository) -> Mapping[str, Usual]:
+        """Kept for a while: it reads the whole ledger, and the screen asks often."""
+        if self._usual_costs is None or monotonic() - self._usual_read_at > USUAL_COSTS_KEPT:
+            rate = self._settings.usd_to_inr
+            read = await ledger.usual_step_costs(prices=self._settings.prices)
+            self._usual_costs = {
+                stage: Usual(cost["highest_usd"] * rate, cost["call_usd"] * rate)
+                for stage, cost in read.items()}
+            self._usual_read_at = monotonic()
+        return self._usual_costs
 
     async def _keys(self) -> Mapping[str, object] | None:
         if self._step_keys is None:
@@ -189,6 +248,5 @@ class ReportStatuses:
         return now == step.done.input_hash
 
 
-def _may_pay(facts: StatusFacts, steps: Collection[str]) -> bool:
-    return any(step.name in PAID_STAGES and (
-        step.name in steps or not step.needs.isdisjoint(steps)) for step in facts.steps)
+def _may_be_retried(facts: StatusFacts) -> bool:
+    return facts.open_run is None or facts.open_run.retry_of is not None

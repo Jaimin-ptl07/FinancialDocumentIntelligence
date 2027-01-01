@@ -4,7 +4,7 @@ and the costing views (per document, per API job, corpus-wide)."""
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class StaleView(BaseModel):
@@ -96,6 +96,14 @@ class StepOut(BaseModel):
     problem: str | None = None
 
 
+class RetryIn(BaseModel):
+    """What the person agreed to pay, as it was shown. Without it, only what is free.
+    `accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else."""
+
+    accepted_cost_inr: float = Field(default=0.0, ge=0)
+    accept_unknown_cost: bool = False
+
+
 class ProcessingOut(BaseModel):
     """What happened to a Report, in plain words (E2 spec §9). `search` and `figures` say
     what can be used now, also while an update is under way (`updating`) or after one that
@@ -119,8 +127,9 @@ class ProcessingOut(BaseModel):
     next_attempt_at: datetime | None
     gaps: list[str]
     can_retry: bool
-    # The most a Retry is expected to cost, and how that was estimated. 0: nothing. None
-    # with a basis: it costs something that cannot be estimated.
+    # What a Retry is expected to cost now, and how that was estimated. 0: nothing. None
+    # with a basis: it costs something that cannot be estimated. None without one: there is
+    # nothing to retry.
     retry_cost_inr: float | None
     retry_cost_basis: str | None
     # What processing the Report has cost so far.

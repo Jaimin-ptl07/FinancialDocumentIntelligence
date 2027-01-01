@@ -4,13 +4,14 @@ Every read takes all the Reports at once: a page of them costs as many queries a
 Technical error texts are not read here, so nothing made from these rows can show one."""
 
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, literal, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from fdi.modules.documents.domain.attempts import counted
 from fdi.modules.documents.domain.health import BreakerState, Service
 from fdi.modules.documents.models import (
     Document,
@@ -26,8 +27,8 @@ from fdi.modules.facts.models import FinancialProjection
 
 @dataclass(frozen=True)
 class StepRow:
-    """One attempt at one step. `same_kind`: how many attempts at it in its Processing run
-    ended in the same way."""
+    """One attempt at one step. `same_kind`: how many attempts that count
+    (`counted`) ended in the same way, while its Processing run is open."""
 
     id: str
     stage: str
@@ -89,6 +90,12 @@ class Outage:
     test_step_id: str | None = None
 
 
+@dataclass(frozen=True)
+class _Attempt:
+    attempt: int
+    error_kind: str | None
+
+
 class StatusRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._s = session
@@ -98,7 +105,7 @@ class StatusRepository:
         return at
 
     async def reports(self, doc_ids: Collection[str]) -> dict[str, ReportRows]:
-        """Without those that do not exist. Three queries."""
+        """Without those that do not exist. Four queries."""
         if not doc_ids:
             return {}
         documents = (await self._s.execute(
@@ -125,10 +132,7 @@ class StatusRepository:
                 StageRun.doc_id, StageRun.id, StageRun.stage_name, StageRun.status,
                 StageRun.attempt, StageRun.processing_run_id, StageRun.created_at,
                 began.label("began_at"), StageRun.updated_at, StageRun.available_at,
-                StageRun.error_kind,
-                func.count().over(partition_by=(
-                    StageRun.doc_id, StageRun.stage_name, StageRun.processing_run_id,
-                    StageRun.status, StageRun.error_kind)).label("same_kind"),
+                StageRun.error_kind, literal(1).label("same_kind"),
                 StageRun.gaps, StageRun.input_hash, StageRun.stage_version,
                 StageRun.output_hash, StageRun.artifact_key,
                 func.row_number().over(
@@ -140,11 +144,32 @@ class StatusRepository:
                 select(ranked).where(ranked.c.rn == 1)):
             row = StepRow(*columns)
             found.setdefault(doc_id, {}).setdefault(row.stage, {})[row.status] = row
+        attempts = await self._attempts(doc_ids)
+        for doc_id, stages in found.items():
+            for stage, rows in stages.items():
+                failed = rows.get(StageStatus.FAILED)
+                if failed is not None and (made := attempts.get((doc_id, stage))):
+                    rows[StageStatus.FAILED] = replace(failed, same_kind=sum(
+                        a.error_kind == failed.error_kind for a in counted(made)))
         return {doc_id: {stage: StepRows(
                     latest=max(rows.values(), key=lambda r: (r.asked_at, r.id)),
                     done=rows.get(StageStatus.DONE), failed=rows.get(StageStatus.FAILED))
                     for stage, rows in stages.items()}
                 for doc_id, stages in found.items()}
+
+    async def _attempts(
+        self, doc_ids: Collection[str]
+    ) -> dict[tuple[str, str], list[_Attempt]]:
+        """Those of open Processing runs, newest first, by (Report, step)."""
+        rows = await self._s.execute(
+            select(StageRun.doc_id, StageRun.stage_name, StageRun.attempt, StageRun.error_kind)
+            .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+            .where(StageRun.doc_id.in_(list(doc_ids)), ProcessingRun.finished_at.is_(None))
+            .order_by(StageRun.created_at.desc(), StageRun.id.desc()))
+        found: dict[tuple[str, str], list[_Attempt]] = {}
+        for doc_id, stage, attempt, kind in rows:
+            found.setdefault((doc_id, stage), []).append(_Attempt(attempt, kind))
+        return found
 
     async def _runs(
         self, doc_ids: Collection[str]

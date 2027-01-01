@@ -1,18 +1,18 @@
-"""What a Retry may cost (E2 spec §5.2, §7). Pure, and never much less than it does: where
-the steps before a paid one are made again, that one may read something else and be paid
-for in full, so it is counted in full."""
+"""What a Retry may cost (E2 spec §5.2, §7). Pure. It counts every paid step of what the
+request will plan (`run_plan`): where the steps before a paid one are made again, that one may
+read something else and be paid for in full, so it is counted in full."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
-from fdi.modules.documents.pipeline.run import LLM_STAGES
+from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.ocr import ASSUMED_PAGES
 
 if TYPE_CHECKING:
     from fdi.modules.documents.services.report_facts import StatusFacts, StepFacts
 
-_CALLS: Final = {"semantic": "the sections", "fog_mapping": "the lines"}
+_READS: Final = {"semantic": "the sections", "fog_mapping": "the lines"}
 
 
 @dataclass(frozen=True)
@@ -26,71 +26,110 @@ class StepCost:
 
 
 @dataclass(frozen=True)
+class Usual:
+    """What a model step costs over all Reports: the most for one result, and one call on
+    average."""
+
+    highest_inr: float
+    call_inr: float
+
+
+@dataclass(frozen=True)
 class Money:
-    """`pages` and `steps` are the Report's. `typical`: what a model step costs a Report on
-    average. `changed`: the steps whose prompt, model, taxonomy or input is not that of
-    their last result, so no saved answer helps them."""
+    """`pages`, `steps` and `items` are the Report's. `items`: how many calls a step makes
+    when nothing is saved, where that is known. `changed`: the steps whose prompt, model,
+    taxonomy or input is not that of their last result, so no saved answer helps them."""
 
     pages: int | None = None
     page_price_inr: float = 1.0
     submissions: int = 2  # how often `ocr` may send the PDF before it stops
     steps: Mapping[str, StepCost] = field(default_factory=dict)
-    typical: Mapping[str, float] = field(default_factory=dict)
+    usual: Mapping[str, Usual] = field(default_factory=dict)
+    items: Mapping[str, int] = field(default_factory=dict)
     changed: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
 class RetryCost:
-    """`inr`: None when nothing of it can be estimated. `basis`: how it was made."""
+    """`inr`: None when some of it cannot be estimated. `basis`: how it was made, and what
+    is known of it then. `paid`: the steps it counts."""
 
     inr: float | None
     basis: str | None
+    paid: frozenset[str] = frozenset()
 
 
-def retry_cost(facts: "StatusFacts", steps: Sequence[str], money: Money) -> RetryCost:
-    known, parts, unknown = 0.0, [], []
-    for step in facts.steps:
-        again = not step.needs.isdisjoint(steps)
-        if step.name not in steps and not again:
-            continue
-        if step.name == "ocr":
-            pages = ASSUMED_PAGES if money.pages is None else money.pages
-            known += pages * money.page_price_inr * money.submissions
-            parts.append(f"reading the PDF: {pages} pages, sent up to {money.submissions} times "
-                         "as Azure may charge without giving a result")
-        elif step.name in LLM_STAGES:
-            inr, how = _model_step(step, money, in_full=again or step.stopped)
-            what = f"reading {_CALLS.get(step.name, 'the Report')}"
-            if inr is None:
-                unknown.append(what)
-            else:
-                known += inr
-                parts.append(f"{what}: {how}")
-    if not parts and not unknown:
+def retry_cost(
+    facts: "StatusFacts", asked: Sequence[str], plan: Collection[str], money: Money
+) -> RetryCost:
+    """`asked`: the steps the Retry is for. `plan`: all that is made with them."""
+    paid = [step for step in facts.steps if step.name in PAID_STAGES and step.name in plan]
+    if not paid:
         return RetryCost(0.0, None)
-    estimated = bool(parts)
+    known, parts, unknown, estimated = 0.0, list[str](), list[str](), False
+    for step in paid:
+        if step.name == "ocr":
+            inr, how = _ocr(money)
+            estimated = estimated or money.pages is None
+            known += inr
+            parts.append(f"reading the PDF: {how}")
+            continue
+        in_full = (step.name not in asked or step.stopped
+                   or not step.needs.isdisjoint(plan))
+        cost = _model_step(step, money, in_full=in_full)
+        what = f"reading {_READS.get(step.name, 'the Report')}"
+        if cost is None:
+            unknown.append(what)
+            continue
+        estimated = True
+        known += cost[0]
+        parts.append(f"{what}: {cost[1]}")
+    names = frozenset(step.name for step in paid)
     if unknown:
-        parts.append(f"not included, as the cost is not known yet: {', '.join(unknown)}")
-    basis = "At most. " + "; ".join(parts)
-    return RetryCost(round(known, 2) if estimated else None, basis)
+        rest = f". The rest: about INR {known:,.2f} for {'; '.join(parts)}" if parts else ""
+        return RetryCost(None, f"Not known yet: the cost of {', '.join(unknown)}{rest}", names)
+    return RetryCost(round(known, 2), f"{'About' if estimated else 'At most'}. "
+                                      f"{'; '.join(parts)}", names)
 
 
-def _model_step(step: "StepFacts", money: Money, *, in_full: bool) -> tuple[float | None, str]:
-    spent = money.steps.get(step.name)
-    missing = _missing(step)
-    changed = step.name in money.changed
+def _ocr(money: Money) -> tuple[float, str]:
+    pages = ASSUMED_PAGES if money.pages is None else money.pages
+    taken = " (taken as, for they could not be counted)" if money.pages is None else ""
+    times = (f", sent up to {money.submissions} times as Azure may charge without giving a "
+             "result" if money.submissions > 1 else "")
+    return pages * money.page_price_inr * money.submissions, f"{pages} pages{taken}{times}"
+
+
+def needs_usual(step: "StepFacts", money: Money) -> bool:
+    """Whether what the Report itself has paid for the step does not tell its cost."""
+    own = money.steps.get(step.name)
+    return own is None or not own.calls or (step.done is None and step.name not in money.items)
+
+
+def _model_step(
+    step: "StepFacts", money: Money, *, in_full: bool
+) -> tuple[float, str] | None:
+    own, usual = money.steps.get(step.name), money.usual.get(step.name)
+    a_call = (own.all_inr / own.calls if own is not None and own.calls
+              else usual.call_inr if usual is not None else None)
+    missing, changed = _missing(step), step.name in money.changed
     if missing and not in_full and not changed:
-        if spent is None or not spent.calls:
-            return None, ""
-        return (missing * spent.all_inr / spent.calls,
-                f"{missing} missing answers at their average price")
-    why = ", all of it again as the prompt, the model or the taxonomy has changed" if (
+        return None if a_call is None else (
+            missing * a_call, f"{missing} missing answers at their average price")
+    why = ", all of it again as the prompt, the model, the taxonomy or its input has changed" if (
         changed and not in_full) else ""
-    if step.done is not None and spent is not None and spent.calls:
-        return spent.full_inr, f"what it cost before{why}"
-    typical = money.typical.get(step.name)
-    return typical, f"what it costs for other Reports{why}"
+    spent = own.full_inr if own is not None else 0.0
+    items = money.items.get(step.name)
+    if items is not None and a_call is not None:
+        return max(items * a_call, spent), f"{items:,} calls at their average price{why}"
+    if step.done is not None and own is not None and own.calls:
+        return spent, f"what it cost before{why}"
+    if usual is not None:
+        return max(usual.highest_inr, spent), f"the most it has cost for a Report so far{why}"
+    return None
 
 
 def _missing(step: "StepFacts") -> int:
     return sum(len(items) for items in step.gaps.values() if isinstance(items, list))
+
+

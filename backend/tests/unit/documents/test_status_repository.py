@@ -21,11 +21,17 @@ from fdi.modules.documents.models import (
     StageRun,
 )
 from fdi.modules.documents.pipeline.failures import DEFAULT_RULES
+from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.status import StatusRepository
 from fdi.modules.documents.services.processing import ReportBusy, ReportGone, request_processing
-from fdi.modules.documents.services.report_facts import status_facts
-from fdi.modules.documents.services.report_retry import NothingToRetry, retry_processing
+from fdi.modules.documents.services.report_facts import status_facts, steps_to_retry
+from fdi.modules.documents.services.report_retry import (
+    AcceptedCost,
+    CostNotAccepted,
+    NothingToRetry,
+    retry_processing,
+)
 from fdi.modules.documents.services.report_statuses import ReportStatuses, StatusSettings, StepKeys
 from fdi.modules.facts.models import FinancialProjection
 from fdi.modules.usage import UsagePrices
@@ -119,7 +125,7 @@ async def test_it_reads_the_latest_of_each_step_over_all_runs(db: Database) -> N
 
     assert set(found) == {"a"}
     chunks = found["a"].steps["chunks"]
-    assert (chunks.latest.id, chunks.latest.same_kind) == ("a-chunks-62", 2)
+    assert chunks.latest.id == "a-chunks-62"
     assert chunks.done is not None and chunks.done.run_id == "first"
     assert [run.id for run in found["a"].runs] == ["first", "second"]
     assert found["a"].runs_cost_inr == 5
@@ -167,7 +173,8 @@ async def test_costs_are_told_apart_by_step_and_by_time(db: Database) -> None:
     costs = (await ledger.step_costs(["a"], prices=PRICES))["a"]
     assert sorted((c["in_run"], c["calls"], c["cost_usd"]) for c in costs) == [
         (False, 2, 2.0), (True, 1, 1.0)]
-    assert await ledger.typical_step_costs(prices=PRICES) == {"semantic": 3.0}
+    assert await ledger.usual_step_costs(prices=PRICES) == {
+        "semantic": {"highest_usd": 3.0, "call_usd": 1.0}}, "all on one input"
     assert await ledger.ocr_pages(["a"]) == ({"a": 40}, {"a": 40})
 
 
@@ -281,6 +288,85 @@ async def test_many_reports_take_as_many_queries_as_one(db: Database) -> None:
     assert len(sent) == 2 * for_one
 
 
+def made_again(db: Database, doc_id: str, stopped: str) -> None:
+    """An old Report: `ast` was made again, and what follows it never heard of it. Then
+    `stopped` failed."""
+    db.report(doc_id, link_status="linked")
+    db.read(doc_id, None)
+    db.step(doc_id, "ast", "done", 60, run=None)
+    db.step(doc_id, stopped, run=None, at=61, **FAILED)
+
+
+def spent(db: Database, doc_id: str, stage: str, at: int, *, calls: int = 1,
+          tokens: int = 1_000_000) -> None:
+    for n in range(calls):
+        db.add(LlmUsageEvent(
+            id=f"{doc_id}-{stage}-{at}-{n}", doc_id=doc_id, operation="semantic_classify",
+            model="m", stage_run_id=f"{doc_id}-{stage}-{at}", source="semantic_classify",
+            input_tokens=tokens, output_tokens=0, duration_ms=1, status="ok"))
+    db.sync.flush()
+
+
+@pytest.mark.usefixtures("no_clock")
+@pytest.mark.parametrize("stopped", ["knowledge", "index", "quality", "normalize", "facts"])
+async def test_the_cost_covers_every_paid_step_the_retry_would_make(
+    db: Database, stopped: str
+) -> None:
+    """Also those before the stopped step whose input has changed."""
+    made_again(db, "a", stopped)
+    for stage in ("semantic", "fog_mapping"):
+        spent(db, "a", stage, PLAN.index(stage))
+    basis = (await statuses().of(db, ["a"]))["a"].retry_cost_basis  # type: ignore[arg-type]
+    words = {"semantic": "the sections", "fog_mapping": "the lines", "ocr": "the PDF"}
+    shown = {stage for stage, word in words.items() if word in (basis or "")}
+
+    steps = steps_to_retry(status_facts(
+        (await StatusRepository(db).reports(["a"]))["a"],  # type: ignore[arg-type]
+        RESOLVER, outages={}))
+    planned: set[str] = set()
+    for step in steps:
+        asked = await request_processing(
+            db, RESOLVER, doc_id="a", from_stage=step)  # type: ignore[arg-type]
+        planned |= set((await db.get(ProcessingRun, asked.run_id)).plan)
+    assert shown == PAID_STAGES & planned
+    assert stopped not in ("knowledge", "index") or "semantic" in shown
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_a_long_report_is_not_shown_the_cost_of_a_short_one(db: Database) -> None:
+    """Three sections at 90 rupees each, though the other Report had one."""
+    db.report("short")
+    db.step("short", "semantic", "done", 0, run=None)
+    spent(db, "short", "semantic", 0)
+    made_again(db, "a", "quality")
+    db.step("a", "semantic", run=None, at=62, **FAILED)
+
+    spent(db, "a", "fog_mapping", PLAN.index("fog_mapping"))  # its lines are read again too
+
+    cost = (await statuses().of(db, ["a"]))["a"]  # type: ignore[arg-type]
+    assert cost.retry_cost_inr == 270 + 90
+    assert cost.retry_cost_basis is not None and cost.retry_cost_basis.startswith("About")
+
+    spent(db, "a", "semantic", 62, tokens=5_000_000)  # 450 rupees, without a result
+    cost = (await statuses().of(db, ["a"]))["a"]  # type: ignore[arg-type]
+    assert cost.retry_cost_inr is not None and cost.retry_cost_inr >= 450 + 90
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_attempts_an_outage_ended_do_not_count(db: Database) -> None:
+    """Attempt 2 was made three times, twice while Azure was away."""
+    db.report("a")
+    db.run("a", "first", finished_at=None, outcome=None)
+    away = {"status": "failed", "error_kind": "unavailable"}
+    for at, attempt in enumerate((1, 2, 2, 2)):
+        db.step("a", "ocr", run="first", at=at, attempt=attempt, **away)
+    db.step("a", "ocr", "queued", 4, run="first", attempt=3)
+    ocr = (await StatusRepository(db).reports(["a"]))["a"].steps["ocr"]  # type: ignore[arg-type]
+    assert ocr.failed is not None and ocr.failed.same_kind == 2
+
+
+ANY_COST = AcceptedCost(inr=1e9, unknown=True)
+
 # --- the Retry ----------------------------------------------------------------
 
 
@@ -290,9 +376,12 @@ async def queued(db: Database, doc_id: str = "a") -> list[str]:
             StageRun.doc_id == doc_id, StageRun.status == "queued")))
 
 
-async def retry(db: Database, doc_id: str = "a") -> Any:
+async def retry(
+    db: Database, doc_id: str = "a", *, accepted: AcceptedCost = ANY_COST
+) -> Any:
     return await retry_processing(
-        db, RESOLVER, doc_id=doc_id, user_id="ana")  # type: ignore[arg-type]
+        db, RESOLVER, statuses(), doc_id=doc_id, user_id="ana",  # type: ignore[arg-type]
+        accepted=accepted)
 
 
 async def test_a_retry_asks_for_what_failed_or_is_missing_in_one_run(db: Database) -> None:
@@ -307,6 +396,71 @@ async def test_a_retry_asks_for_what_failed_or_is_missing_in_one_run(db: Databas
     run = await db.get(ProcessingRun, requested.run_id)
     assert run.retry_of == "first" and run.requested_by == "ana"
     assert await queued(db) == ["quality", "semantic"]
+
+
+@pytest.mark.usefixtures("no_clock")
+@pytest.mark.parametrize(("accepted", "asked"), [
+    (AcceptedCost(), False), (AcceptedCost(inr=269), False), (AcceptedCost(unknown=True), False),
+    (AcceptedCost(inr=270), True), (AcceptedCost(inr=269.995), True)])
+async def test_a_retry_costs_no_more_than_was_accepted(
+    db: Database, accepted: AcceptedCost, asked: bool
+) -> None:
+    with_gaps(db, "a")
+    if asked:
+        assert (await retry(db, accepted=accepted)).cost.inr == 270
+        return
+    with pytest.raises(CostNotAccepted) as refused:
+        await retry(db, accepted=accepted)
+    assert refused.value.processing.retry_cost_inr == 270
+    assert await queued(db) == []
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_an_unknown_cost_is_accepted_as_such(db: Database) -> None:
+    db.report("a")
+    db.run("a", "first")
+    db.read("a", "first", but={"semantic": GAPS})
+    with pytest.raises(CostNotAccepted) as refused:
+        await retry(db, accepted=AcceptedCost(inr=1000))
+    assert refused.value.processing.retry_cost_inr is None
+    assert (await retry(db, accepted=AcceptedCost(unknown=True))).steps == ("semantic",)
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_what_joins_an_open_retry_has_to_be_accepted_too(db: Database) -> None:
+    db.report("a")
+    db.run("a", "first")
+    db.read("a", "first", but={"quality": FAILED})
+    assert (await retry(db, accepted=AcceptedCost())).created, "it costs nothing"
+    run = (await StatusRepository(db).reports(["a"]))["a"].runs[-1]  # type: ignore[arg-type]
+    db.step("a", "semantic", run=run.id, at=60 * 24 * 900, **FAILED)
+    for row in await db.scalars(select(StageRun).where(StageRun.status == "queued")):
+        row.available_at = None  # SQLite gives times without a zone
+    with pytest.raises(CostNotAccepted):
+        await retry(db, accepted=AcceptedCost())
+    joined = await retry(db)
+    assert (joined.created, joined.steps) == (False, ("semantic",))
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_the_ledger_is_read_once_and_only_when_it_is_needed(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    read: list[object] = []
+
+    async def usual(self: object, *, prices: object) -> dict[str, object]:
+        read.append(prices)
+        return {}
+
+    monkeypatch.setattr(RegistryRepository, "usual_step_costs", usual)
+    with_gaps(db, "a")
+    reader = statuses()
+    await reader.of(db, ["a"])  # type: ignore[arg-type]
+    assert read == [], "its own cost is known"
+    made_again(db, "b", "index")
+    for _ in range(3):
+        await reader.of(db, ["b"])  # type: ignore[arg-type]
+    assert len(read) == 1
 
 
 async def test_an_ordinary_request_that_joins_a_retry_adds_no_gap_to_fill(db: Database) -> None:

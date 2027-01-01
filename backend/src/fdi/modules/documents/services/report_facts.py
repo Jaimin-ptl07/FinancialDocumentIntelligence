@@ -117,11 +117,22 @@ def steps_of_report(resolver: DagResolver, plans: Sequence[Sequence[str]]) -> se
     return covered
 
 
+def _figures_never_stored(report: ReportRows, names: Collection[str]) -> bool:
+    """A Report from before `facts` was a step, that has all that its figures are made from
+    and none of them. Then they are owed, and cost nothing."""
+    reason = report.steps.get("fog_reason")
+    return (FIGURES not in names and not report.figures_stored
+            and report.link_status == "linked" and reason is not None
+            and reason.done is not None)
+
+
 def status_facts(
     report: ReportRows, resolver: DagResolver, *, outages: Mapping[Service, Outage],
     rules: RetryRules = DEFAULT_RULES,
 ) -> StatusFacts:
     names = steps_of_report(resolver, [run.plan for run in report.runs]).union(report.steps)
+    if _figures_never_stored(report, names):
+        names.add(FIGURES)
     needs: dict[str, frozenset[str]] = {}
     for name in resolver.topological_order():
         direct = resolver.dependencies(name)
@@ -142,9 +153,14 @@ def steps_to_retry(facts: StatusFacts) -> tuple[str, ...]:
     owed with nothing before it that is. Never `ocr`, which is paid for by the page, unless
     it stopped itself or its stored result is what another step has lost.
 
-    While a Retry is open: what it does not cover yet."""
+    While a Retry is open: without what it has asked for, which a failure from before it
+    would otherwise ask for again. For `ocr` that would lift its limit once more."""
     run = facts.open_run
-    covered: Collection[str] = run.requested_steps if run is not None else ()
+    covered: set[str] = set()
+    if run is not None:
+        covered = set(run.requested_steps) | {
+            step.name for step in facts.steps if step.latest is not None
+            and step.latest.run_id == run.id and step.latest.status != StageStatus.FAILED}
     owed = {step.name for step in facts.steps if facts.owed(step)}
     wanted: set[str] = set()
     for step in facts.steps:

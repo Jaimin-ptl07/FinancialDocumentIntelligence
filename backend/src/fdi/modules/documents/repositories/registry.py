@@ -116,6 +116,14 @@ class StepCallCost(TypedDict):
     cost_usd: float
 
 
+class UsualCost(TypedDict):
+    """`highest_usd`: the most that one result of the step has cost. `call_usd`: what one of
+    its calls costs on average."""
+
+    highest_usd: float
+    call_usd: float
+
+
 # What the steps' model calls are recorded as. Nothing else uses these sources.
 _STAGE_OF_SOURCE = {"semantic_classify": "semantic", "fog_mapping": "fog_mapping"}
 
@@ -366,20 +374,28 @@ class RegistryRepository:
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         """Every completed run of every stage of `doc_id`, oldest first."""
+        return (await self.completed_histories([doc_id])).get(doc_id, {})
+
+    async def completed_histories(
+        self, doc_ids: Collection[str]
+    ) -> dict[str, dict[str, list[CompletedRun]]]:
+        """`completed_history` of each, without those that have none."""
         rows = await self._s.execute(
-            select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
+            select(StageRun.doc_id, StageRun.stage_name, StageRun.output_hash,
+                   StageRun.artifact_key,
                    _began_at(), StageRun.updated_at, StageRun.gaps, StageRun.input_hash,
                    StageRun.stage_version, StageRun.processing_run_id)
-            .where(StageRun.doc_id == doc_id, StageRun.status == "done",
+            .where(StageRun.doc_id.in_(list(doc_ids)), StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
-        history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished, gaps, input_hash, version, run_id in rows:
-            history.setdefault(stage, []).append(
+        found: dict[str, dict[str, list[CompletedRun]]] = {}
+        for (doc_id, stage, output, key, began, finished, gaps, input_hash, version,
+             run_id) in rows:
+            found.setdefault(doc_id, {}).setdefault(stage, []).append(
                 CompletedRun(output or "", key, began, finished, gaps, input_hash or "",
                              version or 0, run_id))
-        return history
+        return found
 
     async def has_llm_call(self, id: str) -> bool:
         return await self._s.scalar(
@@ -761,16 +777,22 @@ class RegistryRepository:
                 stage=stage, in_run=bool(owned), calls=int(calls), cost_usd=float(usd)))
         return costs
 
-    async def typical_step_costs(self, *, prices: UsagePrices) -> dict[str, float]:
-        """By step: what its model calls have cost a Report on average, in USD."""
-        rows = await self._s.execute(
-            select(StageRun.stage_name,
-                   func.sum(usage_cost_usd(LlmUsageEvent, prices))
-                   / func.count(distinct(LlmUsageEvent.doc_id)))
+    async def usual_step_costs(self, *, prices: UsagePrices) -> dict[str, UsualCost]:
+        """By step, over every Report there is. Reads the whole ledger."""
+        of_result = (
+            select(StageRun.stage_name.label("stage"), func.count().label("calls"),
+                   func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0)
+                   .label("usd"))
             .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
             .where(LlmUsageEvent.doc_id.is_not(None), LlmUsageEvent.status == CALL_OK)
-            .group_by(StageRun.stage_name))
-        return {stage: float(usd) for stage, usd in rows if usd is not None}
+            .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, StageRun.input_hash)
+            .subquery())
+        rows = await self._s.execute(
+            select(of_result.c.stage, func.max(of_result.c.usd), func.sum(of_result.c.usd),
+                   func.sum(of_result.c.calls))
+            .group_by(of_result.c.stage))
+        return {stage: UsualCost(highest_usd=float(highest), call_usd=float(usd) / int(calls))
+                for stage, highest, usd, calls in rows}
 
     async def ocr_pages(
         self, doc_ids: Collection[str]

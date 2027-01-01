@@ -802,12 +802,31 @@ attempt and the latest result of each step over all Processing runs, and
 `POST …/processing/retry` (`services/report_retry.py`) asks, in one Processing run, for every
 step that stopped, was asked for and never ran, or has gaps that can be filled. It is refused
 with 409 when there is nothing of that kind, or while a run that is no Retry is open. Each
-person has 20 a day (`FDI_RATE_LIMIT_RETRIES_PER_DAY`). Pressed twice, both join one run.
+person has 20 a day (`FDI_RATE_LIMIT_RETRIES_PER_DAY`). Pressed twice, both join one run, and
+the second press, which asks for nothing more, counts for nothing.
 
 `retry_cost_inr` is shown before (`services/retry_cost.py`), and `retry_cost_basis` says how
-it was made. OCR counts its pages (500 if unknown) times the price, times how often the PDF
-may be sent. Gaps count the average price of one answer, or all of the step if its prompt,
-model, taxonomy or input has changed since. Paid steps after a repeated one count in full.
+it was made. It covers every paid step of what the request will plan (`run_plan`), also one
+before the stopped step whose input has changed since.
+
+- OCR: its pages (500 if unknown) times the price, times how often the PDF may be sent.
+- Gaps: the average price of one answer, or all of the step if its prompt, model, taxonomy or
+  input has changed.
+- Any other paid step counts in full. `semantic`: this Report's sections times the average
+  price of a call. `fog_mapping`: what it cost this Report before, or else the most it has cost
+  for any Report. Never less than one result has cost this Report already. What is read over
+  all Reports is kept in the process for 10 minutes.
+- Null if some of it cannot be told. `retry_cost_basis` then has the part that is known.
+
+The press sends back what the person agreed to: `{"accepted_cost_inr": 412.5}`, or
+`{"accept_unknown_cost": true}` where the cost was null. Without a body only a free Retry
+starts. The cost is worked out again under the Report's lock, and if it is not covered the
+answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
+reasons are `nothing_to_retry` and `being_processed`. One thing stays open: a prompt or model
+that an admin publishes after the press and before the step starts still changes the cost.
+
+Progress is counted for `semantic` only. Which lines `fog_mapping` has to ask a model about it
+finds out by looking for their Concepts itself, group after group, so there is no total before.
 
 ### 7.9 The test stage
 

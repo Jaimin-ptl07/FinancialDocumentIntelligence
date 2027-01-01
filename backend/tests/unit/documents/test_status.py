@@ -130,6 +130,16 @@ def test_stopped_by_the_pdf() -> None:
     assert (out.search, out.figures) == ("not_ready", "not_ready")
 
 
+@pytest.mark.parametrize("stage", ["ocr", "semantic"])
+def test_a_wrong_key_is_not_the_pdfs_fault(stage: str) -> None:
+    report = Report(None).run(-20).step(stage, "failed", -19, kind="refused",
+                                        gaps={"no_access": True})
+    out = shown(report)
+    sentence = "Azure refused access. An admin needs to check the connection"
+    assert (out.state, out.message, out.can_retry) == ("stopped", sentence, True)
+    assert next(s.problem for s in out.steps if s.name == stage) == f"{sentence}."
+
+
 def test_stopped_after_attempts() -> None:
     report = Report(None).run(-20).step("ocr", "failed", -19, attempt=5, kind="rate_limited")
     out = shown(report)
@@ -148,6 +158,42 @@ def test_reprocessing_keeps_the_report_in_use() -> None:
     assert (out.state, out.search, out.figures, out.updating) == (
         "processing", "ready", "ready", True)
     assert out.steps_done == 0, "every step is to be made again"
+
+
+def test_a_first_processing_is_no_update() -> None:
+    """Its `index` is done and `facts` is still to come."""
+    out = shown(Report().run(-60, ended=False).all_done(without=("facts",))
+                .step("facts", "running", -1))
+    assert (out.search, out.updating) == ("ready", False)
+
+
+def test_an_update_is_one_until_both_results_are_new() -> None:
+    report = finished().run(-2, ended=False).step("index", at=-1)
+    assert shown(report).updating, "the figures in use are the earlier ones"
+    assert not shown(report.step("facts", at=-0.5)).updating
+
+
+def test_figures_from_before_processing_runs_are_being_updated() -> None:
+    report = Report().all_done(without=EFFECTS)
+    report.figures_stored = True
+    assert shown(report.run(-2, ended=False).step("index", at=-1)).updating
+
+
+def test_a_step_from_before_runs_that_never_ended_is_not_at_work() -> None:
+    report = Report().step("semantic", "running", -900)
+    out = shown(report.run(-2, ended=False).step("ocr", "running", -1))
+    status = {step.name: step.status for step in out.steps}
+    assert (status["ocr"], status["semantic"]) == ("running", "queued")
+
+
+def test_a_step_that_waits_in_an_open_retry_has_not_failed() -> None:
+    report = Report().run(-61).all_done(without=("normalize", "ast"))
+    report.step("normalize", "failed", -10, kind="code_error")
+    report.step("ast", "failed", -9, kind="code_error")
+    report.run(-2, ended=False, retry_of="run-1", requested=("ast",))
+    out = shown(report.step("normalize", "running", -1))
+    ast = next(step for step in out.steps if step.name == "ast")
+    assert (ast.status, ast.problem) == ("queued", None)
 
 
 def test_an_update_that_has_not_started() -> None:
@@ -232,7 +278,13 @@ def test_an_old_report_is_read_from_its_steps_and_figures() -> None:
 def test_an_old_report_without_figures() -> None:
     out = shown(Report().all_done(without=EFFECTS))
     assert (out.state, out.search, out.figures) == ("with_gaps", "ready", "not_ready")
-    assert out.message == "Search ready. Figures not ready"
+    assert out.message == "Search ready. Figures not ready. Storing the figures not done"
+    assert out.gaps == ["Storing the figures not done"] and out.can_retry
+
+
+def test_figures_that_cannot_be_stored_are_not_offered() -> None:
+    report = Report("awaiting_confirmation").all_done(without=EFFECTS)
+    assert not shown(report).can_retry
 
 
 def test_an_old_report_that_failed_can_be_retried() -> None:
@@ -310,6 +362,15 @@ def test_ocr_is_retried_only_if_it_stopped_or_its_result_is_what_is_lost() -> No
     lost = finished().run(-2).step("normalize", "failed", -1, kind="missing_input",
                                    gaps={"to_pay_for": ["ocr"]})
     assert retried(lost) == ("ocr", "normalize")
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "done"])
+def test_an_open_retry_is_not_asked_again_for_ocr(status: str) -> None:
+    """That would let the PDF be sent more often than the person was told."""
+    report = finished().run(-20).step("normalize", "failed", -19, kind="missing_input",
+                                      gaps={"to_pay_for": ["ocr"]})
+    report.run(-2, ended=False, retry_of="run-2", requested=("normalize",))
+    assert retried(report.step("ocr", status, -1)) == ()
 
 
 def test_an_open_retry_is_asked_only_for_what_it_does_not_cover() -> None:

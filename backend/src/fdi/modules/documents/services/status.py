@@ -9,8 +9,13 @@ from typing import Final, Literal, cast
 
 from fdi.modules.documents.domain.health import Service, needed_services
 from fdi.modules.documents.domain.step_titles import step_title
-from fdi.modules.documents.models import StageStatus
-from fdi.modules.documents.pipeline.failures import FailureKind, public_message
+from fdi.modules.documents.models import StageRun, StageStatus
+from fdi.modules.documents.pipeline.failures import (
+    ACCESS_REFUSED,
+    NO_ACCESS,
+    FailureKind,
+    public_message,
+)
 from fdi.modules.documents.repositories.status import StepRow
 from fdi.modules.documents.schemas import ProcessingOut, StepOut
 from fdi.modules.documents.services.report_facts import (
@@ -62,7 +67,7 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
         state=at.state, message=at.message, step=at.step, attempt=at.attempt,
         max_attempts=at.max_attempts, next_attempt_at=at.next_attempt_at,
         search="ready" if facts.search_ready else "not_ready", figures=figures,
-        updating=facts.open_run is not None and (facts.search_ready or facts.figures_ready),
+        updating=_updating(facts),
         steps_done=sum(_step_status(facts, step) == "done" for step in facts.steps),
         steps_total=len(facts.steps),
         ahead=facts.report.ahead if at.state == "waiting" else None,
@@ -73,6 +78,17 @@ def report_status(facts: StatusFacts, now: datetime) -> ProcessingOut:
         retry_cost_basis=retry.basis if retry else None,
         cost_inr=round(facts.cost_inr, 2),
         steps=[_step_out(facts, step) for step in facts.steps])
+
+
+def _updating(facts: StatusFacts) -> bool:
+    """A run is open, and what can be used was there before it."""
+    run = facts.open_run
+    if run is None:
+        return False
+    return any(
+        usable and ((step := facts.step(name)) is None or step.done is None
+                    or step.done.run_id != run.id)
+        for name, usable in ((SEARCH, facts.search_ready), (FIGURES, facts.figures_ready)))
 
 
 # --- while a Processing run is open -------------------------------------------
@@ -123,8 +139,8 @@ def _retrying(facts: StatusFacts, step: StepFacts, row: StepRow, now: datetime) 
     at = row.available_at or now
     again = f"Trying again at {_clock(at, now)}"
     before = step.failed
-    if before is None or before.run_id != row.run_id or row.attempt == 1:
-        # It could not be started: no attempt was used.
+    if before is None or before.run_id != row.run_id or before.attempt >= row.attempt:
+        # It could not be started, or an outage ended the attempt: none was used.
         return _Now("retrying", again, step=row.stage, next_attempt_at=at)
     kind = _kind(before)
     left = facts.rules.attempts.get(kind, 1) - before.same_kind
@@ -195,7 +211,9 @@ def _stopped(facts: StatusFacts) -> _Now:
             return _Now("stopped", "Stopped before it was finished")
         return _Now("stopped", f"Nothing in this PDF could be used. {NEXT_COPY}")
     kind, attempts = _kind(step.latest), step.latest.attempt
-    if kind is FailureKind.REFUSED and step.name == "ocr":
+    if _no_access(step.latest):
+        message = ACCESS_REFUSED
+    elif kind is FailureKind.REFUSED and step.name == "ocr":
         message = f"This PDF could not be read. {NEXT_COPY}"
     else:
         message = f"Stopped after {_counted(attempts, 'attempt')}"
@@ -308,23 +326,32 @@ def _step_status(
     facts: StatusFacts, step: StepFacts
 ) -> Literal["done", "running", "queued", "failed", "not_done"]:
     run, row = facts.open_run, step.latest
-    if step.stopped:
-        return "failed"
     if run is None:
-        return "not_done" if row is None or facts.owed(step) else "done"
-    if row is not None and row.status == StageStatus.RUNNING:
-        return "running"
-    if row is not None and row.status == StageStatus.DONE and (
-            row.run_id == run.id or step.name not in run.plan):
-        return "done"
-    return "queued" if step.name in run.plan else "not_done"
+        return ("failed" if step.stopped
+                else "not_done" if row is None or facts.owed(step) else "done")
+    covered = step.name in run.plan or step.name in run.requested_steps
+    if row is None or row.run_id != run.id:  # not yet its turn, or none of its steps
+        if covered:
+            return "queued"
+        return ("failed" if step.stopped
+                else "done" if row is not None and row.status == StageStatus.DONE
+                else "not_done")
+    if row.status == StageStatus.FAILED:
+        # It runs once more if it was asked for again, or waits for an earlier step.
+        return "failed" if step.stopped and step.name not in run.requested_steps else "queued"
+    return {StageStatus.RUNNING: "running", StageStatus.DONE: "done"}.get(
+        StageStatus(row.status), "queued")  # type: ignore[return-value]
 
 
 def _step_out(facts: StatusFacts, step: StepFacts) -> StepOut:
-    problem = (public_message(_kind(step.latest), step.name, step.latest.attempt)
-               if step.stopped and step.latest is not None else None)
-    return StepOut(name=step.name, title=step_title(step.name),
-                   status=_step_status(facts, step), problem=problem)
+    status, row = _step_status(facts, step), step.latest
+    problem = (public_message(_kind(row), step.name, row.attempt, no_access=_no_access(row))
+               if status == "failed" and row is not None else None)
+    return StepOut(name=step.name, title=step_title(step.name), status=status, problem=problem)
+
+
+def _no_access(row: StepRow) -> bool:
+    return NO_ACCESS in (row.gaps or {})
 
 
 def _kind(row: StepRow) -> FailureKind:
@@ -339,7 +366,9 @@ def known_kind(stored: str | None) -> FailureKind:
         return FailureKind.CODE_ERROR
 
 
-def public_failure(status: str, stage: str, kind: str | None, attempts: int) -> str | None:
+def public_failure(row: StageRun) -> str | None:
     """What anyone is told of an attempt: the technical text is for admins only."""
-    return (public_message(known_kind(kind), stage, attempts)
-            if status == StageStatus.FAILED else None)
+    if row.status != StageStatus.FAILED:
+        return None
+    return public_message(known_kind(row.error_kind), row.stage_name, row.attempt,
+                          no_access=NO_ACCESS in (row.gaps or {}))

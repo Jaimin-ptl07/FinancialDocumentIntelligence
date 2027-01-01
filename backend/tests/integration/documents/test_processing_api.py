@@ -10,8 +10,8 @@ import sqlalchemy
 from sqlalchemy import event, select
 
 import fdi.workers.composition  # noqa: F401 -- registers every stage
-from fdi.modules.documents import REGISTRY, DagResolver
-from fdi.modules.documents.models import Document, ProcessingRun, StageRun
+from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository
+from fdi.modules.documents.models import Document, OcrOperation, ProcessingRun, StageRun
 from fdi.modules.documents.services.dispatching import StepDispatcher
 from fdi.modules.identity.repository import UserRepository
 
@@ -82,6 +82,20 @@ def processing(doc_id: str) -> str:
     return f"/api/v1/reports/{doc_id}/processing"
 
 
+async def press(client, doc_id: str):
+    """Retry at the cost that is shown, as the screen does."""
+    cost = (await client.get(processing(doc_id))).json()["retry_cost_inr"]
+    agreed = {"accept_unknown_cost": True} if cost is None else {"accepted_cost_inr": cost}
+    return await client.post(processing(doc_id) + "/retry", json=agreed)
+
+
+async def retries_on_record(session_factory, doc_id: str) -> int:
+    async with session_factory() as s:
+        return await s.scalar(sqlalchemy.text(
+            "SELECT count(*) FROM audit_event WHERE subject_id = :id "
+            "AND action = 'report.processing_retried'"), {"id": doc_id})
+
+
 async def test_the_status_says_what_is_ready_and_what_is_missing(
     make_client, invitee, session_factory, report
 ) -> None:
@@ -100,7 +114,7 @@ async def test_a_retry_repeats_only_failed_stopped_and_gap_steps(
 ) -> None:
     first = await read(session_factory, report, but={"semantic": GAPS, "quality": FAILED})
     async with make_client(invitee) as client:
-        r = await client.post(processing(report) + "/retry")
+        r = await press(client, report)
 
     assert r.status_code == 202, r.text
     assert r.json()["updating"] and not r.json()["can_retry"]
@@ -121,11 +135,81 @@ async def test_two_simultaneous_retries_give_one_run(
 ) -> None:
     await read(session_factory, report, but={"semantic": GAPS, "quality": FAILED})
     async with make_client(invitee) as client:
-        both = await asyncio.gather(
-            *(client.post(processing(report) + "/retry") for _ in range(2)))
+        both = await asyncio.gather(*(press(client, report) for _ in range(2)))
     assert [r.status_code for r in both] == [202, 202]
     assert len(await runs(session_factory, report)) == 2, "the first, and one Retry"
     assert await queued(session_factory, report) == ["quality", "semantic"]
+    assert await retries_on_record(session_factory, report) == 1, "the other asked for nothing"
+
+
+LOST_OCR = {"normalize": {"status": "failed", "error": RAW, "error_kind": "missing_input",
+                          "gaps": {"to_pay_for": ["ocr"]}}}
+
+
+async def test_a_cost_that_was_not_accepted_starts_nothing(
+    make_client, invitee, session_factory, report
+) -> None:
+    await read(session_factory, report, but=LOST_OCR)
+    async with make_client(invitee) as client:
+        shown = (await client.get(processing(report))).json()
+        refused = await client.post(processing(report) + "/retry")
+    assert refused.status_code == 409
+    problem = refused.json()
+    assert problem["reason"] == "cost_not_accepted"
+    assert problem["processing"]["retry_cost_basis"] == shown["retry_cost_basis"]
+    assert "reading the PDF" in shown["retry_cost_basis"]
+    assert await queued(session_factory, report) == []
+    assert len(await runs(session_factory, report)) == 1
+
+
+@pytest.mark.parametrize("status", ["queued", "running"])
+async def test_a_second_press_does_not_lift_the_limit_of_ocr_again(
+    make_client, invitee, session_factory, report, status
+) -> None:
+    """Since the first press the PDF was sent once, and nothing came of it."""
+    await read(session_factory, report, but=LOST_OCR)
+    async with make_client(invitee) as client:
+        assert (await press(client, report)).status_code == 202
+        assert await queued(session_factory, report) == ["ocr"]
+        async with session_factory() as s:
+            [step] = await s.scalars(select(StageRun).where(
+                StageRun.doc_id == report, StageRun.status == "queued"))
+            if status == "running":
+                step.status, step.started_at = "running", datetime.now(UTC)
+            s.add(OcrOperation(
+                id=str(uuid.uuid4()), doc_id=report, stage_run_id=step.id, state="uncertain",
+                pages=3, page_price_inr=1, azure_model="m"))
+            await s.commit()
+        again = await client.post(
+            processing(report) + "/retry",
+            json={"accepted_cost_inr": 1e6, "accept_unknown_cost": True})
+    assert again.status_code == 202
+    async with session_factory() as s:
+        allowed = await s.scalar(
+            select(OcrOperation.repeat_allowed).where(OcrOperation.doc_id == report))
+        rerun = await s.scalar(
+            select(StageRun.rerun_requested).where(StageRun.id == step.id))
+    assert (allowed, rerun) == (False, False)
+    assert await retries_on_record(session_factory, report) == 1
+
+
+async def test_a_press_while_the_report_is_deleted_finds_it_gone(
+    make_client, invitee, session_factory, report
+) -> None:
+    await read(session_factory, report, but={"quality": FAILED})
+    async with make_client(invitee) as client, session_factory() as deleting:
+        await RegistryRepository(deleting).lock_document(report)
+        pressed = asyncio.create_task(client.post(processing(report) + "/retry"))
+        await asyncio.sleep(1)
+        assert not pressed.done(), "it waits for the deletion"
+        for statement in ("DELETE FROM stage_run WHERE doc_id = :id",
+                          "UPDATE processing_run SET doc_id = NULL WHERE doc_id = :id",
+                          "DELETE FROM document WHERE id = :id"):
+            await deleting.execute(sqlalchemy.text(statement), {"id": report})
+        await deleting.commit()
+        answer = await asyncio.wait_for(pressed, timeout=30)
+    assert answer.status_code == 404
+    assert await retries_on_record(session_factory, report) == 0
 
 
 async def test_what_cannot_be_retried_is_refused_and_costs_no_retry(
@@ -140,6 +224,8 @@ async def test_what_cannot_be_retried_is_refused_and_costs_no_retry(
         await read(session_factory, report, steps=("ocr",), but={"ocr": {"status": "running"}})
         busy = await client.post(processing(report) + "/retry")
     assert (complete.status_code, busy.status_code) == (409, 409)
+    assert complete.json()["reason"] == "nothing_to_retry"
+    assert busy.json()["reason"] == "being_processed"
     assert "being processed" in busy.text and report not in busy.text
     async with session_factory() as s:
         spent = await s.scalar(sqlalchemy.text(
@@ -152,11 +238,19 @@ async def test_a_person_may_retry_twenty_times_a_day(
     make_client, invitee, session_factory, report, monkeypatch
 ) -> None:
     monkeypatch.setenv("FDI_RATE_LIMIT_RETRIES_PER_DAY", "1")
-    await read(session_factory, report, but={"quality": FAILED})
+    other = str(uuid.uuid4())
+    async with session_factory() as s:
+        s.add(Document(id=other, checksum=uuid.uuid4().hex, filename="b.pdf", doc_key=other,
+                       version=1, link_status="linked"))
+        await s.commit()
+    for doc_id in (report, other):
+        await read(session_factory, doc_id, but={"quality": FAILED})
     async with make_client(invitee) as client:
-        assert (await client.post(processing(report) + "/retry")).status_code == 202
-        refused = await client.post(processing(report) + "/retry")
+        assert (await press(client, report)).status_code == 202
+        assert (await press(client, report)).status_code == 202, "it asks for nothing more"
+        refused = await press(client, other)
     assert refused.status_code == 429
+    assert await queued(session_factory, other) == []
 
 
 async def test_only_an_admin_sees_the_technical_text(

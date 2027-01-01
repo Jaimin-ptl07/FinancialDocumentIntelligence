@@ -7268,6 +7268,24 @@
         "title": "RetrievalRequest",
         "type": "object"
       },
+      "RetryIn": {
+        "description": "What the person agreed to pay, as it was shown. Without it, only what is free.\n`accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.",
+        "properties": {
+          "accept_unknown_cost": {
+            "default": false,
+            "title": "Accept Unknown Cost",
+            "type": "boolean"
+          },
+          "accepted_cost_inr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Accepted Cost Inr",
+            "type": "number"
+          }
+        },
+        "title": "RetryIn",
+        "type": "object"
+      },
       "ReviewIn": {
         "properties": {
           "action": {
@@ -15006,7 +15024,7 @@
     },
     "/api/v1/reports/{doc_id}/processing/retry": {
       "post": {
-        "description": "Ask again for what failed or is missing. What is saved is not paid for again; the\nstatus shows beforehand what the rest may cost (`retry_cost_inr`). 409 when nothing\nneeds it, or the Report is being processed. One that is refused uses up no retry.",
+        "description": "Ask again for what failed or is missing. What is saved is not paid for again.\n\nSend the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it\nwas null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be\ntold; `processing` has the new status), `nothing_to_retry` or `being_processed`. What is\nrefused uses up none of the day's retries, nor does a press that finds all of it asked\nfor already.",
         "operationId": "retry_report_processing_api_v1_reports__doc_id__processing_retry_post",
         "parameters": [
           {
@@ -15019,6 +15037,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "content": {

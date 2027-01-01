@@ -61,8 +61,7 @@ async def get_job(
         status=run.status,
         artifact_key=run.artifact_key,
         artifact_url=artifact_url,
-        error=run.failure if await is_admin(session, user_id) else public_failure(
-            run.status, run.stage_name, run.error_kind, run.attempt),
+        error=run.failure if await is_admin(session, user_id) else public_failure(run),
     )
 
 

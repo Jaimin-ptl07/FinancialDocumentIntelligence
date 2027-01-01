@@ -3,8 +3,8 @@
 import pytest
 
 from fdi.modules.documents.services.report_facts import StatusFacts, steps_to_retry
-from fdi.modules.documents.services.retry_cost import Money, RetryCost, StepCost, retry_cost
-from tests.unit.documents.report_rows import Report
+from fdi.modules.documents.services.retry_cost import Money, RetryCost, StepCost, Usual, retry_cost
+from tests.unit.documents.report_rows import RESOLVER, Report
 
 SPENT = {"semantic": StepCost(full_inr=100.0, calls=1000, all_inr=200.0),
          "fog_mapping": StepCost(full_inr=40.0, calls=80, all_inr=40.0)}
@@ -12,27 +12,48 @@ GAPS = {"line_groups": [{"title": "Tax"}, {"title": "Leases"}]}
 
 
 def cost(facts: StatusFacts, **money: object) -> RetryCost:
-    return retry_cost(facts, steps_to_retry(facts), Money(**money))  # type: ignore[arg-type]
+    asked = steps_to_retry(facts)
+    plan = {name for step in asked for name in RESOLVER.plan(step)}
+    return retry_cost(facts, asked, plan, Money(**money))  # type: ignore[arg-type]
 
 
 def stopped_ocr() -> StatusFacts:
     return Report(None).run(-9).step("ocr", "failed", -8, kind="uncertain_charge").facts()
 
 
+USUAL = {"semantic": Usual(highest_inr=90.0, call_inr=0.1),
+         "fog_mapping": Usual(highest_inr=30.0, call_inr=0.5)}
+
+
 def test_ocr_is_counted_twice_as_azure_may_charge_twice() -> None:
     out = cost(stopped_ocr(), pages=300, page_price_inr=1.5, submissions=2)
-    assert out.inr == 900.0
-    assert out.basis is not None and "300 pages, sent up to 2 times" in out.basis
-    assert "not known yet" in out.basis, "the model steps after it were never done"
+    assert out.inr is None, "the model steps after it were never done by anyone"
+    assert out.basis == (
+        "Not known yet: the cost of reading the sections, reading the lines. The rest: about "
+        "INR 900.00 for reading the PDF: 300 pages, sent up to 2 times as Azure may charge "
+        "without giving a result")
 
 
-def test_the_steps_after_it_cost_what_they_cost_other_reports() -> None:
-    out = cost(stopped_ocr(), pages=300, typical={"semantic": 90.0, "fog_mapping": 30.0})
+def test_the_steps_after_it_cost_the_most_they_cost_another_report() -> None:
+    out = cost(stopped_ocr(), pages=300, usual=USUAL)
     assert out.inr == 720.0
+    assert out.basis is not None and out.basis.startswith("About. ")
 
 
 def test_pages_that_cannot_be_counted_are_taken_as_500() -> None:
-    assert cost(stopped_ocr(), pages=None).inr == 1000.0
+    assert cost(stopped_ocr(), pages=None, usual=USUAL).inr == 1120.0
+
+
+def test_sections_that_are_counted_cost_a_call_each() -> None:
+    facts = (Report().run(-61).step("ocr").step("ast").step("semantic", "failed", -1).facts())
+    semantic = facts.step("semantic")
+    assert semantic is not None
+    def of(**money: object) -> float | None:
+        return retry_cost(facts, ("semantic",), {"semantic"},
+                          Money(**money)).inr  # type: ignore[arg-type]
+    assert of(items={"semantic": 5000}, usual=USUAL) == 500.0
+    assert of(items={"semantic": 10}, usual=USUAL, steps=SPENT) == 100.0, "what it spent"
+    assert of(usual=USUAL, steps={"semantic": StepCost(300.0, 9, 300.0)}) == 300.0
 
 
 def test_filling_gaps_costs_their_share() -> None:

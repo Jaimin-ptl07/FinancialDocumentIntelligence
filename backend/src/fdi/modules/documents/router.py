@@ -71,6 +71,7 @@ from fdi.modules.documents.schemas import (
     OcrTriggerView,
     ProcessingOut,
     ReprocessView,
+    RetryIn,
     SemanticTriggerView,
     StageStatusView,
     StagesView,
@@ -79,7 +80,12 @@ from fdi.modules.documents.schemas import (
 )
 from fdi.modules.documents.services.intake import document_key, intake_document
 from fdi.modules.documents.services.processing import ReportBusy, request_processing
-from fdi.modules.documents.services.report_retry import NothingToRetry, retry_processing
+from fdi.modules.documents.services.report_retry import (
+    AcceptedCost,
+    CostNotAccepted,
+    NothingToRetry,
+    retry_processing,
+)
 from fdi.modules.documents.services.status import public_failure
 from fdi.modules.identity import CurrentUserDep, is_admin
 from fdi.modules.jobs import (
@@ -373,8 +379,7 @@ async def document_stages(
         stages=[
             StageStatusView(
                 name=name, status=run.status,
-                error=run.failure if admin else public_failure(
-                    run.status, name, run.error_kind, run.attempt))
+                error=run.failure if admin else public_failure(run))
             for name, run in sorted(runs.items())
         ]
     )
@@ -610,39 +615,58 @@ async def retry_report_processing(
     response: Response,
     correlation_id: CorrelationIdDep,
     user_id: CurrentUserDep,
+    body: RetryIn | None = None,
 ) -> ProcessingOut:
-    """Ask again for what failed or is missing. What is saved is not paid for again; the
-    status shows beforehand what the rest may cost (`retry_cost_inr`). 409 when nothing
-    needs it, or the Report is being processed. One that is refused uses up no retry."""
+    """Ask again for what failed or is missing. What is saved is not paid for again.
+
+    Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
+    was null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be
+    told; `processing` has the new status), `nothing_to_retry` or `being_processed`. What is
+    refused uses up none of the day's retries, nor does a press that finds all of it asked
+    for already."""
+    agreed = body or RetryIn()
     try:
-        requested = await retry_processing(session, resolver, doc_id=doc_id, user_id=user_id,
-                                           correlation_id=correlation_id)
+        retry = await retry_processing(
+            session, resolver, statuses, doc_id=doc_id, user_id=user_id,
+            accepted=AcceptedCost(agreed.accepted_cost_inr, agreed.accept_unknown_cost),
+            correlation_id=correlation_id)
+    except CostNotAccepted as exc:
+        raise _conflict("cost_not_accepted", "the cost of this Retry has to be accepted first",
+                        processing=exc.processing) from exc
     except ReportBusy as exc:
-        raise HTTPException(
-            status_code=409, detail="this Report is being processed already") from exc
+        raise _conflict("being_processed", "this Report is being processed already") from exc
     except NothingToRetry as exc:
-        raise HTTPException(
-            status_code=409, detail="nothing in this Report needs to be retried") from exc
+        raise _conflict(
+            "nothing_to_retry", "nothing in this Report needs to be retried") from exc
     except ValueError as exc:  # the Report, or the run to retry, was deleted
         raise _no_report(doc_id) from exc
-    quota = await admit_retry(limits, user_id)
-    try:
-        doc = await RegistryRepository(session).get_document(doc_id)
-        name = doc.filename if doc is not None else None
-        record_audit(
-            session, action="report.processing_retried", path=AuditPath.FILINGS,
-            subject_type="report", subject_id=doc_id,
-            company_id=doc.company_id if doc is not None else None,
-            user_id=user_id, actor_kind=ActorKind.USER,
-            summary=f"retried the processing of Report {name or doc_id}",
-            details={"processing_run_id": requested.run_id, "joined": not requested.created})
-        await session.commit()
-    except Exception:
-        await refund(limits, RETRIES, user_id, window_start=quota.window_start)
-        raise
-    await dispatcher.flush()
-    set_quota_headers(response, quota)
+    if retry.steps:
+        quota = await admit_retry(limits, user_id)
+        try:
+            doc = await RegistryRepository(session).get_document(doc_id)
+            name = doc.filename if doc is not None else None
+            record_audit(
+                session, action="report.processing_retried", path=AuditPath.FILINGS,
+                subject_type="report", subject_id=doc_id,
+                company_id=doc.company_id if doc is not None else None,
+                user_id=user_id, actor_kind=ActorKind.USER,
+                summary=f"retried the processing of Report {name or doc_id}",
+                details={"processing_run_id": retry.run_id, "joined": not retry.created,
+                         "steps": list(retry.steps), "expected_cost_inr": retry.cost.inr})
+            await session.commit()
+        except Exception:
+            await refund(limits, RETRIES, user_id, window_start=quota.window_start)
+            raise
+        set_quota_headers(response, quota)
+        await dispatcher.flush()
+    else:
+        await session.rollback()  # nothing was written: let go of the Report's lock
     status_now = await statuses.one(session, doc_id)
     if status_now is None:  # deleted since
         raise _no_report(doc_id)
     return status_now
+
+
+def _conflict(reason: str, message: str, **more: object) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail={"message": message, "reason": reason} | more)

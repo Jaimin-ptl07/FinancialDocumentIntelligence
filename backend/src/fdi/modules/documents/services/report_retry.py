@@ -1,18 +1,24 @@
 """A person's Retry (E2 spec §5.2): what failed or is missing in a Report is asked for
 again, from what is saved, with all its attempts anew."""
 
+from dataclasses import dataclass
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.registry import RegistryRepository
-from fdi.modules.documents.repositories.status import StatusRepository
+from fdi.modules.documents.schemas import ProcessingOut
 from fdi.modules.documents.services.processing import (
     ReportBusy,
     ReportGone,
-    RequestedRun,
     request_processing,
 )
-from fdi.modules.documents.services.report_facts import status_facts, steps_to_retry
+from fdi.modules.documents.services.report_facts import steps_to_retry
+from fdi.modules.documents.services.report_statuses import ReportStatuses
+from fdi.modules.documents.services.retry_cost import RetryCost
+
+# Costs are shown with two decimals.
+_ROUNDING = 0.01
 
 
 class NothingToRetry(ValueError):
@@ -22,10 +28,41 @@ class NothingToRetry(ValueError):
         super().__init__(f"nothing in document {doc_id} needs to be retried")
 
 
+class CostNotAccepted(ValueError):
+    """It costs more than the person agreed to. `processing` shows what it costs now."""
+
+    def __init__(self, processing: ProcessingOut) -> None:
+        super().__init__("the cost of the Retry was not accepted")
+        self.processing = processing
+
+
+@dataclass(frozen=True)
+class AcceptedCost:
+    """What a person has seen and agreed to. `unknown`: also a cost that nobody can name."""
+
+    inr: float = 0.0
+    unknown: bool = False
+
+    def covers(self, cost: RetryCost) -> bool:
+        if cost.inr is None:
+            return self.unknown
+        return cost.inr <= self.inr + _ROUNDING
+
+
+@dataclass(frozen=True)
+class Retry:
+    """`steps`: those this press asked for. None when an open Retry has them all already."""
+
+    run_id: str
+    created: bool
+    steps: tuple[str, ...]
+    cost: RetryCost
+
+
 async def retry_processing(
-    s: AsyncSession, resolver: DagResolver, *, doc_id: str, user_id: str,
-    correlation_id: str = "",
-) -> RequestedRun:
+    s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, *, doc_id: str,
+    user_id: str, accepted: AcceptedCost, correlation_id: str = "",
+) -> Retry:
     """Ask for every step that stopped, has gaps or is owed (`steps_to_retry`), in one
     Processing run, a Retry of the last one. The caller commits.
 
@@ -33,29 +70,34 @@ async def retry_processing(
     open. A Retry asks for every gap there is, so an ordinary request that joins it makes
     nothing be paid for that the person was not told.
 
+    The cost is worked out here again, under the Report's lock, and has to be `accepted`.
+    A prompt or model that an admin publishes between this and the start of a step can
+    still change it.
+
     A Report from before Processing runs has none to retry: an ordinary run is opened, and
     no result of that time can have its gaps filled.
 
-    Raises `ReportGone`, `ReportBusy` while a run that is no Retry is open, and
-    `NothingToRetry`."""
+    Raises `ReportGone`, `ReportBusy` while a run that is no Retry is open,
+    `NothingToRetry` and `CostNotAccepted`."""
     await RegistryRepository(s).lock_document(doc_id)
-    report = (await StatusRepository(s).reports([doc_id])).get(doc_id)
-    if report is None:
+    facts = (await statuses.facts(s, [doc_id])).get(doc_id)
+    if facts is None:
         raise ReportGone(doc_id)
-    facts = status_facts(report, resolver, outages={})
-    run = facts.open_run
+    run, free = facts.open_run, RetryCost(0.0, None)
     if run is not None and run.retry_of is None:
         raise ReportBusy(doc_id)
     steps = steps_to_retry(facts)
     if not steps:
         if run is not None:
-            return RequestedRun(run.id, False, ())
+            return Retry(run.id, False, (), free)
         raise NothingToRetry(doc_id)
+    cost = facts.retry_cost or free
+    if not accepted.covers(cost):
+        raise CostNotAccepted(await statuses.said(s, facts))
     last = facts.last_run
     asked = [
         await request_processing(
             s, resolver, doc_id=doc_id, from_stage=step, requested_by=user_id,
             correlation_id=correlation_id, retry_of=last.id if last is not None else None)
         for step in steps]
-    return RequestedRun(asked[0].run_id, asked[0].created,
-                        tuple(step_id for request in asked for step_id in request.step_ids))
+    return Retry(asked[0].run_id, asked[0].created, steps, cost)
