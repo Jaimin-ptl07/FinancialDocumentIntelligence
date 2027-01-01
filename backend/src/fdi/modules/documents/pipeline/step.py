@@ -147,7 +147,7 @@ def _input_problem(resolver: DagResolver, history: RunHistory, stage: str) -> st
 
 class _Ending:
     """Records how a claimed step ended, with its charges and the steps that are due
-    now, in one transaction on the lease's connection."""
+    now, in one transaction on the lease's thread."""
 
     def __init__(
         self, step: ClaimedStep, token: str, lease: LeaseThread, resolver: DagResolver,

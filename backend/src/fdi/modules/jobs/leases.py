@@ -25,9 +25,9 @@ from dataclasses import dataclass
 from types import TracebackType
 
 import structlog
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.infrastructure.db.engine import make_session_factory
+from fdi.infrastructure.db.bounded import BoundedTransactions
 from fdi.modules.jobs.repository import LeaseLost
 
 log = structlog.get_logger(__name__)
@@ -83,19 +83,17 @@ def renewal_interval(lease_seconds: int) -> float:
 
 # After a failed renewal, how soon the next one is sent.
 RENEWAL_RETRY_SECONDS = 1.0
-# How long leaving may take to close the connection, whatever state it is in.
-CLOSE_SECONDS = 5.0
 
 
 @dataclass(frozen=True)
 class _Running:
     loop: asyncio.AbstractEventLoop
-    sessions: async_sessionmaker[AsyncSession]
+    transactions: BoundedTransactions
     stop: asyncio.Event
 
 
 class LeaseThread:
-    """Renew a lease from its own thread, event loop and database connection, so it
+    """Renew a lease from its own thread, event loop and database connections, so it
     stays alive while the work blocks.
 
     Build it just before sending the claim: until the first renewal, the lease counts
@@ -112,6 +110,10 @@ class LeaseThread:
     ) -> None:
         self._renew = renew
         self._database_url = database_url
+        # Between two renewals, and also the longest that one transaction may take:
+        # renewals and the work take turns. After a renewal that got no answer, the
+        # next is sent two quarters and 1 s after the last good one. For leases of 30 s
+        # or more that leaves it time to answer within the two thirds.
         self._interval = lease_seconds / 4
         self._safe_seconds = lease_seconds * 2 / 3
         self._lease_seconds = lease_seconds
@@ -171,7 +173,8 @@ class LeaseThread:
         self.check()
 
     def run[T](self, fn: Callable[[AsyncSession], Awaitable[T]]) -> T:
-        """Run `fn` in one transaction on the lease's connection, and wait for it.
+        """Run `fn` in one transaction on the lease's thread, and wait for it. Raises
+        `TimeoutError` after a quarter of the lease.
 
         It runs even when the lease is no longer safe: `fn` must make its writes
         conditional on the lease token, and only the row can say who holds it. Blocks
@@ -181,57 +184,35 @@ class LeaseThread:
             if not self._open:
                 raise RuntimeError("the lease thread is not running")
             result = asyncio.run_coroutine_threadsafe(
-                self._transaction(running.sessions, fn), running.loop)
+                running.transactions.run(fn, seconds=self._interval), running.loop)
         return result.result()
-
-    async def _transaction[T](
-        self, sessions: async_sessionmaker[AsyncSession],
-        fn: Callable[[AsyncSession], Awaitable[T]],
-    ) -> T:
-        # Renewals and the work share one connection, so neither may keep it for longer
-        # than the time between two renewals, plus the 2 s the driver waits for a
-        # goodbye. Not `sessions.begin()`: it commits, rolls back and closes in a
-        # shielded task, which a timeout stops waiting for but does not stop, and which
-        # then keeps the connection for as long as the server stays silent.
-        s = sessions()
-        try:
-            async with asyncio.timeout(self._interval):
-                result = await fn(s)
-                await s.commit()
-                return result  # a committed session has given its connection back
-        except BaseException:
-            # A rollback could hang too. Closing the connection undoes the same work.
-            await s.invalidate()
-            raise
 
     async def _serve(self) -> None:
         try:
-            engine = create_async_engine(
-                self._database_url, pool_size=1, max_overflow=0, pool_pre_ping=True)
             running = _Running(
-                asyncio.get_running_loop(), make_session_factory(engine), asyncio.Event())
+                asyncio.get_running_loop(), BoundedTransactions(self._database_url),
+                asyncio.Event())
         except BaseException as exc:  # noqa: BLE001 -- raised again by `__enter__`
             self._started.set_exception(exc)
             return
-        renewals = asyncio.create_task(self._keep_renewing(running.sessions))
+        renewals = asyncio.create_task(self._keep_renewing(running.transactions))
         self._started.set_result(running)
         try:
             await running.stop.wait()
         finally:
-            with contextlib.suppress(Exception):
-                async with asyncio.timeout(CLOSE_SECONDS):
-                    unfinished = asyncio.all_tasks() - {asyncio.current_task()}
-                    for task in unfinished:
-                        task.cancel()
-                    await asyncio.gather(renewals, *unfinished, return_exceptions=True)
-                    await engine.dispose()
+            running.transactions.abandon()
+            unfinished = asyncio.all_tasks() - {asyncio.current_task()}
+            for task in unfinished:
+                task.cancel()
+            await asyncio.gather(renewals, *unfinished, return_exceptions=True)
+            await running.transactions.close()
 
-    async def _keep_renewing(self, sessions: async_sessionmaker[AsyncSession]) -> None:
+    async def _keep_renewing(self, transactions: BoundedTransactions) -> None:
         while True:
             await asyncio.sleep(self._renewed_at + self._interval - time.monotonic())
             sent = time.monotonic()
             try:
-                await self._transaction(sessions, self._renew)
+                await transactions.run(self._renew, seconds=self._interval)
             except LeaseLost:
                 log.warning("lease.lost")
                 with self._gate:

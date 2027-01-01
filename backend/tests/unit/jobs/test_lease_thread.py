@@ -7,7 +7,7 @@ tests/integration/documents/test_leased_steps.py."""
 import asyncio
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import asyncpg
 import pytest
@@ -15,7 +15,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from fdi.modules.jobs import LeaseLost, LeaseThread
-from tests.unit.jobs.fake_asyncpg import SilentServer
+from fdi.modules.jobs.leases import RENEWAL_RETRY_SECONDS
+from tests.unit.jobs.silent_postgres import GOODBYE, LOGIN, SilentPostgres
 
 NO_DATABASE = "postgresql+asyncpg://u:p@127.0.0.1:1/none"
 
@@ -212,81 +213,100 @@ def test_work_that_hangs_is_given_up() -> None:
 
 
 @pytest.fixture
-def server(monkeypatch: pytest.MonkeyPatch) -> SilentServer:
-    server = SilentServer()
-    monkeypatch.setattr(asyncpg, "connect", server.connect)
-    return server
+def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[SilentPostgres]:
+    async def no_codec(*_: object, **__: object) -> None: ...
+
+    # Setting one reads the server's catalogue, which this server does not have.
+    monkeypatch.setattr(asyncpg.Connection, "set_type_codec", no_codec)
+    with SilentPostgres() as server:
+        yield server
 
 
-async def query(s: AsyncSession) -> None:
-    await s.execute(text("SELECT 1"))
+RENEW, WORK = "SELECT 'renew'", "SELECT 'work'"
 
 
-async def fail() -> None:
-    raise KeyError("boom")
+def on_server(server: SilentPostgres, seconds: int = 4) -> LeaseThread:
+    return LeaseThread(lambda s: s.execute(text(RENEW)), database_url=server.url,
+                       lease_seconds=seconds)
 
 
-async def hang() -> None:
-    await asyncio.sleep(60)
+def renewals(server: SilentPostgres) -> int:
+    """Those the server committed."""
+    return sum(RENEW in c.statements and "COMMIT" in c.statements and not c.silent
+               for c in server.connections)
 
 
-async def nothing() -> None: ...
-
-
-@pytest.mark.parametrize(("silent_on", "then"), [
-    ("commit", nothing),
-    ("rollback", fail),
-    ("rollback", hang),  # the time is already up when it is undone
-])
-def test_a_connection_that_goes_silent_is_replaced(
-    server: SilentServer, silent_on: str, then: Callable
+@pytest.mark.parametrize("silent_at", [LOGIN, "BEGIN", RENEW, "COMMIT", GOODBYE])
+def test_a_renewal_that_meets_silence_is_sent_again(
+    server: SilentPostgres, silent_at: str
 ) -> None:
-    """Kept, it would be the only one, and every later renewal would wait for it."""
-    async def work(s: AsyncSession) -> None:
-        await query(s)
-        server.silence(silent_on)
-        await then()
+    with on_server(server) as lease:
+        wait_until(lambda: renewals(server) >= 1)
+        server.go_silent_at(silent_at)
+        wait_until(lambda: any(c.silent for c in server.connections))
+        before = renewals(server)
+        wait_until(lambda: renewals(server) >= before + 2, timeout=20)
+        assert not lease.lost
+        wait_until(lease.safe)
+        assert [c.closed for c in server.connections if c.silent] == [True], "let go of"
 
-    renew = Renewals()
-    with leased(renew, seconds=4) as lease:
+
+@pytest.mark.parametrize(("silent_at", "ending"), [
+    ("COMMIT", "returns"), (WORK, "returns"), (None, "raises"), (None, "hangs"),
+], ids=["commit", "statement", "undoing", "undoing_after_the_time_is_up"])
+def test_work_that_meets_silence_is_given_up_and_the_lease_goes_on(
+    server: SilentPostgres, silent_at: str | None, ending: str
+) -> None:
+    async def work(s: AsyncSession) -> None:
+        await s.execute(text("SELECT 'first'"))
+        if silent_at is not None:
+            server.go_silent_at(silent_at)
+            await s.execute(text(WORK))
+            return
+        server.connections[-1].silent = True
+        if ending == "raises":
+            raise KeyError("boom")
+        await asyncio.sleep(60)
+
+    with on_server(server) as lease:
         began = time.monotonic()
         with pytest.raises((TimeoutError, KeyError)):
             lease.run(work)
-        [silent] = server.connections
-        assert silent_on in silent.calls or then is hang
-        assert time.monotonic() - began < 1 + 2.5, "a quarter of the lease, and the goodbye"
-        lease.run(query)
-        assert silent.closed and len(server.connections) == 2
-        wait_until(lambda: lease.safe() and renew.sent[-1] > began)
+        assert time.monotonic() - began < 4 / 4 + 3, "a quarter; 3 s for a busy machine"
+
+        async def more_work(s: AsyncSession) -> None:
+            await s.execute(text(WORK))
+
+        lease.run(more_work)
+        sent = renewals(server)
+        wait_until(lambda: renewals(server) >= sent + 2, timeout=20)
         assert not lease.lost
+        wait_until(lease.safe)
 
 
-def test_a_renewal_whose_commit_goes_silent_is_sent_again(server: SilentServer) -> None:
-    with leased(query, seconds=8) as lease:
-        lease.run(query)
-        server.silence("commit")
-        wait_until(lambda: len(server.connections) == 2, timeout=10)
-        wait_until(lambda: "commit" in server.connections[1].calls)
-        assert server.connections[0].closed
-        assert lease.safe()
+def test_no_connection_is_left_open(server: SilentPostgres) -> None:
+    with on_server(server, seconds=1):
+        wait_until(lambda: renewals(server) >= 3)
+    wait_until(lambda: all(c.closed for c in server.connections))
 
 
-def test_a_connection_is_kept_between_transactions(server: SilentServer) -> None:
-    with leased(query) as lease:
-        for _ in range(3):
-            lease.run(query)
-        time.sleep(0.6)
-    [connection] = server.connections
-    assert connection.calls.count("commit") >= 5 and connection.closed
-
-
-def test_leaving_does_not_wait_for_a_silent_connection(server: SilentServer) -> None:
-    with leased(query, seconds=4) as lease:
-        lease.run(query)
-        server.silence("ping", "query", "commit", "rollback")
-        time.sleep(1.2)  # a renewal is waiting on it
+def test_leaving_does_not_wait_for_a_silent_connection(server: SilentPostgres) -> None:
+    lease = on_server(server, seconds=40)
+    lease._renewed_at -= 10  # so the first renewal is due at once
+    server.go_silent_at(RENEW)
+    with lease:
+        wait_until(lambda: any(c.silent for c in server.connections))
         began = time.monotonic()
-    assert time.monotonic() - began < 6
+    assert time.monotonic() - began < 3
+
+
+@pytest.mark.parametrize("lease_seconds", [120, 30])
+def test_one_silent_connection_does_not_make_the_lease_unsafe(lease_seconds: int) -> None:
+    """The arithmetic, which would take minutes to live through: a renewal due after a
+    quarter goes silent, is given up, and the next has to answer within two thirds."""
+    quarter = lease_seconds / 4
+    answered_by = quarter + quarter + RENEWAL_RETRY_SECONDS
+    assert answered_by + 2 < lease_seconds * 2 / 3
 
 
 def test_leaving_ends_work_still_running_in_another_thread() -> None:
