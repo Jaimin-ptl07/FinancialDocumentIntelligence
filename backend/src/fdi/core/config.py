@@ -379,8 +379,21 @@ class Settings(BaseSettings):
     step_time_limit_ocr_seconds: int = Field(default=1_800, ge=60)
     step_time_limit_semantic_seconds: int = Field(default=14_400, ge=60)
     step_time_limit_default_seconds: int = Field(default=3_600, ge=60)
-    # How many times a step is tried when its worker is lost or runs out of time.
-    step_max_attempts: int = Field(default=3, ge=1)
+    # E2 (#218): how many times a step may fail in each way before it stops. What is
+    # refused is never tried again, so it has no setting.
+    step_attempts_rate_limited: int = Field(default=5, ge=1)
+    step_attempts_unavailable: int = Field(default=5, ge=1)
+    step_attempts_worker_lost: int = Field(default=3, ge=1)
+    step_attempts_timed_out: int = Field(default=2, ge=1)
+    step_attempts_resource: int = Field(default=3, ge=1)
+    step_attempts_uncertain_charge: int = Field(default=2, ge=1)  # one repeat: it costs money
+    step_attempts_code_error: int = Field(default=2, ge=1)
+    # How many times in all, for a step that fails now in one way, now in another.
+    step_max_attempts: int = Field(default=8, ge=1)
+    # The longest wait before the second attempt. Each later one is four times as long, up
+    # to the longest.
+    step_retry_first_wait_seconds: float = Field(default=30.0, gt=0)
+    step_retry_longest_wait_seconds: float = Field(default=900.0, gt=0)
     # The relay's check for Processing runs with nothing queued or running.
     repair_check_enabled: bool = True
     repair_check_interval_seconds: float = Field(default=300.0, gt=0)

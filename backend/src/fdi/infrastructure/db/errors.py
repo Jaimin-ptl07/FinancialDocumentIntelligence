@@ -1,4 +1,4 @@
-"""Telling a database that could not be reached from one that answered with an error."""
+"""Telling what the database, or the way to it, did from a fault in what it was asked."""
 
 import sqlalchemy.exc
 
@@ -18,3 +18,20 @@ def connection_failed(exc: BaseException) -> bool:
     if isinstance(exc, sqlalchemy.exc.DBAPIError):
         return exc.connection_invalidated or connection_failed(exc.orig or Exception())
     return str(getattr(exc, "sqlstate", None) or "").startswith(_CONNECTION_STATES)
+
+
+# Serialization failures and deadlocks (class 40), no memory, disk or connection left
+# (class 53), a lock that did not come free in time, and a row that another transaction
+# added first. The same work, started again, finds what was in its way gone.
+_PASSING_STATES = ("40", "53", "55P03", "23505")
+
+
+def may_pass(exc: BaseException) -> bool:
+    """A database error that says nothing against the work itself: the connection failed,
+    or another transaction was in the way."""
+    if isinstance(exc, sqlalchemy.exc.DBAPIError):
+        return connection_failed(exc) or may_pass(exc.orig or Exception())
+    if isinstance(exc, sqlalchemy.exc.TimeoutError):
+        return True
+    state = str(getattr(exc, "sqlstate", None) or "")
+    return state.startswith(_PASSING_STATES) or bool(state) and connection_failed(exc)
