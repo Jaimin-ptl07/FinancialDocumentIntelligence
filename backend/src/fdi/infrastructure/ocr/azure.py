@@ -43,8 +43,11 @@ POLL_SECONDS: Final = 1.0
 # wait between them. A longer one is left to the caller, whose worker is then free.
 QUICK_RETRIES: Final = 3
 LONGEST_QUICK_WAIT_S: Final = 60.0
+# How long one question for a result may stay without a byte of an answer.
+LONGEST_QUESTION_S: Final = 60.0
 
 _ACCEPTED: Final = 202
+_NOT_READY: Final = "the result was not ready in time"
 
 # The SDK logs the address of every request at INFO, and that of a result is secret.
 _QUIET: Final = logging.getLogger("fdi.ocr.requests")
@@ -103,7 +106,12 @@ class AzureOcrClient:
                 raise error
             raise HttpResponseError(response=answer) from error
         if answer.status_code == _ACCEPTED and answer.headers.get("Operation-Location"):
-            return _token(answers[-1])
+            try:
+                return _token(answers[-1])
+            except Exception as exc:
+                # Any other error would say that the PDF was not accepted.
+                raise OcrUncertain("Azure accepted the PDF, and the token of its operation "
+                                   f"cannot be made ({type(exc).__name__})") from exc
         raise OcrUncertain(
             f"the PDF was sent to Azure, which answered {answer.status_code} and named no "
             f"operation", azure_away=answer.status_code >= 500) from error
@@ -179,7 +187,8 @@ class _NotYet(LROBasePolling):  # type: ignore[type-arg]
 def _token(accepted: SdkAnswer) -> str:
     """Not asked of the poller: there is none if the body broke off, and it is not needed."""
     operation = _NotYet(POLL_SECONDS)
-    operation._initial_response = accepted
+    # It asks nothing, so it needs no client.
+    operation.initialize(None, accepted, lambda _: None)  # type: ignore[arg-type]
     return operation.get_continuation_token()
 
 
@@ -191,15 +200,18 @@ class _Collecting(LROBasePolling):  # type: ignore[type-arg]
         super().__init__(POLL_SECONDS, path_format_arguments={"endpoint": endpoint},
                          retry_total=0, logger=_QUIET)
         self._ends_at = time.monotonic() + timeout_s
+        self._has_answered = False
 
     def update_status(self) -> None:
         failures = 0
         while True:
-            # At least a second, or the last question could not be answered.
-            left = max(self._left(), 1.0)
+            # At least a second, or the last question could not be answered. And not all
+            # the time there is, or an Azure that hangs would look like one slow answer.
+            left = min(max(self._left(), 1.0), LONGEST_QUESTION_S)
             self._operation_config |= {"connection_timeout": left, "read_timeout": left}
             try:
                 super().update_status()
+                self._has_answered = True
                 return
             except (ServiceRequestError, ServiceResponseError, DecodeError, BadStatus) as exc:
                 asked = 0.0
@@ -210,8 +222,10 @@ class _Collecting(LROBasePolling):  # type: ignore[type-arg]
                             asked > LONGEST_QUICK_WAIT_S):
                         raise
                 wait = max(asked, POLL_SECONDS * 2**failures)
-                # Without time for another question this is what went wrong, and not that
-                # Azure is slow.
+                # Without time for another question this is what went wrong, unless it was
+                # the only one that failed: then Azure is slow.
+                if wait >= self._left() and self._has_answered and failures == 0:
+                    raise TimeoutError(_NOT_READY) from None
                 if failures >= QUICK_RETRIES or wait >= self._left():
                     raise
             failures += 1
@@ -219,7 +233,7 @@ class _Collecting(LROBasePolling):  # type: ignore[type-arg]
 
     def _sleep(self, delay: float) -> None:
         if delay >= self._left():
-            raise TimeoutError("the result was not ready in time")
+            raise TimeoutError(_NOT_READY)
         super()._sleep(delay)
 
     def _left(self) -> float:

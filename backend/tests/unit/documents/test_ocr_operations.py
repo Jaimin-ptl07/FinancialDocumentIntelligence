@@ -465,6 +465,27 @@ async def test_an_uncertain_charge_of_an_outage_counts_for_the_breaker_and_for_t
     assert not reading.is_waiting() and reading.azure.submits == 2
 
 
+@pytest.mark.parametrize(("azure_away", "shortest", "longest"), [
+    (True, 900, 900), (False, 15, 30)])
+async def test_the_one_repeat_waits_until_a_short_outage_is_over(
+    reading: Reading, monkeypatch: pytest.MonkeyPatch, azure_away: bool, shortest: float,
+    longest: float,
+) -> None:
+    waits: list[float] = []
+    queue = reading.worker.queue_step
+
+    async def queue_step(**values: Any) -> str:
+        if values["stage"] == "ocr":
+            waits.append(values.get("delay_seconds", 0))
+        return await queue(**values)
+
+    monkeypatch.setattr(reading.worker, "queue_step", queue_step)
+    reading.azure.on_submit = raising(OcrUncertain("x", azure_away=azure_away))
+    await reading.read()
+    [wait] = waits
+    assert shortest <= wait <= longest
+
+
 async def test_other_uncertain_charges_say_nothing_about_azure(
     reading: Reading, health: Health
 ) -> None:
