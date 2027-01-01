@@ -3,8 +3,8 @@
 import sqlalchemy.exc
 
 # SQLSTATE classes and codes: connection exceptions, the server shutting down or
-# starting up, and no connection slot left.
-_CONNECTION_STATES = ("08", "57P", "53300")
+# starting up, no connection slot left, and a transaction ended for standing idle.
+_CONNECTION_STATES = ("08", "57P", "53300", "25P03")
 
 
 def connection_failed(exc: BaseException) -> bool:

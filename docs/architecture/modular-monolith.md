@@ -44,8 +44,8 @@ backend/src/fdi/
 │   ├── app.py           Celery app, queues, time limits
 │   ├── composition.py   process-wide registries: stages, job handlers, sweepers,
 │   │                    erase hooks, prompt catalogue (ALL_PROMPTS)
-│   └── tasks.py         the four pinned tasks (fdi.run_stage, fdi.project_facts,
-│                        fdi.run_job, fdi.run_agent) and their wiring
+│   └── tasks.py         the pinned tasks (fdi.run_step, fdi.project_facts, fdi.run_job,
+│                        fdi.run_agent, and for one release fdi.run_stage)
 │
 ├── modules/             the 13 business modules (section 4)
 │
@@ -155,7 +155,7 @@ below.
 | **audit** | The append-only audit log | event types: `audit/domain/events.py`; the `audited` route dependency and route→event table: `audit/dependencies.py`; writes: `audit/repositories/events.py`; subject summaries and backfill (Option-1 reads of every module): `audit/repositories/log.py`; `/api/v1/audit-events`: `audit/router.py` |
 | **llmops** | Prompt and model registry, eval gate, run quality | registry services (seed, resolver, rules, gate, promotion): `llmops/services/`; eval runs (`LlmEvalRunRepository`): `llmops/repository.py`; gate constants and model config: `llmops/domain/`; `UsageLedger` port: `llmops/ports.py`; `/api/v1/admin/llm-registry`: `llmops/router.py` |
 | **usage** | Spend caps, daily quotas, cost attribution | spend and cost: `usage/service.py`; ledger reads/writes and quota counters: `usage/repository.py`; `/api/v1/usage`: `usage/router.py` |
-| **jobs** | API jobs, transactional outbox, dispatch, leases, per-Invitee limits | admission (`submit_job`): `jobs/submission.py`; job runner and handler registry: `jobs/service.py`; outbox and relay publishing: `jobs/outbox.py`; `StageDispatcher`: `jobs/dispatch.py`; limits: `jobs/limits.py`; `GET /jobs`: `jobs/router.py` |
+| **jobs** | API jobs, transactional outbox, dispatch, leases, per-Invitee limits | admission (`submit_job`): `jobs/submission.py`; job runner and handler registry: `jobs/service.py`; outbox and relay publishing: `jobs/outbox.py`; the facts task's sender: `jobs/dispatch.py`; limits: `jobs/limits.py`; `GET /jobs`: `jobs/router.py` |
 | **documents** | Report intake, artifact keys, the stage framework, document-level stages | stage framework (`Stage`, `REGISTRY`, `DagResolver`, `run`): `documents/pipeline/`; intake: `documents/services/intake.py`; artifact keys: `documents/domain/keys.py`; OCR/structure/AST/semantic/... rules: `documents/domain/`; stages: `documents/stages/`; OCR and semantic seams: `documents/ports/`; routes (intake, stage triggers, artifacts, costing, /ping-job): `documents/router.py` |
 | **companies** | Company registry (CIN), name resolution, filings, Report erase, workspaces | registry: `companies/services/registry.py`; resolution: `companies/services/resolution.py`; filings and erase: `companies/services/filings.py`, erase hook types `companies/erase.py`; issuer stage: `companies/stages/issuer.py`; routes: `companies/routers/` |
 | **facts** | Financial Object Graph (FOG), taxonomy and mapping, financial facts, calculation | FOG building/mapping/reasoning: `facts/domain/fog/`; facts, validation, coverage, Metrics: `facts/domain/`; `FinancialFactService`: `facts/service.py`; FOG stages: `facts/stages/`; `/api/v1/companies/{id}/financial-facts`, `/financial-history`, `/analytics/metrics`: `facts/router.py` |
@@ -231,7 +231,7 @@ by the worker, the relay and the API):
 |---|---|---|
 | Stage registry (`REGISTRY`) | documents | each module's `stages/__init__.py` |
 | Job handlers (`JOB_HANDLERS`) | jobs | agents (ask), extraction, evaluation, research (reports), evaluation's `llm_eval` |
-| Outbox stale sweepers | jobs | agents (agent runs), jobs (API jobs) |
+| Outbox stale sweepers | jobs | agents (agent runs), jobs (API jobs), documents (the steps of Reports, by their own lease) |
 | Report erase hooks | companies | retrieval (vector delete), facts (rebuild) |
 | Prompt catalogue (`ALL_PROMPTS`) | composition | every module's `PROMPTS` |
 | Eval candidates | evaluation | evaluation's built-ins |
@@ -391,13 +391,24 @@ path from step 5.
 
 - **Report ingestion.** `POST /documents` (`modules/documents/router.py`,
   `intake_router`) → `modules/documents/services/intake.py` stores the PDF and its
-  key → each stage is published as `fdi.run_stage` (`modules/jobs/dispatch.py`
-  `StageDispatcher`) → `workers/tasks.py::run_stage_task` →
-  `modules/documents/pipeline/run.py` resolves the DAG (`modules/documents/pipeline/resolver.py`)
-  and runs the stage from `REGISTRY` (OCR, structure, AST, ... in
+  key. An upload into a Company also queues the first step, in the same transaction
+  (`modules/documents/services/processing.py::request_processing`); `POST /documents`
+  does not. A queued `stage_run` row is the work that is owed, and Postgres is the
+  queue: `services/dispatching.py` sends the rows that are due to RabbitMQ, at most
+  `FDI_STEP_LIMIT_TOTAL` at a time → `workers/tasks.py::run_step_task` →
+  `modules/documents/pipeline/step.py` claims the row under a lease, runs the stage
+  from `REGISTRY` (OCR, structure, AST, ... in
   `modules/documents/stages/`; issuer in `modules/companies/stages/`; FOG in `modules/facts/stages/`;
   chunks, embedding, index, graph load in `modules/retrieval/stages/`). Artifacts are
-  content-addressed in object storage (`modules/documents/domain/keys.py`).
+  content-addressed in object storage (`modules/documents/domain/keys.py`). The end of
+  a step and the steps it makes due are one transaction, and the worker then sends
+  what is due. Whoever commits a step sends it at once (`StepDispatcher.flush`), but
+  nothing depends on that: a message that finds its step finished, running or over the
+  limit starts nothing. Every tick the relay (`fdi-agent relay`) sends what is
+  due, a step whose worker was lost is ended and queued again (`sweep_lost_steps`),
+  and every five minutes a Processing run with nothing open is settled (`repair_runs`).
+  A transaction that holds a Report's lock is ended by Postgres after standing idle for
+  60 s (`IDLE_LIMIT`), so a worker that froze in one holds up the others no longer.
 - **Financial facts.** Facts are projected from FOG artifacts by
   `fdi.project_facts` (`workers/tasks.py`) into `modules/facts`'s tables, and
   served by `modules/facts/router.py`.

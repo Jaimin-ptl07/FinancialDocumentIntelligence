@@ -21,8 +21,12 @@ from importlib import import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    # Request dependencies (artifact store, stage resolver).
-    from fdi.modules.documents.dependencies import StoreDep
+    # Request dependencies (artifact store, stage resolver, step dispatcher).
+    from fdi.modules.documents.dependencies import (
+        DispatcherDep,
+        ResolverDep,
+        StoreDep,
+    )
 
     # The stage lifecycle states (a StrEnum, not an ORM class; R11.1): the company
     # registry reads a Report's readiness from its latest stage-run statuses.
@@ -39,15 +43,30 @@ if TYPE_CHECKING:
     from fdi.modules.documents.repositories.documents import DocumentRepository
     from fdi.modules.documents.repositories.registry import RegistryRepository
 
-    # Services: intake, the source-file key, artifact reads and processing requests.
+    # Services: intake, the source-file key, artifact reads, processing requests and
+    # sending the steps they queue.
     from fdi.modules.documents.services.artifacts import read_artifact
+    from fdi.modules.documents.services.dispatching import (
+        DispatchLimits,
+        StepDispatcher,
+        close_open_steps,
+        dispatch_due,
+        repair_runs,
+        sweep_lost_steps,
+    )
     from fdi.modules.documents.services.intake import document_key, intake_document
-    from fdi.modules.documents.services.processing import RequestedRun, request_processing
+    from fdi.modules.documents.services.processing import (
+        ReportBusy,
+        RequestedRun,
+        request_processing,
+    )
 
     # Stages other modules run directly (the company registry re-runs basis).
     from fdi.modules.documents.stages.basis import BasisStage
 
 _EXPORTS: dict[str, str] = {
+    "DispatcherDep": "fdi.modules.documents.dependencies",
+    "ResolverDep": "fdi.modules.documents.dependencies",
     "StoreDep": "fdi.modules.documents.dependencies",
     "StageStatus": "fdi.modules.documents.models",
     "REGISTRY": "fdi.modules.documents.pipeline.registry",
@@ -57,8 +76,15 @@ _EXPORTS: dict[str, str] = {
     "DocumentRepository": "fdi.modules.documents.repositories.documents",
     "RegistryRepository": "fdi.modules.documents.repositories.registry",
     "read_artifact": "fdi.modules.documents.services.artifacts",
+    "DispatchLimits": "fdi.modules.documents.services.dispatching",
+    "StepDispatcher": "fdi.modules.documents.services.dispatching",
+    "close_open_steps": "fdi.modules.documents.services.dispatching",
+    "dispatch_due": "fdi.modules.documents.services.dispatching",
+    "repair_runs": "fdi.modules.documents.services.dispatching",
+    "sweep_lost_steps": "fdi.modules.documents.services.dispatching",
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
+    "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
     "request_processing": "fdi.modules.documents.services.processing",
     "BasisStage": "fdi.modules.documents.stages.basis",
@@ -81,6 +107,8 @@ def __dir__() -> list[str]:
 
 __all__ = [
     # dependencies
+    "DispatcherDep",
+    "ResolverDep",
     "StoreDep",
     # stage lifecycle states (a StrEnum)
     "StageStatus",
@@ -93,11 +121,18 @@ __all__ = [
     "DocumentRepository",
     "RegistryRepository",
     # services
+    "DispatchLimits",
+    "ReportBusy",
     "RequestedRun",
+    "StepDispatcher",
+    "close_open_steps",
+    "dispatch_due",
     "document_key",
     "intake_document",
     "read_artifact",
+    "repair_runs",
     "request_processing",
+    "sweep_lost_steps",
     # stages
     "BasisStage",
 ]

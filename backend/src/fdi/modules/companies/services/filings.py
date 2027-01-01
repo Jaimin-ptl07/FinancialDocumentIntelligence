@@ -75,7 +75,8 @@ async def upload_into_company(
     anything is stored, and `FiledElsewhere` when
     the bytes are already a Report outside this Company. `on_created(session,
     doc)` runs only for a new row, inside the transaction that creates it and
-    after the assertion is written -- where the Audit event goes."""
+    after the assertion is written -- where the Audit event and the request to read the
+    Report go, so neither can be missing for a stored Report."""
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
         if await registry.get_company(company_id) is None:

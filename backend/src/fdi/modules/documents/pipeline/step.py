@@ -5,9 +5,10 @@ and ends by recording the outcome together with the steps it makes due. Every wr
 conditional on the lease: a worker that lost it writes nothing more, and whoever holds
 the step now does the work.
 
-Nothing is redelivered by the broker. A worker that dies, or cannot record its
-outcome, leaves the step `running` with a heartbeat that goes stale; the sweep finds
-it, and the next attempt reuses a result that was already stored."""
+A message the broker delivers again finds the step claimed and does nothing. A worker
+that dies, or cannot record its outcome, leaves the step `running` with a heartbeat that
+goes stale; `sweep_lost_steps` finds it, and the next attempt reuses a result that was
+already stored."""
 
 import asyncio
 import uuid
@@ -35,10 +36,14 @@ from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.processing import OPEN, settle_run
 from fdi.modules.jobs import LeaseLost, LeaseThread
+from fdi.observability.sentry import capture_failure
 
 log = structlog.get_logger(__name__)
 
 RECORD_RETRY_SECONDS: Final = 1.0
+
+# The one lane every step runs in, until Task 8 (#219) adds others.
+LANE: Final = "celery"
 
 # The kinds of failure known here. Task 7 (#218) classifies them all.
 MISSING_INPUT: Final = "missing_input"
@@ -49,9 +54,13 @@ async def run_step(
     step_id: str, *, session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     registry: StageRegistry, resolver: DagResolver, services: Mapping[str, object],
     database_url: str, lease_seconds: int, azure_model: str = "",
+    running_limit: int | None = None,
 ) -> tuple[str, ...]:
     """Deliver one queued step. Returns the ids of the steps its end made due; () when
     it was not this delivery's to run, or its lease was lost.
+
+    With `running_limit` steps running already it is given back. The dispatcher keeps to
+    the same limit, but after an outage more messages wait than it allows at once.
 
     A body that fails is an outcome, recorded and logged, not raised. What is raised
     is a failure to claim the step or to record how it ended."""
@@ -65,13 +74,28 @@ async def run_step(
     token = str(uuid.uuid4())
 
     # One short transaction under the Report's lock: no other step can start or finish
-    # between the checks, the claim and the key.
+    # between the checks, the claim and the key. Locks in this order: the Report, the
+    # step's row, the claims of the lane. Whoever holds the last waits for nothing more.
     async with session_factory() as s:
         registered, steps = RegistryRepository(s), StepRepository(s)
         await registered.lock_document(queued.doc_id)
         if await _must_wait(steps, resolver, step_id):
+            # This message is used up. Without another the step would wait out the
+            # resend time after the other one has finished.
+            await steps.unsend(step_id)
+            await s.commit()
             log.info("step.waiting", step_id=step_id, doc_id=queued.doc_id, stage=stage.name)
             return ()
+        if not await steps.lock_queued(step_id):
+            return ()
+        if running_limit is not None:
+            await steps.lock_claims(LANE)
+            if await steps.count_running() >= running_limit:
+                await steps.unsend(step_id)  # as above
+                await s.commit()
+                log.info("step.no_place", step_id=step_id, doc_id=queued.doc_id,
+                         stage=stage.name)
+                return ()
         lease = LeaseThread(lambda session: StepRepository(session).renew(step_id, token),
                             database_url=database_url, lease_seconds=lease_seconds)
         step = await steps.claim(step_id, token)
@@ -112,6 +136,7 @@ async def run_step(
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
+                capture_failure(exc)
                 return await ending.failed(CODE_ERROR, repr(exc))
             await still_ours()
             return await ending.finished(output, source.key)

@@ -42,6 +42,9 @@ TOPIC_API_JOB: Final = "api_job"
 # A failed publish is retried after this long, doubling per attempt, capped.
 _RETRY_BASE_SECONDS: Final = 2
 _RETRY_MAX_SECONDS: Final = 300
+# After this many failures in a row the broker is taken for down and the rest is left
+# for the next call: each try can take seconds, and the relay has other duties.
+_STOP_AFTER_FAILURES: Final = 3
 
 
 class MessageSender(Protocol):
@@ -97,7 +100,7 @@ async def publish_pending(
     at-least-once window, covered by consumer idempotency. A row whose publish
     fails is backed off and left for the relay; the error never propagates,
     because the request it belongs to is already durable."""
-    published = 0
+    published = failed_in_a_row = 0
     async with session_factory() as s:
         repo = OutboxRepository(s)
         for row in await repo.lock_unsent(limit=limit, ids=ids):
@@ -108,7 +111,11 @@ async def publish_pending(
                 log.warning("outbox.publish_failed", outbox_id=row.id, topic=row.topic,
                             attempts=row.attempts + 1, retry_in_s=delay, error=repr(exc))
                 await repo.mark_failed(row.id, repr(exc), retry_in_seconds=delay)
+                failed_in_a_row += 1
+                if failed_in_a_row == _STOP_AFTER_FAILURES:
+                    break
                 continue
+            failed_in_a_row = 0
             await repo.mark_published(row.id)
             published += 1
         await s.commit()
@@ -166,11 +173,16 @@ async def sweep_stale(
     that already has an unsent message is skipped.
 
     Each topic's sweeper runs in registration order, all in one
-    transaction."""
+    transaction. One that fails undoes its own work, and the others still run."""
     swept = 0
     async with session_factory() as s:
         for sweeper in sweepers.sweepers():
-            swept += await sweeper(s, lease_seconds)
+            try:
+                async with s.begin_nested():
+                    swept += await sweeper(s, lease_seconds)
+            except Exception as exc:  # noqa: BLE001 -- tried again at the next sweep
+                log.error("outbox.sweep_failed", sweeper=getattr(
+                    sweeper, "__qualname__", repr(sweeper)), error=repr(exc))
         await s.commit()
     return swept
 

@@ -363,6 +363,27 @@ class Settings(BaseSettings):
     agent_extraction_approval_cells: int = Field(default=20, ge=0)
     # The outbox relay's poll interval.
     outbox_relay_interval_seconds: float = Field(default=2.0, gt=0)
+    # The relay ends itself, to be started again, when none of its statements or duties
+    # has ended for this long although Postgres answers.
+    relay_stuck_after_seconds: float = Field(default=600.0, ge=60)
+
+    # E2 (#216): a worker running a step of a Report renews its claim on it every quarter
+    # of this; one older than this is a lost worker's, and the relay queues the step
+    # again. Its own setting, apart from the agent's.
+    step_lease_seconds: int = Field(default=120, ge=30)
+    # How many steps may run at once, over every Report and worker.
+    step_limit_total: int = Field(default=2, ge=1)
+    # A step no worker has started this long after it was sent is sent again.
+    step_resend_after_seconds: int = Field(default=300, ge=30)
+    # After this many seconds the step's process is killed.
+    step_time_limit_ocr_seconds: int = Field(default=1_800, ge=60)
+    step_time_limit_semantic_seconds: int = Field(default=14_400, ge=60)
+    step_time_limit_default_seconds: int = Field(default=3_600, ge=60)
+    # How many times a step is tried when its worker is lost or runs out of time.
+    step_max_attempts: int = Field(default=3, ge=1)
+    # The relay's check for Processing runs with nothing queued or running.
+    repair_check_enabled: bool = True
+    repair_check_interval_seconds: float = Field(default=300.0, gt=0)
 
     # S10 (#39): the one model-call policy every Azure OpenAI client uses
     # (fdi.infrastructure.llm.model_policy). The SDK's own retries are off; these are.

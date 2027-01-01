@@ -1,16 +1,11 @@
-"""The publishing seam.
+"""The publishing seam of the Financial facts task: what it sends."""
 
-`api` and `workers` are independent siblings, so the API cannot import the task
-object to publish it. `StageDispatcher` is the seam that keeps them apart; this
-test pins what it sends.
-"""
-
-from fdi.modules.jobs import StageDispatcher
+from fdi.modules.jobs import FactProjectionDispatcher
 
 
-def test_stage_dispatcher_publishes_args_and_correlation_kwarg() -> None:
-    """`StageDispatcher` publishes through `TaskSender`: args=[doc_id, stage_name],
-    correlation_id as a kwarg -- nothing carries a contextvar across the broker."""
+def test_the_facts_dispatcher_publishes_args_and_correlation_kwarg() -> None:
+    """args=[doc_id], correlation_id as a kwarg -- nothing carries a contextvar across
+    the broker."""
     calls = []
 
     class _Rec:
@@ -18,5 +13,5 @@ def test_stage_dispatcher_publishes_args_and_correlation_kwarg() -> None:
             calls.append((args, kwargs))
             return object()
 
-    StageDispatcher(_Rec()).dispatch("doc1", "ping", "cid-9")
-    assert calls == [(["doc1", "ping"], {"correlation_id": "cid-9"})]
+    FactProjectionDispatcher(_Rec()).dispatch("doc1", "cid-9")
+    assert calls == [(["doc1"], {"correlation_id": "cid-9"})]

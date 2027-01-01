@@ -63,7 +63,7 @@ src/fdi/
 |---|---|---|
 | `migrate` | `alembic upgrade head && fdi-agent setup-checkpoints && fdi-agent seed-registry` | one-shot schema, checkpoint and registry setup (Alembic head `0039`) |
 | `api` | `uvicorn fdi.main:app` (image default) | HTTP API on :8000 |
-| `worker` | celery `-Q celery` | ingestion stages (`fdi.run_stage`), jobs (`fdi.run_job`), fact projection (`fdi.project_facts`) |
+| `worker` | celery `-Q celery` | ingestion stages (`fdi.run_step`), jobs (`fdi.run_job`), fact projection (`fdi.project_facts`) |
 | `agent-worker` | celery `-Q fdi.agent` | agent runs (`fdi.run_agent`) |
 | `outbox-relay` | `fdi-agent relay` | publishes queued requests the API's fast path missed and sweeps stale leases |
 
@@ -80,7 +80,7 @@ All workers are prefork with `acks_late` and prefetch 1. Concurrency comes from 
 | `fdi-graph` | `backfill [--dry-run] [--force]`: reload structure graphs into Postgres |
 | `fdi-retrieval` | `reindex`: rewrite every Report's vectors into the current collection |
 | `fdi-schemas` | `import-standard`: publish the standard Extraction schema |
-| `fdi-companies` | `backfill`: file already-ingested Reports under their Companies |
+| `fdi-companies` | `backfill`: file already-ingested Reports under their Companies, or queue their issuer stage |
 | `fdi-audit` | `backfill`: a one-time copy of older change history into the Audit log |
 
 Run them inside the stack with `docker compose -f docker/compose.yml --env-file .env exec api <script> …`.

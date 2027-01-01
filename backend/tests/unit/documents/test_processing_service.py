@@ -91,9 +91,11 @@ class Report:
 
     # -- what a test does --------------------------------------------------------
 
-    async def request(self, stage: str) -> processing.RequestedRun:
+    async def request(
+        self, stage: str, *, only: set[str] | None = None
+    ) -> processing.RequestedRun:
         return await processing.request_processing(
-            self, RESOLVER, doc_id="doc", from_stage=stage)  # type: ignore[arg-type]
+            self, RESOLVER, doc_id="doc", from_stage=stage, only=only)  # type: ignore[arg-type]
 
     async def settle(self) -> None:
         await processing.settle_run(self, RESOLVER, self.runs[-1].id)  # type: ignore[arg-type]
@@ -207,3 +209,34 @@ async def test_a_step_that_failed_after_being_asked_for_again_runs_again(
     await report.end("a", "failed")
     assert report.queued() == [], "one request, one more attempt"
     assert report.runs[-1].outcome == "stopped"
+
+
+async def test_a_limited_request_runs_nothing_else(report: Report) -> None:
+    """`c` and `d` are out of date as soon as `a` runs again, and `c` is now too."""
+    await report.process()
+    await report.request("a")
+    report.start("a")
+    await report.end("a", "done")
+    report.steps = [s for s in report.steps if s.status != "queued"]  # b and c never ran
+    report.runs[-1].finished_at = report.now()
+
+    await report.request("b", only={"b"})
+    assert report.runs[-1].plan == ["b"]
+    assert report.queued() == ["b"]
+    report.start("b")
+    await report.end("b")
+    assert report.queued() == []
+    assert report.runs[-1].outcome == "complete"
+
+
+async def test_a_limited_request_does_not_join_an_open_run(report: Report) -> None:
+    """That run would go on to steps the request must not start, or end as stopped."""
+    await report.request("b", only={"b"})
+    with pytest.raises(processing.ReportBusy):
+        await report.request("b", only={"b"})
+    assert (len(report.runs), report.runs[0].plan, report.queued()) == (1, ["b"], ["b"])
+
+
+async def test_a_limited_request_must_name_its_own_stage(report: Report) -> None:
+    with pytest.raises(ValueError, match="only"):
+        await report.request("a", only={"b"})
