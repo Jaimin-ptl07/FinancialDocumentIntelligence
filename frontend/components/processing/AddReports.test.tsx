@@ -184,7 +184,7 @@ describe("adding Reports to a draft", () => {
     await choose(...[2016, 2018, 2020, 2022, 2024, 2026].map((y) => `acme-${y}.pdf`));
     await userEvent.click(screen.getByRole("button", { name: "Upload 6 PDFs" }));
     await waitFor(() => expect(answer).toHaveLength(4));
-    expect(screen.getByText(/Leaving this page drops those that still wait\./)).toBeInTheDocument();
+    expect(screen.getByText("Leaving this page drops those that still wait; those being uploaded are still added.")).toBeInTheDocument();
     unmount();
     answer.forEach((done) => done());
     await new Promise((done) => setTimeout(done, 200));
@@ -210,6 +210,14 @@ describe("adding Reports to a draft", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("button", { name: "Pause" });
     expect(uploads().getAllByRole("listitem")).toHaveLength(5);
+  });
+
+  it("says that chosen PDFs were not uploaded when somebody else has started the Batch", async () => {
+    const { client } = await open();
+    await choose("acme-2026.pdf");
+    server.use(http.get(ONE, () => HttpResponse.json(batchDetail([batchReport(9)], { status: "running" }))));
+    await client.invalidateQueries({ queryKey: ["processing"] });
+    expect(await screen.findByText("The Batch was started before these were uploaded, so they are not in it: acme-2026.pdf.")).toBeInTheDocument();
   });
 
   it("does not forget PDFs that were chosen and not uploaded", async () => {

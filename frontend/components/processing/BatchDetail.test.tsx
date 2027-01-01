@@ -222,6 +222,8 @@ describe("Pause and Resume", () => {
     const button = await screen.findByRole("button", { name: "Pause" });
     expect(fireEvent.keyDown(button, { key: "Enter" })).toBe(true);
     expect(fireEvent.keyDown(button, { key: "Enter", repeat: true })).toBe(false);
+    // Tab held down goes past it.
+    expect(fireEvent.keyDown(button, { key: "Tab", repeat: true })).toBe(true);
   });
 
   it("leave the reader on the page of Reports that is shown", async () => {

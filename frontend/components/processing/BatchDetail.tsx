@@ -189,7 +189,7 @@ function Shown({ batch, uploads, outdated, offset, onTurn, turning }: ShownProps
             <Button ref={button} variant={raise ? "secondary" : "primary"} disabled={main.disabled || pending !== null}
               aria-describedby={whyNot && batch.status === "draft" ? "why-not-start" : undefined}
               busy={pending === "pause" || pending === "resume"} busyLabel={main.busyLabel}
-              onKeyDown={(event) => { if (event.repeat) event.preventDefault(); }}
+              onKeyDown={(event) => { if (event.repeat && event.key === "Enter") event.preventDefault(); }}
               onClick={(event) => { if (event.detail <= 1) main.press(); }}>
               {main.label}
             </Button>
@@ -208,7 +208,12 @@ function Shown({ batch, uploads, outdated, offset, onTurn, turning }: ShownProps
         <p role={notice.problem ? "alert" : undefined}
           className="max-w-prose rounded-md border border-line bg-surface-2 p-3 text-sm text-fg">{notice.text}</p>
       ) : null}
-      {batch.status === "draft" && whyNot ? <p id="why-not-start" className="text-sm text-fg-muted">{whyNot}</p> : null}
+      {batch.status === "draft" && whyNot ? <p id="why-not-start" className="wrap-anywhere text-sm text-fg-muted">{whyNot}</p> : null}
+      {batch.status !== "draft" && chosen.length > 0 ? (
+        <p className="wrap-anywhere text-sm text-fg">
+          {`The Batch was started before these were uploaded, so they are not in it: ${chosen.join(", ")}.`}
+        </p>
+      ) : null}
       {batch.status === "running" ? (
         <p className="text-sm text-fg-muted">Pause lets no further step start. What is running is finished first, and paid for.</p>
       ) : null}
