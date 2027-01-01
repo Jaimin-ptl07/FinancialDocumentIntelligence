@@ -34,6 +34,7 @@ import structlog
 
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents.domain.semantic import (
+    CHECK_HEADING,
     CLASSIFY_PROMPT,
     ClassifyResult,
     SectionType,
@@ -57,8 +58,6 @@ log = structlog.get_logger(__name__)
 MAX_FAILED_FRACTION = 0.05
 
 # Failures that may be over by the next attempt.
-# Asked only to see whether the service answers.
-CHECK_HEADING: Final = "Notes to the financial statements"
 _TEMPORARY: Final = frozenset({
     FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE, FailureKind.RESOURCE})
 
@@ -124,6 +123,11 @@ class SemanticStage:
             tally.succeeded()
             return result
 
+        def record_failed(exc: Exception) -> None:
+            if isinstance(exc, ModelCallFailed):
+                usage.record_failed("semantic_classify", exc.usage(), meta=meta,
+                                    error_kind=exc.reason)
+
         def settle_doubt() -> None:
             """A section may be at fault, or the service may have gone away: the others may
             all have been answered before this attempt. Raises if it is the service."""
@@ -133,6 +137,7 @@ class SemanticStage:
                 paid.sign_of_life(source="semantic_classify", meta=meta,
                                   fn=partial(ask, CHECK_HEADING, ""), usage_of=lambda r: r.usage)
             except CallFailed as failure:
+                record_failed(failure.error)
                 if classify(failure.error, self.name).kind is not FailureKind.REFUSED:
                     raise CallsFailed("no call was answered after one failed") from tally.cause
 
@@ -156,17 +161,21 @@ class SemanticStage:
                 section_type = _section_type(result.label)
             except (CallFailed, NotALabel) as failure:
                 exc = failure.error if isinstance(failure, CallFailed) else failure
-                if isinstance(exc, ModelCallFailed):
-                    usage.record_failed("semantic_classify", exc.usage(), meta=meta,
-                                        error_kind=exc.reason)
+                record_failed(exc)
                 log.warning(
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
                 )
                 kind = classify(exc, self.name).kind
-                tally.failed(heading, temporary=kind in _TEMPORARY,
-                             refused=kind is FailureKind.REFUSED,
-                             last=paid.is_last_attempt(kind), error=exc)
+                try:
+                    tally.failed(heading, temporary=kind in _TEMPORARY,
+                                 refused=kind is FailureKind.REFUSED,
+                                 of_service=kind is not FailureKind.RESOURCE,
+                                 last=paid.is_last_attempt(kind), error=exc)
+                except CallsFailed:
+                    # Saved answers may lie between them: then each may be at fault itself.
+                    settle_doubt()
+                    raise
                 if tally.count > tolerance:
                     settle_doubt()
                     raise SemanticClassificationError(

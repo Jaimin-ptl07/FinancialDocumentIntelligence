@@ -37,6 +37,8 @@ async def clusters(_shared: tuple[FakeAzure, SharedCluster],
     """For a scenario that needs a particular kind of cluster."""
     fake, shared = _shared
     yield shared
+    if fake.checks.asked:
+        scenario.measure(service_checks=len(fake.checks.asked))
     passed = scenario.outcome == "passed"
     try:
         # A failed scenario may have ended before its replies were taken.

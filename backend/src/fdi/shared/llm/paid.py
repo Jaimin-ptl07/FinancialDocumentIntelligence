@@ -125,14 +125,16 @@ class CallTally:
     def __init__(self) -> None:
         self._failed: list[str] = []
         self._in_a_row = 0
+        self._in_doubt = False
         self._try_again = False
         self._error: BaseException | None = None
         self._temporary_error: BaseException | None = None
 
     def failed(self, item: str, *, temporary: bool, refused: bool, last: bool = False,
-               error: BaseException | None = None) -> None:
+               of_service: bool = True, error: BaseException | None = None) -> None:
         """Raises `CallsFailed` after `OUTAGE_AFTER` temporary failures with
         no reply in between. Neither `temporary` nor `refused`: it is not known why.
+        `of_service`: a temporary failure may be the service's, and not only the worker's.
         `last`: no other attempt follows a temporary failure of this kind."""
         self._failed.append(item)
         self._error = error
@@ -141,21 +143,22 @@ class CallTally:
                 self._temporary_error = error
             self._try_again = self._try_again or not last
             self._in_a_row += 1
+            self._in_doubt = self._in_doubt or of_service
             if self._in_a_row >= OUTAGE_AFTER:
                 raise CallsFailed(
                     f"{self._in_a_row} calls in a row failed") from self._temporary_error
         elif refused:
-            self._in_a_row = 0
+            self.succeeded()
 
     def succeeded(self) -> None:
         """The service answered. Not for a saved answer, which says nothing about it."""
-        self._in_a_row = 0
+        self._in_a_row, self._in_doubt = 0, False
 
     @property
     def in_doubt(self) -> bool:
-        """Nothing was answered after the last temporary failure: the item may be at fault
-        or the service."""
-        return self._in_a_row > 0
+        """Nothing was answered after a temporary failure `of_service`: the item may be at
+        fault or the service."""
+        return self._in_doubt
 
     @property
     def count(self) -> int:
