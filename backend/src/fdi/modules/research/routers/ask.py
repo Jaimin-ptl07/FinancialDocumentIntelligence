@@ -14,7 +14,7 @@ from fdi.modules.agents import (
     AskRequest,
 )
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobAccepted, JobDispatcherDep, RateLimitsDep
+from fdi.modules.jobs import IdempotencyDep, JobAccepted, JobDispatcherDep, RateLimitsDep
 from fdi.modules.jobs import submit_job as _submit_job
 from fdi.modules.research.supervisor.state import SUPERVISOR_GRAPH
 from fdi.observability.correlation import CorrelationIdDep
@@ -42,7 +42,8 @@ async def ask(
     response: Response,
     user_id: CurrentUserDep,
     correlation_id: CorrelationIdDep,
-) -> JobAccepted:
+    idempotency: IdempotencyDep,
+) -> JobAccepted | Response:
     """Queue the agent (T5); poll GET /jobs/{id}, read /result.
 
     Since S6 the work is an Agent run (`ask` graph) on the agent runtime:
@@ -55,6 +56,8 @@ async def ask(
             status_code=503,
             detail="ask is not configured: missing agent_client (set FDI_GPT_ENDPOINT/FDI_GPT_KEY)",
         )
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     # S7: the supervisor (plan, research, verify, answer) serves /ask.
     spec = graphs[SUPERVISOR_GRAPH]
 
@@ -69,4 +72,5 @@ async def ask(
     return await _submit_job(
         session, dispatcher, limits, response, user_id=user_id, kind="ask",
         params=body.model_dump(), correlation_id=correlation_id, enqueue=enqueue,
+        idempotency=idempotency,
     )

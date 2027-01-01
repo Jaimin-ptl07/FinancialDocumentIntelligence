@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.schemas import ProcessingOut
+from fdi.modules.documents.services.outside import Outside
 from fdi.modules.documents.services.processing import (
     HeldByBatch,
     ReportBusy,
@@ -52,12 +53,15 @@ class AcceptedCost:
 
 @dataclass(frozen=True)
 class Retry:
-    """`steps`: those this press asked for. None when an open Retry has them all already."""
+    """`steps`: those this press asked for. None when an open Retry has them all already.
+    `outside`: for the Report's status while it is still locked. What that needs from files
+    was read before the lock."""
 
     run_id: str
     created: bool
     steps: tuple[str, ...]
     cost: RetryCost
+    outside: Outside
 
 
 async def retry_processing(
@@ -103,7 +107,7 @@ async def retry_processing(
     steps = steps_to_retry(facts)
     if not steps:
         if run is not None:
-            return Retry(run.id, False, (), free)
+            return Retry(run.id, False, (), free, outside)
         raise NothingToRetry(doc_id)
     cost = facts.retry_cost or free
     if (cost.paid and outside.missed) or not accepted.covers(cost):
@@ -115,4 +119,4 @@ async def retry_processing(
             correlation_id=correlation_id, retry_of=last.id if last is not None else None,
             batch_id=batch_id)
         for step in steps]
-    return Retry(asked[0].run_id, asked[0].created, steps, cost)
+    return Retry(asked[0].run_id, asked[0].created, steps, cost, outside)

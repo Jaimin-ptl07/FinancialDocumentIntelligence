@@ -17,7 +17,7 @@ routes, plus `EvalRejected` 409 with the reason as the detail.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Query, Response, status
 
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
@@ -32,7 +32,7 @@ from fdi.modules.evaluation.services.llm_eval.start import (
     start_eval,
 )
 from fdi.modules.identity import AdminUserDep
-from fdi.modules.jobs import JobDispatcherDep
+from fdi.modules.jobs import IdempotencyDep, JobDispatcherDep
 from fdi.modules.llmops import (
     REGISTRY_REFUSALS,
     KindPath,
@@ -55,12 +55,15 @@ def _round(value: float | None) -> float | None:
 @audited(EVAL_STARTED)
 async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: SessionDep,
                            user_id: AdminUserDep,
-                           dispatcher: JobDispatcherDep) -> EvalAcceptedOut:
+                           dispatcher: JobDispatcherDep,
+                           idempotency: IdempotencyDep) -> EvalAcceptedOut | Response:
     """Queue the eval of the draft (one at a time; 409 for a review-only
     operation, over the spend cap, or in prod). Follow it at
     `/evals/{eval_id}`."""
     settings = get_settings()
     refuse_drafting_in_prod(settings)
+    if (again := await idempotency.replay(session, body)) is not None:
+        return again.response()
     try:
         row = await draft_of(session, kind, name)
         started = await start_eval(session, draft_row_id=row.id, kind=kind,
@@ -70,6 +73,7 @@ async def start_draft_eval(kind: KindPath, name: str, body: EvalIn, session: Ses
         raise refused(exc) from exc
     accepted = EvalAcceptedOut(eval_id=started.run.id,
                                estimate_inr=float(started.run.estimate_inr or 0))
+    await idempotency.record(session, status_code=status.HTTP_202_ACCEPTED, body=accepted)
     await session.commit()
     await dispatcher.flush([started.outbox_id])
     return accepted

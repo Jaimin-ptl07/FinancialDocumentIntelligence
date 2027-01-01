@@ -9,12 +9,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Response
+from fastapi.routing import iter_route_contexts
 from httpx import ASGITransport, AsyncClient
 from pydantic import BaseModel
 
 from fdi.modules.identity.dependencies import require_access_token
 from fdi.modules.jobs import idempotency, submission
-from fdi.modules.jobs.dependencies import IdempotencyDep
+from fdi.modules.jobs.dependencies import IdempotencyDep, get_idempotency
 from fdi.modules.jobs.repository import KeyInUse, KeyOwner, StoredAnswer
 
 KEY = "5f0c2c1e-3f0e-4f55-9d3a-0d6f5a3c1b11"
@@ -251,3 +252,32 @@ async def test_submit_job_that_fails_records_nothing(
         await submit(enqueue)
     assert keys.stored == {} and "sent" not in did
     submit.refund.assert_awaited_once()
+
+
+# --- the routes --------------------------------------------------------------------
+
+HONOUR_THE_KEY = {
+    "/ask", "/eval",
+    "/api/v1/conversations", "/api/v1/conversations/{conversation_id}/messages",
+    "/api/v1/research/{session_id}/messages", "/api/v1/research-reports",
+    "/api/v1/agent-runs/{run_id}/resume",
+    "/api/v1/extractions", "/api/v1/extractions/{run_id}/retry",
+    "/api/v1/admin/llm-registry/{kind}/{name}/draft/eval",
+    "/api/v1/reports/{doc_id}/processing/retry",
+    "/api/v1/batches", "/api/v1/batches/{batch_id}/start",
+    "/api/v1/batches/{batch_id}/reports/{doc_id}/retry",
+}
+
+
+def test_every_request_that_starts_paid_work_honours_the_key() -> None:
+    """And their endpoints have different names, which is what tells their keys apart."""
+    from fdi.main import create_app
+
+    def asks_for_it(dependant: Any) -> bool:
+        return any(d.call is get_idempotency or asks_for_it(d) for d in dependant.dependencies)
+
+    found = [r for r in iter_route_contexts(create_app().routes)
+             if getattr(r, "dependant", None) is not None and asks_for_it(r.dependant)]
+    assert {r.path for r in found} == HONOUR_THE_KEY
+    assert {m for r in found for m in r.methods or ()} == {"POST"}
+    assert len({r.endpoint.__name__ for r in found}) == len(found)

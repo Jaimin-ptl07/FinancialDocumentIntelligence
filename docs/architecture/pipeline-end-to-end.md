@@ -854,7 +854,33 @@ that an admin publishes after the press and before the step starts still changes
 Progress is counted for `semantic` only. Which lines `fog_mapping` has to ask a model about it
 finds out by looking for their Concepts itself, group after group, so there is no total before.
 
-### 7.9 The test stage
+### 7.9 A request that is sent again (#231)
+
+A request that starts work can carry an `Idempotency-Key` header (1 to 128 of `A-Z a-z 0-9 . _ : -`,
+else 422). The same person, route and key within 24 hours get the first answer again, with the
+header `Idempotency-Replayed: true`, and nothing is started, charged to a quota, audited or
+queued. The same key with another path or body is refused with 409
+(`reason: "idempotency_key_reused"`). Without the header nothing differs from before, and the
+table is not read. `modules/jobs/idempotency.py` says how a route takes part.
+
+- **Routes:** `/ask`, `/eval`, creating a Conversation, a message in one or in a Research
+  session, `/research-reports`, starting and retrying an extraction, the eval of a draft in the
+  registry, resuming an Agent run, the Retry of a Report (from its page or a Batch), creating
+  and starting a Batch. Uploads need no key: the checksum does it.
+- **At the same moment:** the row in `idempotency_key` is the first thing the request writes, in
+  the transaction of the work. The second waits for it, for at most 5 seconds and with one
+  database connection, and then has the stored answer; after 5 seconds it gets 409 with
+  `reason: "request_in_progress"` and `Retry-After`. If the first fails or its process dies,
+  nothing was stored, and the second does the work.
+- **What is stored:** only the answer to what was accepted, also by a press that joined a Retry
+  that is open. After a refusal (`cost_not_accepted`, a quota, a validation error) the key is free.
+  The answer is from then: a replayed status is that of the first press.
+- **Locks:** the key comes before every lock of §7.7, and a request takes one, so nobody who holds
+  one of those waits for a key. The relay deletes old keys every hour and skips any that is held.
+- **The screens** use `useSendOnce` (`frontend/lib/sendOnce.ts`): one key per press, the same again
+  until it was answered, another one for other content, such as a cost that is accepted anew.
+
+### 7.10 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It

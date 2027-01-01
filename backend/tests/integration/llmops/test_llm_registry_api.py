@@ -313,10 +313,12 @@ async def test_eval_start_returns_202_and_the_run_reads_back(
 
         await client.put(f"{BASE}/prompts/synthesize/draft",
                          json={"text": "Synthesize, briefly.", "note": None})
-        r = await client.post(f"{BASE}/prompt/synthesize/draft/eval",
-                              json={"include_judge": False})
+        r, again = [await client.post(
+            f"{BASE}/prompt/synthesize/draft/eval", json={"include_judge": False},
+            headers={"Idempotency-Key": "one-eval"}) for _ in range(2)]
         assert r.status_code == 202, r.text
         started = r.json()
+        assert (again.status_code, again.json()) == (202, started), "it was sent again"
         assert isinstance(started["estimate_inr"], float)
 
         r = await client.get(f"{BASE}/evals/{started['eval_id']}")

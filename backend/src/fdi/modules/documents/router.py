@@ -93,6 +93,7 @@ from fdi.modules.identity import CurrentUserDep, is_admin
 from fdi.modules.jobs import (
     RETRIES,
     UPLOADS,
+    IdempotencyDep,
     JobAccepted,
     JobRepository,
     RateLimitsDep,
@@ -615,8 +616,9 @@ async def retry_report_processing(
     response: Response,
     correlation_id: CorrelationIdDep,
     user_id: CurrentUserDep,
+    idempotency: IdempotencyDep,
     body: RetryIn | None = None,
-) -> ProcessingOut:
+) -> ProcessingOut | Response:
     """Ask again for what failed or is missing. What is saved is not paid for again.
 
     Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
@@ -626,14 +628,16 @@ async def retry_report_processing(
     uses up none of the day's retries, nor does a press that finds all of it asked for
     already."""
     agreed = body or RetryIn()
+    if (again := await idempotency.replay(session, agreed)) is not None:
+        return again.response()
     with retry_refusals(doc_id):
         retry = await retry_processing(
             session, resolver, statuses, doc_id=doc_id, user_id=user_id,
             accepted=AcceptedCost(agreed.accepted_cost_inr, agreed.accept_unknown_cost),
             correlation_id=correlation_id)
-    if retry.steps:
-        quota = await admit_retry(limits, user_id)
-        try:
+    quota = await admit_retry(limits, user_id) if retry.steps else None
+    try:
+        if quota is not None:
             doc = await RegistryRepository(session).get_document(doc_id)
             name = doc.filename if doc is not None else None
             record_audit(
@@ -644,15 +648,16 @@ async def retry_report_processing(
                 summary=f"retried the processing of Report {name or doc_id}",
                 details={"processing_run_id": retry.run_id, "joined": not retry.created,
                          "steps": list(retry.steps), "expected_cost_inr": retry.cost.inr})
-            await session.commit()
-        except Exception:
+        shown = (await statuses.of(session, [doc_id], outside=retry.outside)).get(doc_id)
+        if shown is None:
+            raise no_report(doc_id)
+        await idempotency.record(session, status_code=status.HTTP_202_ACCEPTED, body=shown)
+        await session.commit()
+    except Exception:
+        if quota is not None:
             await refund(limits, RETRIES, user_id, window_start=quota.window_start)
-            raise
+        raise
+    if quota is not None:
         set_quota_headers(response, quota)
         await dispatcher.flush()
-    else:
-        await session.rollback()  # nothing was written: let go of the Report's lock
-    status_now = await statuses.one(session, doc_id)
-    if status_now is None:  # deleted since
-        raise no_report(doc_id)
-    return status_now
+    return shown

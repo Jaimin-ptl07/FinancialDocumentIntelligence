@@ -13268,6 +13268,27 @@
               "title": "Name",
               "type": "string"
             }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -13778,6 +13799,27 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -14623,6 +14665,29 @@
       "post": {
         "description": "A draft without Reports. Nothing is processed until it is started.",
         "operationId": "create_batch_api_v1_batches_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14916,6 +14981,27 @@
               "title": "Doc Id",
               "type": "string"
             }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -15016,6 +15102,27 @@
             "schema": {
               "title": "Batch Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -15988,7 +16095,31 @@
         ]
       },
       "post": {
+        "description": "It starts no work, but the first question does, which is sent just after: sent again with\nthe same key, both end in the same Conversation.",
         "operationId": "create_conversation_api_v1_conversations_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -16331,6 +16462,27 @@
             "schema": {
               "title": "Conversation Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -17516,6 +17668,29 @@
       "post": {
         "description": "Queue an Extraction run. Only Fields whose value is missing or out of\ndate cost a model call; poll `GET /extractions/{run_id}`.",
         "operationId": "create_extraction_api_v1_extractions_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -17870,6 +18045,27 @@
             "schema": {
               "title": "Run Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -18238,6 +18434,27 @@
               "title": "Doc Id",
               "type": "string"
             }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -18450,6 +18667,29 @@
       "post": {
         "description": "Generate a Research report from one of my sessions: an Agent run of\nthe Reporting agent, admitted like `/ask`. Follow it at\n`/api/v1/agent-runs/{run_id}/events`; the report is at\n`/research-reports/{id}` once `ready`.",
         "operationId": "generate_report_api_v1_research_reports_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -18869,6 +19109,27 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -19306,6 +19567,29 @@
       "post": {
         "description": "Queue the agent (T5); poll GET /jobs/{id}, read /result.\n\nSince S6 the work is an Agent run (`ask` graph) on the agent runtime:\nthe job and the run commit together, the run is what is dispatched, and\nthe run moves the job to its terminal status with the same result body.\nThe run itself is readable at /api/v1/agent-runs (its id is not in this\n202 -- the contract is unchanged; list your runs to find it).",
         "operationId": "ask_ask_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -20405,6 +20689,29 @@
       "post": {
         "description": "Queue one candidate against one dataset version (T5); the job's\nresult is `{run_id, aggregate}`. An unknown candidate is refused here;\na missing dataset surfaces as the failed job's error.",
         "operationId": "run_eval_endpoint_eval_post",
+        "parameters": [
+          {
+            "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+            "in": "header",
+            "name": "idempotency-key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._:-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

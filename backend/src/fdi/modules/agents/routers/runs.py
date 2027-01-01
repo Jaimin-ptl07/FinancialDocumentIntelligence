@@ -49,7 +49,7 @@ from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath, clip
 from fdi.modules.documents import RegistryRepository
 from fdi.modules.identity import CurrentUserDep
-from fdi.modules.jobs import JobDispatcherDep
+from fdi.modules.jobs import IdempotencyDep, JobDispatcherDep
 from fdi.modules.usage import UsagePrices
 
 router = APIRouter(prefix="/agent-runs", tags=["agent-runs"])
@@ -388,10 +388,13 @@ async def cancel_run(run_id: str, session: SessionDep, user_id: CurrentUserDep) 
              status_code=status.HTTP_202_ACCEPTED)
 @audited("agent_run.resumed")
 async def resume_run(
-    run_id: str, session: SessionDep, dispatcher: JobDispatcherDep, user_id: CurrentUserDep
-) -> AgentRunOut:
+    run_id: str, session: SessionDep, dispatcher: JobDispatcherDep, user_id: CurrentUserDep,
+    idempotency: IdempotencyDep,
+) -> AgentRunOut | Response:
     """Re-run a FAILED run from its last checkpoint: completed steps are not
     repeated."""
+    if (again := await idempotency.replay(session, None)) is not None:
+        return again.response()
     try:
         run, outbox_id = await AgentRunService.resume(session, run_id, user_id)
     except (RunNotFound, RunConflict) as exc:
@@ -399,9 +402,11 @@ async def resume_run(
         raise _refused(exc) from exc
     _audit_run(session, user_id, "agent_run.resumed", run,
                f"resumed the agent run for: {clip(run.request, 200)}")
+    resumed = await _run_out(session, run)
+    await idempotency.record(session, status_code=status.HTTP_202_ACCEPTED, body=resumed)
     await session.commit()
     await dispatcher.flush([outbox_id])
-    return await _run_out(session, run)
+    return resumed
 
 
 @router.post("/{run_id}/approvals/{approval_id}", response_model=AgentRunOut,

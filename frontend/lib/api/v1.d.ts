@@ -1033,7 +1033,11 @@ export interface paths {
         /** List Conversations */
         get: operations["list_conversations_api_v1_conversations_get"];
         put?: never;
-        /** Create Conversation */
+        /**
+         * Create Conversation
+         * @description It starts no work, but the first question does, which is sent just after: sent again with
+         *     the same key, both end in the same Conversation.
+         */
         post: operations["create_conversation_api_v1_conversations_post"];
         delete?: never;
         options?: never;
@@ -5876,7 +5880,10 @@ export interface operations {
     start_draft_eval_api_v1_admin_llm_registry__kind___name__draft_eval_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 /** @description `prompt` or `model` */
                 kind: "prompt" | "model";
@@ -6153,7 +6160,10 @@ export interface operations {
     resume_run_api_v1_agent_runs__run_id__resume_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 run_id: string;
             };
@@ -6521,7 +6531,10 @@ export interface operations {
     create_batch_api_v1_batches_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -6716,7 +6729,10 @@ export interface operations {
     retry_report_api_v1_batches__batch_id__reports__doc_id__retry_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 batch_id: string;
                 doc_id: string;
@@ -6783,7 +6799,10 @@ export interface operations {
     start_batch_api_v1_batches__batch_id__start_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 batch_id: string;
             };
@@ -7372,7 +7391,10 @@ export interface operations {
     create_conversation_api_v1_conversations_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -7571,7 +7593,10 @@ export interface operations {
     post_message_api_v1_conversations__conversation_id__messages_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 conversation_id: string;
             };
@@ -8336,7 +8361,10 @@ export interface operations {
     create_extraction_api_v1_extractions_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8567,7 +8595,10 @@ export interface operations {
     retry_extraction_api_v1_extractions__run_id__retry_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 run_id: string;
             };
@@ -8815,7 +8846,10 @@ export interface operations {
     retry_report_processing_api_v1_reports__doc_id__processing_retry_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 doc_id: string;
             };
@@ -8947,7 +8981,10 @@ export interface operations {
     generate_report_api_v1_research_reports_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9234,7 +9271,10 @@ export interface operations {
     extend_session_api_v1_research__session_id__messages_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description A new one for each action. The same one again, within 24 hours, when that action is sent again: it is then answered as the first time, and nothing is started twice. 409 if it was used for another request. */
+                "idempotency-key"?: string | null;
+            };
             path: {
                 session_id: string;
             };
