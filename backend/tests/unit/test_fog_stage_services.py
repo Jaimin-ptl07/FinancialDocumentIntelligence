@@ -2,6 +2,9 @@
 degrade to mapping NOTHING -- silently, which is the failure mode this whole
 architecture exists to eliminate."""
 
+from contextlib import nullcontext
+from types import SimpleNamespace
+
 import pytest
 
 from fdi.core.config import get_settings
@@ -47,9 +50,9 @@ def test_an_absent_client_still_runs_the_free_tiers():
 
 
 class _FakeEngine:
-    """Stands in for the real AsyncEngine `_run_stage_async` builds. Never
+    """Stands in for the real AsyncEngine `_run_step_async` builds. Never
     connects -- `dispose()` is the only thing called on it in this test, since
-    `run_stage` itself is monkeypatched away below."""
+    `run_step` itself is monkeypatched away below."""
 
     async def dispose(self) -> None:
         return None
@@ -71,12 +74,12 @@ async def test_services_carry_schema_and_extractor_when_available(
 ) -> None:
     """Proves the WIRING, not the degradation contract above: when
     `load_schema` succeeds and a configured GPT endpoint/key is available,
-    `services` (the dict `_run_stage_async` hands to `run_stage`) carries
+    `services` (the dict `_run_step_async` hands to `run_step`) carries
     both "schema" and "extractor" keys.
 
     `load_schema` itself is mocked -- Task 4/schema_store's own I/O
     (store-vs-seed fallback) is not this test's concern, only that
-    `_run_stage_async` calls it and threads its result through under the
+    `_run_step_async` calls it and threads its result through under the
     "schema" key `fog_mapping`/`fog_reason` read."""
     for key, value in {
         "FDI_DATABASE_URL": "postgresql+asyncpg://stub:stub@127.0.0.1:1/stub",
@@ -104,7 +107,7 @@ async def test_services_carry_schema_and_extractor_when_available(
 
     # The engine is built by the shared composition seam (S6), not tasks.py.
     monkeypatch.setattr(composition_mod, "make_engine", lambda url: _FakeEngine())
-    monkeypatch.setattr(composition_mod, "make_session_factory", lambda engine: object())
+    monkeypatch.setattr(composition_mod, "make_session_factory", lambda engine: nullcontext)
 
     schema_doc = {"modules": []}
 
@@ -115,17 +118,25 @@ async def test_services_carry_schema_and_extractor_when_available(
 
     captured: dict[str, object] = {}
 
-    async def fake_run_stage(**kwargs: object) -> list[str]:
+    async def fake_run_step(step_id: str, **kwargs: object) -> tuple[str, ...]:
         captured.update(kwargs)
         captured["bound_sessions"] = tasks_mod._TASK_SESSIONS.get()
-        return []
+        return ()
 
-    monkeypatch.setattr(tasks_mod, "run_stage", fake_run_stage)
+    class _Steps:
+        def __init__(self, _session: object) -> None: ...
+
+        async def get_step(self, step_id: str) -> object:
+            return SimpleNamespace(doc_id="doc1", stage_name="fog_mapping", status="queued")
+
+    async def nothing_to_send(self: object) -> None: ...
+
+    monkeypatch.setattr(tasks_mod, "run_step", fake_run_step)
+    monkeypatch.setattr(tasks_mod, "StepRepository", _Steps)
+    monkeypatch.setattr(tasks_mod.StepDispatcher, "flush", nothing_to_send)
 
     try:
-        await tasks_mod._run_stage_async(
-            "doc1", "fog_mapping", "run1", "corr1", client=_FakeMinio()
-        )
+        await tasks_mod._run_step_async("step1", client=_FakeMinio())
     finally:
         get_settings.cache_clear()
 
@@ -134,7 +145,7 @@ async def test_services_carry_schema_and_extractor_when_available(
     assert services["schema"] == schema_doc
     assert "extractor" in services
     # Registry R2: the stage pins from the process's resolver, which reads
-    # through THIS task's session factory (bound before run_stage runs).
+    # through THIS task's session factory (bound before run_step runs).
     assert services["llm_registry"] is tasks_mod.llm_registry(get_settings())
     assert captured["bound_sessions"] is captured["session_factory"]
 

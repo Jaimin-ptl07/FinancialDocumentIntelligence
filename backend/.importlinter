@@ -59,7 +59,7 @@ ignore_imports =
 # The composition root may name ONE worker module, the task shims, and nothing
 # else of `workers` (R19.3(a)). `fdi.lifespan` is the API's composition root
 # (`fdi.main` imports it): the only module allowed to know both that
-# `StageDispatcher` exists and which task goes in it; routes take a dispatcher
+# `StepDispatcher` exists and which task goes in it; routes take a dispatcher
 # and never name the task. A router importing the task fails `api | workers`
 # independence in `fdi-entrypoints`; anything else in `fdi.main`/`fdi.lifespan`
 # naming a worker module fails here. The ignore is ONE edge, named in full on

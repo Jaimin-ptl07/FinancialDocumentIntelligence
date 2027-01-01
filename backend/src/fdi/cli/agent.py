@@ -10,6 +10,7 @@
     fdi-agent health
     fdi-agent costs [--days N]
     fdi-agent fail-run RUN_ID [--reason TEXT]
+    fdi-agent close-open-steps
     fdi-agent setup-langfuse
     fdi-agent purge-langfuse [--days N] [--dry-run]
 
@@ -38,6 +39,11 @@
   (a run or job `running` under a stale lease) and purges the checkpoints of
   runs finished longer ago than `FDI_AGENT_CHECKPOINT_RETENTION_DAYS`, and
   drops daily-quota windows older than a week.
+  It also keeps Reports moving (E2): each tick it sends the steps that are due,
+  every few ticks it ends the steps whose worker was lost and queues them again,
+  and every `FDI_REPAIR_CHECK_INTERVAL_SECONDS` it looks for Processing runs
+  with nothing queued or running (`FDI_REPAIR_CHECK_ENABLED`). Each of these
+  duties fails on its own: RabbitMQ being down does not stop the sweeps.
   With Atlas configured it also finishes corrections of Extracted values:
   approved ones take effect, lost outcomes are looked up (ADR-0029).
   `--once` does one of each and exits (tests, cron, an operator nudge).
@@ -55,6 +61,10 @@
   Agent task over the last N days (design §16.2).
 * `fail-run` (S10, runbook) marks a stuck run failed with a reason, so its
   Invitee sees it ended and can resume it from its checkpoint.
+* `close-open-steps` (E2) ends every queued or running step and every open
+  Processing run, and prints the ids of the Reports that were not finished. For
+  a rollback to a release without queued steps: stop the workers, the relay and
+  the API first, and reprocess the printed Reports afterwards.
 * `setup-langfuse` (O3, ADR-0024) checks the self-hosted Langfuse is
   reachable with the project keys, makes it price every model as the usage
   ledger does -- one model definition per distinct model of the live model
@@ -76,7 +86,7 @@ import json
 import signal
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -103,6 +113,14 @@ from fdi.modules.agents.runtime.ops import (
     spend_report,
     summarise_activity,
 )
+from fdi.modules.documents import (
+    REGISTRY,
+    DagResolver,
+    DispatchLimits,
+    close_open_steps,
+    dispatch_due,
+    repair_runs,
+)
 from fdi.modules.extraction.services.corrections import (
     atlas_from_settings,
     settle_corrections,
@@ -122,7 +140,7 @@ from fdi.modules.llmops import (
 )
 from fdi.modules.usage import DailyQuota, SpendCap
 from fdi.workers.composition import ALL_PROMPTS
-from fdi.workers.tasks import run_agent_task, run_job_task
+from fdi.workers.tasks import run_agent_task, run_job_task, run_step_task
 
 log = structlog.get_logger(__name__)
 
@@ -187,6 +205,34 @@ async def _settle_corrections_forever(
         await asyncio.sleep(CORRECTIONS_EVERY_SECONDS)
 
 
+async def _duty(name: str, work: Awaitable[object]) -> bool:
+    """One of the relay's duties. Its failure is logged, and the others still run: a
+    broker that is down must not stop what only needs the database."""
+    try:
+        await work
+    except Exception as exc:  # noqa: BLE001 -- a relay must outlive a DB blip
+        log.error("outbox.relay_tick_failed", duty=name, error=repr(exc))
+        return False
+    return True
+
+
+async def _publish(
+    factory: "async_sessionmaker[AsyncSession]", publisher: OutboxPublisher
+) -> None:
+    published = await publish_pending(factory, publisher)
+    if published:
+        log.info("outbox.published", count=published)
+
+
+async def _housekeeping(
+    settings: Settings, factory: "async_sessionmaker[AsyncSession]"
+) -> None:
+    await _purge(settings)
+    await summarise_activity(
+        factory, retention_days=settings.agent_activity_retention_days)
+    await DailyQuota(factory, window_seconds=settings.rate_limit_window_seconds).purge()
+
+
 async def _relay(settings: Settings, *, once: bool) -> None:
     # Say which broker this process publishes to, rather than inheriting the
     # one fdi.workers.app froze at its first conf read (see fdi.lifespan).
@@ -213,30 +259,29 @@ async def _relay(settings: Settings, *, once: bool) -> None:
         tick = 0
         last_purge = 0.0
         last_alert = 0.0
+        next_repair = 0.0
+        limits = DispatchLimits.from_settings(settings)
+        resolver = DagResolver(REGISTRY.all())
         sink = AlertSink(cooldown_seconds=settings.alert_cooldown_seconds)
         log.info("outbox.relay_started", interval_s=settings.outbox_relay_interval_seconds)
         while not stopping.is_set():
-            try:
-                published = await publish_pending(factory, publisher)
-                if published:
-                    log.info("outbox.published", count=published)
-                if once or tick % SWEEP_EVERY_TICKS == 0:
-                    swept = await sweep_stale(factory, lease_seconds=settings.agent_lease_seconds)
-                    if swept:
-                        # Publish what the sweep re-owed without waiting a tick.
-                        await publish_pending(factory, publisher)
-                if once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS:
-                    await _purge(settings)
-                    await summarise_activity(
-                        factory, retention_days=settings.agent_activity_retention_days)
-                    await DailyQuota(
-                        factory, window_seconds=settings.rate_limit_window_seconds).purge()
-                    last_purge = time.monotonic()
-                if once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS:
-                    await _alerts(settings, factory, sink)
-                    last_alert = time.monotonic()
-            except Exception as exc:  # noqa: BLE001 -- a relay must outlive a DB blip
-                log.error("outbox.relay_tick_failed", error=repr(exc))
+            if once or tick % SWEEP_EVERY_TICKS == 0:
+                await _duty("sweep", sweep_stale(
+                    factory, lease_seconds=settings.agent_lease_seconds))
+            if settings.repair_check_enabled and (once or time.monotonic() >= next_repair):
+                await _duty("repair", repair_runs(factory, resolver))
+                next_repair = time.monotonic() + settings.repair_check_interval_seconds
+            # After the sweeps, so that what they queued again is sent in this tick.
+            await _duty("publish", _publish(factory, publisher))
+            await _duty("dispatch", dispatch_due(
+                factory, run_step_task, limits, resolver=resolver))
+            # Tried again next tick if it fails.
+            if ((once or time.monotonic() - last_purge >= PURGE_EVERY_SECONDS)
+                    and await _duty("purge", _housekeeping(settings, factory))):
+                last_purge = time.monotonic()
+            if ((once or time.monotonic() - last_alert >= ALERT_EVERY_SECONDS)
+                    and await _duty("alerts", _alerts(settings, factory, sink))):
+                last_alert = time.monotonic()
             if once:
                 if corrections is not None:
                     await corrections
@@ -366,6 +411,8 @@ async def amain(argv: list[str]) -> int:
     fail = sub.add_parser("fail-run", help="mark a stuck run failed (it stays resumable)")
     fail.add_argument("run_id")
     fail.add_argument("--reason", default="marked failed by an operator")
+    sub.add_parser("close-open-steps",
+                   help="end every open step and Processing run (before a rollback)")
     sub.add_parser("setup-langfuse",
                    help="check Langfuse, set the live models' prices, create score configs")
     lf_purge = sub.add_parser("purge-langfuse", help="delete Langfuse traces past retention")
@@ -393,7 +440,7 @@ async def amain(argv: list[str]) -> int:
         count = await _purge(settings, dry_run=args.dry_run)
         print(f"{'would purge' if args.dry_run else 'purged'} {count} run(s)")
         return 0
-    if args.command in ("purge-activity", "health", "costs", "fail-run"):
+    if args.command in ("purge-activity", "health", "costs", "fail-run", "close-open-steps"):
         return await _operate(settings, args)
     if args.command == "setup-langfuse":
         return _langfuse(settings, args, await _langfuse_model_prices(settings))
@@ -444,6 +491,15 @@ async def _operate(settings: Settings, args: argparse.Namespace) -> int:
                 await s.commit()
             print("marked failed" if ok else "not running (nothing changed)")
             return 0 if ok else 1
+        if args.command == "close-open-steps":
+            async with factory() as s:
+                reports = await close_open_steps(s)
+                await s.commit()
+            for doc_id in reports:
+                print(doc_id)
+            # Apart from the ids, which the rollback saves to a file.
+            print(f"{len(reports)} unfinished report(s)", file=sys.stderr)
+            return 0
     finally:
         await engine.dispose()
     return 2

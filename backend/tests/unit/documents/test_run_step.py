@@ -114,6 +114,11 @@ class Worker(Report):
     async def get_step(self, step_id: str) -> StageRun | None:
         return next((s for s in self.steps if s.id == step_id), None)
 
+    async def unsend(self, step_id: str) -> None:
+        step = await self.get_step(step_id)
+        assert step is not None
+        step.dispatched_at = None
+
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         step = await self.get_step(step_id)
         if step is None or step.status != "queued":
@@ -258,8 +263,12 @@ async def test_a_step_waits_for_one_requested_after_it_was_queued(worker: Worker
     await worker.request("c")
     assert worker.queued() == ["d", "c"]
 
+    d = await worker.get_step(worker.id_of("d"))
+    assert d is not None
+    d.dispatched_at = worker.now()
     assert await worker.deliver("d") == ()
     assert worker.queued() == ["d", "c"], "still owed"
+    assert d.dispatched_at is None, "its message is used up: sent again once `c` is done"
     worker.stages["c"].output = {"made": "c again"}
     worker.store.objects.clear()
     worker.store.objects.update({s.artifact_key: {} for s in worker.steps
@@ -304,7 +313,12 @@ async def test_a_step_does_not_run_on_an_input_that_could_not_be_rebuilt(
     assert worker.runs[-1].outcome == "stopped"
 
 
-async def test_a_body_that_fails_is_recorded_with_its_charges(worker: Worker) -> None:
+async def test_a_body_that_fails_is_recorded_with_its_charges(
+    worker: Worker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    to_sentry: list[BaseException] = []
+    monkeypatch.setattr(step_module, "capture_failure", to_sentry.append)
+
     def boom() -> None:
         raise KeyError("boom")
 
@@ -314,6 +328,7 @@ async def test_a_body_that_fails_is_recorded_with_its_charges(worker: Worker) ->
     [step] = worker.steps
     assert (step.status, step.error_kind) == ("failed", "code_error")
     assert step.error == "KeyError('boom')"
+    assert [repr(e) for e in to_sentry] == ["KeyError('boom')"]
     assert worker.usage == [step.id]
     assert worker.runs[-1].outcome == "stopped"
 

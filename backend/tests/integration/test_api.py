@@ -297,14 +297,10 @@ async def test_accepted_request_id_reaches_the_synchronous_response_and_log(
     """The accepted id is real, not just validated; prove it survives to the
     two places that are synchronously true right after `POST /ping-job`.
 
-    Under the stage framework, `/ping-job` only creates a `document` row --
-    the row that carries a `correlation_id` column is `stage_run`, and that is
-    written by the worker, which this test does not run. So the id no longer
-    reaches Postgres synchronously (a document row does not carry a
-    correlation id at all). What IS still synchronously true, and still worth
-    pinning: the accepted `X-Request-ID` is echoed as `correlation_id` in the
-    202 body, and it appears in the `pipeline.queued` log line emitted before
-    the response is returned.
+    The id also reaches Postgres, on the queued step
+    (tests/integration/documents/test_dispatching.py). Pinned here: the accepted
+    `X-Request-ID` is echoed as `correlation_id` in the 202 body, and it appears in
+    the `pipeline.queued` log line emitted before the response is returned.
 
     `configure_logging()` here, in the test body, is load-bearing -- see
     `test_log_line_cannot_be_forged_through_the_header` below for why.
@@ -505,6 +501,15 @@ async def test_reprocess_dispatches_from_stage(client: AsyncClient, _alembic_app
     r = await client.post(f"/docs/{doc_id}/reprocess?from=ping")
     assert r.status_code == 202
     assert r.json()["dispatched"] == ["ping"]
+
+
+async def test_reprocess_refuses_a_stage_that_does_not_exist(
+    client: AsyncClient, _alembic_applied
+) -> None:
+    """It was accepted, and its message then failed in the worker."""
+    doc_id = (await client.post("/ping-job")).json()["job_id"]
+    r = await client.post(f"/docs/{doc_id}/reprocess?from=no-such-stage")
+    assert r.status_code == 422
 
 
 async def test_reprocess_unknown_document_is_404(

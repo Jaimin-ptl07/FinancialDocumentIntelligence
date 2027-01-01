@@ -40,7 +40,7 @@ from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents.dependencies import ResolverDep, StoreDep
+from fdi.modules.documents.dependencies import DispatcherDep, ResolverDep, StoreDep
 from fdi.modules.documents.models import Document
 from fdi.modules.documents.repositories.documents import DocumentRepository
 from fdi.modules.documents.repositories.registry import (
@@ -70,10 +70,10 @@ from fdi.modules.documents.schemas import (
     UsageEventView,
 )
 from fdi.modules.documents.services.intake import document_key, intake_document
+from fdi.modules.documents.services.processing import request_processing
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
-    DispatcherDep,
     JobAccepted,
     JobRepository,
     RateLimitsDep,
@@ -94,11 +94,28 @@ router = APIRouter()
 costing_router = APIRouter()
 
 
+async def _start(
+    session: SessionDep, resolver: ResolverDep, dispatcher: DispatcherDep, *, doc_id: str,
+    stage: str, user_id: str, correlation_id: str,
+) -> None:
+    """Queue `stage`, with everything after it that it puts out of date, and send it.
+    The broker may be down: the step is committed, and the relay sends it."""
+    try:
+        await request_processing(session, resolver, doc_id=doc_id, from_stage=stage,
+                                 requested_by=user_id, correlation_id=correlation_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=f"document {doc_id} not found") from exc
+    await session.commit()
+    log.info("pipeline.queued", doc_id=doc_id, stage=stage)
+    await dispatcher.flush()
+
+
 @ping_router.post("/ping-job", status_code=status.HTTP_202_ACCEPTED, response_model=JobAccepted)
 async def create_ping_job(
-    session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
+    session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
+    dispatcher: DispatcherDep, user_id: CurrentUserDep,
 ) -> JobAccepted:
-    """Persist the document, publish a "ping" stage run. The worker picks it up.
+    """Persist the document and its "ping" step together. A worker picks it up.
 
     The id arrives already bound and already validated from
     `CorrelationIdMiddleware`, so it is known to fit the correlation kwarg's
@@ -106,22 +123,11 @@ async def create_ping_job(
     instead -- which is where it started -- put an unvalidated client string into
     that column, and PostgreSQL raises rather than truncates: a 37-character
     `X-Request-ID` returned a 500.
-
-    Publishing goes through an injected `StageDispatcher` rather than an inline
-    `from fdi.workers.tasks import run_stage_task`. That import was a real
-    layering violation, not a formality: `api` and `workers` are independent
-    siblings, and a function-local import evades the eye but not the import
-    graph -- lint-imports reported it at this line. The seam lives in
-    `fdi.modules.jobs.dispatch`, below both, and the concrete task is chosen in
-    `api/app.py`'s lifespan.
     """
     doc_id = str(uuid.uuid4())
     await RegistryRepository(session).create_document(doc_id)
-    await session.commit()
-
-    dispatcher.dispatch(doc_id, "ping", correlation_id)
-    log.info("pipeline.queued", doc_id=doc_id, stage="ping")
-
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage="ping", user_id=user_id,
+                 correlation_id=correlation_id)
     return JobAccepted(job_id=doc_id, correlation_id=correlation_id, status="queued")
 
 
@@ -144,18 +150,18 @@ async def get_stale(doc_id: str, session: SessionDep, resolver: ResolverDep) -> 
 async def reprocess(
     doc_id: str,
     session: SessionDep,
+    resolver: ResolverDep,
     correlation_id: CorrelationIdDep,
     dispatcher: DispatcherDep,
+    user_id: CurrentUserDep,
     from_: str = Query(alias="from"),
 ) -> ReprocessView:
-    """Dispatch `from_stage`; its successors chain themselves once it finishes.
-
-    A thin slice of `resolver.plan(from_stage)`: only the requested stage is
-    published here, not its whole downstream plan.
-    """
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, from_, correlation_id)
+    """Run `from` again and then everything after it, in the Report's open Processing
+    run or a new one. 422 for a stage that does not exist."""
+    if from_ not in resolver.topological_order():
+        raise HTTPException(status_code=422, detail=f"unknown stage {from_!r}")
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage=from_, user_id=user_id,
+                 correlation_id=correlation_id)
     return ReprocessView(dispatched=[from_])
 
 
@@ -285,11 +291,11 @@ async def list_documents(
     response_model=OcrTriggerView,
 )
 async def trigger_ocr(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
+    doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
+    dispatcher: DispatcherDep, user_id: CurrentUserDep,
 ) -> OcrTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "ocr", correlation_id)
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage="ocr", user_id=user_id,
+                 correlation_id=correlation_id)
     return OcrTriggerView(doc_id=doc_id, stage="ocr")
 
 
@@ -299,11 +305,11 @@ async def trigger_ocr(
     response_model=SemanticTriggerView,
 )
 async def trigger_semantic(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
+    doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
+    dispatcher: DispatcherDep, user_id: CurrentUserDep,
 ) -> SemanticTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "semantic", correlation_id)
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage="semantic", user_id=user_id,
+                 correlation_id=correlation_id)
     return SemanticTriggerView(doc_id=doc_id, stage="semantic")
 
 
@@ -313,11 +319,11 @@ async def trigger_semantic(
     response_model=EmbeddingTriggerView,
 )
 async def trigger_embedding(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
+    doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
+    dispatcher: DispatcherDep, user_id: CurrentUserDep,
 ) -> EmbeddingTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "embedding", correlation_id)
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage="embedding", user_id=user_id,
+                 correlation_id=correlation_id)
     return EmbeddingTriggerView(doc_id=doc_id, stage="embedding")
 
 
@@ -327,11 +333,11 @@ async def trigger_embedding(
     response_model=GraphLoadTriggerView,
 )
 async def trigger_graph_load(
-    doc_id: str, session: SessionDep, correlation_id: CorrelationIdDep, dispatcher: DispatcherDep
+    doc_id: str, session: SessionDep, resolver: ResolverDep, correlation_id: CorrelationIdDep,
+    dispatcher: DispatcherDep, user_id: CurrentUserDep,
 ) -> GraphLoadTriggerView:
-    if await RegistryRepository(session).get_document(doc_id) is None:
-        raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
-    dispatcher.dispatch(doc_id, "graph_load", correlation_id)
+    await _start(session, resolver, dispatcher, doc_id=doc_id, stage="graph_load", user_id=user_id,
+                 correlation_id=correlation_id)
     return GraphLoadTriggerView(doc_id=doc_id, stage="graph_load")
 
 

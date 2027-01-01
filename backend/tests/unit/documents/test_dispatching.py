@@ -1,0 +1,338 @@
+"""Which queued steps are sent, and what a failed publish leaves behind, over a queue
+held in memory. The locks, the clock and two dispatchers at once are on a real Postgres,
+in tests/integration/documents/test_dispatching.py."""
+
+import asyncio
+import threading
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from types import TracebackType
+from typing import Any
+
+import pytest
+
+from fdi.modules.documents import DagResolver, StageContext
+from fdi.modules.documents.repositories.dispatch import LostStep, OpenStep
+from fdi.modules.documents.services import dispatching, processing
+from fdi.modules.documents.services.dispatching import (
+    DispatchLimits,
+    StepDispatcher,
+    choose_steps,
+    dispatch_due,
+    repair_runs,
+    sweep_lost_steps,
+)
+from tests.unit.documents.test_processing_service import Report
+
+
+class _S:
+    version = 1
+
+    def __init__(self, name: str, *deps: str) -> None:
+        self.name, self.deps = name, deps
+
+    async def run(self, ctx: StageContext) -> object:
+        return {}
+
+
+# a -> b, c -> d(b, c)
+RESOLVER = DagResolver({s.name: s for s in (
+    _S("a"), _S("b", "a"), _S("c", "a"), _S("d", "b", "c"))})
+
+
+def step(name: str, *, run: str | None = None, state: str = "due") -> OpenStep:
+    """`name` is "a" or "a1": a stage, and what tells two of them apart."""
+    return OpenStep(id=name, run_id=run or name, stage=name[0], correlation_id="c",
+                    running=state == "running", sent=state == "sent", due=state == "due")
+
+
+def chosen(*steps: OpenStep, total: int = 2) -> list[str]:
+    return [s.id for s in choose_steps(steps, RESOLVER, total)]
+
+
+def test_running_and_sent_steps_use_up_the_limit() -> None:
+    due = [step("a1"), step("a2"), step("a3")]
+    assert chosen(*due) == ["a1", "a2"]
+    assert chosen(step("b", state="running"), *due) == ["a1"]
+    assert chosen(step("b", state="sent"), *due) == ["a1"]
+    assert chosen(step("b", state="running"), step("c", state="sent"), *due) == []
+    assert chosen(*(step(f"b{n}", state="running") for n in range(3)), *due) == []
+
+
+def test_a_step_that_is_not_due_yet_is_neither_sent_nor_counted() -> None:
+    assert chosen(step("b", state="later"), step("a1"), step("a2")) == ["a1", "a2"]
+
+
+def test_a_step_behind_another_of_its_report_is_neither_sent_nor_counted() -> None:
+    """`d` cannot run before `b` has. Counted, it would hold a place for nothing."""
+    assert chosen(step("d", run="r"), step("b", run="r")) == ["b"]
+    assert chosen(step("d", run="r", state="sent"), step("b", run="r"), step("a1")) == ["b", "a1"]
+    assert chosen(step("d", run="r"), step("b", run="other")) == ["d", "b"]
+
+
+def test_steps_side_by_side_in_one_report_are_both_sent() -> None:
+    assert chosen(step("b", run="r"), step("c", run="r")) == ["b", "c"]
+
+
+def test_a_step_this_release_does_not_have_is_left_alone() -> None:
+    assert chosen(step("z"), step("a1"), total=1) == ["a1"]
+
+
+# --- dispatch_due -------------------------------------------------------------
+
+
+class Queue:
+    """The open steps, standing in for the session factory, its session and the
+    repository. What is marked as sent is kept only when it is committed."""
+
+    def __init__(self, *steps: OpenStep) -> None:
+        self.steps = list(steps)
+        self.sent: list[str] = []
+        self.taken: set[str] = set()  # claimed since they were read
+        self.fail_commit = False
+        self._marked: list[str] = []
+
+    def __call__(self) -> "Queue":
+        return self
+
+    async def __aenter__(self) -> "Queue":
+        self._marked = []
+        return self
+
+    async def __aexit__(self, kind: type[BaseException] | None, exc: BaseException | None,
+                        tb: TracebackType | None) -> None: ...
+
+    async def commit(self) -> None:
+        if self.fail_commit:
+            raise ConnectionError("the reply was lost")
+        self.sent += self._marked
+
+    async def lock_lane(self, lane: str) -> None: ...
+
+    async def open_steps(self, resend_after_seconds: int) -> Sequence[OpenStep]:
+        return [step(s.id, run=s.run_id, state="sent") if s.id in self.sent else s
+                for s in self.steps]
+
+    async def lock_unsent(self, ids: Sequence[str], resend_after_seconds: int) -> set[str]:
+        return set(ids) - self.taken
+
+    async def mark_sent(self, ids: Sequence[str]) -> None:
+        self._marked = list(ids)
+
+
+class Broker:
+    def __init__(self, *, accepts: int = 1000) -> None:
+        self.accepts = accepts
+        self.messages: list[tuple[list[object], dict[str, object], dict[str, Any]]] = []
+        self.threads: set[int] = set()
+
+    def apply_async(self, args: list[object], kwargs: dict[str, object], *, queue: str,
+                    time_limit: int) -> object:
+        self.threads.add(threading.get_ident())
+        if len(self.messages) >= self.accepts:
+            raise ConnectionRefusedError("no broker")
+        self.messages.append((args, kwargs, {"queue": queue, "time_limit": time_limit}))
+        return object()
+
+    @property
+    def ids(self) -> list[object]:
+        return [args[0] for args, _, _ in self.messages]
+
+
+@pytest.fixture(autouse=True)
+def _in_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dispatching, "DispatchRepository", lambda s: s)
+
+
+async def send(queue: Queue, broker: Broker, limits: DispatchLimits | None = None) -> int:
+    return await dispatch_due(queue, broker, limits or DispatchLimits(),  # type: ignore[arg-type]
+                              resolver=RESOLVER)
+
+
+async def test_each_message_names_its_step_and_carries_the_steps_time_limit() -> None:
+    limits = DispatchLimits(total=3, time_limits={"b": 7}, default_time_limit=9)
+    broker = Broker()
+    assert await send(Queue(step("a"), step("b")), broker, limits) == 2
+    assert broker.messages == [
+        (["a"], {"correlation_id": "c"}, {"queue": "celery", "time_limit": 9}),
+        (["b"], {"correlation_id": "c"}, {"queue": "celery", "time_limit": 7}),
+    ]
+
+
+async def test_what_was_sent_is_not_sent_again() -> None:
+    queue, broker = Queue(*(step(f"a{n}") for n in range(10))), Broker()
+    assert await send(queue, broker) == 2
+    assert await send(queue, broker) == 0
+    assert broker.ids == queue.sent == ["a0", "a1"]
+
+
+async def test_a_step_that_was_claimed_meanwhile_is_not_sent() -> None:
+    queue, broker = Queue(step("a1"), step("a2")), Broker()
+    queue.taken = {"a1"}
+    assert await send(queue, broker) == 1
+    assert broker.ids == ["a2"]
+
+
+async def test_a_broker_that_is_down_is_tried_once_and_what_it_took_is_kept() -> None:
+    queue, broker = Queue(step("a1"), step("a2"), step("a3")), Broker(accepts=1)
+    assert await send(queue, broker, DispatchLimits(total=3)) == 1
+    assert queue.sent == ["a1"]
+    broker.accepts = 1000
+    assert await send(queue, broker, DispatchLimits(total=3)) == 2
+    assert queue.sent == ["a1", "a2", "a3"]
+
+
+async def test_a_message_whose_stamp_was_lost_is_sent_again() -> None:
+    """The step may then have two messages: the second finds it claimed."""
+    queue, broker = Queue(step("a")), Broker()
+    queue.fail_commit = True
+    with pytest.raises(ConnectionError):
+        await send(queue, broker)
+    queue.fail_commit = False
+    assert await send(queue, broker) == 1
+    assert broker.ids == ["a", "a"]
+
+
+async def test_publishing_does_not_block_the_event_loop() -> None:
+    broker = Broker()
+    await send(Queue(step("a")), broker)
+    assert threading.get_ident() not in broker.threads
+
+
+async def test_flush_never_raises() -> None:
+    queue = Queue(step("a"))
+    queue.fail_commit = True
+    await StepDispatcher(queue, Broker(), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+    queue.fail_commit = False
+    await StepDispatcher(queue, Broker(accepts=0), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+    assert queue.sent == []
+
+
+def test_the_brief_limits_are_the_defaults() -> None:
+    limits = DispatchLimits()
+    assert (limits.total, limits.resend_after_seconds) == (2, 300)
+    assert [limits.time_limit(s) for s in ("ocr", "semantic", "chunks")] == [1800, 14400, 3600]
+
+
+def test_steps_go_to_the_queue_the_pipeline_worker_reads() -> None:
+    from fdi.workers.app import DEFAULT_QUEUE
+
+    assert dispatching.STEP_QUEUE == DEFAULT_QUEUE
+
+
+def test_cancelling_a_flush_is_not_swallowed() -> None:
+    class Slow(Queue):
+        async def lock_lane(self, lane: str) -> None:
+            await asyncio.sleep(60)
+
+    async def scenario() -> None:
+        flush = StepDispatcher(Slow(), Broker(), DispatchLimits(), RESOLVER).flush()  # type: ignore[arg-type]
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(flush, 0.05)
+
+    asyncio.run(scenario())
+
+
+# --- recovery -----------------------------------------------------------------
+
+
+class Recovery(Report):
+    """A Report whose running steps can lose their worker, and the session."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.lost: dict[str, bool] = {}  # the lost steps' ids: whether timed out
+        self.busy = False
+
+    @asynccontextmanager
+    async def begin_nested(self) -> AsyncIterator[None]:
+        yield
+
+    async def __aenter__(self) -> "Recovery":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None: ...
+
+    async def commit(self) -> None: ...
+
+    async def try_lock_document(self, doc_id: str) -> bool:
+        return not self.busy
+
+    async def lost_steps(self, *, step_id: str | None = None, **_: object) -> list[LostStep]:
+        return [LostStep(s.id, s.processing_run_id or "", s.doc_id, s.stage_name, s.attempt,
+                         "", self.lost[s.id])
+                for s in self.steps if s.id in self.lost and s.status == "running"
+                and step_id in (None, s.id)]
+
+    async def queue_step(self, *, attempt: int = 1, **values: Any) -> str:
+        id_ = await super().queue_step(**values)
+        self.steps[-1].attempt = attempt
+        return id_
+
+    async def fail(self, step_id: str, token: str | None, *, kind: str, error: str) -> bool:
+        step_ = self.steps[int(step_id)]
+        step_.status, step_.error_kind, step_.updated_at = "failed", kind, self.now()
+        return True
+
+    async def idle_runs(self) -> list[str]:
+        busy = {s.processing_run_id for s in self.steps if s.status in ("queued", "running")}
+        return [r.id for r in self.runs if r.finished_at is None and r.id not in busy]
+
+    def lose(self, stage: str, *, timed_out: bool = False) -> None:
+        self.start(stage)
+        self.lost[self._latest(stage).id] = timed_out
+
+    async def sweep(self) -> int:
+        return await sweep_lost_steps(self, 120, resolver=RESOLVER)  # type: ignore[arg-type]
+
+    def attempts(self, stage: str) -> list[tuple[int, str, str | None]]:
+        return [(s.attempt, s.status, s.error_kind) for s in self.steps if s.stage_name == stage]
+
+
+@pytest.fixture
+def report(monkeypatch: pytest.MonkeyPatch) -> Recovery:
+    for module in (processing, dispatching):
+        monkeypatch.setattr(module, "RegistryRepository", lambda s: s)
+        monkeypatch.setattr(module, "StepRepository", lambda s: s)
+    return Recovery()
+
+
+async def test_a_lost_step_gets_another_attempt_and_its_run_stays_open(report: Recovery) -> None:
+    await report.request("a")
+    report.lose("a")
+    assert await report.sweep() == 1
+    assert report.attempts("a") == [(1, "failed", "worker_lost"), (2, "queued", None)]
+    assert report.runs[-1].outcome is None
+    assert await report.sweep() == 0
+
+
+async def test_a_step_that_keeps_losing_its_worker_stops_after_three_attempts(
+    report: Recovery,
+) -> None:
+    await report.request("a")
+    for _ in range(3):
+        report.lose("a", timed_out=True)
+        assert await report.sweep() == 1
+    assert report.attempts("a") == [(n, "failed", "timed_out") for n in (1, 2, 3)]
+    assert report.runs[-1].outcome == "stopped"
+
+
+async def test_a_report_that_is_busy_is_left_for_the_next_sweep(report: Recovery) -> None:
+    await report.request("a")
+    report.lose("a")
+    report.busy = True
+    assert await report.sweep() == 0
+    report.busy = False
+    assert await report.sweep() == 1
+
+
+async def test_repair_queues_what_a_run_owes_or_closes_it(report: Recovery) -> None:
+    await report.request("a")
+    assert await repair_runs(lambda: report, RESOLVER) == 0  # type: ignore[arg-type,return-value]
+    report.steps.clear()  # the row was lost
+    assert await repair_runs(lambda: report, RESOLVER) == 1  # type: ignore[arg-type,return-value]
+    assert report.queued() == ["a"]
+    report.steps.clear()
+    report.runs[-1].doc_id = None  # its Report was deleted
+    assert await repair_runs(lambda: report, RESOLVER) == 1  # type: ignore[arg-type,return-value]
+    assert report.runs[-1].outcome == "cancelled"

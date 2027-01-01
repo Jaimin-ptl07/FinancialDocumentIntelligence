@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import TypedDict
 
 import sqlalchemy
-from sqlalchemy import Float, case, distinct, func, select
+from sqlalchemy import ColumnElement, Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
@@ -142,6 +142,10 @@ def _latest_stage_runs() -> sqlalchemy.Subquery:
     ).subquery()
 
 
+def _document_lock(doc_id: str) -> ColumnElement[int]:
+    return func.hashtextextended(f"stage_runs:{doc_id}", 0)
+
+
 class RegistryRepository:
     """Document + stage_run persistence. The caller owns the transaction."""
 
@@ -173,11 +177,12 @@ class RegistryRepository:
         this lock those times (`clock_timestamp()`, read while holding it) are
         the order the transactions really happened in: a run that began after
         another finished did see its output, and one that began before did not."""
-        await self._s.execute(
-            select(func.pg_advisory_xact_lock(
-                func.hashtextextended(f"stage_runs:{doc_id}", 0)
-            ))
-        )
+        await self._s.execute(select(func.pg_advisory_xact_lock(_document_lock(doc_id))))
+
+    async def try_lock_document(self, doc_id: str) -> bool:
+        """`lock_document` without waiting. False if another transaction holds it."""
+        return bool(await self._s.scalar(
+            select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
 
     async def start_run(
         self,

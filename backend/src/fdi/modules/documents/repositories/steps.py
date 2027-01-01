@@ -112,6 +112,14 @@ class StepRepository:
     async def get_step(self, step_id: str) -> StageRun | None:
         return await self._s.get(StageRun, step_id, populate_existing=True)
 
+    async def unsend(self, step_id: str) -> None:
+        """Have a queued step sent again: its message was delivered and not used."""
+        await self._s.execute(
+            update(StageRun)
+            .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
+            .values(dispatched_at=None, updated_at=func.clock_timestamp())
+            .execution_options(synchronize_session=False))
+
     async def claim(self, step_id: str, token: str) -> ClaimedStep | None:
         """Start a queued step that is due, under the lease `token`. None if there is
         no such step: another delivery took it, or it is gone.

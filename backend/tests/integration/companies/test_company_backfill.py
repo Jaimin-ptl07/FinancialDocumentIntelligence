@@ -1,5 +1,5 @@
 """The backfill files already-ingested Reports by the same path as new ones:
-the issuer stage, then `CompanyRegistry.resolve_report`.
+the issuer stage, queued for a worker, then `CompanyRegistry.resolve_report`.
 
 The three corpus Reports are rebuilt from passages cut from their real text,
 run through the stage chain up to provenance (as they were ingested before
@@ -10,9 +10,11 @@ REMC Limited."""
 import uuid
 
 import pytest
+from sqlalchemy import select
 
 from fdi.modules.companies import CompanyRegistry
-from fdi.modules.companies.services.resolution import backfill_companies
+from fdi.modules.companies.services.resolution import ISSUER_QUEUED, backfill_companies
+from fdi.modules.documents.models import StageRun
 from tests.integration.conftest import acme_report, fresh_cin, ingest
 
 pytestmark = pytest.mark.integration
@@ -52,8 +54,51 @@ REMC = [
 ]
 
 
+@pytest.fixture
+def backfill(session_factory, store):
+    """`await backfill()`: run the command's service with a broker that takes nothing."""
+    import fdi.workers.composition  # noqa: F401 -- registers every stage
+    from fdi.modules.documents import REGISTRY, DagResolver, DispatchLimits, StepDispatcher
+
+    class NoBroker:
+        def apply_async(self, *_: object, **__: object) -> None:
+            raise ConnectionRefusedError("no broker")
+
+    dispatcher = StepDispatcher(session_factory, NoBroker(), DispatchLimits(),
+                                DagResolver(REGISTRY.all()))
+
+    async def run():
+        links = await backfill_companies(
+            session_factory=session_factory, store=store, dispatcher=dispatcher)
+        return {link.doc_id: link for link in links}
+
+    return run
+
+
+async def steps_queued(session_factory, doc_id: str) -> list[str]:
+    async with session_factory() as s:
+        return list(await s.scalars(
+            select(StageRun.stage_name)
+            .where(StageRun.doc_id == doc_id, StageRun.status == "queued")))
+
+
+async def work_off_the_issuer_stage(session_factory, store, doc_id: str) -> None:
+    """What a worker does with the queued `issuer` step."""
+    from fdi.modules.companies import ISSUER_STAGE
+    from fdi.modules.documents import REGISTRY, DagResolver, RegistryRepository
+    from fdi.modules.documents.pipeline.step import run_step
+
+    async with session_factory() as s:
+        run = await RegistryRepository(s).latest_run(doc_id, ISSUER_STAGE)
+        url = s.get_bind().url.render_as_string(hide_password=False)
+    assert run is not None
+    await run_step(run.id, session_factory=session_factory, store=store, registry=REGISTRY,
+                   resolver=DagResolver(REGISTRY.all()), services={}, database_url=url,
+                   lease_seconds=120)
+
+
 async def test_backfill_files_every_corpus_report_under_its_company(
-    session_factory, store
+    session_factory, store, backfill
 ) -> None:
     suffix = uuid.uuid4().hex[:8]
     docs = {}
@@ -68,9 +113,13 @@ async def test_backfill_files_every_corpus_report_under_its_company(
             headings=headings,
         )
 
-    links = await backfill_companies(session_factory=session_factory, store=store)
+    queued = await backfill()
+    for doc_id in docs.values():
+        assert (queued[doc_id].reason, queued[doc_id].company_id) == (ISSUER_QUEUED, None)
+        assert await steps_queued(session_factory, doc_id) == ["issuer"]
+        await work_off_the_issuer_stage(session_factory, store, doc_id)
 
-    filed = {link.doc_id: link for link in links}
+    filed = await backfill()
     async with session_factory() as s:
         registry = CompanyRegistry(s, store)
         by_doc = {}
@@ -100,58 +149,54 @@ async def test_backfill_files_every_corpus_report_under_its_company(
     assert f"rites-2024-25-{suffix}" in [r.doc_key for r in remc_reports]
 
 
-async def test_backfill_skips_a_report_with_no_text_yet(session_factory, store) -> None:
+async def test_backfill_skips_a_report_with_no_text_yet(
+    session_factory, store, backfill
+) -> None:
     doc_id = await ingest(
         session_factory, store, doc_key=f"early-{uuid.uuid4()}", lines=["x"], through="ocr"
     )
 
-    links = await backfill_companies(session_factory=session_factory, store=store)
-
-    assert doc_id not in {link.doc_id for link in links}
+    assert doc_id not in await backfill()
 
 
-async def test_one_report_failing_does_not_stop_the_others(session_factory, store) -> None:
-    from fdi.modules.documents import RegistryRepository
+async def test_one_report_failing_does_not_stop_the_others(
+    session_factory, store, backfill, monkeypatch
+) -> None:
+    from fdi.modules.companies.services import resolution
 
-    broken = await ingest(
-        session_factory, store, doc_key=f"broken-{uuid.uuid4()}",
-        lines=acme_report(fresh_cin()), through="provenance",
-    )
     cin = fresh_cin()
-    healthy = await ingest(
-        session_factory, store, doc_key=f"healthy-{uuid.uuid4()}",
-        lines=acme_report(cin), through="provenance",
-    )
-    async with session_factory() as s:
-        ast_run = await RegistryRepository(s).latest_completed_run(broken, "ast")
-    assert ast_run is not None and ast_run.artifact_key is not None
-    await store.delete(ast_run.artifact_key)  # the issuer stage cannot read its input
+    broken, healthy = [
+        await ingest(session_factory, store, doc_key=f"{name}-{uuid.uuid4()}",
+                     lines=acme_report(c), through="issuer")
+        for name, c in (("broken", fresh_cin()), ("healthy", cin))]
+    resolve = resolution.resolve_and_commit
 
-    links = {link.doc_id: link for link in await backfill_companies(
-        session_factory=session_factory, store=store
-    )}
+    async def fail_on_one(*, doc_id: str, **kwargs):
+        if doc_id == broken:
+            raise OSError("its issuer result cannot be read")
+        return await resolve(doc_id=doc_id, **kwargs)
 
+    monkeypatch.setattr(resolution, "resolve_and_commit", fail_on_one)
+    links = await backfill()
     assert links[healthy].cin == cin
     assert links[broken].company_id is None
     assert "failed" in links[broken].reason
 
 
-async def test_backfill_does_not_rerun_a_current_issuer_stage(session_factory, store) -> None:
-    """The backfill dispatches no successors, so a needless issuer run would
-    leave every stage below it waiting for a redelivery (#175)."""
-    import sqlalchemy
-
-    from fdi.modules.documents.models import StageRun
-
+async def test_backfill_queues_the_issuer_stage_once(session_factory, store, backfill) -> None:
+    """Neither a second run while it is queued, nor one once its result is current."""
     doc_id = await ingest(
         session_factory, store, doc_key=f"current-{uuid.uuid4()}",
         lines=acme_report(fresh_cin()), through="provenance",
     )
     for _ in range(2):
-        links = await backfill_companies(session_factory=session_factory, store=store)
-        assert next(link for link in links if link.doc_id == doc_id).company_id is not None
+        assert (await backfill())[doc_id].reason == ISSUER_QUEUED
+        assert await steps_queued(session_factory, doc_id) == ["issuer"]
+    await work_off_the_issuer_stage(session_factory, store, doc_id)
+    for _ in range(2):
+        assert (await backfill())[doc_id].company_id is not None
 
     async with session_factory() as s:
-        runs = (await s.execute(sqlalchemy.select(StageRun.id).where(
+        runs = (await s.execute(select(StageRun.id).where(
             StageRun.doc_id == doc_id, StageRun.stage_name == "issuer"))).scalars().all()
     assert len(runs) == 1

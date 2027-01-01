@@ -5,9 +5,10 @@ and ends by recording the outcome together with the steps it makes due. Every wr
 conditional on the lease: a worker that lost it writes nothing more, and whoever holds
 the step now does the work.
 
-Nothing is redelivered by the broker. A worker that dies, or cannot record its
-outcome, leaves the step `running` with a heartbeat that goes stale; the sweep finds
-it, and the next attempt reuses a result that was already stored."""
+A message the broker delivers again finds the step claimed and does nothing. A worker
+that dies, or cannot record its outcome, leaves the step `running` with a heartbeat that
+goes stale; `sweep_lost_steps` finds it, and the next attempt reuses a result that was
+already stored."""
 
 import asyncio
 import uuid
@@ -35,6 +36,7 @@ from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.processing import OPEN, settle_run
 from fdi.modules.jobs import LeaseLost, LeaseThread
+from fdi.observability.sentry import capture_failure
 
 log = structlog.get_logger(__name__)
 
@@ -70,6 +72,10 @@ async def run_step(
         registered, steps = RegistryRepository(s), StepRepository(s)
         await registered.lock_document(queued.doc_id)
         if await _must_wait(steps, resolver, step_id):
+            # This message is used up. Without another the step would wait out the
+            # resend time after the other one has finished.
+            await steps.unsend(step_id)
+            await s.commit()
             log.info("step.waiting", step_id=step_id, doc_id=queued.doc_id, stage=stage.name)
             return ()
         lease = LeaseThread(lambda session: StepRepository(session).renew(step_id, token),
@@ -112,6 +118,7 @@ async def run_step(
             except Exception as exc:
                 log.exception("step.failed", step_id=step_id, doc_id=step.doc_id,
                               stage=step.stage, attempt=step.attempt)
+                capture_failure(exc)
                 return await ending.failed(CODE_ERROR, repr(exc))
             await still_ours()
             return await ending.finished(output, source.key)

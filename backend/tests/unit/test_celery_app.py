@@ -79,6 +79,61 @@ def test_celery_app_config() -> None:
     assert app.conf.worker_concurrency == 2
 
 
+def test_a_worker_never_gives_up_on_its_broker() -> None:
+    """One whose RabbitMQ connection was reset stopped for good, and so did every
+    Report."""
+    from fdi.workers.app import create_celery_app
+
+    conf = create_celery_app().conf
+    assert conf.broker_connection_retry is True
+    assert not conf.broker_connection_max_retries, "Celery's default is to stop after 100"
+    assert conf.broker_channel_error_retry is True
+
+
+def test_publishing_to_a_broker_that_is_down_fails_within_seconds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whoever publishes holds the dispatch lane, and may be an upload."""
+    import time
+
+    from kombu.exceptions import OperationalError
+
+    from fdi.workers.app import create_celery_app
+
+    monkeypatch.setenv("FDI_BROKER_URL", "amqp://guest:guest@127.0.0.1:1/%2F")
+    app = create_celery_app()
+
+    @app.task(name="fdi.test_no_broker", shared=False)
+    def no_broker() -> None:
+        return None
+
+    began = time.monotonic()
+    with pytest.raises(OperationalError):
+        no_broker.apply_async()
+    assert time.monotonic() - began < 5
+
+
+def test_the_step_task_takes_what_the_dispatcher_sends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`**options` would swallow a misspelled name: pinned on the message itself."""
+    from fdi.modules.documents.services.dispatching import STEP_QUEUE
+    from fdi.workers.tasks import run_step_task
+
+    sent: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(run_step_task.app.amqp, "send_task_message",
+                        lambda producer, name, message, **options: sent.append(
+                            (name, {**message.headers, **options})))
+    run_step_task.apply_async(args=["s1"], kwargs={"correlation_id": "c"}, queue=STEP_QUEUE,
+                              time_limit=7)
+    [(name, message)] = sent
+    assert name == "fdi.run_step"
+    assert message["timelimit"] == [7, None]
+    assert getattr(message["queue"], "name", message["queue"]) == "celery"
+    assert run_step_task.ignore_result is True
+    # Postgres finds a step whose worker died. A message returned to the queue instead
+    # could take down one worker after another before the step is ever claimed.
+    assert run_step_task.reject_on_worker_lost is False
+
+
 def test_agent_runs_have_their_own_queue_and_time_limits() -> None:
     """S6, design §15: research must never take a slot ingestion needs.
     Routing is publisher-side, so the API and the relay put `fdi.run_agent`
@@ -122,6 +177,18 @@ def test_compose_services_come_back_after_a_crash_or_a_recreate() -> None:
     assert "\n    hostname: rabbitmq\n" in rabbitmq
     assert "\n    restart: unless-stopped\n" in etcd
     assert "\n    restart: unless-stopped\n" in milvus
+
+
+def test_every_product_service_comes_back_after_it_stops() -> None:
+    """`fdi-worker-1` exited when its RabbitMQ connection was reset, and stayed down."""
+    from pathlib import Path
+
+    compose = (Path(__file__).resolve().parents[3] / "docker" / "compose.yml").read_text(
+        encoding="utf-8")
+    for service, following in (("api", "worker"), ("worker", "agent-worker"),
+                               ("agent-worker", "outbox-relay"), ("outbox-relay", "etcd")):
+        block = compose[compose.index(f"\n  {service}:\n"):compose.index(f"\n  {following}:\n")]
+        assert "\n    restart: unless-stopped\n" in block, service
 
 
 def test_task_discovery_is_deferred_not_forced() -> None:
