@@ -1,4 +1,4 @@
-"""Migration 0041 on a database with rows in it, up and down. It runs in a database
+"""Migrations 0041, 0043 and 0047 on a database with rows in it, up and down. It runs in a database
 of its own: the shared one is already at head."""
 
 import asyncio
@@ -100,3 +100,31 @@ def test_the_breakers_can_be_taken_back(own_database: str) -> None:
     command.downgrade(alembic, "0042")
     command.upgrade(alembic, "0043")
     assert _execute(own_database, "SELECT owed_since FROM stage_run") == [{"owed_since": None}]
+
+
+def test_the_batches_can_be_taken_back(own_database: str) -> None:
+    """0047 on a database with a Processing run in it, up, down and up again."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0046")
+    _execute(
+        own_database,
+        "INSERT INTO document (id) VALUES ('d')",
+        "INSERT INTO app_user (id, email, password_hash) VALUES ('u', 'u@example.test', 'x')",
+        "INSERT INTO processing_run (id, doc_id, from_stage, plan, cost_inr) "
+        "VALUES ('r', 'd', 'ocr', '[]', 5)")
+    command.upgrade(alembic, "0047")
+    assert _execute(own_database, "SELECT batch_id FROM processing_run") == [{"batch_id": None}]
+    _execute(
+        own_database,
+        "INSERT INTO processing_batch (id, name, owner_id, spending_limit_inr) "
+        "VALUES ('b', 'Ten banks', 'u', 100)",
+        "UPDATE processing_run SET batch_id = 'b'")
+    assert _execute(own_database, "SELECT status FROM processing_batch") == [{"status": "draft"}]
+    for wrong in ("spending_limit_inr = 0", "status = 'paused'", "status = 'finished'",
+                  "pause_reason = 'person'"):
+        with pytest.raises(sqlalchemy.exc.IntegrityError):
+            _execute(own_database, f"UPDATE processing_batch SET {wrong}")
+    command.downgrade(alembic, "0046")
+    command.upgrade(alembic, "0047")
+    [run] = _execute(own_database, "SELECT batch_id, cost_inr FROM processing_run")
+    assert run["batch_id"] is None and run["cost_inr"] == 5
