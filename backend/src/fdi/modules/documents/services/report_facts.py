@@ -6,6 +6,12 @@ from dataclasses import dataclass, field
 from typing import Final
 
 from fdi.modules.documents.domain.health import Service
+from fdi.modules.documents.domain.usefulness import (
+    FIGURES,
+    SEARCH,
+    UNCONFIRMED,
+    came_to_nothing,
+)
 from fdi.modules.documents.models import StageStatus
 from fdi.modules.documents.pipeline.failures import DEFAULT_RULES, FailureKind, RetryRules
 from fdi.modules.documents.pipeline.filling import can_be_filled
@@ -23,9 +29,6 @@ from fdi.modules.documents.services.lost_results import to_pay_for
 from fdi.modules.documents.services.retry_cost import RetryCost
 
 FIRST_STEP: Final = "ocr"
-SEARCH, FIGURES = "index", "facts"
-# The Company is not settled, so the Report has no figures (`facts` stores none).
-_UNCONFIRMED: Final = frozenset({"awaiting_confirmation", "unidentified"})
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ class StatusFacts:
 
     @property
     def unconfirmed(self) -> bool:
-        return self.report.link_status in _UNCONFIRMED
+        return self.report.link_status in UNCONFIRMED
 
     @property
     def figures_ready(self) -> bool:
@@ -101,6 +104,16 @@ class StatusFacts:
         if facts is None or facts.done is None:
             return self.report.figures_stored
         return not facts.gaps
+
+    @property
+    def came_to_nothing(self) -> bool:
+        results: dict[str, Mapping[str, object] | None] = {
+            step.name: step.gaps for step in self.steps if step.done is not None}
+        if self.report.figures_stored:
+            results.setdefault(FIGURES, None)
+        return came_to_nothing(
+            results, link_status=self.report.link_status,
+            unfinished=any(step.stopped or self.owed(step) for step in self.steps))
 
     @property
     def never_asked_for(self) -> bool:

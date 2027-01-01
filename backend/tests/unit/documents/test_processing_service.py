@@ -37,6 +37,7 @@ class Report:
     resolver = RESOLVER
 
     def __init__(self) -> None:
+        self.link_status: str | None = "linked"
         self._ticks = itertools.count()
         self.runs: list[ProcessingRun] = []
         self.steps: list[StageRun] = []
@@ -53,7 +54,7 @@ class Report:
 
     async def get_document(self, doc_id: str, *, fresh: bool = False) -> object:
         assert fresh, "it may have been deleted while the request waited for the lock"
-        return SimpleNamespace(filename="report.pdf")
+        return SimpleNamespace(filename="report.pdf", link_status=self.link_status)
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         history: dict[str, list[CompletedRun]] = {}
@@ -330,6 +331,8 @@ USES = DagResolver({s.name: s for s in (
 async def ended(report: Report, **ends: str | dict[str, object]) -> ProcessingRun:
     """A run whose steps end as given: done with these gaps, or stopped as this kind."""
     report.resolver = USES
+    if ends.get("facts") == {"awaiting_confirmation": True}:
+        report.link_status = "awaiting_confirmation"
     await report.request("ocr")
     for stage in ("ocr", "facts", "index", "side"):
         if stage not in report.queued():
@@ -352,10 +355,15 @@ async def ended(report: Report, **ends: str | dict[str, object]) -> ProcessingRu
     ({"side": "code_error"}, "with_gaps", {"side": {"stopped": "code_error"}}),
     ({"index": "refused", "facts": "refused"}, "stopped",
      {"index": {"stopped": "refused"}, "facts": {"stopped": "refused"}}),
-    ({"index": "refused", "facts": {"awaiting_confirmation": True}}, "stopped",
+    ({"index": "refused", "facts": {"awaiting_confirmation": True}}, "with_gaps",
      {"index": {"stopped": "refused"}, "facts": {"awaiting_confirmation": True}}),
     ({"index": {"nothing_to_search": True}, "facts": "refused"}, "stopped",
      {"index": {"nothing_to_search": True}, "facts": {"stopped": "refused"}}),
+    ({"index": {"nothing_to_search": True}, "facts": {"awaiting_confirmation": True}},
+     "with_gaps",
+     {"index": {"nothing_to_search": True}, "facts": {"awaiting_confirmation": True}}),
+    ({"index": {"nothing_to_search": True}, "facts": {"no_figures": True}}, "stopped",
+     {"index": {"nothing_to_search": True}, "facts": {"no_figures": True}}),
     ({"facts": {"awaiting_confirmation": True}}, "with_gaps",
      {"facts": {"awaiting_confirmation": True}}),
     ({"ocr": "refused"}, "stopped",
@@ -367,6 +375,18 @@ async def test_the_outcome_says_what_can_be_used_and_the_gaps_what_is_missing(
 ) -> None:
     run = await ended(report, **ends)
     assert (run.outcome, run.gaps) == (outcome, gaps)
+
+
+async def test_a_report_of_no_known_company_may_still_get_figures(report: Report) -> None:
+    """`facts` says no more than that there are none; the Report says why."""
+    report.link_status = "unidentified"
+    run = await ended(report, index="refused", facts={"no_figures": True})
+    assert run.outcome == "with_gaps"
+
+
+async def test_one_that_could_not_be_read_gives_none(report: Report) -> None:
+    report.link_status = "unidentified"
+    assert (await ended(report, ocr="refused")).outcome == "stopped"
 
 
 async def test_what_an_earlier_run_made_usable_still_is(report: Report) -> None:

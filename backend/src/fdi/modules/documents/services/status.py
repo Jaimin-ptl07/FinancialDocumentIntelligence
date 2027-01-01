@@ -10,6 +10,7 @@ from typing import Final, Literal, cast
 from fdi.modules.documents.domain.batch import HELD, BatchStatus
 from fdi.modules.documents.domain.health import PAID_STAGES, Service, needed_services
 from fdi.modules.documents.domain.step_titles import step_title
+from fdi.modules.documents.domain.usefulness import FIGURES, SEARCH
 from fdi.modules.documents.models import StageRun, StageStatus
 from fdi.modules.documents.pipeline.failures import (
     ACCESS_REFUSED,
@@ -20,8 +21,6 @@ from fdi.modules.documents.pipeline.failures import (
 from fdi.modules.documents.repositories.status import BatchRef, StepRow
 from fdi.modules.documents.schemas import ProcessingOut, StepOut
 from fdi.modules.documents.services.report_facts import (
-    FIGURES,
-    SEARCH,
     StatusFacts,
     StepFacts,
     would_retry,
@@ -227,7 +226,7 @@ class _Gap:
 def _at_rest(facts: StatusFacts, figures: Figures, gaps: list[_Gap]) -> _Now:
     if facts.never_asked_for:
         return _Now("waiting", "Processing has not been started")
-    if not (facts.search_ready or facts.figures_ready):
+    if facts.came_to_nothing:
         return _stopped(facts)
     if facts.search_ready and figures == "ready" and not gaps:
         return _Now("finished", "Search ready. Figures ready")

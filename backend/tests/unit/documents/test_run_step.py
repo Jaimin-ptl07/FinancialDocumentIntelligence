@@ -125,7 +125,8 @@ class Worker(Report):
         return SimpleNamespace(checksum="abc")
 
     async def get_document(self, doc_id: str, *, fresh: bool = False) -> object:
-        return None if self.deleted else SimpleNamespace(filename="report.pdf")
+        return None if self.deleted else SimpleNamespace(
+            filename="report.pdf", link_status="linked")
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         history: dict[str, list[CompletedRun]] = {}

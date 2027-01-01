@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.batch import BatchStatus
 from fdi.modules.documents.domain.health import PAID_STAGES
+from fdi.modules.documents.domain.usefulness import came_to_nothing
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind
 from fdi.modules.documents.pipeline.planning import (
@@ -30,9 +31,6 @@ from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.lost_results import allow_paying, not_paid_again
 
 OPEN = frozenset({StageStatus.QUEUED, StageStatus.RUNNING})
-
-# The last step of search and of the figures: with either one, a Report is of use.
-_USED: Final = ("index", "facts")
 
 
 class ReportGone(ValueError):
@@ -251,7 +249,10 @@ async def settle_run(s: AsyncSession, resolver: DagResolver, run_id: str) -> tup
         # stays in `requested_steps`, and the run never counts as complete.
         unfinished = stopped | asked | plan & unsettled
         gaps = _gaps(attempts, stopped, unfinished)
-        if unfinished and not _usable(history):
+        document = await registry.get_document(run.doc_id, fresh=True)
+        if came_to_nothing({name: done[-1].gaps for name, done in history.items() if done},
+                           link_status=document.link_status if document else None,
+                           unfinished=bool(unfinished)):
             await steps.close_run(run, "stopped", gaps)
         else:
             await steps.close_run(run, "with_gaps" if gaps else "complete", gaps)
@@ -267,12 +268,6 @@ async def steps_due(
     stopped = await _stopped(steps, run.id, resolver, history, attempts)
     owed = with_effects(resolver, run.plan) & resolver.unsettled(history) - stopped
     return owed.union(run.requested_steps, _open(attempts))
-
-
-def _usable(history: RunHistory) -> bool:
-    """Whether the Report can be searched or has figures, from this run or an earlier one.
-    Both steps say so as a gap when they ended without any."""
-    return any(history.get(name) and not history[name][-1].gaps for name in _USED)
 
 
 def _gaps(

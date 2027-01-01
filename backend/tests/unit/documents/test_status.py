@@ -304,8 +304,36 @@ def test_a_stopped_step_that_neither_needs_is_a_gap() -> None:
     assert out.gaps == ["Checking the quality stopped"]
 
 
+@pytest.mark.parametrize("link_status", ["awaiting_confirmation", "unidentified"])
+def test_the_company_may_still_give_figures_when_nothing_can_be_searched(
+    link_status: str
+) -> None:
+    """Another copy would not help: the next thing to do is to confirm the Company."""
+    gap = AWAITING if link_status == "awaiting_confirmation" else {"no_figures": True}
+    out = shown(Report(link_status).run(-61).all_done(
+        but={"index": {"nothing_to_search": True}, "facts": gap}))
+    assert (out.state, out.search, out.figures) == (
+        "with_gaps", "not_ready", "needs_confirmation")
+    assert out.message == ("Search not ready. Figures waiting for you to confirm the Company. "
+                           "No text to search was found")
+
+
+def test_a_company_that_is_confirmed_is_not_waited_for() -> None:
+    """Its figures were to be stored then, and that stopped."""
+    out = shown(Report().run(-61).all_done(
+        but={"index": {"nothing_to_search": True}, "facts": AWAITING})
+        .run(-2).step("facts", "failed", -1, kind="code_error"))
+    assert (out.state, out.figures) == ("stopped", "not_ready")
+    assert out.message == "Stopped after 1 attempt"
+
+
+def test_a_report_that_could_not_be_read_is_stopped_whatever_its_company() -> None:
+    out = shown(Report("unidentified").run(-61).step("ocr", "failed", -60, kind="refused"))
+    assert (out.state, out.message) == (
+        "stopped", "This PDF could not be read. Upload another copy")
+
+
 def test_nothing_usable_is_stopped_though_no_step_failed() -> None:
-    """§9 over §4.6: the run itself is stored as `with_gaps` or `stopped`."""
     out = shown(Report().run(-61).all_done(
         but={"index": {"nothing_to_search": True}, "facts": {"no_figures": True}}))
     assert (out.state, out.search, out.figures) == ("stopped", "not_ready", "not_ready")
