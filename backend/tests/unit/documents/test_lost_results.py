@@ -178,6 +178,57 @@ async def test_a_paid_step_that_was_due_anyway_is_made(worker: Worker) -> None: 
     assert report.runs[-1].outcome == "complete"
 
 
+async def test_a_paid_step_that_was_due_is_made_when_it_notices_the_loss_itself(
+    worker: Worker,  # noqa: F811
+) -> None:
+    report = Processed()
+    worker.lease.worker = report
+    report.lease = worker.lease
+    await report.request("ocr")
+    await report.deliver("ocr")
+    await report.deliver("ast")
+    report.lose("ast")
+    await report.deliver("semantic")
+    assert report.ended_as("semantic") == "missing_input"
+    await report.drain()
+    assert report.calls("ocr", "ast") == [1, 2]
+    assert report.states("semantic") == ["failed", "done"]
+    assert report.runs[-1].outcome == "complete"
+
+
+async def test_a_paid_step_that_was_asked_for_is_made_although_its_input_was_lost(
+    report: Processed,
+) -> None:
+    report.lose("ast")
+    report.lose("semantic")
+    await report.request("semantic")
+    await report.deliver("semantic")
+    await report.drain()
+    assert report.calls("ocr", "ast") == [1, 2]
+    assert report.states("semantic") == ["done", "failed", "done"]
+    assert report.runs[-1].outcome == "complete"
+
+
+async def test_a_paid_step_that_waited_for_a_retry_is_made_although_its_input_was_lost(
+    worker: Worker,  # noqa: F811
+) -> None:
+    report = Processed()
+    worker.lease.worker = report
+    report.lease = worker.lease
+    semantic = report.stages["semantic"]
+    semantic.during = raising(StepFailure(FailureKind.UNAVAILABLE, "down"))
+    await report.request("ocr")
+    for stage in ("ocr", "ast", "semantic"):
+        await report.deliver(stage)
+    semantic.during = lambda: None
+    report.lose("ast")
+    await report.deliver("semantic")
+    await report.drain()
+    assert report.calls("ocr", "ast") == [1, 2]
+    assert report.states("semantic") == ["failed", "failed", "done"]
+    assert report.runs[-1].outcome == "complete"
+
+
 async def test_a_paid_step_that_stopped_stays_stopped(worker: Worker) -> None:  # noqa: F811
     report = Processed()
     worker.lease.worker = report
@@ -394,6 +445,21 @@ async def test_it_cannot_pay_even_if_it_asks_something_else(asking: Processed) -
     assert asked(asking) == ["1", "2", "3"]
     assert asking.ended_as("semantic") == "missing_input"
     assert asking.runs[-1].outcome == "with_gaps"
+
+
+async def test_it_may_pay_if_it_was_asked_for_although_it_noticed_a_loss(
+    asking: Processed,
+) -> None:
+    """Saved answers do not turn a step that is due into one that may not pay."""
+    await asking.drain()
+    asking.lose("ast")
+    asking.lose("semantic")
+    asking.stages["semantic"].questions = ["1", "2", "new"]  # type: ignore[attr-defined]
+    await asking.request("semantic")
+    await asking.drain()
+    assert asking.calls("ast") == [2]
+    assert asked(asking) == ["1", "2", "3", "new"]
+    assert asking.runs[-1].outcome == "complete"
 
 
 async def test_a_result_with_gaps_is_not_made_again(asking: Processed) -> None:

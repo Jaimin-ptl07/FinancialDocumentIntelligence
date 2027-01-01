@@ -610,7 +610,7 @@ what follows (`documents/services/retries.py`), in the same transaction:
 | `error_kind` | For example | Attempts |
 |---|---|---|
 | `rate_limited` | 429 | 5 |
-| `unavailable` | a timeout, a dropped connection, 5xx, MinIO or the vector store down, a deadlock | 5 |
+| `unavailable` | a timeout, no connection, 5xx, MinIO or Milvus down, any error of Milvus, a deadlock | 5 |
 | `worker_lost` | no heartbeat for a lease | 3 |
 | `timed_out` | over the step's time limit | 2 |
 | `resource` | no memory | 3 |
@@ -625,6 +625,11 @@ what follows (`documents/services/retries.py`), in the same transaction:
   that and all of it, and never shorter than the service asked for (`Retry-After`).
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
+- **Each attempt starts the step from its beginning.** `semantic` then finds the answers it
+  has saved, and pays only for the rest. `fog_mapping` may be paid for up to eight times
+  (until #221), and so may `ocr` (until #222). For `ocr` it is not only `uncertain_charge`: a
+  429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
+  Azure has accepted, and the next attempt submits it again.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
 - **New answers start the count of a lost worker again.** If a step that lost its worker
   had a request answered for the first time in that attempt, the next attempt is number 1.
@@ -635,7 +640,7 @@ what follows (`documents/services/retries.py`), in the same transaction:
   as many saved answers as calls were paid for to make it. It then cannot pay: a request
   without a saved answer ends the step with `missing_input`. What was made again is kept in
   `gaps` of the failed row. The steps after it run again and find their stored results. A
-  paid one among them that was not due anyway uses its saved answers, if it has any, or
+  paid one among them that was not due anyway (the step that noticed the loss was) uses its saved answers, if it has any, or
   stops, and is paid for only when asked for.
 - **`outdated_input` cannot go round**: the step is queued again only when everything it
   needs is current, and each of those steps has a limited number of attempts.
@@ -644,7 +649,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
   `facts` stored nothing, or never ran), otherwise `with_gaps`. `processing_run.gaps` names
   the steps: `{"stopped": kind}`, `{"not_made": true}`, or what the step itself reported.
 
-Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued.
+Errors before a step is claimed (MinIO is down, say) use no attempt: its row stays queued,
+and is sent again after as long as it has been due by then, between 30 s and 15 min.
 
 ### 7.8 The test stage
 

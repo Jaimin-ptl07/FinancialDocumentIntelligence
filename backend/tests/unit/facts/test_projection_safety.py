@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy.dialects import postgresql
 
 from fdi.cli import facts as cli
-from fdi.modules.documents import StageContext
+from fdi.modules.documents import FailureKind, StageContext, StepFailure
 from fdi.modules.facts import ArtifactUnreadable, FinancialFactService, project_document
 from fdi.modules.facts.stages.facts import FactsStage
 
@@ -17,12 +17,14 @@ def no_session() -> None:
 
 @pytest.mark.parametrize("schema", [None, {}])
 async def test_the_step_fails_without_a_taxonomy(schema: object) -> None:
-    """`load_schema` gives {} for a missing or corrupt file, and would lose every sum."""
+    """`load_schema` gives {} for a missing or corrupt file, and would lose every sum.
+    It may be readable next time. The facts that are stored stay: no session is opened."""
     ctx = StageContext(doc_id="d", read_artifact=None, services={  # type: ignore[arg-type]
         "schema": schema, "standard_schema_path": "", "session_factory": no_session,
         "store": None})
-    with pytest.raises(ArtifactUnreadable, match="taxonomy"):
+    with pytest.raises(StepFailure, match="taxonomy") as failed:
         await FactsStage().run(ctx)
+    assert failed.value.kind is FailureKind.UNAVAILABLE
 
 
 async def test_so_does_every_other_projection() -> None:

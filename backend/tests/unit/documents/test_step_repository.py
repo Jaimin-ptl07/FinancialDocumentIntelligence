@@ -92,3 +92,14 @@ async def test_only_a_queued_step_that_waits_is_made_due() -> None:
     assert "stage_run.available_at > clock_timestamp()" in sql.split("WHERE")[1]
     assert "queued" in params.values() and params["attempt"] == 1
     assert params["dispatched_at"] is None
+    assert params["heartbeat_at"] is None, "its waits start afresh too"
+
+
+async def test_a_step_that_could_not_start_waits_by_how_long_it_was_due() -> None:
+    """A retry was queued before it was due: its own wait is no sign of an outage."""
+    s = Recorder("step")
+    assert await StepRepository(s).postpone("step", "no MinIO")  # type: ignore[arg-type]
+    [(sql, _)] = s.statements
+    due_since = "coalesce(stage_run.heartbeat_at, stage_run.available_at"
+    assert f"heartbeat_at={due_since}" in sql, "kept for the next time"
+    assert f"clock_timestamp() - {due_since}" in sql

@@ -1,5 +1,8 @@
 """Telling what the database, or the way to it, did from a fault in what it was asked."""
 
+import errno
+import socket
+
 import sqlalchemy.exc
 
 # SQLSTATE classes and codes: connection exceptions, the server shutting down or
@@ -18,6 +21,20 @@ def connection_failed(exc: BaseException) -> bool:
     if isinstance(exc, sqlalchemy.exc.DBAPIError):
         return exc.connection_invalidated or connection_failed(exc.orig or Exception())
     return str(getattr(exc, "sqlstate", None) or "").startswith(_CONNECTION_STATES)
+
+
+_NO_ROUTE = (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ENETDOWN)
+
+
+def unreachable(exc: BaseException) -> bool:
+    """The other side could not be reached, whichever it is. Not every `OSError`: a file
+    that is missing is one too."""
+    if isinstance(exc, ConnectionError | TimeoutError | socket.gaierror):
+        return True
+    return isinstance(exc, OSError) and (
+        exc.errno in _NO_ROUTE
+        # asyncio, when a name has several addresses and none of them answered.
+        or str(exc).startswith("Multiple exceptions: "))
 
 
 # Serialization failures and deadlocks (class 40), no memory, disk or connection left
