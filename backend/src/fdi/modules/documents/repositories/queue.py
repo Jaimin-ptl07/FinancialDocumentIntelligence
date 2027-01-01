@@ -43,7 +43,8 @@ class QueueRepository:
         self._s = session
 
     async def open_steps(self) -> Sequence[WaitingStep]:
-        """Without what a Batch holds back: that waits for an admin."""
+        """Without what a Batch holds back: that waits for an admin. At its spending limit that
+        is every step that may have to pay, also before it was tried."""
         rows = await self._s.execute(
             select(StageRun.processing_run_id, StageRun.doc_id, StageRun.stage_name,
                    StageRun.status == StageStatus.RUNNING,
@@ -51,7 +52,7 @@ class QueueRepository:
                    StageRun.error.is_not(None), in_batch())
             .where(StageRun.processing_run_id.is_not(None),
                    or_(StageRun.status == StageStatus.RUNNING,
-                       and_(StageRun.status == StageStatus.QUEUED, ~held_back()))))
+                       and_(StageRun.status == StageStatus.QUEUED, ~held_back(or_may_pay=True)))))
         return [WaitingStep(*columns) for columns in rows]
 
     async def last_start(self) -> datetime | None:

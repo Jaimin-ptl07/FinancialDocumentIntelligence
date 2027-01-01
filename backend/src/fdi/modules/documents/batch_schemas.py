@@ -51,7 +51,9 @@ class OutcomesOut(BaseModel):
 class BatchOut(BaseModel):
     """`spent_inr` counts what was paid for in the Batch, also for deleted Reports.
     `estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one
-    is sent to Azure nobody has counted its pages, and it is taken to have 500."""
+    is sent to Azure nobody has counted its pages, and it is taken to have 500.
+    `more_needed_inr`: by about how much the limit of a paused Batch must be raised before it
+    can be resumed, as it is used up or the next PDF does not fit. Null if it need not be."""
 
     id: str
     name: str
@@ -61,6 +63,7 @@ class BatchOut(BaseModel):
     spending_limit_inr: float
     spent_inr: float
     estimated_ocr_inr: float
+    more_needed_inr: float | None
     outcomes: OutcomesOut
     created_at: datetime
     started_at: datetime | None

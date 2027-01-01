@@ -2,8 +2,9 @@
 
 Every route is for admins only, and every change is recorded in the Audit log with it."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Annotated, Any
 
@@ -33,7 +34,7 @@ from fdi.modules.documents.dependencies import (
     ReportStatusesDep,
     ResolverDep,
 )
-from fdi.modules.documents.domain.batch import PauseReason
+from fdi.modules.documents.domain.batch import BatchStatus, PauseReason
 from fdi.modules.documents.presenters import no_report, retry_refusals
 from fdi.modules.documents.repositories.batches import (
     BatchReport,
@@ -46,7 +47,7 @@ from fdi.modules.documents.services import batches as service
 from fdi.modules.documents.services.ocr_operations import OcrSettings
 from fdi.modules.documents.services.report_retry import AcceptedCost
 from fdi.modules.documents.services.report_statuses import ReportStatuses
-from fdi.modules.documents.services.spending import estimate_inr
+from fdi.modules.documents.services.spending import estimates_inr, missing_inr
 from fdi.modules.identity import AdminUserDep
 from fdi.observability.correlation import CorrelationIdDep
 
@@ -64,7 +65,8 @@ def _problems() -> Iterator[None]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
     except service.LimitReached as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, {
-            "message": str(exc), "reason": PauseReason.SPENDING_LIMIT.value}) from exc
+            "message": str(exc), "reason": PauseReason.SPENDING_LIMIT.value,
+            "more_needed_inr": float(exc.missing_inr)}) from exc
     except service.BatchRefused as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
@@ -92,9 +94,9 @@ async def list_batches(
     batches = BatchRepository(session)
     page, total = await batches.page(limit=limit, offset=offset)
     totals = await batches.totals([batch.id for batch in page])
-    estimates = await _estimates(session, [batch.id for batch in page])
+    money = await _money(session, page)
     return BatchListOut(total=total, batches=[
-        BatchOut(**_fields(b, totals[b.id], estimates[b.id])) for b in page])
+        BatchOut(**_fields(b, totals[b.id], money[b.id])) for b in page])
 
 
 @router.get("/{batch_id}", response_model=BatchDetailOut)
@@ -217,10 +219,14 @@ async def pause_batch(
     batch_id: str, session: SessionDep, statuses: ReportStatusesDep, user_id: AdminUserDep
 ) -> BatchDetailOut:
     """No further step starts. What is running finishes, but for a step that asks a model:
-    it stops after the call it is in, and goes on from there once the Batch is resumed."""
+    it stops after the call it is in, and goes on from there once the Batch is resumed. Of a
+    Batch at its spending limit this also holds back what costs nothing."""
     with _problems():
-        await service.pause_batch(session, batch_id)
-    _audit(session, "batch.paused", batch_id, user_id, "paused a Batch")
+        at_limit = await service.pause_batch(session, batch_id)
+    _audit(session, "batch.paused", batch_id, user_id,
+           "paused a Batch that had stopped at its spending limit" if at_limit
+           else "paused a Batch",
+           {"reason": PauseReason.PERSON.value, "was_at_limit": at_limit})
     await session.commit()
     return await _detail(session, statuses, batch_id)
 
@@ -231,7 +237,8 @@ async def resume_batch(
     batch_id: str, session: SessionDep, statuses: ReportStatusesDep, dispatcher: DispatcherDep,
     user_id: AdminUserDep,
 ) -> BatchDetailOut:
-    """409 with the reason `spending_limit` while the limit is not above what was spent."""
+    """409 with the reason `spending_limit` while the limit leaves no money to go on with, or
+    not enough for the next PDF. `more_needed_inr` says how much is missing."""
     with _problems():
         await service.resume_batch(session, batch_id)
     _audit(session, "batch.resumed", batch_id, user_id, "resumed a Batch")
@@ -258,29 +265,40 @@ async def _detail(
     if batch is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"no Batch {batch_id}")
     totals = (await batches.totals([batch_id]))[batch_id]
-    estimate = (await _estimates(session, [batch_id]))[batch_id]
+    money = (await _money(session, [batch]))[batch_id]
     reports = await batches.reports(batch_id)
     shown = await statuses.of(
         session, [r.doc_id for r in reports if r.doc_id is not None], for_batch=batch_id)
-    return BatchDetailOut(**_fields(batch, totals, estimate), reports=[
+    return BatchDetailOut(**_fields(batch, totals, money), reports=[
         _report(r, shown.get(r.doc_id or "")) for r in reports])
 
 
-async def _estimates(session: AsyncSession, batch_ids: list[str]) -> dict[str, Decimal]:
-    """What OCR will still cost in each of these Batches."""
-    unfinished = await BatchRepository(session).unfinished_reports(batch_ids)
-    price = OcrSettings.from_settings(get_settings()).page_price_inr
-    return {batch_id: await estimate_inr(session, doc_ids, page_price_inr=price)
-            for batch_id, doc_ids in unfinished.items()}
+@dataclass(frozen=True)
+class _Money:
+    """Of a Batch. `missing`: see `BatchOut.more_needed_inr`."""
+
+    estimated_ocr: Decimal
+    missing: Decimal | None
 
 
-def _fields(batch: BatchRow, totals: BatchTotals, estimated_ocr: Decimal) -> dict[str, Any]:
+async def _money(session: AsyncSession, batches: Sequence[BatchRow]) -> dict[str, _Money]:
+    estimates = await estimates_inr(
+        session, [batch.id for batch in batches],
+        page_price_inr=OcrSettings.from_settings(get_settings()).page_price_inr)
+    missing = await missing_inr(
+        session, [batch.id for batch in batches if batch.status == BatchStatus.PAUSED])
+    return {batch_id: _Money(estimate, missing.get(batch_id))
+            for batch_id, estimate in estimates.items()}
+
+
+def _fields(batch: BatchRow, totals: BatchTotals, money: _Money) -> dict[str, Any]:
     return {
         "id": batch.id, "name": batch.name, "owner_id": batch.owner_id,
         "status": batch.status.value, "pause_reason": batch.pause_reason,
         "spending_limit_inr": float(batch.spending_limit_inr),
         "spent_inr": float(totals.spent_inr),
-        "estimated_ocr_inr": float(estimated_ocr),
+        "estimated_ocr_inr": float(money.estimated_ocr),
+        "more_needed_inr": float(money.missing) if money.missing is not None else None,
         "outcomes": OutcomesOut(**{outcome or "unfinished": count
                                    for outcome, count in totals.outcomes.items()}),
         "created_at": batch.created_at, "started_at": batch.started_at,

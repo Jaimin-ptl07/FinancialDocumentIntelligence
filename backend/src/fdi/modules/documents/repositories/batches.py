@@ -14,8 +14,8 @@ from typing import Any, Final
 from sqlalchemy import ColumnElement, and_, case, extract, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.batch import HELD, BatchStatus, PauseReason
-from fdi.modules.documents.domain.health import STEP_SERVICE, Service
+from fdi.modules.documents.domain.batch import HELD, NEEDS_INR, BatchStatus, PauseReason
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.domain.ocr_operation import (
     ASSUMED_PAGES,
     OPEN_STATES,
@@ -32,10 +32,6 @@ from fdi.modules.documents.models import (
 from fdi.modules.usage import ocr_counted
 
 _ACTIVE: Final = (BatchStatus.RUNNING, BatchStatus.PAUSED)
-
-_PAID_STAGES: Final = tuple(
-    stage for stage, service in STEP_SERVICE.items()
-    if service in (Service.AZURE_OCR, Service.AZURE_OPENAI))
 
 
 def held_back(*, or_may_pay: bool = False) -> ColumnElement[bool]:
@@ -56,7 +52,7 @@ def held_back(*, or_may_pay: bool = False) -> ColumnElement[bool]:
             OcrOperation.token.is_not(None),
             OcrOperation.submitted_at > func.clock_timestamp() - RESULT_KEPT,
         ).correlate(StageRun).exists())
-    has_to_pay = (StageRun.stage_name.in_(_PAID_STAGES) if or_may_pay
+    has_to_pay = (StageRun.stage_name.in_(sorted(PAID_STAGES)) if or_may_pay
                   else StageRun.error_kind == PauseReason.SPENDING_LIMIT)
     holds_all = ProcessingBatch.pause_reason.is_distinct_from(PauseReason.SPENDING_LIMIT)
     return (
@@ -232,10 +228,29 @@ class BatchRepository:
         return bool(await self._s.scalar(
             select(StageRun.id).where(StageRun.id == step_id, held_back())))
 
-    async def room(self, batch_id: str) -> Decimal:
-        """What the Batch may still spend (spec §7); below zero once it has spent more."""
-        room = await self._s.scalar(select(_room()).where(ProcessingBatch.id == batch_id))
-        return Decimal(room or 0)
+    async def rooms(self, batch_ids: Collection[str]) -> dict[str, Decimal]:
+        """What each Batch may still spend (spec §7); below zero once it has spent more."""
+        rows = await self._s.execute(
+            select(ProcessingBatch.id, _room())
+            .where(ProcessingBatch.id.in_(list(batch_ids))))
+        return {batch_id: Decimal(room) for batch_id, room in rows}
+
+    async def waiting_pdfs(self, batch_ids: Collection[str]) -> dict[str, Decimal]:
+        """Of each Batch with PDFs that did not fit under its spending limit: what the
+        smallest of them is expected to cost."""
+        rows = await self._s.execute(
+            select(ProcessingRun.batch_id, StageRun.gaps)
+            .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
+            .where(ProcessingRun.batch_id.in_(list(batch_ids)),
+                   ProcessingRun.finished_at.is_(None),
+                   StageRun.status == StageStatus.QUEUED,
+                   StageRun.error_kind == PauseReason.SPENDING_LIMIT,
+                   StageRun.gaps.is_not(None)))
+        found: dict[str, Decimal] = {}
+        for batch_id, gaps in rows:
+            needs = Decimal(str(gaps[NEEDS_INR]))
+            found[batch_id] = min(needs, found.get(batch_id, needs))
+        return found
 
     async def standing(self, step_id: str) -> Standing | None:
         """Of the step's Batch; None for an everyday step."""

@@ -11,6 +11,7 @@ from pymilvus.exceptions import MilvusException
 
 from fdi.core.config import Settings
 from fdi.modules.documents.domain.health import (
+    PAID_STAGES,
     STEP_SERVICE,
     HealthView,
     Opening,
@@ -27,7 +28,6 @@ from fdi.modules.documents.pipeline.failures import (
     classify,
 )
 from fdi.modules.documents.pipeline.registry import REGISTRY
-from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
 from tests.unit.documents.test_failures import (
     REFUSED_CONNECTION,

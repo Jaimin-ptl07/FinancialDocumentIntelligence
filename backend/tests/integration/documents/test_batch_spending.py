@@ -10,6 +10,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import sqlalchemy
@@ -18,10 +19,12 @@ from sqlalchemy import select
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import DocumentRepository, stop_waiting_steps
+from fdi.modules.documents.domain.batch import PauseReason
 from fdi.modules.documents.models import ServiceHealth
 from fdi.modules.documents.pipeline.failures import BreakerRules, Service
 from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.health import HealthRepository
+from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services import batches as service
 from fdi.modules.documents.services import ocr_operations
 from fdi.modules.documents.services.batches import LimitReached
@@ -71,7 +74,7 @@ async def limit(batch: Batch, inr: Decimal | int) -> None:
 
 async def room(batch: Batch) -> Decimal:
     async with batch.sf() as s:
-        return await BatchRepository(s).room(batch.id)
+        return (await BatchRepository(s).rooms([batch.id]))[batch.id]
 
 
 async def is_at_its_limit(batch: Batch) -> bool:
@@ -79,33 +82,50 @@ async def is_at_its_limit(batch: Batch) -> bool:
     return (row.status, row.pause_reason) == ("paused", "spending_limit")
 
 
+async def pause_events(batch: Batch) -> list[AuditEventRow]:
+    async with batch.sf() as s:
+        return list(await s.scalars(select(AuditEventRow).where(
+            AuditEventRow.subject_id == batch.id, AuditEventRow.action == "batch.paused")))
+
+
 async def pauses_on_record(batch: Batch) -> list[tuple[str, str | None]]:
     """(who, user) of each."""
-    async with batch.sf() as s:
-        events = await s.scalars(select(AuditEventRow).where(
-            AuditEventRow.subject_id == batch.id, AuditEventRow.action == "batch.paused"))
-        return [(event.actor_kind, event.user_id) for event in events]
+    return [(event.actor_kind, event.user_id) for event in await pause_events(batch)]
+
+
+def in_its_own_worker[R: Report](do: Callable[[R], Awaitable[object]], report: R) -> None:
+    """With an event loop and connections of its own. Call it from a thread without a loop."""
+    async def run() -> None:
+        engine = make_engine(report.database_url)
+        try:
+            own = copy.copy(report)
+            own.sf = make_session_factory(engine)
+            await do(own)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
 
 
 async def each_in_a_worker_of_its_own[R: Report](
-    deliver: Callable[[R], Awaitable[object]], *reports: R
+    do: Callable[[R], Awaitable[object]], *reports: R
 ) -> None:
-    """All at the same time: each with its own thread, event loop and connections."""
-    def work(report: R) -> None:
-        async def run() -> None:
-            engine = make_engine(report.database_url)
-            try:
-                own = copy.copy(report)
-                own.sf = make_session_factory(engine)
-                await deliver(own)
-            finally:
-                await engine.dispose()
-
-        asyncio.run(run())
-
+    """All at the same time, each in a thread."""
     loop = asyncio.get_running_loop()
     with ThreadPoolExecutor(len(reports)) as threads:
-        await asyncio.gather(*(loop.run_in_executor(threads, work, r) for r in reports))
+        await asyncio.gather(*(
+            loop.run_in_executor(threads, in_its_own_worker, do, r) for r in reports))
+
+
+async def still_waits(task: asyncio.Task[Any]) -> None:
+    await asyncio.sleep(1)
+    assert not task.done(), "it waits for the Batch's row"
+
+
+async def delete(report: Report) -> None:
+    async with report.sf() as s:
+        await DocumentRepository(s).delete(report.id)
+        await s.commit()
 
 
 async def more[R: Report](like: R) -> R:
@@ -211,8 +231,16 @@ async def test_a_pdf_whose_estimate_passes_the_limit_is_not_sent(
     [step] = await scanned.steps("ocr")
     assert (step.status, step.attempt) == ("queued", 1)
     assert await is_at_its_limit(batch)
-    assert await pauses_on_record(batch) == [("system", None)]
+    [event] = await pause_events(batch)
+    assert (event.actor_kind, event.user_id) == ("system", None)
+    assert event.details == {
+        "reason": "spending_limit", "spending_limit_inr": "5.0000", "room_inr": "5.0000",
+        "pages": ESTIMATE, "needed_inr": "6.0000"}
 
+    with pytest.raises(LimitReached, match=(
+            r"cost INR 6\.00, and the Batch has INR 5\.00 left.*to INR 6\.00 to resume it")):
+        await batch.resume()
+    assert await is_at_its_limit(batch), "it has room, but would stop again at once"
     await limit(batch, ESTIMATE)
     await batch.resume()
     assert await scanned.read() == "done", "it may use up the limit"
@@ -241,6 +269,85 @@ async def test_two_workers_cannot_both_take_the_last_of_the_room(
     await each_in_a_worker_of_its_own(lambda r: r.read(), scanned, other)
     assert scanned.azure.submits + other.azure.submits == 1
     assert (await batch.totals())[1] == 3 and await is_at_its_limit(batch)
+
+
+async def test_with_more_places_an_estimate_can_stop_a_batch_early(
+    scanned: Scanned, new_batch
+) -> None:
+    """FDI_STEP_LIMIT_TOTAL is 3, so two PDFs of a Batch may be read at once. The second does
+    not fit beside the estimate of the first, and does beside what that cost."""
+    other = await more(scanned)
+    batch = await new_batch(scanned, other, running=True)
+    await limit(batch, ESTIMATE + 3)
+    scanned.azure.on_collect = lambda: in_its_own_worker(
+        lambda r: r.read(running_limit=3), other)
+    assert await scanned.read(running_limit=3) == "done"
+    assert other.azure.submits == 0 and await is_at_its_limit(batch)
+    assert (await other.steps("ocr"))[-1].error_kind == "spending_limit"
+    assert await room(batch) == ESTIMATE
+    await batch.resume()
+    assert await other.read(running_limit=3) == "done"
+    assert (await batch.totals())[1] == 6
+
+
+async def test_a_late_result_corrects_what_a_finished_batch_has_spent(
+    scanned: Scanned, new_batch
+) -> None:
+    """Somebody asks for the Report on its own page after the Batch gave up on it."""
+    batch = await new_batch(scanned, running=True)
+    scanned.azure.on_collect = raising(Killed())
+    for _ in range(3):
+        await scanned.killed()
+    before = await batch.row()
+    assert before.status == "finished" and (await batch.totals())[1] == ESTIMATE
+    scanned.azure.on_collect = nothing
+    await scanned.request("ocr")
+    assert await scanned.read() == "done" and scanned.azure.submits == 1
+    assert (await batch.totals())[1] == 3 and await room(batch) == 97
+    assert await batch.row() == before, "it stays finished"
+
+
+@pytest.mark.parametrize("how", ["ends", "deleted"])
+async def test_a_pdf_is_sent_while_another_report_of_the_batch_goes(
+    scanned: Scanned, new_batch, how: str
+) -> None:
+    """Both end with the Batch's row, so one waits for the other, and neither for ever."""
+    other = await more(scanned)
+    batch = await new_batch(scanned, other, running=True)
+    async with batch.sf() as s:
+        if how == "ends":
+            run = await StepRepository(s).open_run(other.id)
+            assert run is not None
+            await s.execute(sqlalchemy.text(
+                "UPDATE stage_run SET status = 'failed', error_kind = 'refused' "
+                "WHERE processing_run_id = :id"), {"id": run.id})
+            await StepRepository(s).close_run(run, "stopped")
+        else:
+            await DocumentRepository(s).delete(other.id)
+        reading = asyncio.create_task(scanned.read())
+        await still_waits(reading)
+        assert scanned.azure.submits == 0
+        await s.commit()
+    assert await asyncio.wait_for(reading, 30) == "done" and scanned.azure.submits == 1
+    assert await batch.status() == "running", "its other Report is not done"
+    await scanned.deliver("after")
+    assert await batch.status() == "finished"
+
+
+async def test_no_pdf_is_sent_for_a_report_that_was_just_deleted(
+    scanned: Scanned, new_batch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between the claim and the sending. It was the Batch's last, so that has finished too."""
+    batch = await new_batch(scanned, running=True)
+
+    def pages(pdf: bytes) -> int:
+        in_its_own_worker(delete, scanned)
+        return ESTIMATE
+
+    monkeypatch.setattr(ocr_operations, "count_pages", pages)
+    assert await scanned.read() == "deleted"
+    assert scanned.azure.submits == 0 and await scanned.operations() == []
+    assert await batch.status() == "finished" and await room(batch) == 100
 
 
 async def test_an_uncertain_charge_counts_and_the_second_sending_is_asked_about_too(
@@ -284,10 +391,42 @@ async def test_deleting_a_report_gives_no_money_back(scanned: Scanned, new_batch
     await scanned.killed()
     before = await room(batch)
     assert before == 100 - ESTIMATE
-    async with batch.sf() as s:
-        await DocumentRepository(s).delete(scanned.id)
-        await s.commit()
+    await delete(scanned)
     assert await room(batch) == before and (await batch.totals())[1] == ESTIMATE
+
+
+# --- a pause by a person --------------------------------------------------------------------------
+
+
+async def test_a_person_who_pauses_first_is_the_reason(scanned: Scanned, new_batch) -> None:
+    """The step has found no room, and waits for the Batch's row to say so."""
+    batch = await new_batch(scanned, running=True)
+    await limit(batch, ESTIMATE - 1)
+    async with batch.sf() as s:
+        assert await service.pause_batch(s, batch.id) is False
+        reading = asyncio.create_task(scanned.read())
+        await still_waits(reading)
+        await s.commit()
+    assert await asyncio.wait_for(reading, 30) == "queued", "without a mark"
+    row = await batch.row()
+    assert (row.status, row.pause_reason) == ("paused", "person")
+    assert scanned.azure.submits == 0 and await pause_events(batch) == []
+
+
+async def test_a_person_who_pauses_just_after_the_limit_is_the_reason_too(
+    scanned: Scanned, new_batch
+) -> None:
+    batch = await new_batch(scanned, running=True)
+    async with batch.sf() as s:
+        batches = BatchRepository(s)
+        row = await batches.lock(batch.id)
+        assert row is not None
+        await batches.pause_now(row, PauseReason.SPENDING_LIMIT)
+        pausing = asyncio.create_task(batch.pause())
+        await still_waits(pausing)
+        await s.commit()
+    await asyncio.wait_for(pausing, 30)
+    assert (await batch.row()).pause_reason == "person"
 
 
 # --- while it is paused by the limit ------------------------------------------------------------
@@ -308,12 +447,8 @@ async def test_what_costs_nothing_goes_on_at_the_limit(
     scanned.azure.on_collect = nothing
     assert await scanned.read() == "done" and scanned.azure.submits == 1
     [after] = await scanned.steps("after")
-    async with batch.sf() as s:
-        await s.execute(sqlalchemy.text(
-            "UPDATE processing_batch SET pause_reason = 'person' WHERE id = :id"),
-            {"id": batch.id})
-        await s.commit()
-    assert await send(scanned, broker) == 0
+    await batch.pause()
+    assert await send(scanned, broker) == 0 and not await is_at_its_limit(batch)
     async with batch.sf() as s:
         await s.execute(sqlalchemy.text(
             "UPDATE processing_batch SET pause_reason = 'spending_limit' WHERE id = :id"),
@@ -396,8 +531,31 @@ async def test_the_routes_say_what_ocr_will_cost_and_why_it_stopped(
 
         refused = await client.post(f"{one}/resume")
         assert refused.status_code == 409 and refused.json()["reason"] == "spending_limit"
-        assert "Raise the limit to more than INR 5.01" in refused.json()["detail"]
-        assert (await client.patch(one, json={"spending_limit_inr": 6})).status_code == 200
+        assert "Raise the limit to INR 5.02" in refused.json()["detail"]
+        assert refused.json()["more_needed_inr"] == 0.02
+        async with session_factory() as s:  # as if its PDF had been tried
+            await s.execute(sqlalchemy.text(
+                "UPDATE stage_run SET error_kind = 'spending_limit', "
+                "gaps = CAST(:gaps AS json) WHERE doc_id = :doc AND stage_name = 'ocr'"),
+                {"doc": doc_id, "gaps": '{"needs_inr": "6.0000"}'})
+            await s.commit()
+        r = await client.patch(one, json={"spending_limit_inr": 6})
+        assert (r.status_code, r.json()["more_needed_inr"]) == (200, 5.01)
+        listed = (await client.get(BATCHES, params={"limit": 1})).json()["batches"]
+        assert listed[0]["more_needed_inr"] == 5.01
+        refused = await client.post(f"{one}/resume")
+        assert (refused.status_code, refused.json()["more_needed_inr"]) == (409, 5.01)
+
+        r = await client.post(f"{one}/pause")
+        assert (r.status_code, r.json()["pause_reason"]) == (200, "person")
+        async with session_factory() as s:
+            [event] = await s.scalars(select(AuditEventRow).where(
+                AuditEventRow.subject_id == batch["id"],
+                AuditEventRow.action == "batch.paused"))
+        assert event.details == {"reason": "person", "was_at_limit": True}
+        assert (await client.post(f"{one}/resume")).status_code == 409, "the usual rule"
+        r = await client.patch(one, json={"spending_limit_inr": 11.01})
+        assert r.json()["more_needed_inr"] is None
         r = await client.post(f"{one}/resume")
         assert (r.status_code, r.json()["status"], r.json()["pause_reason"]) == (
             200, "running", None)

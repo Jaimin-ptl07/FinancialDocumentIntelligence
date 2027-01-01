@@ -1204,6 +1204,17 @@
             "title": "Id",
             "type": "string"
           },
+          "more_needed_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Needed Inr"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -1277,6 +1288,7 @@
           "spending_limit_inr",
           "spent_inr",
           "estimated_ocr_inr",
+          "more_needed_inr",
           "outcomes",
           "created_at",
           "started_at",
@@ -1356,7 +1368,7 @@
         "type": "object"
       },
       "BatchOut": {
-        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.",
+        "description": "`spent_inr` counts what was paid for in the Batch, also for deleted Reports.\n`estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one\nis sent to Azure nobody has counted its pages, and it is taken to have 500.\n`more_needed_inr`: by about how much the limit of a paused Batch must be raised before it\ncan be resumed, as it is used up or the next PDF does not fit. Null if it need not be.",
         "properties": {
           "created_at": {
             "format": "date-time",
@@ -1382,6 +1394,17 @@
           "id": {
             "title": "Id",
             "type": "string"
+          },
+          "more_needed_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "More Needed Inr"
           },
           "name": {
             "title": "Name",
@@ -1449,6 +1472,7 @@
           "spending_limit_inr",
           "spent_inr",
           "estimated_ocr_inr",
+          "more_needed_inr",
           "outcomes",
           "created_at",
           "started_at",
@@ -13004,7 +13028,7 @@
     },
     "/api/v1/batches/{batch_id}/pause": {
       "post": {
-        "description": "No further step starts. What is running finishes, but for a step that asks a model:\nit stops after the call it is in, and goes on from there once the Batch is resumed.",
+        "description": "No further step starts. What is running finishes, but for a step that asks a model:\nit stops after the call it is in, and goes on from there once the Batch is resumed. Of a\nBatch at its spending limit this also holds back what costs nothing.",
         "operationId": "pause_batch_api_v1_batches__batch_id__pause_post",
         "parameters": [
           {
@@ -13214,7 +13238,7 @@
     },
     "/api/v1/batches/{batch_id}/resume": {
       "post": {
-        "description": "409 with the reason `spending_limit` while the limit is not above what was spent.",
+        "description": "409 with the reason `spending_limit` while the limit leaves no money to go on with, or\nnot enough for the next PDF. `more_needed_inr` says how much is missing.",
         "operationId": "resume_batch_api_v1_batches__batch_id__resume_post",
         "parameters": [
           {

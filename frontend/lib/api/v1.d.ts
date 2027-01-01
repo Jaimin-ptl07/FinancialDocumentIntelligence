@@ -650,7 +650,8 @@ export interface paths {
         /**
          * Pause Batch
          * @description No further step starts. What is running finishes, but for a step that asks a model:
-         *     it stops after the call it is in, and goes on from there once the Batch is resumed.
+         *     it stops after the call it is in, and goes on from there once the Batch is resumed. Of a
+         *     Batch at its spending limit this also holds back what costs nothing.
          */
         post: operations["pause_batch_api_v1_batches__batch_id__pause_post"];
         delete?: never;
@@ -737,7 +738,8 @@ export interface paths {
         put?: never;
         /**
          * Resume Batch
-         * @description 409 with the reason `spending_limit` while the limit is not above what was spent.
+         * @description 409 with the reason `spending_limit` while the limit leaves no money to go on with, or
+         *     not enough for the next PDF. `more_needed_inr` says how much is missing.
          */
         post: operations["resume_batch_api_v1_batches__batch_id__resume_post"];
         delete?: never;
@@ -2596,6 +2598,8 @@ export interface components {
             finished_at: string | null;
             /** Id */
             id: string;
+            /** More Needed Inr */
+            more_needed_inr: number | null;
             /** Name */
             name: string;
             outcomes: components["schemas"]["OutcomesOut"];
@@ -2646,6 +2650,8 @@ export interface components {
          * @description `spent_inr` counts what was paid for in the Batch, also for deleted Reports.
          *     `estimated_ocr_inr`: what reading the PDFs that are still to be read will cost. Until one
          *     is sent to Azure nobody has counted its pages, and it is taken to have 500.
+         *     `more_needed_inr`: by about how much the limit of a paused Batch must be raised before it
+         *     can be resumed, as it is used up or the next PDF does not fit. Null if it need not be.
          */
         BatchOut: {
             /**
@@ -2659,6 +2665,8 @@ export interface components {
             finished_at: string | null;
             /** Id */
             id: string;
+            /** More Needed Inr */
+            more_needed_inr: number | null;
             /** Name */
             name: string;
             outcomes: components["schemas"]["OutcomesOut"];

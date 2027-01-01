@@ -272,8 +272,18 @@ Batch becomes `paused` with the reason `spending_limit`, once, and the step goes
 queue as if it had not begun. What is free goes on. A step that turned out to have to pay is
 marked (`error_kind` `spending_limit` on the queued row) and held until an admin has raised
 the limit and pressed Resume; that is refused (409, `reason: "spending_limit"`) until the
-limit is above what was spent. `estimated_ocr_inr` in the routes' replies is what the PDFs
-still to be read will cost; one that was never sent counts as 500 pages.
+limit is above what was spent and has room for the smallest PDF that did not fit. What a PDF
+needs is kept with its queued step (`gaps.needs_inr`) until the step is claimed.
+`more_needed_inr` in the routes' replies says how much is missing, and the Audit log
+(`batch.paused`) the room, the pages and the amount needed. A person's Pause of such a Batch
+makes the reason `person`, which holds the free steps too. `estimated_ocr_inr` is what the
+PDFs still to be read will cost, also one that is to be read again; one that was never sent
+counts as 500 pages.
+
+The limit bounds what FDI has recorded, not the Azure bill: an answer that could not be saved
+and a request that timed out may be charged for and are not in the cost. With
+`FDI_STEP_LIMIT_TOTAL` above 2 the estimate of one PDF can stop a Batch whose real cost would
+have left room; Resume then goes on once that PDF is read.
 
 **`POST /documents` does not start the pipeline.** After it you must
 explicitly `POST /documents/{doc_id}/ocr`. Everything downstream chains itself
@@ -929,7 +939,8 @@ functions of `documents/services/processing_health.py`):
 
 So a long queue is no backlog while steps start or all places are taken. Nor is what waits for
 the time of its next attempt, for a service that is away, or for a Batch that is a draft or
-paused.
+paused. At a Batch's spending limit that is every step that may have to pay; its free steps do
+count.
 
 Each alert is sent once. It is sent again if another step stops, another service goes away, a
 cause of the backlog is added, or it had cleared. An alert names no Report and has no technical

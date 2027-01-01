@@ -12,6 +12,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.attempts import counted
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from fdi.modules.documents.pipeline.failures import (
     NO_ACCESS,
@@ -22,7 +23,7 @@ from fdi.modules.documents.pipeline.failures import (
     retry_delay,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
-from fdi.modules.documents.pipeline.run import PAID_STAGES, SAVED_ANSWER_STAGES
+from fdi.modules.documents.pipeline.run import SAVED_ANSWER_STAGES
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository

@@ -25,6 +25,11 @@ STEP_SERVICE: Final[Mapping[str, Service]] = {
     "index": Service.VECTOR_STORE,
 }
 
+# The steps that Azure charges for.
+PAID_STAGES: Final = frozenset(
+    stage for stage, service in STEP_SERVICE.items()
+    if service in (Service.AZURE_OCR, Service.AZURE_OPENAI))
+
 
 class BreakerState(StrEnum):
     CLOSED = "closed"

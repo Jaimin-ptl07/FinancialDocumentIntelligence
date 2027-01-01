@@ -13,12 +13,12 @@ it goes on with the new one."""
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
-from decimal import ROUND_UP, Decimal
+from decimal import Decimal
 from typing import Final
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.domain.batch import BatchStatus, PauseReason
+from fdi.modules.documents.domain.batch import BatchRefused, BatchStatus, PauseReason
 from fdi.modules.documents.models import ProcessingBatch, StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind
 from fdi.modules.documents.pipeline.filling import can_be_filled
@@ -40,7 +40,9 @@ from fdi.modules.documents.services.report_retry import (
     retry_processing,
 )
 from fdi.modules.documents.services.report_statuses import ReportStatuses
-from fdi.modules.documents.services.spending import batch_room
+from fdi.modules.documents.services.spending import LimitReached, expect_room
+
+__all__ = ["BatchRefused", "LimitReached"]  # which these functions raise
 
 _FINISHED: Final = "The Batch has finished and takes no more Reports."
 _IS: Final = {BatchStatus.DRAFT: "has not started", BatchStatus.RUNNING: "is running",
@@ -57,21 +59,6 @@ class NoSuchReport(ValueError):
 
     def __init__(self, doc_id: str) -> None:
         super().__init__(f"the Batch has no Report {doc_id}")
-
-
-class BatchRefused(ValueError):
-    """The Batch is not in a state that allows this. The text is for the admin."""
-
-
-class LimitReached(BatchRefused):
-    """The Batch has no room under its spending limit to go on with."""
-
-    def __init__(self, *, limit: Decimal, room: Decimal, to: str) -> None:
-        # Rounded up: the amount that is named must be enough.
-        used = f"INR {(limit - room).quantize(Decimal('0.01'), ROUND_UP):,}"
-        super().__init__(
-            f"The Batch has used {used} of its limit of INR {limit:,.2f}, with the PDFs that "
-            f"are being read now. Raise the limit to more than {used} to {to}.")
 
 
 @dataclass(frozen=True)
@@ -118,19 +105,23 @@ async def start_batch(s: AsyncSession, batch_id: str) -> None:
     await batches.start_now(batch)
 
 
-async def pause_batch(s: AsyncSession, batch_id: str) -> None:
+async def pause_batch(s: AsyncSession, batch_id: str) -> bool:
     """No further step starts. One that asks a model stops after the call it is in and is
-    queued again; any other that is running finishes."""
+    queued again; any other that is running finishes. A Batch that stopped at its spending
+    limit is paused by the person from now on, so its free steps wait too. Whether it was."""
     batch = await _locked(s, batch_id)
-    _expect(batch, BatchStatus.RUNNING, "can be paused")
+    at_limit = batch.pause_reason == PauseReason.SPENDING_LIMIT
+    if not at_limit:
+        _expect(batch, BatchStatus.RUNNING, "can be paused")
     await BatchRepository(s).pause_now(batch, PauseReason.PERSON)
+    return at_limit
 
 
 async def resume_batch(s: AsyncSession, batch_id: str) -> None:
-    """Refused at the spending limit, whoever paused the Batch: it would stop at once."""
+    """Refused without the money to go on, whoever paused the Batch: it would stop at once."""
     batch = await _locked(s, batch_id)
     _expect(batch, BatchStatus.PAUSED, "can be resumed")
-    await _expect_room(s, batch, to="resume it")
+    await expect_room(s, batch, to="resume it")
     await BatchRepository(s).start_now(batch)
 
 
@@ -194,7 +185,7 @@ async def retry_report(
         batch = await _locked(s, batch_id)
         if batch.status == BatchStatus.FINISHED:
             if retry.cost.paid:
-                await _expect_room(s, batch, to="retry the Report")
+                await expect_room(s, batch, to="retry the Report")
             await batches.start_now(batch)
     return retry
 
@@ -281,12 +272,6 @@ def what_is_missing(
              if can_be_filled(history[name][-1].gaps)}
     asked.update(name for name in stopped if history.get(name) and name != "ocr")
     return missing, frozenset(resolver.ordered(asked)) - missing
-
-
-async def _expect_room(s: AsyncSession, batch: ProcessingBatch, *, to: str) -> None:
-    room = await batch_room(s, batch.id)
-    if room <= 0:
-        raise LimitReached(limit=batch.spending_limit_inr, room=room, to=to)
 
 
 async def _locked(s: AsyncSession, batch_id: str) -> ProcessingBatch:

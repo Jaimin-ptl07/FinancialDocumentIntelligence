@@ -224,7 +224,8 @@ class StageRun(Base):
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     error_kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # Of a step that is done: what its result is missing. Of one that failed for want of a
-    # stored result: which (`services/retries.py`).
+    # stored result: which (`services/retries.py`). Of an `ocr` that waits for its Batch's
+    # spending limit: what it needs (`NEEDS_INR`).
     gaps: Mapped[dict[str, object] | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     # Asked for again while it was running: owed once more after this attempt.
     rerun_requested: Mapped[bool] = mapped_column(

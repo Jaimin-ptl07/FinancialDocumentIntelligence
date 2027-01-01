@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Final, Literal, cast
 
 from fdi.modules.documents.domain.batch import HELD, BatchStatus
-from fdi.modules.documents.domain.health import Service, needed_services
+from fdi.modules.documents.domain.health import PAID_STAGES, Service, needed_services
 from fdi.modules.documents.domain.step_titles import step_title
 from fdi.modules.documents.models import StageRun, StageStatus
 from fdi.modules.documents.pipeline.failures import (
@@ -17,7 +17,6 @@ from fdi.modules.documents.pipeline.failures import (
     FailureKind,
     public_message,
 )
-from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.status import BatchRef, StepRow
 from fdi.modules.documents.schemas import ProcessingOut, StepOut
 from fdi.modules.documents.services.report_facts import (

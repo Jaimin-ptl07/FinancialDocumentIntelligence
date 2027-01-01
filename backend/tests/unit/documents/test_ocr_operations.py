@@ -5,6 +5,7 @@ tests/integration/documents/test_ocr_operations.py."""
 import copy
 import traceback
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 
@@ -25,6 +26,7 @@ from fdi.modules.documents.services import (
     processing,
     retries,
 )
+from fdi.modules.documents.services.spending import PdfCost
 from fdi.modules.documents.stages.ocr import OcrStage
 from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
@@ -628,8 +630,9 @@ async def test_no_pdf_is_sent_once_the_batch_may_not_go_on(
         async def holds(self, step_id: str) -> bool:
             return False
 
-    async def why_stop(s: object, step_id: str, *, reserved: bool) -> str | None:
-        assert reserved and reading.states()[-1] == "submitting", "it is on record first"
+    async def why_stop(s: object, step_id: str, *, pdf: PdfCost) -> str | None:
+        assert pdf == PdfCost(7, Decimal(7))
+        assert reading.states()[-1] == "submitting", "it is on record first"
         return paused
 
     paused: str | None = None
@@ -647,7 +650,9 @@ async def test_no_pdf_is_sent_once_the_batch_may_not_go_on(
     assert reading.attempt() == (2 if accepted else 1)
 
     marked = why if why == "spending_limit" else None
-    assert reading.worker.steps[-1].error_kind == marked
+    step = reading.worker.steps[-1]
+    assert step.error_kind == marked
+    assert step.gaps == ({"needs_inr": "7"} if marked else None)
 
     paused, reading.azure.on_collect = None, nothing
     assert await reading.read() == "done" and reading.azure.submits == submits + 1

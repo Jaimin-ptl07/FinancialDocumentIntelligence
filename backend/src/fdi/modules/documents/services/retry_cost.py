@@ -6,8 +6,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Final
 
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.domain.ocr_operation import ASSUMED_PAGES
-from fdi.modules.documents.pipeline.run import PAID_STAGES
 
 if TYPE_CHECKING:
     from fdi.modules.documents.services.report_facts import StatusFacts, StepFacts

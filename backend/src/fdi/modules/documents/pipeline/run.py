@@ -65,9 +65,6 @@ log = structlog.get_logger(__name__)
 # Other stages get no root: a trace per OCR or chunking run would be noise.
 LLM_STAGES: Final = frozenset({"semantic", "fog_mapping"})
 
-# The stages that Azure charges for.
-PAID_STAGES: Final = LLM_STAGES | {"ocr"}
-
 # Those that save every answer as it arrives (`services/paid_calls.py`), so their result
 # can be made again from these at no cost. A stage belongs here only if each of its paid
 # calls goes through `services["paid_calls"]`.

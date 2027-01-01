@@ -17,8 +17,16 @@ class PauseReason(StrEnum):
     SPENDING_LIMIT = "spending_limit"
 
 
+# In `StageRun.gaps` of an `ocr` that waits for its Batch's spending limit: what the PDF it was
+# about to send is expected to cost.
+NEEDS_INR: Final = "needs_inr"
+
 # A Batch in one of these holds the steps of its Reports back.
 HELD: Final = frozenset({BatchStatus.DRAFT, BatchStatus.PAUSED})
+
+
+class BatchRefused(ValueError):
+    """The Batch is not in a state that allows this. The text is for the admin."""
 
 
 def batch_share(total: int) -> int:

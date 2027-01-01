@@ -4,6 +4,7 @@ makes one (`PaidCaller`), and what it makes of those that fail (`CallTally`).
 Pure. The caller that saves every answer is `documents.services.paid_calls.PaidCalls`."""
 
 from collections.abc import Callable, Mapping
+from decimal import Decimal
 from typing import Final, Protocol
 
 from fdi.shared.llm.call import CallMeta
@@ -29,11 +30,12 @@ class CallsFailed(Exception):
 
 class StepYield(Exception):
     """The step gives its place back after the call it was in, and is no failure.
-    `reason`: "paused" or "spending_limit"."""
+    `reason`: "paused" or "spending_limit". `needs_inr`: what the call was expected to cost,
+    if that was known."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, needs_inr: Decimal | None = None) -> None:
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.needs_inr = reason, needs_inr
 
 
 class PaidCaller(Protocol):

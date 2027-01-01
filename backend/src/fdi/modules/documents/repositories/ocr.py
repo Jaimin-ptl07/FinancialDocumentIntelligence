@@ -6,20 +6,37 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Final
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import ColumnElement, Text, and_, cast, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from fdi.modules.documents.domain.ocr_operation import (
     ASSUMED_PAGES,
     OPEN_STATES,
     RESULT_KEPT,
     OcrState,
+    estimated_inr,
 )
-from fdi.modules.documents.models import OcrOperation, StageRun, StageStatus
+from fdi.modules.documents.models import OcrOperation, ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.repositories.steps import INR_PLACES, StepRepository
-from fdi.modules.usage import UsageRepository
+from fdi.modules.usage import UsageRepository, ocr_counted
 
 _LOST: Final = (OcrState.UNCERTAIN, OcrState.EXPIRED)
+
+
+def _read_again() -> ColumnElement[bool]:
+    """Whether the open run of a `stage_run` row's Report is to read its PDF, or is at it."""
+    ocr = aliased(StageRun)
+    begun = select(ocr.id).where(
+        ocr.processing_run_id == ProcessingRun.id, ocr.stage_name == "ocr")
+    under_way = begun.where(ocr.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
+    return (
+        select(ProcessingRun.id)
+        .where(ProcessingRun.doc_id == StageRun.doc_id, ProcessingRun.finished_at.is_(None),
+               or_(under_way.correlate(ProcessingRun).exists(),
+                   and_(cast(ProcessingRun.requested_steps, Text).like('%"ocr"%'),
+                        ~begun.correlate(ProcessingRun).exists())))
+        .correlate(StageRun).exists())
 
 
 class OcrOperationRepository:
@@ -110,26 +127,25 @@ class OcrOperationRepository:
         self, doc_ids: Collection[str], *, page_price_inr: Decimal
     ) -> dict[str, Decimal]:
         """What reading the PDF of each of these Reports will still cost, by what is on
-        record. Nothing if it was read, or is being read and was counted. The pages are those
-        counted when the PDF was last sent: before that nobody has, and it is taken to have
-        `ASSUMED_PAGES`."""
+        record. Nothing if it was read and is not to be read again, or is being read and was
+        counted. The pages are those counted when the PDF was last sent: before that nobody
+        has, and it is taken to have `ASSUMED_PAGES`."""
         if not doc_ids:
             return {}
-        found = dict.fromkeys(doc_ids, ASSUMED_PAGES * page_price_inr)
-        sent = await self._s.scalars(
-            select(OcrOperation).where(OcrOperation.doc_id.in_(list(doc_ids)))
+        found = dict.fromkeys(doc_ids, estimated_inr(None, page_price_inr))
+        sent = await self._s.execute(
+            select(OcrOperation.doc_id, OcrOperation.state, OcrOperation.pages,
+                   OcrOperation.page_price_inr, ocr_counted(OcrOperation.id.expression))
+            .where(OcrOperation.doc_id.in_(list(doc_ids)))
             .order_by(OcrOperation.submitted_at, OcrOperation.id))
-        for operation in sent:  # the last one of each Report counts
-            pages = ASSUMED_PAGES if operation.pages is None else operation.pages
-            reading = operation.state in OPEN_STATES
-            found[operation.doc_id] = pages * (
-                operation.page_price_inr if reading else page_price_inr)
-            if reading and await UsageRepository(self._s).ocr_pages(operation.id) is not None:
-                found[operation.doc_id] = Decimal(0)
+        for doc_id, state, pages, price, counted in sent:  # the last of each Report counts
+            reading = state in OPEN_STATES
+            found[doc_id] = (Decimal(0) if reading and counted
+                             else estimated_inr(pages, price if reading else page_price_inr))
         read = await self._s.scalars(
             select(StageRun.doc_id).where(
                 StageRun.doc_id.in_(list(doc_ids)), StageRun.stage_name == "ocr",
-                StageRun.status == StageStatus.DONE).distinct())
+                StageRun.status == StageStatus.DONE, ~_read_again()).distinct())
         return found | dict.fromkeys(read, Decimal(0))
 
     async def lost_count(self, doc_id: str) -> int:

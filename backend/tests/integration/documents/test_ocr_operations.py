@@ -73,7 +73,8 @@ class Scanned(Report):
         self.id = document.id
         return self
 
-    async def read(self, *, database_url: str | None = None, lease_seconds: int = 120) -> str:
+    async def read(self, *, database_url: str | None = None, lease_seconds: int = 120,
+                   running_limit: int | None = None) -> str:
         """Deliver `ocr`, due or waiting; how this attempt ended."""
         await self.retry_now("ocr")
         step_id = (await self.steps("ocr"))[-1].id
@@ -81,9 +82,9 @@ class Scanned(Report):
             step_id, session_factory=self.sf, store=self.store, registry=self.registry,
             resolver=self.resolver, services={"ocr": self.azure},
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
-            azure_model="prebuilt-layout"), timeout=90)
-        step = next(s for s in await self.steps("ocr") if s.id == step_id)
-        return step.error_kind or step.status
+            azure_model="prebuilt-layout", running_limit=running_limit), timeout=90)
+        step = next((s for s in await self.steps("ocr") if s.id == step_id), None)
+        return "deleted" if step is None else step.error_kind or step.status
 
     async def retry(self, stage: str) -> None:
         """A person presses Retry for this step."""

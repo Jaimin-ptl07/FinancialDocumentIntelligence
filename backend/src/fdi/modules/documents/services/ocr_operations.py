@@ -30,7 +30,7 @@ from fdi.core.config import Settings
 from fdi.infrastructure.llm.model_policy import retry_after_seconds
 from fdi.infrastructure.ocr.errors import OcrResultLost, OcrUncertain, OcrUnreadable
 from fdi.infrastructure.ocr.page_count import count_pages
-from fdi.modules.documents.domain.ocr_operation import OcrState
+from fdi.modules.documents.domain.ocr_operation import OcrState, estimated_inr
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
     FailureKind,
@@ -44,7 +44,7 @@ from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
 from fdi.modules.documents.services.paid_calls import save_in_time
-from fdi.modules.documents.services.spending import why_stop
+from fdi.modules.documents.services.spending import PdfCost, why_stop
 from fdi.modules.jobs import LeaseThread
 from fdi.shared.llm.paid import StepYield
 
@@ -146,10 +146,11 @@ class OcrOperations:
 
     def _submit(self, pdf: bytes) -> _Found:
         operation_id, pages = str(uuid.uuid4()), count_pages(pdf)
+        cost = PdfCost(pages, estimated_inr(pages, self._settings.page_price_inr))
         self._lease.check()
-        refused = self._write(lambda s: self._begin(s, operation_id, pages))
+        refused = self._write(lambda s: self._begin(s, operation_id, cost))
         if refused is not None:
-            raise StepYield(refused)
+            raise StepYield(refused, needs_inr=cost.inr)
         self._lease.check()
         try:
             sent = _Found(operation_id, self._client.submit(pdf))
@@ -174,16 +175,16 @@ class OcrOperations:
             raise exc.with_traceback(None) from None
         return sent
 
-    async def _begin(self, s: AsyncSession, operation_id: str, pages: int | None) -> str | None:
+    async def _begin(self, s: AsyncSession, operation_id: str, cost: PdfCost) -> str | None:
         """Put on record that the PDF is being sent. In a Batch that sets aside what it will
         cost, unless the Batch may not go on. Then nothing is on record, and the reason is
         returned. Asked before every PDF, also one that is sent again: the step may have been
         let through during a pause to collect a result, which is gone by now."""
         operations = OcrOperationRepository(s)
         await operations.begin(
-            operation_id, doc_id=self._step.doc_id, stage_run_id=self._step.id, pages=pages,
+            operation_id, doc_id=self._step.doc_id, stage_run_id=self._step.id, pages=cost.pages,
             page_price_inr=self._settings.page_price_inr, azure_model=self._azure_model)
-        reason = (await why_stop(s, self._step.id, reserved=True)
+        reason = (await why_stop(s, self._step.id, pdf=cost)
                   if self._in_batch else None)
         if reason is not None:
             await operations.discard(operation_id)

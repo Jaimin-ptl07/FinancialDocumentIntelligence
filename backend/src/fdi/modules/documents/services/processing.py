@@ -13,6 +13,7 @@ from typing import Final
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.domain.batch import BatchStatus
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind
 from fdi.modules.documents.pipeline.planning import (
@@ -22,7 +23,6 @@ from fdi.modules.documents.pipeline.planning import (
     with_effects,
 )
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
-from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository

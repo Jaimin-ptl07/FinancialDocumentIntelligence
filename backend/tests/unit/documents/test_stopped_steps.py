@@ -11,6 +11,7 @@ import pytest
 
 from fdi.modules.companies.models import Company
 from fdi.modules.documents import stopped_router
+from fdi.modules.documents.models import ProcessingBatch
 from fdi.modules.documents.repositories.queue import QueueRepository
 from fdi.modules.documents.repositories.stopped import UNRECORDED, StoppedRepository
 from fdi.modules.documents.services import stopped_steps as service
@@ -105,6 +106,44 @@ async def test_a_step_that_waits_for_its_batch_to_get_more_money_has_not_stopped
     assert await StoppedRepository(db).lately(24) is None  # type: ignore[arg-type]
     (step,) = await QueueRepository(db).open_steps()  # type: ignore[arg-type]
     assert not step.failed_to_start
+
+
+@pytest.mark.parametrize("tried", [False, True])
+async def test_who_waits_for_the_limit_does_not_stand_still(
+    db: Database, tried: bool  # noqa: F811
+) -> None:
+    """Nor wait for Azure, also before the step was tried. A free step of the Batch is due."""
+    db.batch("b", "paused")
+    batch = await db.get(ProcessingBatch, "b")
+    batch.pause_reason = "spending_limit"
+    for doc_id, stage in (("pays", "semantic"), ("free", "quality")):
+        db.report(doc_id)
+        db.run(doc_id, f"run-{doc_id}", batch_id="b", **OPEN)
+        db.step(doc_id, stage, "queued", 0, run=f"run-{doc_id}",
+                error_kind="spending_limit" if tried and doc_id == "pays" else None)
+
+    async def due() -> list[str]:
+        return [s.doc_id for s in await QueueRepository(db).open_steps()]  # type: ignore
+
+    assert await due() == ["free"]
+    batch.status, batch.pause_reason = "running", None
+    db.sync.flush()
+    assert sorted(await due()) == ["free", "pays"]
+
+
+async def test_a_bulk_retry_leaves_a_report_to_its_batch_at_the_limit(
+    db: Database,  # noqa: F811
+) -> None:
+    db.batch("b", "paused")
+    (await db.get(ProcessingBatch, "b")).pause_reason = "spending_limit"
+    stopped_report(db, "a")
+    db.run("a", "again", at=90, batch_id="b", batch_doc_id="a", **OPEN)
+    db.step("a", "semantic", "queued", 91, run="again", error_kind="spending_limit")
+    done = service.Retried()
+    await retry_reports(
+        db, RESOLVER, statuses(), done, chosen=Chosen({"a": "a-quality-60"}),  # type: ignore
+        budget=Budget(1e6, 9), user_id="admin", correlation_id="")
+    assert [r.outcome for r in done.reports] == ["in_batch"] and done.asked == 0
 
 
 async def test_a_failure_from_before_kinds_is_listed_as_it_is(db: Database) -> None:  # noqa: F811

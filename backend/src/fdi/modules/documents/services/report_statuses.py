@@ -10,13 +10,14 @@ from typing import Final
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import StageStatus
 from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules
 from fdi.modules.documents.pipeline.planning import run_plan
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
-from fdi.modules.documents.pipeline.run import LLM_STAGES, PAID_STAGES
+from fdi.modules.documents.pipeline.run import LLM_STAGES
 from fdi.modules.documents.repositories.registry import (
     CallCost,
     RegistryRepository,

@@ -2,6 +2,7 @@
 always the lease token."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -123,6 +124,19 @@ async def test_a_step_given_back_is_as_it_was_before_the_attempt() -> None:
         None}
     assert "attempt" not in changed and "available_at" not in changed
     assert "stage_run.lease_token = " in sql.split("WHERE")[1]
+
+
+async def test_a_step_that_has_to_pay_keeps_what_it_needs_until_it_is_claimed() -> None:
+    s = Recorder("step")
+    await StepRepository(s).give_back(  # type: ignore[arg-type]
+        "step", "token", has_to_pay=True, needs_inr=Decimal("6.0000"))
+    [(_, params)] = s.statements
+    assert (params["error_kind"], params["gaps"]) == (
+        "spending_limit", {"needs_inr": "6.0000"})
+    s = Recorder(None)
+    await StepRepository(s).claim("step", "token")  # type: ignore[arg-type]
+    [(_, params)] = s.statements
+    assert params["error_kind"] is None and params["gaps"] is None
 
 
 async def test_how_long_a_step_is_owed_is_asked_of_the_database() -> None:

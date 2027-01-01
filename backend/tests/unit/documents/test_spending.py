@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
+import sqlalchemy
 
 from fdi.modules.documents.domain.batch import BatchStatus, PauseReason
 from fdi.modules.documents.domain.ocr_operation import OcrState
@@ -14,6 +15,7 @@ from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.status import StatusRepository
 from fdi.modules.documents.services import batches, spending
+from fdi.modules.documents.services.spending import PdfCost
 from fdi.modules.usage.models import OcrUsageEvent
 from tests.unit.documents.test_status_repository import (  # noqa: F401
     ANY_COST,
@@ -28,6 +30,7 @@ from tests.unit.documents.test_status_repository import (  # noqa: F401
 # ruff: noqa: F811 -- pytest's fixtures are imported, and named as parameters
 
 STILL = {"finished_at": None, "outcome": None}
+PDF = PdfCost(pages=1, inr=Decimal(1))
 
 
 @pytest.fixture(autouse=True)
@@ -63,11 +66,11 @@ def sent(db: Database, doc_id: str, step: str, *, pages: int | None = 10, price:
 
 
 async def room(db: Database) -> Decimal:
-    return await spending.batch_room(db, "b")  # type: ignore[arg-type]
+    return (await BatchRepository(db).rooms(["b"]))["b"]  # type: ignore[arg-type]
 
 
-async def why(db: Database, step: str, **options: bool) -> str | None:
-    return await spending.why_stop(db, step, **options)  # type: ignore[arg-type]
+async def why(db: Database, step: str, *, pdf: PdfCost | None = None) -> str | None:
+    return await spending.why_stop(db, step, pdf=pdf)  # type: ignore[arg-type]
 
 
 async def test_the_room_is_what_neither_was_spent_nor_is_being_read(db: Database) -> None:
@@ -142,6 +145,8 @@ async def test_no_call_starts_at_the_limit(db: Database, audited: list[dict[str,
     [event] = audited
     assert (event["action"], event["actor_kind"], event["user_id"], event["subject_id"]) == (
         "batch.paused", "system", None, "b")
+    assert event["details"] == {
+        "reason": "spending_limit", "spending_limit_inr": "100.0000", "room_inr": "0.0000"}
 
 
 async def test_a_pdf_is_sent_only_if_its_estimate_fits(db: Database) -> None:
@@ -149,10 +154,23 @@ async def test_a_pdf_is_sent_only_if_its_estimate_fits(db: Database) -> None:
     db.batch("b", "running")
     one = reading(db, "one", batch="b", cost="40")
     sent(db, "one", one, pages=60)
-    assert await why(db, one, reserved=True) is None, "it reaches the limit and does not pass it"
+    assert await why(db, one, pdf=PDF) is None, "it reaches the limit and does not pass it"
     two = reading(db, "two", batch="b")
     sent(db, "two", two, pages=1)
-    assert await why(db, two, reserved=True) == "spending_limit"
+    assert await why(db, two, pdf=PDF) == "spending_limit"
+
+
+async def test_the_audit_log_says_which_pdf_did_not_fit(
+    db: Database, audited: list[dict[str, Any]]
+) -> None:
+    db.batch("b", "running")
+    one = reading(db, "one", batch="b", cost="97")
+    sent(db, "one", one, pages=6)
+    assert await why(db, one, pdf=PdfCost(pages=6, inr=Decimal(6))) == "spending_limit"
+    [event] = audited
+    assert event["details"] == {
+        "reason": "spending_limit", "spending_limit_inr": "100.0000", "room_inr": "3.0000",
+        "pages": 6, "needed_inr": "6.0000"}
 
 
 async def test_a_pause_by_a_person_stays_one(
@@ -218,12 +236,90 @@ async def test_a_batch_without_room_is_not_resumed(db: Database, reason: str) ->
         await batches.resume_batch(db, "b")  # type: ignore[arg-type]
     await batches.change_batch(  # type: ignore[arg-type]
         db, "b", name=None, spending_limit_inr=Decimal("100.5"))
-    with pytest.raises(batches.LimitReached, match=r"to more than INR 100\.50 to resume it"):
+    with pytest.raises(batches.LimitReached, match=r"to INR 100\.51 to resume it"):
         await batches.resume_batch(db, "b")  # type: ignore[arg-type]
     await batches.change_batch(  # type: ignore[arg-type]
         db, "b", name=None, spending_limit_inr=Decimal("100.51"))
     await batches.resume_batch(db, "b")  # type: ignore[arg-type]
     assert batch.status == "running"
+
+
+def waits_for_the_limit(db: Database, doc_id: str, needs: str | None, *, at: int = 0,
+                        stage: str = "ocr") -> None:
+    """Its step was tried and had to pay: a PDF, so much."""
+    db.report(doc_id)
+    db.run(doc_id, f"run-{doc_id}", batch_id="b", batch_doc_id=doc_id, **STILL)
+    db.step(doc_id, stage, "queued", at, run=f"run-{doc_id}", error_kind="spending_limit",
+            gaps={"needs_inr": needs} if needs else None)
+
+
+async def missing(db: Database) -> Decimal | None:
+    return (await spending.missing_inr(db, ["b"])).get("b")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("reason", ["person", "spending_limit"])
+async def test_a_batch_is_not_resumed_for_a_pdf_that_does_not_fit(
+    db: Database, reason: str
+) -> None:
+    db.batch("b", "paused")
+    batch = await db.get(ProcessingBatch, "b")
+    batch.pause_reason = reason
+    db.report("old")
+    db.run("old", "ended", batch_id="b", cost_inr=Decimal("97.005"))
+    waits_for_the_limit(db, "large", "40.0000")
+    waits_for_the_limit(db, "small", "6.0000")
+    waits_for_the_limit(db, "asks", None, stage="semantic")
+    assert await missing(db) == Decimal("3.01"), "for the smallest, rounded up"
+    with pytest.raises(batches.LimitReached, match=(
+            r"cost INR 6\.00.*INR 2\.99 left.*to INR 103\.01 to resume it")) as refused:
+        await batches.resume_batch(db, "b")  # type: ignore[arg-type]
+    assert refused.value.missing_inr == Decimal("3.01")
+    await batches.change_batch(  # type: ignore[arg-type]
+        db, "b", name=None, spending_limit_inr=Decimal("103.01"))
+    assert await missing(db) is None
+    await batches.resume_batch(db, "b")  # type: ignore[arg-type]
+    assert batch.status == "running"
+
+
+async def test_what_is_missing_when_only_questions_wait(db: Database) -> None:
+    """What those cost nobody knows: there has to be some room."""
+    db.batch("b", "paused")
+    waits_for_the_limit(db, "asks", None, stage="semantic")
+    assert await missing(db) is None
+    run = await db.get(ProcessingRun, "run-asks")
+    for cost, more in (("99.9999", None), ("100", "0.01"), ("100.5", "0.51")):
+        run.cost_inr = Decimal(cost)
+        db.sync.flush()
+        assert await missing(db) == (Decimal(more) if more else None)
+
+
+async def test_a_pdf_that_no_longer_waits_is_not_missed(db: Database) -> None:
+    db.batch("b", "paused")
+    waits_for_the_limit(db, "one", "400.0000")
+    assert await missing(db) == 300
+    run = await db.get(ProcessingRun, "run-one")
+    run.finished_at, run.outcome, run.doc_id = run.requested_at, "cancelled", None
+    db.sync.flush()
+    assert await missing(db) is None
+
+
+@pytest.mark.parametrize("doc_id", ["free", "asks"])
+async def test_a_person_s_pause_at_the_limit_holds_everything(db: Database, doc_id: str) -> None:
+    db.batch("b", "paused")
+    batch = await db.get(ProcessingBatch, "b")
+    batch.pause_reason = "spending_limit"
+    db.report(doc_id)
+    db.run(doc_id, "run", batch_id="b", **STILL)
+    step = db.step(doc_id, "quality" if doc_id == "free" else "semantic", "queued", 0, run="run")
+    repository = BatchRepository(db)  # type: ignore[arg-type]
+    assert not await repository.holds(step)
+    assert await batches.pause_batch(db, "b") is True  # type: ignore[arg-type]
+    assert (batch.status, batch.pause_reason) == ("paused", "person")
+    assert await repository.holds(step)
+    with pytest.raises(batches.BatchRefused, match="is paused"):
+        await batches.pause_batch(db, "b")  # type: ignore[arg-type]
+    await batches.resume_batch(db, "b")  # type: ignore[arg-type]
+    assert await batches.pause_batch(db, "b") is False  # type: ignore[arg-type]
 
 
 @pytest.mark.usefixtures("no_clock")
@@ -233,7 +329,7 @@ async def test_a_retry_that_costs_money_does_not_reopen_a_batch_without_room(
     read_in_a_batch(db)
     batch = await db.get(ProcessingBatch, "b")
     batch.spending_limit_inr = Decimal(5)
-    with pytest.raises(batches.LimitReached, match="to more than INR 5.00 to retry"):
+    with pytest.raises(batches.LimitReached, match="to INR 5.01 to retry"):
         await from_batch(db)
     assert batch.status == "finished"
 
@@ -263,8 +359,8 @@ async def test_ocr_is_estimated_for_what_was_not_read(db: Database) -> None:
     sent(db, "counted", reading(db, "counted", batch="b"), pages=9, charged=9)
 
     async def estimate(*doc_ids: str) -> Decimal:
-        return await spending.estimate_inr(
-            db, doc_ids, page_price_inr=Decimal("0.5"))  # type: ignore[arg-type]
+        return sum((await OcrOperationRepository(db).estimates(  # type: ignore[arg-type]
+            doc_ids, page_price_inr=Decimal("0.5"))).values(), Decimal(0))
 
     assert await estimate() == 0
     assert await estimate("new") == 250, "nobody has counted its pages"
@@ -272,6 +368,44 @@ async def test_ocr_is_estimated_for_what_was_not_read(db: Database) -> None:
     assert await estimate("lost") == 6, "as many pages as when it was sent before"
     assert await estimate("now") == 16, "at the price it was sent at"
     assert await estimate("new", "read", "lost", "now", "counted") == 272
+
+
+@pytest.mark.parametrize(("status", "requested", "costs"), [
+    ("queued", [], 7), ("running", [], 7), ("failed", ["ocr"], 0), (None, ["ocr"], 7),
+    (None, ["semantic"], 0)])
+async def test_a_report_that_is_read_again_costs_that_again(
+    db: Database, status: str | None, requested: list[str], costs: int
+) -> None:
+    """Its first result is lost, say. Its pages are known by now."""
+    db.batch("b", "running")
+    db.report("one")
+    db.run("one", "first")
+    sent(db, "one", db.step("one", "ocr", "done", 0, run="first"), pages=7, state="collected",
+         charged=7)
+    db.run("one", "again", at=60, batch_id="b", requested_steps=requested, **STILL)
+    if status is not None:
+        db.step("one", "ocr", status, 61, run="again")
+    assert await estimates(db, "b") == {"b": costs}
+
+
+async def estimates(db: Database, *batch_ids: str) -> dict[str, Decimal]:
+    return await spending.estimates_inr(
+        db, batch_ids, page_price_inr=Decimal(1))  # type: ignore[arg-type]
+
+
+async def test_many_batches_are_estimated_with_as_many_queries_as_one(db: Database) -> None:
+    for n in range(4):
+        db.batch(f"b{n}", "running")
+        for m in range(n):
+            doc_id = f"r{n}{m}"
+            sent(db, doc_id, reading(db, doc_id, batch=f"b{n}"), pages=n)
+    asked: list[str] = []
+    sqlalchemy.event.listen(db.sync.get_bind(), "before_cursor_execute",
+                            lambda c, cursor, statement, *_: asked.append(statement))
+    assert await estimates(db, "b1") == {"b1": 1}
+    alone = len(asked)
+    assert await estimates(db, "b0", "b1", "b2", "b3") == {"b0": 0, "b1": 1, "b2": 4, "b3": 9}
+    assert len(asked) == 2 * alone and alone <= 3
 
 
 async def test_reports_still_to_be_read_are_found_by_batch(db: Database) -> None:

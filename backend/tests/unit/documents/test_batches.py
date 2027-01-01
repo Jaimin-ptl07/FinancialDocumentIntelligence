@@ -154,6 +154,32 @@ async def test_the_limit_stops_a_step_before_the_call_it_has_no_money_for(
     assert (step.status, step.attempt, step.error_kind) == ("done", 1, None)
 
 
+async def test_the_short_question_is_not_asked_at_the_limit_either(
+    worker: Worker, batch: Batch, asking: Asking  # noqa: F811
+) -> None:
+    """Asked when calls have failed, only to see whether the service is there. It costs too."""
+    checks: list[int] = []
+
+    def check() -> LlmCallUsage:
+        checks.append(1)
+        return USAGE
+
+    async def run(ctx: StageContext) -> object:
+        ctx.services["paid_calls"].sign_of_life(  # type: ignore[attr-defined]
+            source="semantic_classify", meta=META, fn=check, usage_of=lambda usage: usage)
+        return {"labels": 0}
+
+    asking.run = run  # type: ignore[method-assign]
+    batch.room = 0
+    await worker.deliver("semantic")
+    [step] = worker.steps
+    assert (step.status, step.attempt, step.error_kind) == ("queued", 1, "spending_limit")
+    assert checks == [] and worker.charges == []
+    batch.room = 1
+    await worker.deliver("semantic")
+    assert step.status == "done" and len(checks) == len(worker.charges) == 1
+
+
 async def test_a_step_whose_answers_are_all_saved_needs_no_room(
     worker: Worker, batch: Batch, asking: Asking  # noqa: F811
 ) -> None:

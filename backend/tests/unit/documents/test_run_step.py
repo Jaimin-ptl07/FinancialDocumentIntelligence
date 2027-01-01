@@ -196,7 +196,7 @@ class Worker(Report):
         if step is None or step.status != "queued":
             return None
         step.status, step.lease_token, step.started_at = "running", token, self.now()
-        step.error_kind = None
+        step.error_kind = step.gaps = None
         return ClaimedStep(step.id, step.processing_run_id or "", step.doc_id,
                            step.stage_name, step.attempt, "")
 
@@ -218,7 +218,8 @@ class Worker(Report):
                      if s.stage_name == stage and s.processing_run_id != run_id), None)
 
     async def give_back(
-        self, step_id: str, token: str, *, has_to_pay: bool = False
+        self, step_id: str, token: str, *, has_to_pay: bool = False,
+        needs_inr: Decimal | None = None,
     ) -> None:
         await self.check_lease(step_id, token)
         step = await self.get_step(step_id)
@@ -226,6 +227,7 @@ class Worker(Report):
         step.status, step.lease_token, step.started_at = "queued", None, None
         step.rerun_requested = False
         step.error_kind = "spending_limit" if has_to_pay else None
+        step.gaps = {"needs_inr": str(needs_inr)} if has_to_pay and needs_inr else None
 
     async def finish(self, step_id: str, token: str, **values: Any) -> bool:
         return await self._end(step_id, token, "done", values)

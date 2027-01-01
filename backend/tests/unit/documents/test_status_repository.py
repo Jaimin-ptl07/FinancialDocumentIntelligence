@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from fdi.infrastructure.db.base import Base
 from fdi.modules.companies.models import Company
 from fdi.modules.documents import REGISTRY
+from fdi.modules.documents.domain.health import PAID_STAGES
 from fdi.modules.documents.domain.keys import derived_input_hash
 from fdi.modules.documents.models import (
     Document,
@@ -23,7 +24,6 @@ from fdi.modules.documents.models import (
     StageRun,
 )
 from fdi.modules.documents.pipeline.failures import DEFAULT_RULES
-from fdi.modules.documents.pipeline.run import PAID_STAGES
 from fdi.modules.documents.repositories.batches import BatchRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.status import StatusRepository
