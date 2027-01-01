@@ -19,8 +19,8 @@ _NO_KEYS: Final[Mapping[str, object]] = {}
 
 class Outside:
     """Reads each thing once, when it is first asked for. After `close` it reads nothing
-    more, so it can be used under a Report's lock; `missed` then says that something was
-    asked for that had not been read."""
+    more, so it can be used under a Report's lock; `missed` then says that something a cost
+    depends on was asked for that had not been read."""
 
     def __init__(self, store: ArtifactStore, step_keys: StepKeys | None) -> None:
         self._store, self._step_keys = store, step_keys
@@ -31,14 +31,17 @@ class Outside:
     def close(self) -> None:
         self._closed = True
 
-    async def count(self, source: StepFacts | None, key: str) -> int | None:
-        """How many items the result of `source` has under `key`."""
+    async def count(
+        self, source: StepFacts | None, key: str, *, for_cost: bool = True
+    ) -> int | None:
+        """How many items the result of `source` has under `key`. Without `for_cost` it is
+        only to be shown, and can be left out."""
         if source is None or source.done is None or source.done.artifact_key is None:
             return None
         result = (source.done.artifact_key, source.done.output_hash)
         if result not in self._counts:
             if self._closed:
-                self.missed = True
+                self.missed = self.missed or for_cost
                 return None
             self._counts[result] = await self._read_count(source.name, *result, key)
         return self._counts[result]

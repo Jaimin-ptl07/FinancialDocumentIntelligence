@@ -35,6 +35,7 @@ from fdi.modules.documents.services.report_retry import (
 from fdi.modules.documents.services.report_statuses import ReportStatuses, StatusSettings, StepKeys
 from fdi.modules.facts.models import FinancialProjection
 from fdi.modules.llmops import PinnedVersions
+from fdi.modules.llmops.services.resolver import degraded_versions
 from fdi.modules.usage import UsagePrices
 from fdi.modules.usage.models import LlmUsageEvent, OcrUsageEvent
 from fdi.shared.llm.call import ModelChoice, Operation
@@ -349,6 +350,33 @@ async def test_the_cost_is_unknown_while_the_model_in_use_cannot_be_read(db: Dat
 
 
 @pytest.mark.usefixtures("no_clock")
+async def test_no_file_is_read_for_a_cost_that_cannot_be_told(db: Database) -> None:
+    """With the store away each Report would wait for it, and its cost stay unknown."""
+    async def away() -> dict[str, object]:
+        raise ConnectionError("the store is away")
+
+    for doc_id in "ab":
+        made_again(db, doc_id, "quality")
+        db.step(doc_id, "semantic", run=None, at=62, **FAILED)
+    files = Files()
+    shown = await statuses(away, files).of(db, ["a", "b"])  # type: ignore[arg-type]
+    assert [shown[doc_id].retry_cost_inr for doc_id in "ab"] == [None, None]
+    assert files.read == []
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_the_price_of_a_model_that_only_stands_in_is_not_shown(db: Database) -> None:
+    """The registry could not be read, so the settings' model was given instead."""
+    with_gaps(db, "a")
+    choice = ModelChoice(version=1, deployment="d", model="m", temperature=0.0,
+                         input_usd_per_mtok=1.0, output_usd_per_mtok=1.0)
+    stands_in = degraded_versions(PinnedVersions({}, {op.value: choice for op in Operation}))
+    shown = (await statuses(using(stands_in)).of(db, ["a"]))["a"]  # type: ignore[arg-type]
+    assert shown.can_retry and shown.retry_cost_inr is None
+    assert "which model is in use could not be read" in (shown.retry_cost_basis or "")
+
+
+@pytest.mark.usefixtures("no_clock")
 async def test_calls_without_tokens_do_not_make_it_free(db: Database) -> None:
     db.report("a")
     db.run("a", "first")
@@ -593,6 +621,32 @@ async def test_a_report_that_changed_before_it_was_locked_has_to_be_accepted_aga
     assert refused.value.processing.retry_cost_inr is None
     assert await queued(db) == []
     assert (await retry(db)).steps == ("semantic",)
+
+
+@pytest.mark.usefixtures("no_clock")
+async def test_progress_that_cannot_be_counted_refuses_no_retry(
+    db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A worker took `semantic` while the press for `fog_mapping` waited for the lock. How
+    many sections there are is only shown then, and no part of the cost."""
+    db.report("a", link_status="linked")
+    db.run("a", "first")
+    db.read("a", "first", but={"fog_mapping": {"gaps": {"line_groups": [
+        {"title": "Tax", "basis": "consolidated"}]}}})
+    spent(db, "a", "fog_mapping", PLAN.index("fog_mapping"))
+    await retry(db)  # so that a Retry is open
+    for row in await db.scalars(select(StageRun).where(StageRun.status == "queued")):
+        row.status, row.error_kind, row.error = "failed", "timed_out", "x"
+        row.available_at = None
+    db.sync.flush()
+
+    async def lock(self: object, doc_id: str) -> None:
+        if await db.get(StageRun, "a-semantic-9000000") is None:
+            run = (await StatusRepository(db).reports(["a"]))["a"].runs[-1]  # type: ignore[arg-type]
+            db.step("a", "semantic", "running", 9_000_000, run=run.id, input_hash="in")
+
+    monkeypatch.setattr(RegistryRepository, "lock_document", lock)
+    assert (await retry(db)).steps == ("fog_mapping",)
 
 
 @pytest.mark.usefixtures("no_clock")
