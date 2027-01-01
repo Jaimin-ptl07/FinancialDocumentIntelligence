@@ -1,6 +1,7 @@
 """The VectorStore seam: `upsert(items) -> {"upserted": int}`,
 `search(vector, k) -> [{"id", "score", "metadata"}, ...]` (best match first),
-and `count() -> int` (RT-9: whole-collection row count, backing `GET
+`delete_missing(doc_id, keep) -> int` (remove the Report's other entries), and
+`count() -> int` (RT-9: whole-collection row count, backing `GET
 /analytics`'s `chunk_count` now that the Postgres `chunk` table is gone).
 
 `MilvusVectorStore` (`retrieval.infrastructure.milvus`, does I/O) structurally
@@ -9,7 +10,7 @@ here for tests: no live Milvus call anywhere in the suite."""
 
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Protocol, cast, runtime_checkable
 
 
@@ -32,6 +33,10 @@ class VectorStore(Protocol):
     def count(self) -> int: ...
 
     def delete_document(self, doc_id: str) -> None: ...
+
+    def delete_missing(self, doc_id: str, keep: Collection[str]) -> int:
+        """Remove the Report's entries whose id is not in `keep`. Returns how many."""
+        ...
 
 
 def _cosine(a: list[float], b: list[float]) -> float:
@@ -141,3 +146,14 @@ class FakeVectorStore:
             if dict(cast(Mapping[str, object], item.get("metadata") or {})).get("doc_id")
             != doc_id
         }
+
+    def delete_missing(self, doc_id: str, keep: Collection[str]) -> int:
+        before = len(self._items)
+        self._items = {
+            item_id: item
+            for item_id, item in self._items.items()
+            if item_id in keep
+            or dict(cast(Mapping[str, object], item.get("metadata") or {})).get("doc_id")
+            != doc_id
+        }
+        return before - len(self._items)

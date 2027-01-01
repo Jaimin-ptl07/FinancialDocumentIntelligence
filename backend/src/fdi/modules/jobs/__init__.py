@@ -18,17 +18,16 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fdi.modules.jobs.dependencies import (
-        DispatcherDep,
-        FactsDispatcherDep,
         JobDispatcherDep,
         RateLimitsDep,
     )
-    from fdi.modules.jobs.dispatch import FactProjectionDispatcher, StageDispatcher
     from fdi.modules.jobs.leases import LeaseKeeper, LeaseThread, renewal_interval
     from fdi.modules.jobs.limits import (
         EXPOSED_HEADERS,
+        RETRIES,
         UPLOADS,
         RateLimits,
+        admit_retry,
         admit_upload,
         refund,
         set_quota_headers,
@@ -66,18 +65,16 @@ if TYPE_CHECKING:
 
 # Public name -> the jobs file that defines it.
 _EXPORTS: dict[str, str] = {
-    "DispatcherDep": "fdi.modules.jobs.dependencies",
-    "FactsDispatcherDep": "fdi.modules.jobs.dependencies",
     "JobDispatcherDep": "fdi.modules.jobs.dependencies",
     "RateLimitsDep": "fdi.modules.jobs.dependencies",
-    "FactProjectionDispatcher": "fdi.modules.jobs.dispatch",
-    "StageDispatcher": "fdi.modules.jobs.dispatch",
     "LeaseKeeper": "fdi.modules.jobs.leases",
     "LeaseThread": "fdi.modules.jobs.leases",
     "renewal_interval": "fdi.modules.jobs.leases",
     "EXPOSED_HEADERS": "fdi.modules.jobs.limits",
     "RateLimits": "fdi.modules.jobs.limits",
+    "RETRIES": "fdi.modules.jobs.limits",
     "UPLOADS": "fdi.modules.jobs.limits",
+    "admit_retry": "fdi.modules.jobs.limits",
     "admit_upload": "fdi.modules.jobs.limits",
     "refund": "fdi.modules.jobs.limits",
     "set_quota_headers": "fdi.modules.jobs.limits",
@@ -130,10 +127,8 @@ __all__ = [
     "STALE_SWEEPERS",
     "TOPIC_AGENT_RUN",
     "TOPIC_API_JOB",
+    "RETRIES",
     "UPLOADS",
-    "DispatcherDep",
-    "FactProjectionDispatcher",
-    "FactsDispatcherDep",
     "JobAccepted",
     "JobDispatcherDep",
     "JobHandlerRegistry",
@@ -150,8 +145,8 @@ __all__ = [
     "OutboxRepository",
     "RateLimits",
     "RateLimitsDep",
-    "StageDispatcher",
     "StaleSweeperRegistry",
+    "admit_retry",
     "admit_upload",
     "agent_run_message",
     "api_job_message",

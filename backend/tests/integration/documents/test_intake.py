@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents import document_key, intake_document
+from fdi.modules.documents import (
+    DocumentRepository,
+    delete_source,
+    document_key,
+    intake_document,
+)
+from fdi.modules.documents.models import Document
 
 pytestmark = pytest.mark.integration
 
@@ -67,3 +73,31 @@ async def test_intake_stores_dedups_and_versions(
         store=store,
     )
     assert b.version == 2 and b.id != a.id
+
+
+async def test_a_deleted_pdf_is_gone_unless_it_was_uploaded_again(
+    session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore
+) -> None:
+    pdf = b"PDF-" + uuid.uuid4().bytes
+
+    async def upload() -> Document:
+        return await intake_document(
+            pdf=pdf, filename="a.pdf", doc_key=f"doc-{uuid.uuid4()}",
+            content_type="application/pdf", session_factory=session_factory, store=store)
+
+    async def clean_up(checksum: str) -> bool:
+        async with session_factory() as s:
+            await delete_source(s, store, checksum)
+            await s.commit()
+        return await store.exists(document_key(checksum))
+
+    first = await upload()
+    assert first.checksum is not None
+    assert await clean_up(first.checksum), "a Report has it"
+    async with session_factory() as s:
+        await DocumentRepository(s).delete(first.id)
+        await s.commit()
+    assert not await clean_up(first.checksum)
+    assert not await clean_up(first.checksum), "once more changes nothing"
+    again = await upload()
+    assert again.id != first.id and await clean_up(first.checksum)

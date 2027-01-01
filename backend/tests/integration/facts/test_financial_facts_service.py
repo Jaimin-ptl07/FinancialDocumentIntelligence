@@ -7,6 +7,7 @@ superseded by v2), FY2024-25 -- restated in FY2025-26's comparative column --
 and FY2022-23 filed but never processed."""
 
 import asyncio
+import uuid
 from datetime import date
 from decimal import Decimal
 
@@ -31,6 +32,7 @@ from fdi.modules.facts import FinancialFactService, project_document
 from fdi.modules.facts.domain.evidence import Basis, RetrievalPath
 from fdi.modules.facts.domain.financial_facts import FactStatus, GapReason, Source
 from fdi.modules.facts.models import (
+    ConceptRow,
     FinancialFactRow,
     FinancialObservationRow,
     FinancialProjection,
@@ -424,6 +426,40 @@ async def test_project_document_seeds_concepts_from_the_standard_schema_file(
         session_factory=session_factory, store=store, doc_id=seeded.docs["2025"],
         formulas_schema=SCHEMA, standard_schema_path=str(path))
     assert (outcome.status, outcome.observations) == ("projected", 2)
+
+
+async def test_two_first_projections_seed_the_concepts_at_once(session_factory, store) -> None:
+    """Five Reports uploaded into an empty database: each `facts` step finds no Concepts.
+    The tags are this test's own, as the database is shared."""
+    tags = [f"SEED{n}{uuid.uuid4().hex[:8].upper()}" for n in range(3)]
+
+    def schema(names: list[str]) -> dict[str, object]:
+        return {"version": "test-seed", "modules": [
+            {"module": "Assets", "fields": [{"tag": t, "field_name": t} for t in names]}]}
+
+    async def seen(s: AsyncSession) -> list[str]:
+        return list(await s.scalars(sa.select(ConceptRow.tag).where(ConceptRow.tag.in_(tags))))
+
+    async with session_factory() as first, session_factory() as second, \
+            session_factory() as watcher:
+        assert (await seen(first), await seen(second)) == ([], [])
+        pid = await second.scalar(sa.select(sa.func.pg_backend_pid()))
+        assert await _service(first, store).seed_concepts(schema(tags[:2])) == 2
+        seeding = asyncio.create_task(
+            _service(second, store).seed_concepts(schema(tags[::-1])))
+        try:
+            async with asyncio.timeout(30):  # until it waits for the first one's insert
+                while not await watcher.scalar(
+                        sa.select(sa.func.cardinality(sa.func.pg_blocking_pids(pid)))):
+                    assert not seeding.done()
+                    await asyncio.sleep(0.05)
+        finally:
+            await first.commit()
+        assert await asyncio.wait_for(seeding, 30) == 1, "only the one the first had not"
+        await second.commit()
+        assert sorted(await seen(watcher)) == sorted(tags)
+        await watcher.execute(sa.delete(ConceptRow).where(ConceptRow.tag.in_(tags)))
+        await watcher.commit()
 
 
 async def test_the_structured_retrieval_path_answers_from_financial_facts(

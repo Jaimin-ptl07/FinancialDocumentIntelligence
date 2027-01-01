@@ -11,6 +11,7 @@ fallback, which the containerised test above cannot reach (its chunks always
 have a matching record)."""
 
 import uuid
+from collections.abc import Collection, Mapping
 
 import pytest
 from minio import Minio
@@ -30,6 +31,7 @@ from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.documents.stages.provenance import ProvenanceStage
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.documents.stages.structure import StructureStage
+from fdi.modules.jobs import LeaseLost
 from fdi.modules.retrieval.ports.embeddings import FakeEmbeddingClient
 from fdi.modules.retrieval.ports.vector import FakeVectorStore
 from fdi.modules.retrieval.stages.chunks import ChunksStage
@@ -220,3 +222,76 @@ async def test_index_is_successor_of_embedding_and_chunks() -> None:
     resolver = _DagResolver(REGISTRY.all())
     assert "index" in resolver.successors("embedding")
     assert "index" in resolver.successors("chunks")
+
+
+class _OrderedStore(FakeVectorStore):
+    """Records what the store held after each write."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.held: list[tuple[str, list[str]]] = []
+
+    def _saw(self, what: str) -> None:
+        self.held.append((what, sorted(self._items)))
+
+    def upsert(self, items: list[Mapping[str, object]]) -> Mapping[str, object]:
+        receipt = super().upsert(items)
+        self._saw("upsert")
+        return receipt
+
+    def delete_missing(self, doc_id: str, keep: Collection[str]) -> int:
+        deleted = super().delete_missing(doc_id, keep)
+        self._saw("delete")
+        return deleted
+
+
+def _chunked(doc_id: str, store: FakeVectorStore, *chunks: str, **services: object) -> StageContext:
+    bodies = {
+        "embedding": {"chunks": [{"chunk_id": c, "heading": None, "vector": [1.0, 0.0]}
+                                 for c in chunks]},
+        "chunks": {"chunks": [{"chunk_id": c, "text": f"text of {c}"} for c in chunks]},
+        "basis": {"schema_version": 1, "regions": [], "default_basis": "unknown"},
+    }
+
+    async def read_artifact(_: str, stage_name: str) -> object:
+        return bodies[stage_name]
+
+    return StageContext(doc_id=doc_id, read_artifact=read_artifact,
+                        services={"vector_store": store, **services})
+
+
+async def test_chunks_that_are_gone_leave_search_after_the_new_ones_are_in() -> None:
+    store = _OrderedStore()
+    await IndexStage().run(_chunked("other", store, "s1"))
+    await IndexStage().run(_chunked("d", store, "s0", "s1", "s2"))
+    store.held.clear()
+
+    result = await IndexStage().run(_chunked("d", store, "s1", "s3"))
+
+    assert result == {"schema_version": 1, "upserted": 2}
+    assert store.held == [
+        ("upsert", ["d:s0", "d:s1", "d:s2", "d:s3", "other:s1"]),
+        ("delete", ["d:s1", "d:s3", "other:s1"])]
+
+
+async def test_a_report_without_chunks_has_no_entries_left() -> None:
+    store = _OrderedStore()
+    await IndexStage().run(_chunked("d", store, "s0"))
+    assert await IndexStage().run(_chunked("d", store)) == {"schema_version": 1, "upserted": 0}
+    assert store.count() == 0
+
+
+async def test_a_worker_that_was_overtaken_removes_nothing() -> None:
+    """It still has the chunks of before, and would delete the present ones."""
+    store = _OrderedStore()
+    await IndexStage().run(_chunked("d", store, "new"))
+    asked: list[bool] = []
+
+    def lost_while_writing() -> None:
+        asked.append(True)
+        if len(asked) == 2:
+            raise LeaseLost("overtaken")
+
+    with pytest.raises(LeaseLost):
+        await IndexStage().run(_chunked("d", store, "old", still_ours=lost_while_writing))
+    assert "d:new" in store.held[-1][1]

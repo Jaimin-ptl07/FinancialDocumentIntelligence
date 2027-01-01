@@ -723,6 +723,30 @@
   ],
   [
     [
+      "GET"
+    ],
+    "/api/v1/reports/{doc_id}/processing",
+    "report_processing",
+    "report_processing_reports__doc_id__processing_get",
+    "ProcessingOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
+      "POST"
+    ],
+    "/api/v1/reports/{doc_id}/processing/retry",
+    "retry_report_processing",
+    "retry_report_processing_reports__doc_id__processing_retry_post",
+    "ProcessingOut",
+    [
+      "require_access_token"
+    ]
+  ],
+  [
+    [
       "POST"
     ],
     "/api/v1/workspaces",

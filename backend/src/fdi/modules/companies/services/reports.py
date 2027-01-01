@@ -4,7 +4,7 @@ filed with, and the readings of the issuer artifact those views are built from
 (link status, CIN and name candidates). Plain values: `CompanyRegistry`
 (`fdi.modules.companies.services.registry`) builds and returns them."""
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 
@@ -194,11 +194,14 @@ def str_or_none(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def processing_status(latest_run_status: Mapping[str, str]) -> str:
-    """A Report's readiness from the status of its latest run per stage: ready
-    to research once it is searchable; otherwise failed if any stage failed;
-    otherwise still processing."""
-    if latest_run_status.get(_RESEARCH_READY_STAGE) == StageStatus.DONE:
+def processing_status(
+    latest_run_status: Mapping[str, str], *, succeeded: Collection[str] = ()
+) -> str:
+    """A Report's readiness from the status of its latest run per stage, and the stages
+    that ever succeeded: ready to research once it is searchable, which it stays while it
+    is made again; otherwise failed if any stage failed; otherwise still processing."""
+    if (_RESEARCH_READY_STAGE in succeeded
+            or latest_run_status.get(_RESEARCH_READY_STAGE) == StageStatus.DONE):
         return "ready"
     if StageStatus.FAILED in latest_run_status.values():
         return "failed"

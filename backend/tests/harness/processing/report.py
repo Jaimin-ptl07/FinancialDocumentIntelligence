@@ -9,6 +9,7 @@ changing `PAGES`, write the PDF again from `backend/`:
 from dataclasses import dataclass
 from pathlib import Path
 
+REPORT_CIN = "L29100MH1998PLC123456"
 PDF_PATH = Path(__file__).with_name("report.pdf")
 
 
@@ -32,7 +33,7 @@ PAGES: tuple[tuple[Text | Table, ...], ...] = (
     (
         Text("Annual Report 2024-25", "title"),
         Text("Meridian Harness Components Limited"),
-        Text("CIN: L29100MH1998PLC123456"),
+        Text(f"CIN: {REPORT_CIN}"),
         Text("Registered Office: 14 Mill Lane, Pune 411001"),
     ),
     (

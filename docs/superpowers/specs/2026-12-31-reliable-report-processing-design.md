@@ -271,6 +271,7 @@ E2 proves Batches with fake Azure responses. E3 uses them to load real companies
 | Finished | "Search ready. Figures ready" |
 | Finished with gaps | "Search ready. Figures incomplete: 3 groups of lines could not be read" + Retry |
 | Stopped | "This PDF could not be read. Upload another copy" or "Stopped after 5 attempts" + Retry |
+| Stopped, a wrong or expired Azure key (corrected with #224) | "Azure refused access. An admin needs to check the connection" + Retry |
 
 - **Search** and **Figures** are always shown separately. Each is ready once its last step (`index`, `facts`) has succeeded with something usable. `facts` finishing while Awaiting confirmation does not count.
 - **Reprocessing keeps the Report in use.** Earlier search entries and figures stay ready, marked "Updating". If the new run stops: "Update failed. Earlier results are still in use" + Retry.

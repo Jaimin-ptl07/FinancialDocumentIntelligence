@@ -177,6 +177,14 @@ class ArtifactStore:
         """Delete one object. S3 DELETE is idempotent: an absent key is not an error."""
         await asyncio.to_thread(self._client.remove_object, self._bucket, key)
 
+    async def has_any(self, prefix: str) -> bool:
+        """Whether anything is stored under `prefix`. Raises if the store does not answer."""
+        def _look() -> bool:
+            found = self._client.list_objects(self._bucket, prefix=prefix, recursive=True)
+            return next(iter(found), None) is not None
+
+        return await asyncio.to_thread(_look)
+
     async def delete_prefix(self, prefix: str) -> None:
         """Delete every object under `prefix`. `remove_objects` takes a lazy
         iterable of `DeleteObject`s and returns a lazy iterable of errors --

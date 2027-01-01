@@ -79,3 +79,23 @@ def test_bm25_filter_scopes_to_one_document(store: MilvusVectorStore) -> None:
     ])
     hits = store.search_text("revenue from operations", 10, filter='doc_id in ["a"]')
     assert [h["id"] for h in hits] == ["a:s0"]
+
+
+def test_what_is_not_among_the_present_chunks_is_deleted(store: MilvusVectorStore) -> None:
+    text = "revenue from operations"
+    store.upsert([_row(chunk, [1.0, 0.0, 0.0, 0.0], text, doc_id=doc)
+                  for doc in ("a", "b") for chunk in ("s0", "s1", "s2")])
+    # At once: what was written last is not overlooked.
+    assert store.delete_missing("a", {"a:s1"}) == 2
+    assert store.delete_missing("a", {"a:s1"}) == 0
+    left = store._client.query(
+        collection_name=store._collection, filter='doc_id in ["a", "b"]',
+        output_fields=["id"], consistency_level="Strong")
+    assert {row["id"] for row in left} == {"a:s1", "b:s0", "b:s1", "b:s2"}
+
+    store.upsert([_row("s5", [1.0, 0.0, 0.0, 0.0], text, doc_id="a")])
+    store.delete_document("a")
+    left = store._client.query(
+        collection_name=store._collection, filter='doc_id == "a"',
+        output_fields=["id"], consistency_level="Strong")
+    assert list(left) == []

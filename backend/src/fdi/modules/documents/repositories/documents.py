@@ -11,6 +11,9 @@ from sqlalchemy import distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
+from fdi.modules.documents.repositories.registry import RegistryRepository
+from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.usage import UsageRepository
 
 
@@ -184,20 +187,43 @@ class DocumentRepository:
         return {d.id: d for d in rows}
 
     async def delete(self, doc_id: str) -> None:
-        """Remove a document, its stage_run history, and its usage-event
-        history. None of `stage_run.doc_id`, `ocr_usage_event.doc_id`/
-        `.stage_run_id`, or `llm_usage_event.doc_id`/`.stage_run_id` have
-        ON DELETE CASCADE, so children are deleted explicitly before their
-        parents -- usage events (costing feature) before stage_run (they FK
-        to it), stage_run before document (deleting document first would
-        violate every one of these FKs)."""
-        # Usage's rows go through usage's repository (R10.1), still first.
-        await UsageRepository(self._s).delete_for_document(doc_id)
+        """Remove a Report with its steps and all that refers to it. What was spent on it
+        stays: its Processing run, closed as `cancelled`, with the file name and the cost,
+        and the usage rows, which no longer name it (E2 spec §4.1).
+
+        `stage_run` and the usage rows have no ON DELETE: the usage rows are detached
+        first, as they refer to the steps too, and the steps deleted before the Report.
+
+        Call it last: no step of the Report can start or end until the caller commits."""
+        await self.lock_for_deletion(doc_id)
+        await OcrOperationRepository(self._s).charge_before_deletion(doc_id)
+        steps = StepRepository(self._s)
+        if (run := await steps.open_run(doc_id)) is not None:
+            await steps.close_run(run, "cancelled")
+        await UsageRepository(self._s).detach_from_document(doc_id)
         await self._s.execute(
             sqlalchemy.delete(StageRun).where(StageRun.doc_id == doc_id)
         )
         await self._s.execute(sqlalchemy.delete(Document).where(Document.id == doc_id))
         await self._s.flush()
+
+    async def lock_for_deletion(self, doc_id: str) -> None:
+        """Until the caller's transaction ends, nobody else can write about this Report.
+
+        The Report's lock, like every write about its steps: a step that ends meanwhile
+        would else queue another between the deletes, and the last one would fail for it.
+        Whoever waited for the lock finds no row, and writes none. Then the row itself,
+        which holds up whoever adds a row that refers to it without that lock, such as the
+        usage of an extraction. A Company whose facts change is locked after both."""
+        await RegistryRepository(self._s).lock_document(doc_id)
+        await self._s.execute(
+            select(Document.id).where(Document.id == doc_id).with_for_update())
+
+    async def lock_source(self, checksum: str) -> None:
+        """Until the transaction ends, nobody else stores or deletes the PDF with this
+        checksum. Take it before any other lock."""
+        await self._s.execute(select(func.pg_advisory_xact_lock(
+            func.hashtextextended(f"source_pdf:{checksum}", 0))))
 
     async def lock_for_update(self, doc_id: str) -> None:
         """Row-lock one Report until the caller's transaction ends. Whoever

@@ -14,6 +14,7 @@ for every integration test by the sentinel in `conftest.py`.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -235,6 +236,7 @@ async def test_uploading_and_deleting_a_report(make_client, invitee, session_fac
     rows = await _rows(session_factory, subject_type="report", subject_id=doc_id)
     assert [r.action for r in rows] == ["report.uploaded", "report.deleted"]
     assert rows[0].details["filename"] == "a.pdf"
+    assert rows[1].details["checksum"] == hashlib.sha256(pdf).hexdigest()
 
 
 async def test_schema_changes_are_audited(make_client, invitee, session_factory) -> None:

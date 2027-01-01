@@ -16,27 +16,29 @@ after anyone would think to blame the mirror. Exit 1 lists each gap.
 
 `replay` exists because a restored database plus a synced bucket is NOT a
 rebuilt vector tier. `index` is the only stage whose point is a side effect --
-the Milvus upsert -- and its artifact is a small receipt. `run_stage` treats an
-existing artifact as a cache hit and skips the body, so re-dispatching it onto
-the mirrored bucket would "succeed" in milliseconds and write nothing. Replay
-deletes each document's latest receipt first, then publishes the stage, so the
-worker sees a miss and performs the write. Only that receipt is touched: every
+the Milvus upsert -- and its artifact is a small receipt. Replay deletes each
+document's latest receipt first, then queues the stage, which writes to Milvus and
+stores it again: a receipt that is missing says which Report is not rebuilt yet.
+Only that receipt is touched: every
 other artifact is the corpus itself, and deleting it would re-pay Azure for it.
 (`graph_load` used to be replayed too, for Neo4j. The structure graph now lives
 in Postgres -- ADR-0026 -- so it travels inside the database dump.)
 
-Lives in `fdi.cli`, not in a module: replay publishes the worker's own stage
+Replay returns once every stage is queued in Postgres. The workers and the relay find
+them there, and run `FDI_STEP_LIMIT_TOTAL` at a time.
+
+Lives in `fdi.cli`, not in a module: replay sends the worker's own step
 task (`fdi.workers.tasks`), and only the `cli` layer sits above `workers`
 (import-linter rule 1). Run it in the
 api or worker container, where the FDI_ environment and broker live:
 
     docker compose -f docker/compose.prod.yml exec api fdi-mirror check
 
-Exit codes: 0 consistent / replay dispatched; 1 `check` found gaps. Unlike
+Exit codes: 0 consistent / replay queued; 1 `check` found gaps. Unlike
 `fdi-admin`'s errors, the `MISSING` lines go to STDOUT: they are the report the
 command exists to produce (pipe it, grep it), not a diagnostic. Replay is
 idempotent -- if it stops partway, the receipts it already deleted show up in
-`check` as MISSING, and running it again re-dispatches every one of them.
+`check` as MISSING, and running it again queues every one of them.
 """
 
 import argparse
@@ -50,7 +52,7 @@ from fdi.core.config import Settings, get_settings
 from fdi.core.logging import new_correlation_id
 from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
-from fdi.modules.documents import RegistryRepository, document_key
+from fdi.modules.documents import RegistryRepository, StepDispatcher, document_key
 
 # The stages whose artifact is a receipt for a write into a store that is not
 # mirrored: Milvus (`index`), rebuilt from the artifacts that are.
@@ -116,15 +118,22 @@ async def _replay(settings: Settings, *, dry_run: bool) -> list[tuple[str, str, 
 
     # Imported here, not at module top: importing the task module builds the
     # Celery app (and Settings) at import time, and `check` needs neither.
-    from fdi.workers.tasks import run_stage_task
+    from fdi.workers.tasks import run_step_task
 
     store = _store(settings)
     correlation_id = new_correlation_id()
-    for doc_id, stage, key in plan:
-        await store.delete(key)
-        run_stage_task.apply_async(
-            args=[doc_id, stage], kwargs={"correlation_id": correlation_id}
-        )
+    engine = make_engine(settings.database_url)
+    try:
+        dispatcher = StepDispatcher.from_settings(
+            make_session_factory(engine), run_step_task, settings)
+        for doc_id, stage, key in plan:
+            await store.delete(key)
+            if not await dispatcher.request(doc_id=doc_id, from_stage=stage,
+                                            correlation_id=correlation_id):
+                print(f"{doc_id}\tskipped: deleted meanwhile")
+        await dispatcher.flush()
+    finally:
+        await engine.dispose()
     print(f"correlation_id {correlation_id}")
     return plan
 
@@ -156,7 +165,7 @@ async def amain(argv: list[str]) -> None:
             raise SystemExit(1)
     elif args.command == "replay":
         plan = await _replay(settings, dry_run=args.dry_run)
-        verb = "would replay" if args.dry_run else "dispatched"
+        verb = "would replay" if args.dry_run else "queued"
         print(f"{verb} {len(plan)} stage runs")
 
 

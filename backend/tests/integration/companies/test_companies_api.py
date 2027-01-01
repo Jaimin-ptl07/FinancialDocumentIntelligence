@@ -48,6 +48,7 @@ async def test_a_company_shows_its_registered_name_cin_and_reports(
     report.pop("page_count")  # what OCR billed; its own test below
     assert report.pop("uploaded_at") is not None
     assert report.pop("stages_total") >= 8
+    assert report.pop("processing")["search"] == "not_ready"  # test_processing_api.py
     assert report == {
         "doc_id": filed_report["doc_id"],
         "doc_key": filed_report["doc_key"],

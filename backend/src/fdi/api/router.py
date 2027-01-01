@@ -29,6 +29,7 @@ from fdi.modules.documents.router import (
     costing_router,
     intake_router,
     ping_router,
+    processing_router,
     staleness_router,
 )
 from fdi.modules.documents.router import router as documents_router
@@ -55,6 +56,7 @@ from fdi.modules.usage.router import router as usage_router
 v1_router = APIRouter(prefix="/api/v1")
 v1_router.include_router(companies_router)
 v1_router.include_router(reports_router)
+v1_router.include_router(processing_router)
 v1_router.include_router(workspaces_router)
 v1_router.include_router(extraction_schemas_router)
 v1_router.include_router(extractions_router)

@@ -16,12 +16,14 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from minio import Minio
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import make_session_factory
 from fdi.modules.documents import RegistryRepository, document_key
 from fdi.modules.documents.domain.keys import artifact_key
+from fdi.modules.documents.models import StageRun
 from tests.conftest import TEST_SIGNING_SECRET
 from tests.integration.conftest import _SETTINGS_STUBS, BACKEND_DIR
 
@@ -93,7 +95,8 @@ def mirror_env(mirror_db_url, minio_endpoint, bucket, monkeypatch):
 
 @pytest.fixture
 async def seed(mirror_db_url, minio_client, bucket):
-    """Seed one document: its source object plus one `done` run per stage.
+    """Seed one document: its source object plus one `done` run per stage, in the order
+    given. A stage named before one it reads is out of date.
 
     `present=False` records the row but leaves its object out of the bucket --
     exactly the state a half-finished object-store sync leaves behind.
@@ -188,27 +191,37 @@ async def test_check_reports_a_missing_source_document(
 
 
 @pytest.fixture
-def dispatched(monkeypatch) -> list[tuple[str, str]]:
-    """Record what `replay` publishes instead of reaching a broker. The task's
-    own execution is covered by the stage tests; this asserts the hand-off."""
+async def queued(mirror_db_url, monkeypatch):
+    """`await queued()`: every (doc_id, stage) queued so far, oldest first. The message
+    is recorded instead of reaching a broker, and must name one of them."""
     from fdi.workers import tasks
 
-    calls: list[tuple[str, str]] = []
+    sent: list[str] = []
+    monkeypatch.setattr(tasks.run_step_task, "apply_async",
+                        lambda args, kwargs, *, queue, time_limit: sent.append(args[0]))
+    engine = create_async_engine(mirror_db_url)
 
-    def _apply_async(args, kwargs):
-        calls.append((args[0], args[1]))
+    async def _queued() -> list[tuple[str, str]]:
+        async with make_session_factory(engine)() as s:
+            steps = list(await s.scalars(
+                select(StageRun).where(StageRun.processing_run_id.is_not(None))
+                .order_by(StageRun.created_at)))
+        assert all(step.status == "queued" for step in steps)
+        assert set(sent) <= {step.id for step in steps}
+        assert len(sent) == min(len(steps), 2), "the limit"
+        return [(step.doc_id, step.stage_name) for step in steps]
 
-    monkeypatch.setattr(tasks.run_stage_task, "apply_async", _apply_async)
-    return calls
+    yield _queued
+    await engine.dispose()
 
 
-async def test_replay_clears_side_effect_receipts_and_redispatches_them(
-    mirror_env, seed, minio_client, bucket, dispatched
+async def test_replay_clears_side_effect_receipts_and_queues_them(
+    mirror_env, seed, minio_client, bucket, queued
 ) -> None:
     from fdi.cli.mirror import amain
 
     doc_id = await seed(
-        {"embedding": True, "chunks": True, "index": True, "graph": True, "graph_load": True}
+        {"chunks": True, "embedding": True, "index": True, "graph": True, "graph_load": True}
     )
 
     await amain(["replay"])
@@ -220,33 +233,46 @@ async def test_replay_clears_side_effect_receipts_and_redispatches_them(
     # database dump: its receipt is corpus like any other, never replayed.
     for stage in ("embedding", "chunks", "graph", "graph_load"):
         assert any(f"/{doc_id}/{stage}/" in k for k in left)
-    assert dispatched == [(doc_id, "index")]
+    assert await queued() == [(doc_id, "index")]
 
 
-async def test_replay_only_dispatches_stages_the_document_had_reached(
-    mirror_env, seed, dispatched
+async def test_replay_only_queues_stages_the_document_had_reached(
+    mirror_env, seed, queued
 ) -> None:
     from fdi.cli.mirror import amain
 
-    indexed_only = await seed({"embedding": True, "chunks": True, "index": True})
+    indexed_only = await seed({"chunks": True, "embedding": True, "index": True})
     untouched = await seed({"ocr": True})
 
     await amain(["replay"])
 
-    assert dispatched == [(indexed_only, "index")]
-    assert all(doc != untouched for doc, _ in dispatched)
+    assert await queued() == [(indexed_only, "index")]
+    assert all(doc != untouched for doc, _ in await queued())
 
 
-async def test_replay_dry_run_changes_nothing(
-    mirror_env, seed, minio_client, bucket, dispatched, capsys
+async def test_replay_repairs_an_input_that_is_out_of_date_first(
+    mirror_env, seed, queued
 ) -> None:
+    """`index` cannot read an embedding older than its chunks. It follows the repair."""
     from fdi.cli.mirror import amain
 
     doc_id = await seed({"embedding": True, "chunks": True, "index": True})
+
+    await amain(["replay"])
+
+    assert await queued() == [(doc_id, "embedding")]
+
+
+async def test_replay_dry_run_changes_nothing(
+    mirror_env, seed, minio_client, bucket, queued, capsys
+) -> None:
+    from fdi.cli.mirror import amain
+
+    doc_id = await seed({"chunks": True, "embedding": True, "index": True})
     before = _objects(minio_client, bucket)
 
     await amain(["replay", "--dry-run"])
 
     assert _objects(minio_client, bucket) == before
-    assert dispatched == []
+    assert await queued() == []
     assert f"{doc_id}\tindex" in capsys.readouterr().out
