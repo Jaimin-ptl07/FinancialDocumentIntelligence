@@ -53,6 +53,20 @@ class PaidCaller(Protocol):
         answer into JSON, and `load` turns that back, or raises if it cannot be used."""
         ...
 
+    @property
+    def tells_outages(self) -> bool:
+        """Whether a step should find out (`sign_of_life`) if the service is away, when a
+        call failed and nothing was answered after it. Then it is waited for."""
+        ...
+
+    def sign_of_life[T](
+        self, *, source: str, meta: CallMeta, fn: Callable[[], T],
+        usage_of: Callable[[T], LlmCallUsage | None],
+    ) -> None:
+        """Make a call only to see that it is answered: it is recorded with its usage, and
+        its answer is not kept. Raises `CallFailed` from an error of `fn`."""
+        ...
+
 
 class DirectCalls:
     """Calls without a database: nothing is saved, and the usage goes to `usage`."""
@@ -67,6 +81,22 @@ class DirectCalls:
         self, *, source: str, request: Mapping[str, object], meta: CallMeta,
         fn: Callable[[], T], usage_of: Callable[[T], LlmCallUsage | None],
         dump: Callable[[T], object], load: Callable[[object], T],
+    ) -> T:
+        return self._make(source, meta, fn, usage_of)
+
+    @property
+    def tells_outages(self) -> bool:
+        return False
+
+    def sign_of_life[T](
+        self, *, source: str, meta: CallMeta, fn: Callable[[], T],
+        usage_of: Callable[[T], LlmCallUsage | None],
+    ) -> None:
+        self._make(source, meta, fn, usage_of)
+
+    def _make[T](
+        self, source: str, meta: CallMeta, fn: Callable[[], T],
+        usage_of: Callable[[T], LlmCallUsage | None],
     ) -> T:
         result = attempt_call(fn)
         usage = usage_of(result)
@@ -89,19 +119,22 @@ class CallTally[Item]:
     """Which items of a step failed, and whether it can end without them.
 
     What the service refuses stays refused: it is a gap. What fails for now is tried again
-    in the next attempt, and is a gap only if none follows. An outage never is."""
+    in the next attempt, and is a gap only if none follows. An outage never is: the caller
+    settles it if the tally is `in_doubt`."""
 
     def __init__(self) -> None:
         self._failed: list[Item] = []
         self._in_a_row = 0
+        self._in_doubt = False
         self._try_again = False
         self._error: BaseException | None = None
         self._temporary_error: BaseException | None = None
 
     def failed(self, item: Item, *, temporary: bool, refused: bool, last: bool = False,
-               error: BaseException | None = None) -> None:
+               of_service: bool = True, error: BaseException | None = None) -> None:
         """Raises `CallsFailed` from `error` after `OUTAGE_AFTER` temporary failures with
         no reply in between. Neither `temporary` nor `refused`: it is not known why.
+        `of_service`: a temporary failure may be the service's, and not only the worker's.
         `last`: no other attempt follows a temporary failure of this kind."""
         self._failed.append(item)
         self._error = error
@@ -110,14 +143,22 @@ class CallTally[Item]:
                 self._temporary_error = error
             self._try_again = self._try_again or not last
             self._in_a_row += 1
+            self._in_doubt = self._in_doubt or of_service
             if self._in_a_row >= OUTAGE_AFTER:
-                raise CallsFailed(f"{self._in_a_row} calls in a row failed") from error
+                raise CallsFailed(
+                    f"{self._in_a_row} calls in a row failed") from self._temporary_error
         elif refused:
-            self._in_a_row = 0
+            self.succeeded()
 
     def succeeded(self) -> None:
         """The service answered. Not for a saved answer, which says nothing about it."""
-        self._in_a_row = 0
+        self._in_a_row, self._in_doubt = 0, False
+
+    @property
+    def in_doubt(self) -> bool:
+        """Nothing was answered after a temporary failure `of_service`: the item may be at
+        fault or the service."""
+        return self._in_doubt
 
     @property
     def count(self) -> int:

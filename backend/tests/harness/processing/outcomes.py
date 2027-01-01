@@ -251,6 +251,18 @@ def attempts(runs: Sequence[dict[str, object]]) -> int:
     return numbered if numbered > 1 else len(runs)
 
 
+async def most_attempts(c: System, *doc_ids: str) -> int:
+    """The highest number any attempt at any step of these Reports had."""
+    steps = [step for doc_id in doc_ids for step in await c.stores.steps(doc_id)]
+    return max(int(str(step["attempt"])) for step in steps)
+
+
+async def needing_retry(c: System, *doc_ids: str) -> int:
+    """How many of the Reports did not get everything by themselves: somebody has to ask
+    for the rest."""
+    return sum([await c.stores.run_outcome(d) != "complete" for d in doc_ids])
+
+
 async def settle(c: System, doc_id: str) -> None:
     """Wait until the queue is empty and the Report's steps no longer change: one look
     may fall between two steps."""

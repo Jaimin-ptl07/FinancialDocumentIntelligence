@@ -17,8 +17,10 @@ from fdi.modules.facts.stages.fog_mapping import FogMappingStage, build_mapping
 from fdi.modules.facts.stages.fog_reason import FogReasonStage
 from fdi.shared.llm.paid import CallsFailed
 from fdi.shared.llm.pricing import LlmCallUsage
+from tests.unit.documents.conftest import health  # noqa: F401
 from tests.unit.documents.test_failures import from_openai, given_up
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
+from tests.unit.documents.test_semantic_answers import NO_BREAKERS
 from tests.unit.facts import test_fog_mapping_stage as bodies
 
 GROUPS = range(1, 5)
@@ -206,14 +208,14 @@ async def test_a_refused_key_makes_every_group_a_gap(report: Mapped) -> None:
 
 async def test_an_outage_never_becomes_a_gap(report: Mapped) -> None:
     report.model.fails(*GROUPS, error=given_up("timeout"))
-    await report.drain()
+    await report.drain(rules=NO_BREAKERS)
     assert report.ends() == ["unavailable"] * 5
     assert report.model.asked == [1, 2, 3] * 5, "three in a row are enough"
 
 
 async def test_a_group_that_still_fails_at_the_end_is_a_gap(report: Mapped) -> None:
     report.model.fails(2, error=given_up("rate_limited"))
-    await report.drain()
+    await report.drain(rules=NO_BREAKERS)
     assert report.ends() == ["rate_limited"] * 4 + ["done"]
     assert report.of("fog_mapping")[-1].gaps == gap(2)
     assert report.model.asked == [1, 2, 3, 4, 2, 2, 2, 2]

@@ -36,7 +36,12 @@ if TYPE_CHECKING:
     # with a StageContext; the worker and the company registry resolve and run them.
     from fdi.modules.documents.pipeline.effects import LeaseCheck, effect_access, is_effect
     from fdi.modules.documents.pipeline.failed_calls import count_failed_call
-    from fdi.modules.documents.pipeline.failures import FailureKind, RetryRules, StepFailure
+    from fdi.modules.documents.pipeline.failures import (
+        BreakerRules,
+        FailureKind,
+        RetryRules,
+        StepFailure,
+    )
     from fdi.modules.documents.pipeline.registry import REGISTRY
     from fdi.modules.documents.pipeline.resolver import DagResolver
     from fdi.modules.documents.pipeline.run import run_stage
@@ -58,6 +63,7 @@ if TYPE_CHECKING:
         sweep_lost_steps,
     )
     from fdi.modules.documents.services.intake import document_key, intake_document
+    from fdi.modules.documents.services.outages import stop_waiting_steps
     from fdi.modules.documents.services.processing import (
         ReportBusy,
         RequestedRun,
@@ -76,6 +82,7 @@ _EXPORTS: dict[str, str] = {
     "effect_access": "fdi.modules.documents.pipeline.effects",
     "is_effect": "fdi.modules.documents.pipeline.effects",
     "count_failed_call": "fdi.modules.documents.pipeline.failed_calls",
+    "BreakerRules": "fdi.modules.documents.pipeline.failures",
     "FailureKind": "fdi.modules.documents.pipeline.failures",
     "RetryRules": "fdi.modules.documents.pipeline.failures",
     "StepFailure": "fdi.modules.documents.pipeline.failures",
@@ -94,6 +101,7 @@ _EXPORTS: dict[str, str] = {
     "sweep_lost_steps": "fdi.modules.documents.services.dispatching",
     "document_key": "fdi.modules.documents.services.intake",
     "intake_document": "fdi.modules.documents.services.intake",
+    "stop_waiting_steps": "fdi.modules.documents.services.outages",
     "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
     "request_processing": "fdi.modules.documents.services.processing",
@@ -124,6 +132,7 @@ __all__ = [
     "StageStatus",
     # stage framework
     "REGISTRY",
+    "BreakerRules",
     "DagResolver",
     "FailureKind",
     "LeaseCheck",
@@ -149,6 +158,7 @@ __all__ = [
     "read_artifact",
     "repair_runs",
     "request_processing",
+    "stop_waiting_steps",
     "sweep_lost_steps",
     # stages
     "BasisStage",

@@ -52,6 +52,30 @@ def test_three_temporary_failures_in_a_row_are_an_outage(final: bool) -> None:
     assert raised.value.__cause__ is error
 
 
+def test_an_outage_is_of_the_kind_that_has_another_attempt() -> None:
+    """Two timeouts, and then a 429 in the last attempt for those: it is tried again."""
+    t, timeout = CallTally(), TimeoutError()
+    t.failed("1", **TEMPORARY)
+    t.failed("2", **TEMPORARY, error=timeout)
+    with pytest.raises(CallsFailed) as raised:
+        t.failed("3", **TEMPORARY, last=True, error=ConnectionError("429"))
+    assert raised.value.__cause__ is timeout
+
+
+def test_it_says_whether_the_service_answered_after_the_last_failure() -> None:
+    t = CallTally()
+    assert not t.in_doubt
+    t.failed("1", **TEMPORARY)
+    assert t.in_doubt
+    t.succeeded()
+    assert not t.in_doubt
+    t.failed("2", **TEMPORARY)
+    t.failed("3", temporary=False, refused=True)
+    assert not t.in_doubt, "a refusal is an answer"
+    t.failed("4", **TEMPORARY, of_service=False)
+    assert not t.in_doubt, "the worker lacked memory, say"
+
+
 @pytest.mark.parametrize("works_again", ["answer", "refusal"])
 def test_any_reply_shows_that_the_service_works(works_again: str) -> None:
     t = CallTally()

@@ -17,4 +17,5 @@ def count_failed_call[Item](
     an outage."""
     kind = classify(exc, stage).kind
     tally.failed(item, temporary=kind in _TEMPORARY, refused=kind is FailureKind.REFUSED,
+                 of_service=kind is not FailureKind.RESOURCE,
                  last=paid.is_last_attempt(kind), error=exc)

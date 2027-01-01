@@ -19,7 +19,8 @@ refuses ordinary paragraphs (POSH, safety incidents, geopolitical risk), and a
 filing has up to 1000+ sections. Such a section is labelled OTHER and named in the
 result's `gaps`. One that fails for now is tried again in the step's next attempt,
 and is a gap only after the last; three in a row are an outage, which never is
-(`CallTally`).
+(`CallTally`). If nothing was answered after a failure, one more short question tells
+whether the service is there.
 
 That degradation is bounded (#58): a run that labelled every section OTHER because
 the provider was down used to be stored for good. At most `max(1, 5% of sections)`
@@ -33,17 +34,19 @@ import structlog
 
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
 from fdi.modules.documents.domain.semantic import (
+    CHECK_HEADING,
     CLASSIFY_PROMPT,
     ClassifyResult,
     SectionType,
     build_snippet,
 )
 from fdi.modules.documents.pipeline.failed_calls import count_failed_call
+from fdi.modules.documents.pipeline.failures import FailureKind, classify
 from fdi.modules.documents.pipeline.registry import REGISTRY
 from fdi.modules.documents.pipeline.stage import StageContext
 from fdi.modules.documents.ports.semantic import SemanticClient
 from fdi.shared.llm.call import Operation
-from fdi.shared.llm.paid import CallFailed, CallTally, DirectCalls, PaidCaller
+from fdi.shared.llm.paid import CallFailed, CallsFailed, CallTally, DirectCalls, PaidCaller
 from fdi.shared.llm.usage import UsageAccumulator
 
 if TYPE_CHECKING:
@@ -117,6 +120,24 @@ class SemanticStage:
             tally.succeeded()
             return result
 
+        def record_failed(exc: Exception) -> None:
+            if isinstance(exc, ModelCallFailed):
+                usage.record_failed("semantic_classify", exc.usage(), meta=meta,
+                                    error_kind=exc.reason)
+
+        def settle_doubt() -> None:
+            """A section may be at fault, or the service may have gone away: the others may
+            all have been answered before this attempt. Raises if it is the service."""
+            if not (tally.in_doubt and paid.tells_outages):
+                return
+            try:
+                paid.sign_of_life(source="semantic_classify", meta=meta,
+                                  fn=partial(ask, CHECK_HEADING, ""), usage_of=lambda r: r.usage)
+            except CallFailed as failure:
+                record_failed(failure.error)
+                if classify(failure.error, self.name).kind is not FailureKind.REFUSED:
+                    raise CallsFailed("no call was answered after one failed") from tally.cause
+
         meta = prompt.meta(Operation.SEMANTIC_CLASSIFY, model=model)
         for section in sections:
             heading_raw = section.get("heading")
@@ -137,15 +158,19 @@ class SemanticStage:
                 section_type = _section_type(result.label)
             except (CallFailed, NotALabel) as failure:
                 exc = failure.error if isinstance(failure, CallFailed) else failure
-                if isinstance(exc, ModelCallFailed):
-                    usage.record_failed("semantic_classify", exc.usage(), meta=meta,
-                                        error_kind=exc.reason)
+                record_failed(exc)
                 log.warning(
                     "semantic.classify_failed", doc_id=ctx.doc_id,
                     heading=heading, error=repr(exc),
                 )
-                count_failed_call(tally, heading, exc, stage=self.name, paid=paid)
+                try:
+                    count_failed_call(tally, heading, exc, stage=self.name, paid=paid)
+                except CallsFailed:
+                    # Saved answers may lie between them: then each may be at fault itself.
+                    settle_doubt()
+                    raise
                 if tally.count > tolerance:
+                    settle_doubt()
                     raise SemanticClassificationError(
                         f"{tally.count} of {len(sections)} sections failed to "
                         f"classify (tolerance {tolerance}); last error: {exc!r}"
@@ -159,6 +184,7 @@ class SemanticStage:
                 }
             )
 
+        settle_doubt()
         if sections and tally.count == len(sections):
             raise SemanticClassificationError(
                 f"all {tally.count} sections failed to classify"

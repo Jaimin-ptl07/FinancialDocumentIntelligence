@@ -9,6 +9,7 @@ the step with (ADR-0010): one that lost its lease matches no row and gets
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 from typing import Final
 
@@ -93,15 +94,17 @@ class StepRepository:
         attempt: int = 1,
         delay_seconds: float = 0,
         correlation_id: str = "",
+        owed_since: datetime | None = None,
     ) -> str:
         """Owe one attempt at `stage`, to start no sooner than `delay_seconds` from
-        now by the database's clock. Returns the new row's id."""
+        now by the database's clock. Returns the new row's id. `owed_since`: when the
+        attempt before it was due, if that one does not count."""
         step_id = str(uuid.uuid4())
         now = func.clock_timestamp()
         self._s.add(StageRun(
             id=step_id, processing_run_id=run_id, doc_id=doc_id, stage_name=stage,
             status=StageStatus.QUEUED, attempt=attempt, correlation_id=correlation_id or None,
-            created_at=now, updated_at=now,
+            created_at=now, updated_at=now, owed_since=owed_since,
             available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, delay_seconds),
         ))
         await self._s.flush()
@@ -113,15 +116,24 @@ class StepRepository:
 
     async def make_due(self, step: StageRun) -> None:
         """Have a queued step that waits for its time sent at once. Somebody asked for it,
-        perhaps after removing what was in its way, so its attempts count from one."""
+        perhaps after removing what was in its way, so its attempts count from one. What
+        an outage holds up is due already; it may wait as long as that again."""
         now = func.clock_timestamp()
         await self._s.execute(
             update(StageRun)
             .where(StageRun.id == step.id, StageRun.status == StageStatus.QUEUED,
                    StageRun.available_at > now)
-            .values(available_at=now, dispatched_at=None, heartbeat_at=None, attempt=1,
-                    updated_at=now)
+            .values(available_at=now, dispatched_at=None, attempt=1, updated_at=now)
             .execution_options(synchronize_session=False))
+        await self._update_queued(step.id, owed_since=now)
+
+    async def owed_longer_than(self, step_id: str, seconds: float) -> bool:
+        """Whether the step has been due for so long, with the attempts before it that an
+        outage ended."""
+        return bool(await self._s.scalar(select(
+            func.coalesce(StageRun.owed_since, StageRun.available_at, StageRun.created_at)
+            <= func.clock_timestamp() - func.make_interval(0, 0, 0, 0, 0, 0, seconds))
+            .where(StageRun.id == step_id)))
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
         """The attempts at a step since it was last queued for another reason than a
@@ -163,10 +175,25 @@ class StepRepository:
 
     async def unsend(self, step_id: str) -> None:
         """Have a queued step sent again: its message was delivered and not used."""
+        await self._update_queued(step_id, dispatched_at=None)
+
+    async def wait_for_service(self, step_id: str, error: str) -> None:
+        """`unsend` for a step that could not be started because a service is away. It is
+        due at once, and the breaker says when that is. `error` says why until then."""
+        await self._update_queued(step_id, dispatched_at=None, error=error.replace("\x00", ""))
+
+    async def stop_queued(self, step_id: str, *, kind: str, error: str) -> None:
+        """End a queued step without an attempt."""
+        await self._update_queued(
+            step_id, status=StageStatus.FAILED, error_kind=kind, error=error.replace("\x00", ""),
+            # It is given up on the inputs there are now, and not for older ones.
+            started_at=func.clock_timestamp())
+
+    async def _update_queued(self, step_id: str, **values: object) -> None:
         await self._s.execute(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
-            .values(dispatched_at=None, updated_at=func.clock_timestamp())
+            .values(updated_at=func.clock_timestamp(), **values)
             .execution_options(synchronize_session=False))
 
     async def lock_queued(self, step_id: str) -> bool:
@@ -275,18 +302,17 @@ class StepRepository:
         long as it has been due by now, so the waits double, within `START_RETRY_SECONDS`.
         `error` says why until it is claimed. False if it is no longer queued.
 
-        `available_at` moves each time, so `heartbeat_at`, which has no other use before
-        a claim, keeps when the step was first due."""
+        `available_at` moves each time; `owed_since` keeps when the step was first due."""
         now = func.clock_timestamp()
         shortest, longest = START_RETRY_SECONDS
         due_since = func.coalesce(
-            StageRun.heartbeat_at, StageRun.available_at, StageRun.created_at)
+            StageRun.owed_since, StageRun.available_at, StageRun.created_at)
         wait = func.least(longest, func.greatest(shortest, extract("epoch", now - due_since)))
         return await self._s.scalar(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
             .values(error=error.replace("\x00", ""), dispatched_at=None, updated_at=now,
-                    heartbeat_at=due_since,
+                    owed_since=due_since,
                     available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, wait))
             .returning(StageRun.id).execution_options(synchronize_session=False)) is not None
 

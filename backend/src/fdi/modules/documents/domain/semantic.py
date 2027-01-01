@@ -9,6 +9,7 @@ it in the call's `CallMeta` without importing the client.
 
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Final
 
 from fdi.shared.llm.call import Prompt
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -32,6 +33,9 @@ CLASSIFY_PROMPT = Prompt("semantic_classify", 0, (
     "BALANCE_SHEET, INCOME_STATEMENT, CASH_FLOW, NOTES, MDNA, AUDITORS_REPORT, "
     "DIRECTORS_REPORT, OTHER."
 ))
+
+# Asked with an empty text, only to see whether the service answers.
+CHECK_HEADING: Final = "Notes to the financial statements"
 
 # This module's contribution to the prompt catalogue (R3.3): the composition
 # root (`fdi.workers.composition.ALL_PROMPTS`) assembles every module's `PROMPTS`.

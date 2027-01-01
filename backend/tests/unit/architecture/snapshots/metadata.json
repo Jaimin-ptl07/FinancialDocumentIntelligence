@@ -8224,6 +8224,98 @@
         ]
       ]
     },
+    "service_health": {
+      "columns": [
+        [
+          "service",
+          "VARCHAR(32)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "state",
+          "VARCHAR(16)",
+          false,
+          false,
+          "closed",
+          "'closed'",
+          null
+        ],
+        [
+          "failures",
+          "INTEGER",
+          false,
+          false,
+          "0",
+          "0",
+          null
+        ],
+        [
+          "retry_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "cooldown_seconds",
+          "FLOAT",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "unavailable_since",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "test_step_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "last_error",
+          "TEXT",
+          true,
+          false,
+          null,
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "CheckConstraint",
+          "ck_service_health_state",
+          [],
+          "state IN ('closed','open','testing')"
+        ],
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "service"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "stage_run": {
       "columns": [
         [
@@ -8363,6 +8455,15 @@
         ],
         [
           "dispatched_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "owed_since",
           "DATETIME",
           true,
           false,

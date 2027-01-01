@@ -7,8 +7,8 @@ import pytest
 
 from fdi.cli import agent
 
-DUTIES = ("sweep_stale", "repair_runs", "publish_pending", "dispatch_due", "_housekeeping",
-          "_alerts")
+DUTIES = ("sweep_stale", "stop_waiting_steps", "repair_runs", "publish_pending", "dispatch_due",
+          "_housekeeping", "_alerts")
 
 
 @pytest.fixture

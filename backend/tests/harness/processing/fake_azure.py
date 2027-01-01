@@ -22,9 +22,10 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import TracebackType
-from typing import Literal, Self
+from typing import Final, Literal, Self
 from urllib.parse import parse_qs, urlsplit
 
+from fdi.modules.documents.domain.semantic import CHECK_HEADING
 from tests.harness.processing.report import analyze_result
 from tests.harness.processing.stand_ins import KILL_CALLER_HEADER
 from tests.harness.processing.waiting import raise_or_note
@@ -62,6 +63,15 @@ def asks_for_a_label(body: bytes) -> bool:
     """Whether a chat request classifies a section (`semantic`). The only other
     question processing asks is the line-item mapping, which wants JSON."""
     return b'"json_object"' not in body
+
+
+# What only a request has that asks whether Azure answers at all, as it stands in the body.
+# One entry for each step that makes such a check.
+_CHECKS: Final = (json.dumps(f"Heading: {CHECK_HEADING}\n\n").encode(),)
+
+
+def is_check(body: bytes) -> bool:
+    return any(text in body for text in _CHECKS)
 
 
 @dataclass
@@ -129,6 +139,9 @@ class FakeAzure:
         # Apart, because their steps run side by side.
         self.labels = Questions()
         self.mappings = Questions()
+        # Of no section or line, and made as often as a step needs one. Not in
+        # `chat_requests` and `chat_calls`.
+        self.checks = Questions()
         # Vector id -> the item upserted. Replaced, never changed, on a write, so
         # it can be read while a worker writes.
         self.vectors: dict[str, dict[str, object]] = {}
@@ -166,6 +179,8 @@ class FakeAzure:
         return self.labels.answered + self.mappings.answered
 
     def _questions(self, body: bytes) -> Questions:
+        if is_check(body):
+            return self.checks
         return self.labels if asks_for_a_label(body) else self.mappings
 
     def vectors_of(self, doc_id: str) -> set[str]:
@@ -235,7 +250,7 @@ class FakeAzure:
             self._down.clear()
             self.faulted = Counter()
             self.ocr_submits = self.ocr_collects = self.ocr_polls = 0
-            self.labels, self.mappings = Questions(), Questions()
+            self.labels, self.mappings, self.checks = Questions(), Questions(), Questions()
         self._release_all()
 
     async def __aenter__(self) -> Self:

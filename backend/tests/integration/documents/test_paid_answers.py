@@ -6,7 +6,7 @@ test_lost_results.py and test_semantic_stage_failures.py."""
 
 import asyncio
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any
@@ -18,11 +18,13 @@ from sqlalchemy import func, select
 from fdi.infrastructure.db.bounded import BoundedTransactions
 from fdi.infrastructure.db.engine import make_engine
 from fdi.modules.documents import DocumentRepository, StageContext, sweep_lost_steps
-from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, ClassifyResult
-from fdi.modules.documents.models import PaidAnswer, ProcessingRun, StageRun
+from fdi.modules.documents.domain.semantic import CHECK_HEADING, CLASSIFY_PROMPT, ClassifyResult
+from fdi.modules.documents.models import PaidAnswer, ProcessingRun, ServiceHealth, StageRun
+from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
+from fdi.modules.documents.repositories.health import HealthRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.modules.jobs import LeaseThread
@@ -40,6 +42,7 @@ from tests.unit.documents.test_failures import from_openai, given_up
 
 pytestmark = pytest.mark.integration
 
+NO_BREAKERS = RetryRules(breakers=BreakerRules(enabled=False))
 COST = Decimal("0.3325")  # of one call: (1000 * 2.5 + 100 * 10) / 1e6 USD, at 95 INR
 
 
@@ -85,12 +88,14 @@ class Labelled(Processed):
         self.services: dict[str, object] = {"semantic": self.client}
 
     async def deliver(self, stage: str, *, lease_seconds: int = 120,  # type: ignore[override]
-                      database_url: str | None = None) -> tuple[str, ...]:
+                      database_url: str | None = None,
+                      rules: RetryRules = NO_BREAKERS) -> tuple[str, ...]:
         step = (await self.steps(stage))[-1]
         return await asyncio.wait_for(run_step(
             step.id, session_factory=self.sf, store=self.store, registry=self.registry,
             resolver=self.resolver, services=self.services,
             database_url=database_url or self.database_url, lease_seconds=lease_seconds,
+            rules=rules,
         ), timeout=90)
 
     async def label(self, **options: Any) -> StageRun:
@@ -151,6 +156,19 @@ async def report(
     await report.request("ast")
     await report.deliver("ast")
     return report
+
+
+@pytest.fixture(autouse=True)
+async def _every_service_is_there(session_factory: Any) -> AsyncIterator[None]:
+    """Every test of the database shares these rows."""
+    async def clean() -> None:
+        async with session_factory() as s:
+            await s.execute(sqlalchemy.delete(ServiceHealth))
+            await s.commit()
+
+    await clean()
+    yield
+    await clean()
 
 
 def at(heading: str, do: Callable[[], None]) -> Callable[[str], None]:
@@ -415,6 +433,43 @@ async def test_one_call_still_failing_on_the_final_attempt_is_a_gap(report: Labe
     step = await report.label()
     assert (step.attempt, step.status, step.gaps) == (5, "done", {"sections": ["S1"]})
     assert report.client.asked[5:] == ["S1"] * 4
+
+
+async def test_an_outage_in_the_last_attempt_is_waited_out(
+    report: Labelled, session_factory: Any
+) -> None:
+    """Only S1 is left, and the other answers are saved: nothing else would tell it from a
+    section that keeps failing."""
+    async def others(*, failures: int) -> None:
+        """Another Report's step was done, and then so many failed."""
+        async with session_factory() as s:
+            await s.execute(sqlalchemy.delete(ServiceHealth))
+            for _ in range(failures):
+                await HealthRepository(s, BreakerRules()).failed(
+                    Service.AZURE_OPENAI, retry_after=None, error="x")
+            await s.commit()
+
+    report.client.before = at("S1", raising(given_up("timeout")))
+    for attempt in range(1, 5):
+        await others(failures=0)
+        step = await report.label(rules=RetryRules())
+        assert (step.attempt, step.error_kind) == (attempt, "unavailable")
+    assert report.client.asked[5:] == ["S1", CHECK_HEADING] * 3, "the others answered first"
+    assert len(await report.answers()) == 4
+    by_step, cost = await report.charged()
+    assert sorted(by_step.values()) == [1, 1, 1, 4] and cost == 7 * COST
+
+    await others(failures=2)
+    report.client.before = lambda heading: raising(given_up("timeout"))()
+    step = await report.label(rules=RetryRules())
+    assert (step.attempt, step.status, step.gaps) == (5, "failed", None)
+    again = (await report.steps("semantic"))[-1]
+    assert (again.attempt, again.status) == (5, "queued"), "the attempt is not used up"
+
+    await others(failures=0)
+    report.client.before = lambda heading: None
+    step = await report.label(rules=RetryRules())
+    assert (step.attempt, step.status, step.gaps) == (5, "done", None)
 
 
 async def test_more_than_five_percent_failed_stops_semantic(report: Labelled) -> None:
