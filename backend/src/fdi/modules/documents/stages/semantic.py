@@ -18,9 +18,8 @@ A section whose call fails does not fail the whole Report. Azure's content filte
 refuses ordinary paragraphs (POSH, safety incidents, geopolitical risk), and a
 filing has up to 1000+ sections. Such a section is labelled OTHER and named in the
 result's `gaps`. One that fails for now is tried again in the step's next attempt,
-and is a gap only after the last; three in a row are an outage, which never is
-(`CallTally`). If nothing was answered after a failure, one more short question tells
-whether the service is there.
+and is a gap only after the last. An outage never is one: if nothing was answered after
+a failure, one more short question tells whether the service is there (`FailedCalls`).
 
 That degradation is bounded (#58): a run that labelled every section OTHER because
 the provider was down used to be stored for good. At most `max(1, 5% of sections)`

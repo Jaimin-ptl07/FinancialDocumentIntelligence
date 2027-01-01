@@ -39,7 +39,8 @@ class FailedCalls[Item]:
         self._tally.succeeded()
 
     def add(self, item: Item, exc: Exception) -> None:
-        """Raises `CallsFailed` after three temporary failures in a row."""
+        """Raises `CallsFailed` after three temporary failures in a row, unless the service
+        then answers the check. The count starts anew after that."""
         self._record(exc)
         kind = classify(exc, self._stage).kind
         self._of_service = self._of_service or kind in _OF_SERVICE
@@ -50,8 +51,10 @@ class FailedCalls[Item]:
                 error=exc)
         except CallsFailed:
             # Saved answers may lie between them: then each may be at fault itself.
+            asked = self._tally.in_doubt and self._paid.tells_outages
             self.settle()
-            raise
+            if not asked:
+                raise
 
     def settle(self) -> None:
         """An item may be at fault, or the service may have gone away: the others may all

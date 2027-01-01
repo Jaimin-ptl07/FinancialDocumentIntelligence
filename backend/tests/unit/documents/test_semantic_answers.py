@@ -177,14 +177,15 @@ async def test_two_stubborn_sections_stop_their_own_report_only(
 
 
 @pytest.mark.parametrize("report", [60], indirect=True)  # which bear 3 failures
-async def test_three_stubborn_sections_apart_are_no_outage(
+async def test_three_stubborn_sections_apart_become_gaps(
     report: Labelled, health: Health
 ) -> None:
     """From the second attempt on only saved answers lie between them, so they fail in a
-    row. Azure answers the check, so each attempt counts."""
+    row. But Azure answers the check, so it is no outage."""
     report.client.reply = failing("timeout", "S5", "S30", "S55")
     await try_on(report, health)
-    assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "unavailable"
+    assert attempts(report) == [1, 2, 3, 4, 5] and report.ended_as()[-1] == "done"
+    assert report.steps[-1].gaps == {"sections": ["S5", "S30", "S55"]}
     assert report.client.asked[60:] == ["S5", "S30", "S55", CHECK_HEADING] * 4
 
 

@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from fdi.modules.documents import NoSuchRun, ReportBusy
 from fdi.modules.documents.domain.keys import output_hash
-from fdi.modules.documents.models import PaidAnswer, ProcessingRun, StageRun
+from fdi.modules.documents.models import PaidAnswer, ProcessingRun, ServiceHealth, StageRun
 from fdi.modules.extraction.domain.extractor import ExtractResult
 from fdi.modules.facts import FinancialFactService
 from fdi.modules.facts.domain.fog.mapping import CHECK_QUESTION
@@ -125,6 +125,19 @@ class MappedReport(StepWorker):
         key = (await self.steps(stage))[-1].artifact_key
         await asyncio.to_thread(self.store._client.remove_object, self.store._bucket, key)
         assert not await self.store.exists(key)
+
+
+@pytest.fixture(autouse=True)
+async def _every_service_is_there(session_factory: Any) -> AsyncIterator[None]:
+    """Every test of the database shares these rows."""
+    async def clean() -> None:
+        async with session_factory() as s:
+            await s.execute(sa.delete(ServiceHealth))
+            await s.commit()
+
+    await clean()
+    yield
+    await clean()
 
 
 @pytest.fixture

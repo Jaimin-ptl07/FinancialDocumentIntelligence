@@ -255,15 +255,36 @@ async def test_an_outage_is_waited_out_whatever_is_left_to_ask(
     assert report.tags() == WHOLE
 
 
-async def test_three_stubborn_groups_apart_are_no_outage(
+async def test_three_stubborn_groups_apart_become_gaps(
     report: Mapped, health: Health  # noqa: F811
 ) -> None:
-    """From the second attempt on only a saved answer lies between them."""
+    """From the second attempt on only a saved answer lies between them. Azure answers the
+    check, so the others keep their figures."""
     report.model.fails(1, 2, 4, error=given_up("timeout"))
     await try_on(report, health, "fog_mapping")
     assert attempts(report, "fog_mapping") == [1, 2, 3, 4, 5]
-    assert report.ends()[-1] == "unavailable"
+    assert report.ends()[-1] == "done" and report.of("fog_mapping")[-1].gaps == gap(1, 2, 4)
+    assert report.tags() == {"li:3:0": "C3", "li:5:0": "TCEXP"}
+    assert report.queued() == ["fog_reason"]
     assert report.model.asked == [1, 2, 3, 4, CHECK] + [1, 2, 4, CHECK] * 4
+
+
+async def test_the_count_starts_anew_after_an_answered_check(
+    report: Mapped, health: Health  # noqa: F811
+) -> None:
+    report.model.fails(*GROUPS, error=given_up("timeout"))
+    await report.deliver("fog_mapping", rules=NO_BREAKERS)
+    assert report.model.asked == [1, 2, 3], "without breakers nothing tells it from an outage"
+    report.model.asked.clear()
+
+    def only_the_check(n: int) -> Mapping[str, object]:
+        if n != CHECK:
+            raise given_up("timeout")
+        return {}
+
+    report.model.reply = only_the_check
+    await report.deliver("fog_mapping")
+    assert report.model.asked == [1, 2, 3, CHECK, 4, CHECK]
 
 
 async def test_a_refusal_is_a_sign_too(report: Mapped, health: Health) -> None:  # noqa: F811

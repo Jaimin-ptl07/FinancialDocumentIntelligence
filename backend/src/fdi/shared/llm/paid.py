@@ -10,7 +10,7 @@ from fdi.shared.llm.call import CallMeta
 from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import UsageAccumulator
 
-# So many temporary failures in a row are an outage, not trouble with single items.
+# So many temporary failures in a row look like an outage, not trouble with single items.
 OUTAGE_AFTER: Final = 3
 
 

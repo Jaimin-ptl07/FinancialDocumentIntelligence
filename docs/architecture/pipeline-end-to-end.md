@@ -462,15 +462,15 @@ step is then done with `gaps: {"sections": [headings]}`, and its Processing run 
 
 A call that fails only for now (429, timeout, 5xx) is asked again in the step's next
 attempt, and becomes a gap only if it still fails in the last. Three such failures in
-a row are an outage (`shared/llm/paid.py::CallTally`): the attempt ends, the last one
-too, and no gap is made of it.
+a row end the attempt, the last one too, and no gap is made of them, unless the service
+then answers the question below (`documents/pipeline/failed_calls.py`).
 
 Saved answers are not calls, so sections that always fail may have no answer between or
 after them, wherever they stand in the Report. Before the attempt fails, or ends with a
 failure that nothing was answered after, the step therefore asks one short question more
 (`CHECK_HEADING`). Answered, if only by a refusal, the sections are at fault: the attempt
-counts. The last one ends with the gaps, or stops the step if three failed in a row or
-more than the limit below. Not answered, Azure is away: the step fails and its breaker
+goes on and counts, and the count of three starts anew. The last one ends with the gaps, or
+stops the step if more failed than the limit below. Not answered, Azure is away: the step fails and its breaker
 (§7.7, "A service that is away") decides. The question is paid for and its answer is not
 saved. It is not asked with the breakers switched off, or when the worker lacked memory.
 
