@@ -7113,6 +7113,99 @@
         ]
       ]
     },
+    "paid_answer": {
+      "columns": [
+        [
+          "id",
+          "VARCHAR(36)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "doc_id",
+          "VARCHAR(36)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "stage_name",
+          "VARCHAR(64)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "request_hash",
+          "VARCHAR(64)",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "answer",
+          "JSON",
+          false,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "created_at",
+          "DATETIME",
+          false,
+          false,
+          "now()",
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "ForeignKeyConstraint",
+          null,
+          [
+            "doc_id"
+          ],
+          [
+            [
+              "document.id"
+            ],
+            "CASCADE",
+            null,
+            null,
+            null
+          ]
+        ],
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "id"
+          ]
+        ],
+        [
+          "UniqueConstraint",
+          "uq_paid_answer_request",
+          [
+            "doc_id",
+            "request_hash",
+            "stage_name"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "processing_run": {
       "columns": [
         [
@@ -8131,6 +8224,98 @@
         ]
       ]
     },
+    "service_health": {
+      "columns": [
+        [
+          "service",
+          "VARCHAR(32)",
+          false,
+          true,
+          null,
+          null,
+          null
+        ],
+        [
+          "state",
+          "VARCHAR(16)",
+          false,
+          false,
+          "closed",
+          "'closed'",
+          null
+        ],
+        [
+          "failures",
+          "INTEGER",
+          false,
+          false,
+          "0",
+          "0",
+          null
+        ],
+        [
+          "retry_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "cooldown_seconds",
+          "FLOAT",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "unavailable_since",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "test_step_id",
+          "VARCHAR(36)",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "last_error",
+          "TEXT",
+          true,
+          false,
+          null,
+          null,
+          null
+        ]
+      ],
+      "constraints": [
+        [
+          "CheckConstraint",
+          "ck_service_health_state",
+          [],
+          "state IN ('closed','open','testing')"
+        ],
+        [
+          "PrimaryKeyConstraint",
+          null,
+          [
+            "service"
+          ]
+        ]
+      ],
+      "indexes": []
+    },
     "stage_run": {
       "columns": [
         [
@@ -8270,6 +8455,15 @@
         ],
         [
           "dispatched_at",
+          "DATETIME",
+          true,
+          false,
+          null,
+          null,
+          null
+        ],
+        [
+          "owed_since",
           "DATETIME",
           true,
           false,

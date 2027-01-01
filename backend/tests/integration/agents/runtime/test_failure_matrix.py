@@ -267,6 +267,7 @@ async def test_minio_down_means_nothing_is_verified_without_its_evidence(
     assert claims["qualitative"] != "verified"
 
 
+@pytest.mark.usefixtures("stub_fdi_env")  # the sweep reads the lease of steps
 async def test_postgres_down_mid_run_publishes_nothing_and_the_run_resumes(
     scenario, session_factory, store, user_id, acme, postgres_url
 ) -> None:

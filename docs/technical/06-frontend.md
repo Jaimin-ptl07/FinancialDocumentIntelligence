@@ -309,7 +309,7 @@ top bar, the command palette and the shortcuts dialog.
 | `comparison.ts` | The comparison table built from an answer's verified figure Claims |
 | `answerExport.ts` | An answer as Markdown with numbered sources, and its verified figures as CSV |
 | `filings.ts` | Report types, CIN validation/normalisation, Fiscal-year guessing and grouping |
-| `stages.ts` | Client copy of the stage DAG (21 stages, terminal `fog_reason`), used by `AddFilingDrawer` to show progress. It does not list the backend's `issuer` stage |
+| `stages.ts` | Client copy of the stage DAG (21 stages, terminal `fog_reason`), used by `AddFilingDrawer` to show progress. It does not list the backend's `issuer`, `company_link` and `facts` stages, and the drawer does not count them |
 | `fog.ts` | Never-throwing readers over the three FOG artifacts (basis choice, facts, contested, unmapped, health) |
 | `extraction.ts`, `schemaDraft.ts` | Extraction run helpers; local schema-draft editing |
 | `audit.ts` | Audit log filters and URL state |

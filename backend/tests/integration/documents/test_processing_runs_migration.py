@@ -82,3 +82,21 @@ def test_old_rows_survive_the_migration_both_ways(own_database: str) -> None:
         ("done", "done", 3, "ih"), ("failed", "failed", 1, "ih"), ("lost1", "failed", 1, "ih"),
         ("lost2", "failed", 1, "ih"), ("owed", "failed", 0, "")]
     command.upgrade(alembic, "0041")
+
+
+def test_the_breakers_can_be_taken_back(own_database: str) -> None:
+    """0043 on a database with a step in it, up, down and up again."""
+    alembic = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(alembic, "0042")
+    _execute(
+        own_database,
+        "INSERT INTO document (id) VALUES ('d')",
+        "INSERT INTO stage_run (id, doc_id, stage_name, status) "
+        "VALUES ('s', 'd', 'ocr', 'queued')")
+    command.upgrade(alembic, "0043")
+    _execute(own_database, "INSERT INTO service_health (service) VALUES ('azure_ocr')")
+    assert _execute(own_database, "SELECT state, failures FROM service_health") == [
+        {"state": "closed", "failures": 0}]
+    command.downgrade(alembic, "0042")
+    command.upgrade(alembic, "0043")
+    assert _execute(own_database, "SELECT owed_since FROM stage_run") == [{"owed_since": None}]

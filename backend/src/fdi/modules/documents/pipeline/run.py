@@ -44,6 +44,7 @@ from fdi.modules.documents.domain.keys import (
 )
 from fdi.modules.documents.domain.schema import validate_finite
 from fdi.modules.documents.models import Document
+from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, stage_gaps
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver, RunHistory
 from fdi.modules.documents.pipeline.stage import Stage, StageContext
@@ -62,6 +63,14 @@ log = structlog.get_logger(__name__)
 # the Report -- so its model calls are a complete trace, not orphan spans.
 # Other stages get no root: a trace per OCR or chunking run would be noise.
 LLM_STAGES: Final = frozenset({"semantic", "fog_mapping"})
+
+# The stages that Azure charges for.
+PAID_STAGES: Final = LLM_STAGES | {"ocr"}
+
+# Those that save every answer as it arrives (`services/paid_calls.py`), so their result
+# can be made again from these at no cost. A stage belongs here only if each of its paid
+# calls goes through `services["paid_calls"]`.
+SAVED_ANSWER_STAGES: Final = frozenset({"semantic"})
 
 # How often a delivery looks again at a claim that is about to be released.
 CLAIM_POLL_SECONDS: Final = 0.05
@@ -89,6 +98,18 @@ class StageInput:
     artifacts: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class StageOutput:
+    """`gaps`: what the result is missing, when the stage can tell."""
+
+    output_hash: str
+    gaps: Mapping[str, object] | None = None
+
+    @classmethod
+    def of(cls, stage: Stage, body: object) -> "StageOutput":
+        return cls(output_hash(body), stage_gaps(stage, body))
+
+
 @dataclass
 class BodyUsage:
     """What one run of a body was charged for."""
@@ -114,12 +135,14 @@ async def body_services(
 
 async def stage_input(
     s: AsyncSession, stage: Stage, doc_id: str, history: RunHistory,
-    services: Mapping[str, object],
+    services: Mapping[str, object], *, run_id: str,
 ) -> StageInput:
-    """Every dependency must have a completed run in `history`."""
+    """Every dependency must have a completed run in `history`. Only an effect may lack
+    one, of another effect, and the result of each of its runs is stored apart."""
     artifacts: dict[str, str] = {}
+    effect = is_effect(stage)
     if stage.deps:
-        current = {d: history[d][-1] for d in stage.deps}
+        current = {d: history[d][-1] for d in stage.deps if not effect or history.get(d)}
         artifacts = {d: r.artifact_key for d, r in current.items()}
         input_hash = derived_input_hash([r.output_hash for r in current.values()])
     else:
@@ -135,13 +158,14 @@ async def stage_input(
                     error=repr(exc))
     if material:
         input_hash = derived_input_hash([input_hash, material])
+    stored_as = derived_input_hash([input_hash, run_id]) if effect else input_hash
     return StageInput(
-        input_hash, artifact_key(doc_id, stage.name, stage.version, input_hash), artifacts)
+        input_hash, artifact_key(doc_id, stage.name, stage.version, stored_as), artifacts)
 
 
-async def stored_output(store: ArtifactStore, key: str) -> str | None:
-    """The hash of the result already stored under `key`, if there is one."""
-    return output_hash(await store.get_json(key)) if await store.exists(key) else None
+async def stored_output(store: ArtifactStore, stage: Stage, key: str) -> StageOutput | None:
+    """The result already stored under `key`, if there is one."""
+    return StageOutput.of(stage, await store.get_json(key)) if await store.exists(key) else None
 
 
 async def execute_body(
@@ -149,8 +173,8 @@ async def execute_body(
     session_factory: async_sessionmaker[AsyncSession], store: ArtifactStore,
     services: Mapping[str, object], usage: BodyUsage,
     before_store: Callable[[], Awaitable[None]] | None = None,
-) -> str:
-    """Run the stage and store its result; returns the result's hash. `before_store`
+) -> StageOutput:
+    """Run the stage and store its result. `before_store`
     may raise to keep the result from being stored. What the body was charged for is in
     `usage` even when storing its result fails."""
 
@@ -205,7 +229,7 @@ async def execute_body(
         await before_store()
     await store.put_json(source.key, body)
     usage.duration_ms = elapsed_ms()  # with the storing, once that is done
-    return output_hash(body)
+    return StageOutput.of(stage, body)
 
 
 async def record_usage(
@@ -250,6 +274,8 @@ async def run_stage(
     stage = registry.get(stage_name)
     usage = BodyUsage()
     svcs = await body_services(stage_name, services, usage)
+    if is_effect(stage):
+        svcs |= EffectAccess(session_factory, store).as_services()
 
     while True:
         async with session_factory() as claim:
@@ -268,7 +294,7 @@ async def run_stage(
                     log.info("stage.waiting_on_dependencies", doc_id=doc_id,
                              stage=stage_name, waiting_on=waiting, repairs=repairs)
                     return repairs
-                source = await stage_input(s, stage, doc_id, history, svcs)
+                source = await stage_input(s, stage, doc_id, history, svcs, run_id=run_id)
 
                 # 2. claim the run. A fan-in stage is dispatched once per dependency
                 # edge, and a cache hit re-dispatches its successors, so two
@@ -323,7 +349,7 @@ async def _run_claimed(
             await s.commit()
 
     # 3. cache hit: record and skip the body. Cache miss: run, validate, store, record.
-    output = await stored_output(store, source.key)
+    output = await stored_output(store, stage, source.key)
     if output is None:
         try:
             output = await execute_body(
@@ -338,6 +364,6 @@ async def _run_claimed(
             raise
         await save_usage()
     async with session_factory() as s:
-        await RegistryRepository(s).finish_run(run_id, output, source.key)
+        await RegistryRepository(s).finish_run(run_id, output.output_hash, source.key)
         await s.commit()
     return resolver.successors(stage.name)

@@ -16,6 +16,9 @@ same way everywhere.
   `max_model_retries`) for its calls; each retry spends one, and an empty
   budget gives up instead of retrying. Outside a run there is no run budget,
   only `max_attempts`.
+* **A check before each request:** a caller may bind one (`before_each_send`).
+  It runs after the wait, and what it raises ends the call as it is: a step
+  that lost its lease meanwhile sends nothing more.
 * **Usage for every attempt:** `attempts` is returned with the result's
   usage (`LlmCallUsage.attempts`) and recorded in the ledger; each failed
   attempt is logged and counted on the call's span.
@@ -38,7 +41,8 @@ import json
 import random
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Final, TypeVar
@@ -133,6 +137,20 @@ def reset_retry_budget(token: object) -> None:
 
 def current_retry_budget() -> RetryBudget | None:
     return _run_budget.get()
+
+
+_before_send: ContextVar[Callable[[], None] | None] = ContextVar("fdi_model_before_send",
+                                                                default=None)
+
+
+@contextmanager
+def before_each_send(check: Callable[[], None]) -> Iterator[None]:
+    """Have `check` run just before every request this thread sends."""
+    token = _before_send.set(check)
+    try:
+        yield
+    finally:
+        _before_send.reset(token)
 
 
 def classify(exc: BaseException) -> str | None:
@@ -235,7 +253,10 @@ class ModelCallPolicy:
                     duration_ms=int((time.perf_counter() - start) * 1000),
                     trace_id=trace_id, span_id=span_id)
 
+            check = _before_send.get()
             while True:
+                if check is not None:
+                    check()
                 attempts += 1
                 try:
                     result = fn()

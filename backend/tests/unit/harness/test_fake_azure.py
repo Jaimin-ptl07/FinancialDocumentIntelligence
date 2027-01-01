@@ -7,6 +7,7 @@ loop that started the fake is stopped while they run: the fake must still answer
 import asyncio
 import time
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -15,13 +16,19 @@ from azure.core.exceptions import AzureError, HttpResponseError
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, ModelCallPolicy
 from fdi.infrastructure.ocr.azure import AzureOcrClient
 from fdi.modules.documents.domain.ocr_schema import normalize_ocr
-from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, SectionType
+from fdi.modules.documents.domain.semantic import CHECK_HEADING, CLASSIFY_PROMPT, SectionType
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
 from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
 from fdi.shared.llm.call import Operation
-from tests.harness.processing.fake_azure import FakeAzure, Reply
+from tests.harness.processing import stand_ins
+from tests.harness.processing.fake_azure import (
+    FakeAzure,
+    Reply,
+    UnusedReplies,
+    asks_for_a_label,
+)
 from tests.harness.processing.report import REPORT_PDF
 from tests.harness.processing.stand_ins import HashEmbedder, HttpVectorStore
 
@@ -277,3 +284,225 @@ async def test_a_caller_that_dies_mid_call_is_not_a_bug_in_the_fake() -> None:
             writer.transport.abort()
         await asyncio.sleep(0.5)
         assert fake.vectors == {}
+
+
+# --- faults that last, and replies nobody took --------------------------------
+
+
+def _ask(azure: FakeAzure, content: bytes = b"{}", timeout: float = 10) -> httpx.Response:
+    return httpx.post(f"{_local(azure)}/openai/deployments/gpt/chat/completions",
+                      content=content, timeout=timeout)
+
+
+def test_a_service_stays_down_until_it_is_put_up_again(azure: FakeAzure) -> None:
+    azure.down("vectors")
+    store = HttpVectorStore(f"{_local(azure)}/vectors")
+
+    for _ in range(3):
+        with pytest.raises(VectorStoreUnreachable):
+            store.upsert([_item("s0")])
+    assert azure.vectors == {}
+    assert azure.faulted["vectors"] == 3
+    assert _ask(azure).status_code == 200  # the others work
+
+    azure.up("vectors")
+    assert store.upsert([_item("s0")]) == {"upserted": 1}
+
+
+def test_a_service_can_be_down_in_a_given_way(azure: FakeAzure) -> None:
+    azure.down("chat", Reply(status=429, retry_after="90"))
+
+    for _ in range(2):
+        refused = _ask(azure)
+        assert (refused.status_code, refused.headers["retry-after"]) == (429, "90")
+    assert azure.chat_calls == []
+
+
+def test_ocr_that_is_down_also_refuses_to_report_progress(azure: FakeAzure) -> None:
+    azure.delay("ocr", 60)
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
+    azure.down("ocr")
+
+    assert httpx.get(submitted.headers["operation-location"]).status_code == 503
+
+
+def test_a_caller_asking_for_an_unfinished_ocr_is_counted(azure: FakeAzure) -> None:
+    azure.delay("ocr", 60)
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
+    assert azure.ocr_polls == 0
+
+    httpx.get(submitted.headers["operation-location"])
+    assert azure.ocr_polls == 1
+
+
+def test_a_held_call_is_counted_and_answered_when_released(azure: FakeAzure) -> None:
+    azure.hold("chat")
+    with ThreadPoolExecutor() as pool:
+        held = pool.submit(_ask, azure)
+        deadline = time.monotonic() + 5
+        while not azure.chat_calls:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        time.sleep(0.2)
+        assert not held.done()
+
+        azure.release("chat")
+        assert held.result(timeout=5).status_code == 200
+
+
+def test_a_delay_can_be_for_section_labels_only(azure: FakeAzure) -> None:
+    azure.delay("chat", 60, only=asks_for_a_label)
+
+    assert _ask(azure, b'{"response_format": {"type": "json_object"}}').status_code == 200
+    with pytest.raises(httpx.ReadTimeout):
+        _ask(azure, timeout=0.2)
+
+
+def test_a_hold_can_be_for_section_labels_only(azure: FakeAzure) -> None:
+    azure.hold("chat", only=asks_for_a_label)
+    assert _ask(azure, b'{"response_format": {"type": "json_object"}}').status_code == 200
+    with pytest.raises(httpx.ReadTimeout):
+        _ask(azure, timeout=0.2)
+
+
+def test_a_refused_question_is_known_but_not_paid_for(azure: FakeAzure) -> None:
+    azure.script("chat", Reply(status=503))
+    for _ in range(2):
+        _ask(azure)
+    assert len(azure.chat_requests) == 2
+    assert len(set(azure.chat_requests)) == 1
+    assert len(azure.chat_calls) == 1
+
+
+def test_one_reply_can_be_late(azure: FakeAzure) -> None:
+    azure.script("ocr", Reply(drop="after", wait=0.5))
+    started = time.monotonic()
+
+    with pytest.raises(httpx.TransportError):
+        httpx.post(f"{_local(azure)}/documentintelligence/documentModels/m:analyze",
+                   content=REPORT_PDF)
+    assert time.monotonic() - started >= 0.5
+    assert azure.ocr_submits == 1
+
+
+def test_an_answer_can_kill_the_worker_that_reads_it(
+    azure: FakeAzure, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deaths: list[str] = []
+    monkeypatch.setattr(stand_ins, "die", lambda: deaths.append("killed"))
+    azure.script("vectors", Reply(kill_caller=True))
+    store = HttpVectorStore(f"{_local(azure)}/vectors")
+
+    store.upsert([_item("s0")])
+    assert deaths == ["killed"]
+    store.upsert([_item("s0")])
+    assert deaths == ["killed"]
+
+
+def test_only_the_vector_store_can_kill_its_caller(azure: FakeAzure) -> None:
+    with pytest.raises(ValueError, match="only the vector store"):
+        azure.script("chat", Reply(kill_caller=True))
+
+
+@pytest.mark.parametrize("status", [400, 404, 422])
+def test_a_refusal_of_the_vector_store_is_not_an_outage(azure: FakeAzure, status: int) -> None:
+    azure.script("vectors", Reply(status=status))
+
+    with pytest.raises(httpx.HTTPStatusError):
+        HttpVectorStore(f"{_local(azure)}/vectors").upsert([_item("s0")])
+
+
+def test_the_vectors_of_one_report_are_given_by_chunk(azure: FakeAzure) -> None:
+    HttpVectorStore(f"{_local(azure)}/vectors").upsert(
+        [_item("s0"), _item("t1"), _item("s0", "d10")])
+
+    assert azure.vectors_of("d1") == {"s0", "t1"}
+
+
+def test_a_reset_forgets_faults_and_counts_but_not_what_is_stored(azure: FakeAzure) -> None:
+    HttpVectorStore(f"{_local(azure)}/vectors").upsert([_item("s0")])
+    _ask(azure)
+    azure.script("chat", Reply(status=503))
+    azure.down("vectors")
+    azure.delay("chat", 60)
+
+    azure.reset()
+
+    assert _ask(azure).status_code == 200
+    assert len(azure.chat_calls) == 1
+    assert azure.faulted == {}
+    assert azure.vectors_of("d1") == {"s0"}
+
+
+async def test_a_scripted_reply_nobody_took_fails_the_scenario() -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake:
+            fake.script("chat", Reply(status=429), Reply(status=429))
+            _ask(fake)
+    assert failed.group_contains(UnusedReplies, match="chat: 1")
+
+
+async def test_replies_cleared_on_purpose_do_not_fail_the_scenario() -> None:
+    async with FakeAzure() as fake:
+        fake.script("chat", Reply(status=429))
+        with pytest.raises(UnusedReplies):
+            fake.check_script_used()
+        fake.clear_script()
+        fake.check_script_used()
+
+
+@pytest.mark.parametrize("method", ["PUT", "PATCH", "HEAD"])
+async def test_a_method_the_fake_does_not_know_fails_the_scenario(method: str) -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake, httpx.AsyncClient() as client:
+            answer = await client.request(method, f"{_local(fake)}/vectors")
+            assert answer.status_code == 404
+    assert failed.group_contains(LookupError, match=f"{method} /vectors")
+
+
+# --- section labels and line mappings, which run side by side ----------------
+
+_LABEL, _MAPPING = b'{"q": "label"}', b'{"response_format": {"type": "json_object"}}'
+
+
+def test_labels_and_mappings_are_counted_apart(azure: FakeAzure) -> None:
+    azure.script("chat", Reply(status=503))
+    for body in (_MAPPING, _MAPPING, _LABEL):
+        _ask(azure, body)
+
+    assert (len(azure.mappings.asked), len(azure.mappings.answered)) == (2, 1)
+    assert azure.mappings.faulted == 1
+    assert (len(azure.labels.asked), len(azure.labels.answered)) == (1, 1)
+    assert azure.labels.faulted == 0
+    assert len(azure.chat_calls) == 2
+
+
+def test_a_check_is_no_section(azure: FakeAzure) -> None:
+    """Asked as the product does, with the section's own heading in one and not the other."""
+    client = AzureOpenAIClient(**_openai(azure))  # type: ignore[arg-type]
+    azure.script("chat", Reply(status=503))
+    for heading, text in ((CHECK_HEADING, ""), (CHECK_HEADING, "a text"), ("Notes", "")):
+        client.classify(heading, text, meta=CLASSIFY, system=CLASSIFY_PROMPT.text)
+
+    assert (len(azure.checks.asked), len(azure.checks.answered)) == (2, 1)
+    assert (azure.checks.faulted, azure.labels.faulted) == (1, 0)
+    assert len(azure.labels.answered) == 2
+    assert azure.chat_requests == azure.chat_calls == azure.labels.answered
+    azure.reset()
+    assert azure.checks.asked == []
+
+
+def test_only_one_kind_of_question_can_be_down(azure: FakeAzure) -> None:
+    azure.down("chat", Reply(status=503), only=asks_for_a_label)
+    assert _ask(azure, _MAPPING).status_code == 200
+    assert _ask(azure, _LABEL).status_code == 503
+
+
+async def test_a_mistake_is_raised_once_by_the_scenario_it_belongs_to() -> None:
+    async with FakeAzure() as azure:
+        azure.mistake(LookupError("no such request"))
+        with pytest.raises(ExceptionGroup, match="the fake Azure itself failed"):
+            azure.check_mistakes()
+        azure.check_mistakes()
