@@ -13,6 +13,9 @@ from fdi.core.config import Settings
 from fdi.infrastructure.db.errors import may_pass
 from fdi.infrastructure.llm import model_policy
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, retry_after_seconds
+from fdi.modules.documents.domain.health import LONGEST_RETRY_AFTER as LONGEST_RETRY_AFTER
+from fdi.modules.documents.domain.health import BreakerRules as BreakerRules
+from fdi.modules.documents.domain.health import Service as Service
 
 
 class FailureKind(StrEnum):
@@ -34,13 +37,6 @@ class FailureKind(StrEnum):
     OUTDATED_INPUT = "outdated_input"
 
 
-class Service(StrEnum):
-    AZURE_OCR = "azure_ocr"
-    AZURE_OPENAI = "azure_openai"
-    OBJECT_STORE = "object_store"
-    VECTOR_STORE = "vector_store"
-
-
 class StepFailure(Exception):
     """For a stage that knows itself what kind of failure this is."""
 
@@ -52,26 +48,26 @@ class StepFailure(Exception):
 
 @dataclass(frozen=True)
 class Failure:
-    """`detail` is the technical text, for admins only."""
+    """`detail` is the technical text, for admins only. `answered`: the service was there
+    and turned down or failed this one request, which says nothing about the next."""
 
     kind: FailureKind
     service: Service | None
     retry_after: float | None
     detail: str
+    answered: bool = False
 
 
 # --- how often, and after how long ------------------------------------------------
 
 BACKOFF_FACTOR: Final = 4
-# No service is waited for longer than an outage may last (spec §5.3), whatever it asks.
-LONGEST_RETRY_AFTER: Final = 24 * 3600.0
 
 
 @dataclass(frozen=True)
 class RetryRules:
     """`attempts`: how often a step may fail in each way before it stops; a kind that is
     not named is not tried again. `total` bounds a step that fails now in one way, now in
-    another."""
+    another. What fails because a service is away is not counted: see `breakers`."""
 
     attempts: Mapping[FailureKind, int] = field(default_factory=lambda: {
         FailureKind.RATE_LIMITED: 5,
@@ -85,6 +81,7 @@ class RetryRules:
     total: int = 8
     first_wait: float = 30.0
     longest_wait: float = 900.0
+    breakers: BreakerRules = field(default_factory=BreakerRules)
 
     @classmethod
     def from_settings(cls, settings: Settings) -> Self:
@@ -101,6 +98,15 @@ class RetryRules:
             total=settings.step_max_attempts,
             first_wait=settings.step_retry_first_wait_seconds,
             longest_wait=settings.step_retry_longest_wait_seconds,
+            breakers=BreakerRules(
+                enabled=settings.circuit_breakers_enabled,
+                failures=settings.circuit_breaker_failures,
+                long_wait=settings.circuit_breaker_long_wait_seconds,
+                first_cooldown=settings.circuit_breaker_first_cooldown_seconds,
+                longest_cooldown=settings.circuit_breaker_longest_cooldown_seconds,
+                longest_outage=settings.circuit_breaker_longest_outage_seconds,
+                test_lost_after=settings.step_resend_after_seconds,
+            ),
         )
 
 
@@ -130,6 +136,7 @@ class _Cause:
     kind: FailureKind
     service: Service | None = None
     retry_after: float | None = None
+    answered: bool = False
 
 
 def classify(exc: BaseException, stage: str) -> Failure:
@@ -138,7 +145,7 @@ def classify(exc: BaseException, stage: str) -> Failure:
     known = (cause for e in _chain(exc) if (cause := _recognise(e, stage)) is not None)
     cause = next(known, _Cause(FailureKind.CODE_ERROR))
     detail = str(exc) if isinstance(exc, StepFailure) else repr(exc)
-    return Failure(cause.kind, cause.service, cause.retry_after, detail)
+    return Failure(cause.kind, cause.service, cause.retry_after, detail, cause.answered)
 
 
 def missing_object(exc: BaseException) -> str | None:
@@ -186,8 +193,10 @@ def _recognise(exc: BaseException, stage: str) -> _Cause | None:
         return _object_store(exc)
     if _comes_from(exc, "urllib3"):  # which only the store's client lets through
         return _Cause(FailureKind.UNAVAILABLE, Service.OBJECT_STORE)
-    if _comes_from(exc, "pymilvus") or _is_a(exc, "VectorStoreUnreachable"):
+    if _is_a(exc, "VectorStoreUnreachable"):
         return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE)
+    if _comes_from(exc, "pymilvus"):  # the store's client reports an outage as the above
+        return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE, answered=True)
     if may_pass(exc) or isinstance(exc, ConnectionError | TimeoutError) or (
             _comes_from(exc, "httpx") and _is_a(exc, "TransportError")) or (
             # The embedding model could not be fetched, which happens once per machine.
@@ -231,7 +240,8 @@ def _azure_ocr(exc: BaseException, stage: str) -> _Cause | None:
     gave_up = status < 400 and "internal" in str(
         getattr(getattr(exc, "error", None), "code", "")).lower()
     if gave_up or status == 408 or status >= 500:
-        return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR, retry_after_seconds(exc))
+        return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR, retry_after_seconds(exc),
+                      answered=gave_up)
     return _Cause(FailureKind.REFUSED, Service.AZURE_OCR)
 
 
@@ -243,7 +253,9 @@ def _object_store(exc: BaseException) -> _Cause:
     code = getattr(exc, "code", None)
     kind = (FailureKind.MISSING_INPUT if code in _NOT_THERE
             else FailureKind.REFUSED if code in _WRONG_KEY else FailureKind.UNAVAILABLE)
-    return _Cause(kind, Service.OBJECT_STORE)
+    status = getattr(getattr(exc, "response", None), "status", None)
+    return _Cause(kind, Service.OBJECT_STORE,
+                  answered=isinstance(status, int) and 400 <= status < 500)
 
 
 # --- what people are told ---------------------------------------------------------

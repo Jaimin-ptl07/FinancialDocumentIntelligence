@@ -232,7 +232,7 @@ def test_a_service_is_never_asked_sooner_than_it_said() -> None:
 
 def test_the_settings_hold_the_same_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     values = {name: f.default for name, f in Settings.model_fields.items()
-              if name.startswith("step_")}
+              if name.startswith(("step_", "circuit_breaker"))}
     assert RetryRules.from_settings(SimpleNamespace(**values)) == RetryRules()  # type: ignore[arg-type]
     values["step_attempts_timed_out"] = 4
     rules = RetryRules.from_settings(SimpleNamespace(**values))  # type: ignore[arg-type]
