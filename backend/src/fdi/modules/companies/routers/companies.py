@@ -11,7 +11,6 @@ UX2 (#83): a Company is also where Reports are uploaded (`POST
 from datetime import datetime
 from typing import Literal
 
-import structlog
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,12 +49,17 @@ from fdi.modules.companies.services.reports import (
     CompanySummary,
     IdentifierView,
 )
-from fdi.modules.documents import DocumentRepository, StoreDep
+from fdi.modules.documents import (
+    DispatcherDep,
+    DocumentRepository,
+    ResolverDep,
+    StoreDep,
+    request_processing,
+)
 from fdi.modules.documents.models import Document
 from fdi.modules.identity import CurrentUserDep
 from fdi.modules.jobs import (
     UPLOADS,
-    DispatcherDep,
     RateLimitsDep,
     admit_upload,
     refund,
@@ -64,7 +68,6 @@ from fdi.modules.jobs import (
 from fdi.observability.correlation import CorrelationIdDep
 
 router = APIRouter(prefix="/companies", tags=["companies"])
-log = structlog.get_logger(__name__)
 
 
 class CompanySummaryOut(CompanyOut):
@@ -342,6 +345,7 @@ async def upload_report(
     session_factory: SessionFactoryDep,
     store: StoreDep,
     limits: RateLimitsDep,
+    resolver: ResolverDep,
     dispatcher: DispatcherDep,
     correlation_id: CorrelationIdDep,
     response: Response,
@@ -376,7 +380,7 @@ async def upload_report(
     # Metered only once the upload is acceptable: a 415/413 costs nothing.
     quota = await admit_upload(limits, invitee_id)
 
-    async def audit(s: AsyncSession, doc: Document) -> None:
+    async def record_and_request(s: AsyncSession, doc: Document) -> None:
         record_audit(
             s, action="report.uploaded", path=AuditPath.FILINGS, subject_type="report",
             subject_id=doc.id, company_id=company_id, user_id=invitee_id,
@@ -388,13 +392,16 @@ async def upload_report(
                      "fiscal_year": fy, "report_type": report_type,
                      "replaces": replaces},
         )
+        # Commits with the Report: none is stored that nobody will read.
+        await request_processing(s, resolver, doc_id=doc.id, from_stage="ocr",
+                                 requested_by=invitee_id, correlation_id=correlation_id)
 
     try:
         upload = await upload_into_company(
             pdf=data, filename=file.filename or "upload.pdf", company_id=company_id,
             invitee_id=invitee_id, fiscal_year=fy, report_type=report_type,
             replaces=replaces or None, session_factory=session_factory, store=store,
-            on_created=audit,
+            on_created=record_and_request,
         )
     except (CompanyCurationError, FiledElsewhere) as exc:
         await refund(limits, UPLOADS, invitee_id, window_start=quota.window_start)
@@ -404,20 +411,15 @@ async def upload_report(
         raise
     set_quota_headers(response, quota)
 
-    started = False
     if upload.created:
-        try:
-            dispatcher.dispatch(upload.doc.id, "ocr", correlation_id)
-            started = True
-        except Exception as exc:  # noqa: BLE001 -- the Report is stored either way
-            log.warning("filings.ingest_dispatch_failed", doc_id=upload.doc.id, error=repr(exc))
+        await dispatcher.flush()
     else:
         response.status_code = status.HTTP_200_OK
     report = await CompanyRegistry(session, store).report(upload.doc.id)
     if report is None:  # deleted between the upload and this read
         raise HTTPException(status_code=404, detail=f"report {upload.doc.id} not found")
     return CompanyUploadOut(
-        report=report_out(report), created=upload.created, ingestion_started=started
+        report=report_out(report), created=upload.created, ingestion_started=upload.created
     )
 
 
@@ -439,8 +441,8 @@ async def delete_report(
         raise HTTPException(
             status_code=404, detail=f"company {company_id} has no report {doc_id}"
         )
-    filename, doc_key, version, fiscal_year = (
-        doc.filename, doc.doc_key, doc.version, doc.fiscal_year)
+    filename, doc_key, version, fiscal_year, checksum = (
+        doc.filename, doc.doc_key, doc.version, doc.fiscal_year, doc.checksum)
     await erase_report(session, doc=doc, store=store, services=erase_services)
     record_audit(
         session, action="report.deleted", path=AuditPath.FILINGS, subject_type="report",
@@ -448,9 +450,9 @@ async def delete_report(
         actor_kind=ActorKind.USER,
         summary=f"deleted {filename or doc_id} (version {version} of {doc_key})",
         details={"filename": filename, "doc_key": doc_key, "version": version,
-                 "fiscal_year": fiscal_year},
+                 "fiscal_year": fiscal_year, "checksum": checksum},
     )
     await session.commit()
     await after_erase(session, doc_id=doc_id, store=store, company_id=company_id,
-                      services=erase_services)
+                      checksum=checksum, services=erase_services)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

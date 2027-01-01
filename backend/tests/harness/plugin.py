@@ -1,13 +1,15 @@
 """The harness's pytest plugin: the `scenario` fixture and the report.
 
-    pytest -m harness --harness-report eval-runs/failure-matrix.json
+    pytest -m harness --harness-report eval-runs/failure-matrix.json [--harness-epic E2]
 
 Each test marked `harness` takes `scenario`, names the failure-matrix row it
 proves (`scenario.row(...)`), and may time its recovery
-(`with scenario.recovering(): ...`). The outcome (passed / failed / error)
-comes from pytest itself, so a scenario cannot report success it did not
-earn. With `--harness-report`, the session writes every recorded scenario
-as JSON; scripts/failure_matrix.py renders it."""
+(`with scenario.recovering(): ...`) and record numbers (`scenario.measure(...)`).
+The outcome (passed / failed / error) comes from pytest itself, so a scenario
+cannot report success it did not earn. One that fails as its `xfail` mark expects
+counts as failed. `@pytest.mark.harness(epic="E2")` says whose scenario it is.
+With `--harness-report`, the session writes every recorded scenario as JSON;
+scripts/failure_matrix.py renders it."""
 
 from __future__ import annotations
 
@@ -35,6 +37,10 @@ class Scenario:
     recovery_seconds: float | None = None
     duration_seconds: float | None = None
     notes: list[str] = field(default_factory=list)
+    measures: dict[str, float] = field(default_factory=dict)
+    failure: str | None = None
+    # The reason of the `xfail` mark, if the scenario failed as it expects.
+    expected_failure: str | None = None
     _started: float = field(default=0.0, repr=False)
 
     def row(self, id: str, *, fault: str, expected: str, epic: str = "S10") -> None:
@@ -42,6 +48,9 @@ class Scenario:
 
     def note(self, text: str) -> None:
         self.notes.append(text)
+
+    def measure(self, **values: float) -> None:
+        self.measures.update(values)
 
     @contextlib.contextmanager
     def recovering(self) -> Iterator[None]:
@@ -54,12 +63,28 @@ class Scenario:
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--harness-report", default=None,
                      help="write the failure-matrix scenario results to this JSON file")
+    parser.addoption("--harness-epic", default=None,
+                     help="run only the failure-matrix scenarios of this epic")
 
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
-        "markers", "harness: a fault-injection scenario of the failure matrix (#15 / S10)")
+        "markers", "harness(epic='S10'): a fault-injection scenario of the failure matrix "
+                   "(#15 / S10)")
     config.stash[_RESULTS] = []
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    epic = config.getoption("--harness-epic")
+    if epic is None:
+        return
+
+    def belongs(item: pytest.Item) -> bool:
+        mark = item.get_closest_marker("harness")
+        return mark is not None and mark.kwargs.get("epic", "S10") == epic
+
+    config.hook.pytest_deselected(items=[i for i in items if not belongs(i)])
+    items[:] = [i for i in items if belongs(i)]
 
 
 @pytest.fixture
@@ -79,11 +104,19 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):  
     report = yield
     s = item.stash.get(_SCENARIO, None)
     if s is not None and (report.when == "call" or report.outcome != "passed"):
-        if report.when == "call":
-            s.outcome = report.outcome
-        elif report.outcome != "passed":
-            s.outcome = "error"
+        _record(s, report, call)
     return report
+
+
+def _record(s: Scenario, report: pytest.TestReport, call: pytest.CallInfo[None]) -> None:
+    if call.excinfo is None:
+        # A mark that expected a failure fails the test, not the scenario.
+        s.outcome = "passed"
+        return
+    s.outcome = "failed" if report.when == "call" else "error"
+    message = str(call.excinfo.value).partition("\n")[0]
+    s.failure = f"{call.excinfo.typename}: {message}"
+    s.expected_failure = getattr(report, "wasxfail", None)
 
 
 def pytest_sessionfinish(session: pytest.Session) -> None:

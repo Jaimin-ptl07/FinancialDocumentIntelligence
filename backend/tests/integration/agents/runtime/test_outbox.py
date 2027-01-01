@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import text
 
 from fdi.modules.agents.domain.responses import AgentResponse
+from fdi.modules.documents import close_open_steps
 from fdi.modules.jobs import (
     JobRepository,
     OutboxDispatcher,
@@ -33,9 +34,10 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(autouse=True)
-def _boot_registries() -> None:
+def _boot_registries(stub_fdi_env: None) -> None:
     """The worker's composition root registers the outbox's stale sweepers
-    and the job handlers at import (R3.2), as the relay and worker do."""
+    and the job handlers at import (R3.2), as the relay and worker do. The
+    sweeper of Reports' steps reads its lease from Settings."""
     import fdi.workers.composition  # noqa: F401
 
 
@@ -53,7 +55,11 @@ class Recorder:
 
 
 async def _drain(session_factory) -> None:
-    """Earlier tests share this database: publish their leftovers to nowhere."""
+    """Earlier tests share this database: publish their leftovers to nowhere, and
+    leave the sweep no lost step of theirs to count."""
+    async with session_factory() as s:
+        await close_open_steps(s)
+        await s.commit()
     sink = Recorder()
     while await publish_pending(session_factory, OutboxPublisher(agent_run=sink, api_job=sink),
                                 limit=500):

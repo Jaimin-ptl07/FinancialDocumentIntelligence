@@ -24,8 +24,10 @@ they can always be regenerated:
   guarantee, exercised.
 
 Runs in-process (no broker): `docker compose exec api fdi-facts backfill`.
-Nothing here calls a model or Azure. Prints one line per Report to STDOUT;
-exit 0 unless the database is unreachable.
+Nothing here calls a model or Azure. Prints one line per Report to STDOUT,
+`failed` for one whose artifacts cannot be read (its facts stay as they are);
+exit 0 unless the database is unreachable or the taxonomy cannot be read, and then
+nothing is changed.
 """
 
 import argparse
@@ -40,7 +42,12 @@ from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents import DocumentRepository
 from fdi.modules.extraction.services.schema_store import load_schema
-from fdi.modules.facts import FinancialFactService, project_document, read_json_document
+from fdi.modules.facts import (
+    ArtifactUnreadable,
+    FinancialFactService,
+    project_document,
+    read_json_document,
+)
 from fdi.modules.facts.repository import drop_projection
 
 
@@ -74,7 +81,7 @@ async def project(
     try:
         session_factory = make_session_factory(engine)
         store = await _store(settings)
-        schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
+        schema = await _taxonomy(settings, store)
         if doc_ids is None:
             async with session_factory() as s:
                 doc_ids = await DocumentRepository(s).filed_document_ids()
@@ -82,11 +89,15 @@ async def project(
             if dry_run:
                 print(f"{doc_id}\twould project")
                 continue
-            outcome = await project_document(
-                session_factory=session_factory, store=store, doc_id=doc_id,
-                formulas_schema=schema, standard_schema_path=settings.standard_schema_path,
-                force=force,
-            )
+            try:
+                outcome = await project_document(
+                    session_factory=session_factory, store=store, doc_id=doc_id,
+                    formulas_schema=schema, standard_schema_path=settings.standard_schema_path,
+                    force=force,
+                )
+            except ArtifactUnreadable as exc:
+                print(f"{doc_id}\tfailed\t{exc}")
+                continue
             detail = outcome.reason or f"{outcome.observations} observations"
             print(f"{doc_id}\t{outcome.status}\t{detail}")
             if outcome.status == "projected":
@@ -96,7 +107,15 @@ async def project(
     return projected
 
 
+async def _taxonomy(settings: Settings, store: ArtifactStore) -> dict[str, object]:
+    schema, _ = await load_schema(store=store, seed_path=settings.extraction_schema_path)
+    if not schema:
+        raise SystemExit("the taxonomy document could not be read: nothing was changed")
+    return schema
+
+
 async def rebuild(settings: Settings) -> list[str]:
+    await _taxonomy(settings, await _store(settings))  # before the facts are dropped
     engine = make_engine(settings.database_url)
     try:
         async with make_session_factory(engine)() as s:

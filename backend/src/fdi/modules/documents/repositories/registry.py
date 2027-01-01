@@ -7,11 +7,12 @@ from datetime import datetime
 from typing import TypedDict
 
 import sqlalchemy
-from sqlalchemy import Float, case, distinct, func, select
+from sqlalchemy import ColumnElement, Float, case, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.infrastructure.db.bounded import IDLE_LIMIT
 from fdi.modules.documents.domain.run_facts import CompletedRun, RunFacts
-from fdi.modules.documents.models import Document, StageRun
+from fdi.modules.documents.models import Document, ProcessingRun, StageRun
 from fdi.modules.usage import (
     CALL_FAILED,
     CALL_OK,
@@ -105,6 +106,10 @@ class DocumentCostSummary(TypedDict):
     llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
+# What the steps' model calls are recorded as. Nothing else uses these sources.
+_STAGE_OF_SOURCE = {"semantic_classify": "semantic", "fog_mapping": "fog_mapping"}
+
+
 def _began_at() -> sqlalchemy.ColumnElement[datetime]:
     """When a run read its inputs. `created_at` is when it was asked for, which
     for a queued step is earlier; rows from before leases have only that."""
@@ -142,6 +147,10 @@ def _latest_stage_runs() -> sqlalchemy.Subquery:
     ).subquery()
 
 
+def _document_lock(doc_id: str) -> ColumnElement[int]:
+    return func.hashtextextended(f"stage_runs:{doc_id}", 0)
+
+
 class RegistryRepository:
     """Document + stage_run persistence. The caller owns the transaction."""
 
@@ -153,7 +162,8 @@ class RegistryRepository:
         since a forced re-read records another event for the same pages.
         None before OCR has run (or when every read was a cache hit)."""
         count: int | None = await self._s.scalar(
-            select(func.max(OcrUsageEvent.page_count)).where(OcrUsageEvent.doc_id == doc_id)
+            select(func.max(OcrUsageEvent.page_count)).where(
+                OcrUsageEvent.doc_id == doc_id, OcrUsageEvent.uncertain.is_(False))
         )
         return count
 
@@ -161,8 +171,9 @@ class RegistryRepository:
         self._s.add(Document(id=doc_id, checksum=checksum))
         await self._s.flush()
 
-    async def get_document(self, doc_id: str) -> Document | None:
-        return await self._s.get(Document, doc_id)
+    async def get_document(self, doc_id: str, *, fresh: bool = False) -> Document | None:
+        """`fresh`: as committed now, not as this session first saw it."""
+        return await self._s.get(Document, doc_id, populate_existing=fresh)
 
     async def lock_document(self, doc_id: str) -> None:
         """Order this transaction against every other start and finish of a
@@ -172,12 +183,31 @@ class RegistryRepository:
         `DagResolver.unsettled` compares when runs began and finished. Under
         this lock those times (`clock_timestamp()`, read while holding it) are
         the order the transactions really happened in: a run that began after
-        another finished did see its output, and one that began before did not."""
-        await self._s.execute(
-            select(func.pg_advisory_xact_lock(
-                func.hashtextextended(f"stage_runs:{doc_id}", 0)
-            ))
-        )
+        another finished did see its output, and one that began before did not.
+
+        The transaction may not stand idle for longer than `IDLE_LIMIT` from here on: a
+        worker frozen while it holds the lock would stop every other step of the Report."""
+        await self.limit_idling()
+        await self._s.execute(select(func.pg_advisory_xact_lock(_document_lock(doc_id))))
+
+    async def try_lock_document(self, doc_id: str) -> bool:
+        """`lock_document` without waiting. False if another transaction holds it."""
+        await self.limit_idling()
+        return bool(await self._s.scalar(
+            select(func.pg_try_advisory_xact_lock(_document_lock(doc_id)))))
+
+    async def hold_document(self, doc_id: str) -> bool:
+        """Keep the Report from being deleted until the transaction ends, for a write
+        about it without its lock. Waits for a deletion under way; False if it is gone."""
+        return await self._s.scalar(
+            select(Document.id).where(Document.id == doc_id)
+            .with_for_update(read=True, key_share=True)) is not None
+
+    async def limit_idling(self) -> None:
+        """From here on Postgres ends this transaction once it has stood idle for
+        `IDLE_LIMIT`. Ask for it before the first lock that others wait for."""
+        await self._s.execute(select(
+            func.set_config("idle_in_transaction_session_timeout", IDLE_LIMIT, True)))
 
     async def start_run(
         self,
@@ -269,7 +299,12 @@ class RegistryRepository:
     ) -> None:
         """One model call as a client reported it (`usage`) and its caller
         described it (`meta`). With `error_kind` it is a `failed` row: the
-        policy gave up, `usage` is `ModelCallFailed.usage()` (no tokens)."""
+        policy gave up, `usage` is `ModelCallFailed.usage()` (no tokens).
+
+        A call made outside the steps may be for a Report that was deleted meanwhile: it
+        was paid for, so it is recorded without the Report."""
+        if doc_id is not None and stage_run_id is None and not await self.hold_document(doc_id):
+            doc_id = None
         await UsageRepository(self._s).record_llm_usage(
             id, doc_id=doc_id, stage_run_id=stage_run_id, source=source,
             correlation_id=correlation_id, model=usage.model,
@@ -319,16 +354,44 @@ class RegistryRepository:
         """Every completed run of every stage of `doc_id`, oldest first."""
         rows = await self._s.execute(
             select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
-                   _began_at(), StageRun.updated_at)
+                   _began_at(), StageRun.updated_at, StageRun.gaps, StageRun.input_hash,
+                   StageRun.stage_version, StageRun.processing_run_id)
             .where(StageRun.doc_id == doc_id, StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
         history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished in rows:
+        for stage, output, key, began, finished, gaps, input_hash, version, run_id in rows:
             history.setdefault(stage, []).append(
-                CompletedRun(output or "", key, began, finished))
+                CompletedRun(output or "", key, began, finished, gaps, input_hash or "",
+                             version or 0, run_id))
         return history
+
+    async def has_llm_call(self, id: str) -> bool:
+        return await self._s.scalar(
+            select(LlmUsageEvent.id).where(LlmUsageEvent.id == id)) is not None
+
+    async def calls_behind_result(self, doc_id: str, stage_name: str) -> int:
+        """How many model calls were paid for to make the latest completed result of a
+        stage: those of every attempt on the same input, as one goes on where another
+        stopped."""
+        last = (
+            select(StageRun.input_hash, StageRun.stage_version)
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   StageRun.status == "done", StageRun.artifact_key.is_not(None))
+            .order_by(_began_at().desc()).limit(1).subquery())
+        return await self._s.scalar(
+            select(func.count(LlmUsageEvent.id))
+            .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
+            .join(last, (last.c.input_hash == StageRun.input_hash)
+                  & (last.c.stage_version == StageRun.stage_version))
+            .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
+                   LlmUsageEvent.status == CALL_OK)) or 0
+
+    async def processing_plans(self, doc_id: str) -> list[list[str]]:
+        """The steps each Processing run of `doc_id` covers."""
+        return list(await self._s.scalars(
+            select(ProcessingRun.plan).where(ProcessingRun.doc_id == doc_id)))
 
     async def latest_run(self, doc_id: str, stage_name: str) -> StageRun | None:
         """The most recent run of `stage_name`, WHATEVER its status.
@@ -716,7 +779,8 @@ class RegistryRepository:
         """Raw usage totals per document, corpus-wide (costing feature) --
         the "which filings cost the most" listing. /ask's doc_id=NULL rows
         belong to no document and are excluded (they still count in
-        corpus_cost_totals/corpus_cost_by_source). Two grouped queries
+        corpus_cost_totals/corpus_cost_by_source), as do those of
+        deleted Reports. Two grouped queries
         (ocr, llm) merged in Python rather than a SQL UNION, since the two
         tables measure different things (pages vs tokens) -- matches
         document_cost_by_source's own per-source merge shape, one level up."""
@@ -725,6 +789,7 @@ class RegistryRepository:
             for doc_id, count in (
                 await self._s.execute(
                     select(OcrUsageEvent.doc_id, func.sum(OcrUsageEvent.page_count))
+                    .where(OcrUsageEvent.doc_id.is_not(None))
                     .group_by(OcrUsageEvent.doc_id)
                 )
             ).all()
@@ -781,7 +846,8 @@ class RegistryRepository:
         classify' and hardcoded the key "semantic", which reported every
         other stage's spend as zero -- and `fog_mapping`, the only stage in
         the FOG pipeline that spends money at all, is exactly such a stage.
-        Joining means a new billed stage appears here on its own."""
+        Joining means a new billed stage appears here on its own. Only the rows of
+        a deleted Report, whose steps are gone, are told by their `source`."""
         result: dict[str, CorpusCostTotals] = {}
         ocr_total = (
             await self._s.execute(
@@ -793,16 +859,19 @@ class RegistryRepository:
                 ocr_page_count=int(ocr_total), llm_input_tokens=0, llm_output_tokens=0,
                 llm_cost_usd=0.0,
             )
+        stage = func.coalesce(
+            StageRun.stage_name, case(_STAGE_OF_SOURCE, value=LlmUsageEvent.source))
         by_stage = (
             await self._s.execute(
                 select(
-                    StageRun.stage_name,
+                    stage,
                     func.coalesce(func.sum(LlmUsageEvent.input_tokens), 0),
                     func.coalesce(func.sum(LlmUsageEvent.output_tokens), 0),
                     func.coalesce(func.sum(usage_cost_usd(LlmUsageEvent, prices)), 0),
                 )
-                .join(StageRun, LlmUsageEvent.stage_run_id == StageRun.id)
-                .group_by(StageRun.stage_name)
+                .outerjoin(StageRun, LlmUsageEvent.stage_run_id == StageRun.id)
+                .where(stage.is_not(None))
+                .group_by(stage)
             )
         ).all()
         for stage_name, in_tok, out_tok, usd in by_stage:
