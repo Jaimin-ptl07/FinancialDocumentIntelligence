@@ -1,5 +1,8 @@
 """Telling what the database, or the way to it, did from a fault in what it was asked."""
 
+import errno
+import socket
+
 import sqlalchemy.exc
 
 # SQLSTATE classes and codes: connection exceptions, the server shutting down or
@@ -24,6 +27,20 @@ def connection_failed(exc: BaseException) -> bool:
 # (class 53), a lock that did not come free in time, and a row that another transaction
 # added first. The same work, started again, finds what was in its way gone.
 _PASSING_STATES = ("40", "53", "55P03", "23505")
+
+
+_NO_ROUTE = (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.EHOSTDOWN, errno.ENETDOWN)
+
+
+def unreachable(exc: BaseException) -> bool:
+    """The other side could not be reached, whichever it is. Not every `OSError`: a file
+    that is missing is one too."""
+    if isinstance(exc, ConnectionError | TimeoutError | socket.gaierror):
+        return True
+    return isinstance(exc, OSError) and (
+        exc.errno in _NO_ROUTE
+        # asyncio, when a name has several addresses and none of them answered.
+        or str(exc).startswith("Multiple exceptions: "))
 
 
 def may_pass(exc: BaseException) -> bool:

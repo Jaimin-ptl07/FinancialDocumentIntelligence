@@ -101,7 +101,7 @@ async def test_steps_are_swept_by_their_own_lease(monkeypatch: pytest.MonkeyPatc
     defaults = {name: f.default for name, f in Settings.model_fields.items()
                 if name.startswith("step_")}
     settings = SimpleNamespace(**defaults | {
-        "step_lease_seconds": 77, "step_max_attempts": 5, "step_time_limit_ocr_seconds": 1})
+        "step_lease_seconds": 77, "step_attempts_total": 5, "step_time_limit_ocr_seconds": 1})
     swept_with: list[object] = []
 
     async def sweep(_s: object, lease: int, *, limits: object, rules: object) -> int:

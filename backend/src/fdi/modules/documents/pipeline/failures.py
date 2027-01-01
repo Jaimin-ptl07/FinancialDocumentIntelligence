@@ -10,7 +10,7 @@ from enum import StrEnum
 from typing import Final, Self
 
 from fdi.core.config import Settings
-from fdi.infrastructure.db.errors import may_pass
+from fdi.infrastructure.db.errors import may_pass, unreachable
 from fdi.infrastructure.llm import model_policy
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, retry_after_seconds
 
@@ -98,7 +98,7 @@ class RetryRules:
                 FailureKind.UNCERTAIN_CHARGE: settings.step_attempts_uncertain_charge,
                 FailureKind.CODE_ERROR: settings.step_attempts_code_error,
             },
-            total=settings.step_max_attempts,
+            total=settings.step_attempts_total,
             first_wait=settings.step_retry_first_wait_seconds,
             longest_wait=settings.step_retry_longest_wait_seconds,
         )
@@ -186,9 +186,11 @@ def _recognise(exc: BaseException, stage: str) -> _Cause | None:
         return _object_store(exc)
     if _comes_from(exc, "urllib3"):  # which only the store's client lets through
         return _Cause(FailureKind.UNAVAILABLE, Service.OBJECT_STORE)
-    if _comes_from(exc, "pymilvus") or _is_a(exc, "VectorStoreUnreachable"):
+    if _is_a(exc, "VectorStoreUnreachable"):
         return _Cause(FailureKind.UNAVAILABLE, Service.VECTOR_STORE)
-    if may_pass(exc) or isinstance(exc, ConnectionError | TimeoutError) or (
+    if _comes_from(exc, "pymilvus"):  # Milvus answered, or it would be the one above
+        return _Cause(FailureKind.CODE_ERROR)
+    if may_pass(exc) or unreachable(exc) or (
             _comes_from(exc, "httpx") and _is_a(exc, "TransportError")) or (
             # The embedding model could not be fetched, which happens once per machine.
             _comes_from(exc, "requests") and _is_a(exc, "ConnectionError", "Timeout")) or (
@@ -217,7 +219,10 @@ def _openai(exc: BaseException) -> _Cause | None:
 
 
 def _azure_ocr(exc: BaseException, stage: str) -> _Cause | None:
-    if _is_a(exc, "ServiceRequestError"):  # never sent
+    """Any of these may come from asking for the result of a PDF that Azure has accepted,
+    and charges for. The next attempt submits the PDF again: until #222 it may be paid
+    twice, also where the kind does not say so."""
+    if _is_a(exc, "ServiceRequestError"):  # this request was never sent
         return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR)
     if _is_a(exc, "ServiceResponseError", "DecodeError"):  # sent, and no whole reply
         return _Cause(FailureKind.UNCERTAIN_CHARGE if stage == "ocr"

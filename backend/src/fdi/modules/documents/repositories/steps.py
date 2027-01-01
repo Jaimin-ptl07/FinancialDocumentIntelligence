@@ -111,7 +111,8 @@ class StepRepository:
             update(StageRun)
             .where(StageRun.id == step.id, StageRun.status == StageStatus.QUEUED,
                    StageRun.available_at > now)
-            .values(available_at=now, dispatched_at=None, attempt=1, updated_at=now)
+            .values(available_at=now, dispatched_at=None, heartbeat_at=None, attempt=1,
+                    updated_at=now)
             .execution_options(synchronize_session=False))
 
     async def retry_series(self, run_id: str, stage: str) -> list[StageRun]:
@@ -263,16 +264,21 @@ class StepRepository:
 
     async def postpone(self, step_id: str, error: str) -> bool:
         """Keep a step that could not be started queued, to be sent again later: after as
-        long as it has been owed by now, so the waits double, within `START_RETRY_SECONDS`.
-        `error` says why until it is claimed. False if it is no longer queued."""
+        long as it has been due by now, so the waits double, within `START_RETRY_SECONDS`.
+        `error` says why until it is claimed. False if it is no longer queued.
+
+        `available_at` moves each time, so `heartbeat_at`, which has no other use before
+        a claim, keeps when the step was first due."""
         now = func.clock_timestamp()
         shortest, longest = START_RETRY_SECONDS
-        age = extract("epoch", now - StageRun.created_at)
-        wait = func.least(longest, func.greatest(shortest, age))
+        due_since = func.coalesce(
+            StageRun.heartbeat_at, StageRun.available_at, StageRun.created_at)
+        wait = func.least(longest, func.greatest(shortest, extract("epoch", now - due_since)))
         return await self._s.scalar(
             update(StageRun)
             .where(StageRun.id == step_id, StageRun.status == StageStatus.QUEUED)
             .values(error=error.replace("\x00", ""), dispatched_at=None, updated_at=now,
+                    heartbeat_at=due_since,
                     available_at=now + func.make_interval(0, 0, 0, 0, 0, 0, wait))
             .returning(StageRun.id).execution_options(synchronize_session=False)) is not None
 

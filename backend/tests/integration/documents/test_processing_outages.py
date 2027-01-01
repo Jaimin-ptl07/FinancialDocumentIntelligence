@@ -16,6 +16,7 @@ from tests.harness.processing.fake_azure import Reply, asks_for_a_label
 from tests.harness.processing.outcomes import (
     SECTIONS,
     assert_clean,
+    attempts,
     finish,
     repeated_paid_calls,
     stop,
@@ -85,6 +86,14 @@ async def test_f6b_postgres_down_when_a_step_finishes(c, azure, scenario) -> Non
 # --- MinIO and the vector store -----------------------------------------------
 
 
+async def measure_attempts(c, scenario, doc: str, stage: str) -> None:
+    """How many attempts the outage used. None should be: Task 8 (#219) makes it one
+    attempt in all and asserts that. Until then it only has to stay within the limit."""
+    tried = attempts([s for s in await c.stores.steps(doc) if s["stage_name"] == stage])
+    scenario.measure(attempts=tried)
+    assert tried <= 5, f"{tried} attempts at `{stage}`"
+
+
 async def test_f7a_minio_down(c, azure, scenario) -> None:
     scenario.row("F7a", fault="MinIO down when `ocr` stores its result, back 60 s later",
                  expected="recovered (that it uses no attempt is Task 8's)", epic="E2")
@@ -102,6 +111,7 @@ async def test_f7a_minio_down(c, azure, scenario) -> None:
 
     with scenario.recovering():
         await finish(c, azure, doc, within=RETRIED)
+    await measure_attempts(c, scenario, doc, "ocr")
     await assert_clean(c, azure, doc)
 
 
@@ -116,6 +126,7 @@ async def test_f7b_the_vector_store_down(c, azure, scenario) -> None:
 
     with scenario.recovering():
         await finish(c, azure, doc, within=RETRIED)
+    await measure_attempts(c, scenario, doc, "index")
     await assert_clean(c, azure, doc)
 
 
