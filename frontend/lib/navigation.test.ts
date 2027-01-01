@@ -11,7 +11,7 @@ describe("navigation", () => {
     expect(NAV_GROUPS.map((g) => [g.label, g.items.map((s) => s.label)])).toEqual([
       ["Analyze", ["Companies", "Research"]],
       ["Data", ["Schemas & Extraction", "Audit log"]],
-      ["Configure", ["Prompts & models"]],
+      ["Configure", ["Prompts & models", "Processing"]],
     ]);
   });
 
@@ -57,10 +57,14 @@ describe("navigation", () => {
     expect(breadcrumbsFor("/audit")).toEqual([{ label: "Audit log" }]);
   });
 
-  it("keeps the admin-only Prompts & models section apart from the four, with its own trail", () => {
-    expect(ADMIN_SECTIONS.map((s) => [s.label, s.href])).toEqual([["Prompts & models", "/prompts"]]);
+  it("keeps the admin-only sections apart from the four, with their own trails", () => {
+    expect(ADMIN_SECTIONS.map((s) => [s.label, s.href])).toEqual([
+      ["Prompts & models", "/prompts"],
+      ["Processing", "/processing"],
+    ]);
     expect(sectionOf("/prompts")?.label).toBe("Prompts & models");
     expect(breadcrumbsFor("/prompts")).toEqual([{ label: "Prompts & models" }]);
+    expect(breadcrumbsFor("/processing")).toEqual([{ label: "Processing" }]);
   });
 
   it("has no trail outside the four sections", () => {

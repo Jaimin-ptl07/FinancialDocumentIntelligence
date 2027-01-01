@@ -18,12 +18,12 @@ import logging
 import os
 import subprocess
 import tarfile
-import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
@@ -49,13 +49,26 @@ from testcontainers.core.config import testcontainers_config
 from testcontainers.core.container import DockerContainer, Reaper
 from testcontainers.core.network import Network
 
-from tests.conftest import TEST_SIGNING_SECRET
+from tests.harness.processing.containers import (
+    READY_SECONDS,
+    execute,
+    host_port,
+    log_tail,
+    logged,
+    signal_owners,
+    wait_until_ready,
+)
+from tests.harness.processing.environment import WORK, product_env
 from tests.harness.processing.fake_azure import FakeAzure
+from tests.harness.processing.report import REPORT_CIN
+from tests.harness.processing.stores import CONNECT_SECONDS, Stores
 from tests.harness.processing.waiting import (
+    Queue,
     ReplicaCrashed,
     Replicas,
     Snapshot,
     find_connection,
+    hold_still,
     raise_or_note,
     run_all,
     wait_for,
@@ -68,12 +81,9 @@ logger = logging.getLogger(__name__)
 _REPO = Path(__file__).resolve().parents[4]
 _BACKEND = _REPO / "backend"
 
-# Where the working tree is mounted. `src` comes first on PYTHONPATH, so it wins
-# over the copy of `fdi` installed in the image.
-_WORK = "/work/backend"
 _MOUNTS = (
-    (_BACKEND / "src", f"{_WORK}/src"),
-    (_BACKEND / "tests", f"{_WORK}/tests"),
+    (_BACKEND / "src", f"{WORK}/src"),
+    (_BACKEND / "tests", f"{WORK}/tests"),
     (_BACKEND / "alembic", "/app/alembic"),
 )
 
@@ -87,15 +97,11 @@ _IMAGE_INPUTS = (
 )
 _UNHASHED_IMAGE_INPUTS = ("backend/src", "backend/alembic")
 
-# Generous: on a slow disk RabbitMQ alone can take over two minutes the first time.
-_READY_SECONDS = 300.0
 # A build from scratch took 24 minutes on a slow disk; CI ends the job after 60.
 _BUILD_SECONDS = 45 * 60
-# For a connection from the host to a container that is up.
-_CONNECT_SECONDS = 120.0
 _STOP_SECONDS = 20
-_POLL_SECONDS = 0.2
-_LOG_LINES = 40
+# For the steps a scenario left behind to end.
+_TIDY_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -108,7 +114,7 @@ class _Service:
     env: Mapping[str, str]
     memory: str
     command: tuple[str, ...] = ()
-    host_port: int | None = None
+    host_ports: tuple[int, ...] = ()
     mount: tuple[Path, str] | None = None
 
 
@@ -119,25 +125,27 @@ _SERVICES: Mapping[str, _Service] = {
         {"POSTGRES_USER": "fdi", "POSTGRES_PASSWORD": "fdi", "POSTGRES_DB": "fdi",
          "POSTGRES_INITDB_ARGS": "--no-sync"}, "512m",
         # A scenario kills containers, not the machine, so nothing unsynced is lost.
-        command=("postgres", "-c", "fsync=off"), host_port=5432),
+        command=("postgres", "-c", "fsync=off"), host_ports=(5432,)),
     # The product's own broker configuration: without it Celery cannot start.
     "rabbitmq": _Service(
         # Its own check command starts an Erlang VM each time it is asked.
         RABBITMQ_IMAGE, b"Server startup complete",
         {"RABBITMQ_DEFAULT_USER": "fdi", "RABBITMQ_DEFAULT_PASS": "fdi"}, "768m",
+        host_ports=(15672,),
         mount=(_REPO / "docker" / "rabbitmq.conf", "/etc/rabbitmq/conf.d/20-fdi.conf")),
     "redis": _Service(REDIS_IMAGE, ("sh", "-c", "redis-cli ping | grep -q PONG"), {}, "128m"),
     "minio": _Service(
         MINIO_IMAGE, ("mc", "ready", "local"),
         {"MINIO_ROOT_USER": "minioadmin", "MINIO_ROOT_PASSWORD": "minioadmin"}, "512m",
-        command=("server", "/data")),
+        command=("server", "/data"), host_ports=(9000,)),
 }
 
-# As in docker/compose.yml, but for the worker's app.
+# As in docker/compose.yml and the image, but for the worker's and the API's app.
 _COMMANDS: Mapping[str, tuple[str, ...]] = {
     "worker": ("celery", "-A", "tests.harness.processing.worker_app", "worker",
                "-Q", "celery", "--pool=prefork", "--loglevel=INFO"),
-    "api": (),  # the image's own command
+    "api": ("uvicorn", "tests.harness.processing.api_app:app", "--host", "0.0.0.0",
+            "--port", "8000"),
     "relay": ("fdi-agent", "relay"),
 }
 # What each prints once it is working; the API is asked over HTTP instead.
@@ -145,6 +153,15 @@ _READY_LOG: Mapping[str, bytes] = {"worker": b" ready.", "relay": b"outbox.relay
 _API_PORT = 8000
 # Well above what each needs: a runaway test hits its own limit, not the machine's.
 _MEMORY: Mapping[str, str] = {"worker": "1536m", "api": "1g", "relay": "768m", "migrate": "1g"}
+
+
+class Refused(RuntimeError):
+    """The API answered with an error."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self.status = response.status_code
+        super().__init__(f"{response.request.method} {response.request.url} answered "
+                         f"{response.status_code}: {response.text[:500]}")
 
 
 class Cluster:
@@ -157,28 +174,29 @@ class Cluster:
                  env: Mapping[str, str] | None = None) -> None:
         self.id = uuid.uuid4().hex[:12]
         self._counts = {"worker": workers, "api": apis, "relay": relays}
-        self._env = _product_env(azure, env or {})
+        self._env = product_env(azure.url, env or {})
         self._docker = docker.from_env()
         self._network = Network(docker_network_kw={"labels": {LABEL: self.id}})
         self._image = ""
         self._services: dict[str, DockerContainer] = {}
+        self.stores = Stores(self._address_of)
         self._replicas: dict[str, list[DockerContainer]] = {role: [] for role in _COMMANDS}
         self._tracked = Replicas()
-        self._company_id = ""
-        self._email = f"invitee-{self.id}@example.test"
+        self._paused: set[tuple[str, int]] = set()
+        self._stopped: set[str] = set()
+        self.company_id = ""  # the Company the report names
+        self.email = f"invitee-{self.id}@example.test"
 
     async def __aenter__(self) -> Self:
         starting = asyncio.ensure_future(asyncio.to_thread(self._start))
         try:
             await asyncio.shield(starting)
-            await self._create_company()
+            self.company_id = await self.create_company(
+                "Meridian Harness Components Limited", REPORT_CIN)
         except BaseException as exc:
             # A cancelled test leaves the thread creating containers: let it finish.
             await asyncio.wait([starting])
-            try:
-                exc.add_note(await asyncio.to_thread(self._logs))
-            except Exception as unread:
-                exc.add_note(f"the logs cannot be read: {unread!r}")
+            exc.add_note(await asyncio.to_thread(self._logs))
             raise_or_note("cleaning up failed", await asyncio.to_thread(self._remove_everything),
                           exc)
             raise
@@ -200,13 +218,47 @@ class Cluster:
 
     async def upload(self, pdf: bytes, *, year: str) -> str:
         """Upload `pdf` as an Invitee does; returns the Report's id. Reports with
-        the same bytes, or for the same year, are one Report to the product."""
+        the same bytes, or for the same year, are one Report to the product.
+        Raises `Refused` if the API does not take it."""
         async with self._api() as api:
-            response = await api.post(
-                f"/api/v1/companies/{self._company_id}/reports", data={"fiscal_year": year},
-                files={"file": ("report.pdf", pdf, "application/pdf")})
-            _check(response)
-            return str(response.json()["report"]["doc_id"])
+            return await self._upload(api, pdf, year)
+
+    async def upload_together(self, reports: Sequence[tuple[bytes, str]]) -> list[str]:
+        """Upload every (pdf, year) at the same time; returns their ids in order."""
+        async with self._api() as api:
+            return list(await asyncio.gather(
+                *(self._upload(api, pdf, year) for pdf, year in reports)))
+
+    async def start_batch(self, reports: Sequence[tuple[bytes, str]]) -> tuple[str, list[str]]:
+        """Upload every (pdf, year) into a Batch and start it, as an admin does; returns its
+        id and theirs in order."""
+        await self.run_in("api", "fdi-admin", "grant-admin", "--email", self.email)
+        created = await self.request(
+            "POST", "/api/v1/batches", {"name": "A Batch", "spending_limit_inr": 10000})
+        batch_id = str(created.json()["id"])
+        async with self._api() as api:
+            docs = list(await asyncio.gather(
+                *(self._upload(api, pdf, year, batch_id=batch_id) for pdf, year in reports)))
+        await self.request("POST", f"/api/v1/batches/{batch_id}/start")
+        return batch_id, docs
+
+    async def _upload(self, api: httpx.AsyncClient, pdf: bytes, year: str, **form: str) -> str:
+        response = await api.post(
+            f"/api/v1/companies/{self.company_id}/reports", data={"fiscal_year": year, **form},
+            files={"file": ("report.pdf", pdf, "application/pdf")})
+        _check(response)
+        return str(response.json()["report"]["doc_id"])
+
+    async def request(self, method: str, path: str, body: object = None) -> httpx.Response:
+        """Any other request of the same Invitee. Raises `Refused` for an error."""
+        async with self._api() as api:
+            response = await api.request(method, path, json=body)
+        _check(response)
+        return response
+
+    async def create_company(self, name: str, cin: str) -> str:
+        created = await self.request("POST", "/api/v1/companies", {"name": name, "cin": cin})
+        return str(created.json()["id"])
 
     async def kill(self, role: str, index: int = 0) -> None:
         """SIGKILL one container of `role`: nothing in it gets to clean up."""
@@ -222,35 +274,108 @@ class Cluster:
         while self._tracked.to_restart(role) is not None:
             await self.start(role)
 
+    async def pause(self, role: str, index: int = 0) -> None:
+        """Freeze one container of `role`: it keeps its memory and its connections."""
+        self._paused.add((role, index))
+        await asyncio.to_thread(self._replicas[role][index].get_wrapped_container().pause)
+
+    async def resume(self, role: str, index: int = 0) -> None:
+        """Let a frozen container go on, as if no time had passed for it."""
+        await asyncio.to_thread(self._replicas[role][index].get_wrapped_container().unpause)
+        self._paused.discard((role, index))
+
+    @asynccontextmanager
+    async def frozen_process(self, ports: Collection[int], role: str = "worker",
+                             index: int = 0) -> AsyncIterator[None]:
+        """Freeze only the process that owns these local TCP ports, such as the one of a
+        database connection. The container's other processes go on."""
+        container = self._replicas[role][index].get_wrapped_container()
+        try:
+            owners = await asyncio.to_thread(signal_owners, container, "SIGSTOP", ports)
+            if len(owners) != 1:
+                raise RuntimeError(f"one process was to be frozen, not {owners}")
+            yield
+        finally:
+            await asyncio.to_thread(signal_owners, container, "SIGCONT", ports)
+
     async def stop_service(self, name: str) -> None:
         """Stop postgres, rabbitmq, redis or minio, as an operator would. Its data stays."""
         container = self._services[name].get_wrapped_container()
+        self._stopped.add(name)
         await asyncio.to_thread(container.stop, timeout=_STOP_SECONDS)
 
     async def start_service(self, name: str) -> None:
         """Start a stopped service with the data it had. Returns when it serves."""
         await asyncio.to_thread(self._restart_service, name)
+        self._stopped.discard(name)
+
+    async def tidy(self) -> None:
+        """Undo what the last scenario did, so the next one finds everything running
+        and no Report left. Raises if a replica crashed or work will not end."""
+        for role, index in sorted(self._paused):
+            await self.resume(role, index)
+        for service in sorted(self._stopped):
+            await self.start_service(service)
+        for role in _COMMANDS:
+            await self.restore(role)
+        await asyncio.to_thread(self._check_replicas)
+        try:
+            await hold_still(self._work_left, lambda left: left == (Queue(0, 0), 0),
+                             seconds=3, timeout_s=_TIDY_SECONDS)
+        except TimeoutError:  # a step that never ends, or waits to be sent again
+            for index in range(len(self._replicas["worker"])):
+                await self.kill("worker", index)
+            # Before a worker returns, or the relay would give it the same work again.
+            await self.stores.forget_reports()
+            await self.take_back_messages()
+            await self.purge_queue()
+            await self.restore("worker")
+            await hold_still(self.stores.queue, lambda queue: queue.empty,
+                             seconds=3, timeout_s=_TIDY_SECONDS)
+        await self.stores.forget_reports()
+
+    async def _work_left(self) -> tuple[Queue, int]:
+        """The queue, and how many steps are open. Either alone may be empty while
+        there is work: a worker can go on without its message, and a message may be for
+        something other than a step."""
+        [steps] = await self.stores.rows(
+            "SELECT count(*) AS n FROM stage_run WHERE status IN ('queued', 'running')")
+        return await self.stores.queue(), int(str(steps["n"]))
 
     async def purge_queue(self) -> None:
         """Lose every message waiting for a pipeline worker. One a worker already
         holds stays with it."""
         await asyncio.to_thread(
-            _exec, self._services["rabbitmq"], ("rabbitmqctl", "purge_queue", "celery"))
+            execute, self._services["rabbitmq"].get_wrapped_container(),
+            ("rabbitmqctl", "purge_queue", "celery"))
+
+    async def take_back_messages(self) -> None:
+        """Make RabbitMQ put back in the queue what a killed worker held. It closes
+        every connection; those alive connect again. By itself it may do so
+        within seconds, or not until heartbeats are missed: more than 150 s were seen."""
+        await asyncio.to_thread(
+            execute, self._services["rabbitmq"].get_wrapped_container(),
+            ("rabbitmqctl", "close_all_connections", "the worker is gone"))
 
     async def run_in(self, role: str, *command: str, index: int = 0) -> str:
         """Run `command` in a container of `role`; returns what it prints."""
-        return await asyncio.to_thread(_exec, self._replicas[role][index], command)
+        return await asyncio.to_thread(
+            execute, self._replicas[role][index].get_wrapped_container(), command)
+
+    async def has_logged(self, role: str, text: str, index: int = 0, *,
+                         since: datetime) -> bool:
+        """Whether a container of `role` has logged `text` since then, by Docker's clock."""
+        container = self._replicas[role][index].get_wrapped_container()
+        return text.encode() in await asyncio.to_thread(
+            container.logs, since=since.timestamp())
 
     async def steps(self, doc_id: str) -> list[dict[str, object]]:
         """The Report's `stage_run` rows, oldest first."""
-        deadline = time.monotonic() + _CONNECT_SECONDS
-        while True:
-            try:
-                return [s for s in await self._all_steps() if s["doc_id"] == doc_id]
-            except TimeoutError:  # a connection lost on the way: see find_connection
-                if time.monotonic() > deadline:
-                    raise
-                logger.warning("reading the steps timed out; reading them again")
+        return await self.stores.steps(doc_id)
+
+    async def logs(self) -> str:
+        """The last lines of every container."""
+        return await asyncio.to_thread(self._logs)
 
     async def until(self, predicate: Callable[[Snapshot], bool], timeout_s: float) -> float:
         """Wait until `predicate` holds; returns the seconds it took. Postgres may
@@ -258,7 +383,12 @@ class Cluster:
         Fails at once if a replica exited that no scenario killed."""
         async def read() -> Snapshot:
             await asyncio.to_thread(self._check_replicas)
-            return Snapshot(await self._all_steps())
+            return Snapshot(
+                await self.stores.query("SELECT * FROM stage_run ORDER BY created_at, id"),
+                await self.stores.queue_if_known(),
+                {str(run["doc_id"]) for run in await self.stores.query(
+                    "SELECT doc_id FROM processing_run "
+                    "WHERE finished_at IS NULL AND doc_id IS NOT NULL")})
 
         return await wait_for(
             read, predicate, timeout_s, logs=self._logs,
@@ -267,32 +397,21 @@ class Cluster:
 
     # --- the API and the database, from the host -----------------------------
 
+    @property
+    def api_port(self) -> int:
+        """Where the first API answers on this machine."""
+        return host_port(self._replicas["api"][0].get_wrapped_container(), _API_PORT)
+
     def _api(self) -> "_LoggedIn":
         alive = next((c for c in self._replicas["api"] if _is_running(c)), None)
         if alive is None:
             raise RuntimeError("no API container is running")
-        return _LoggedIn(alive, self._email)
+        return _LoggedIn(alive, self.email)
 
-    async def _create_company(self) -> None:
-        async with self._api() as api:
-            response = await api.post("/api/v1/companies", json={
-                "name": "Meridian Harness Components Limited", "cin": "L29100MH1998PLC123456"})
-            _check(response)
-            self._company_id = response.json()["id"]
-
-    async def _all_steps(self) -> list[dict[str, object]]:
-        postgres = self._services["postgres"]
-        # Looked up each time: Docker gives a restarted container another host port.
-        port = await asyncio.to_thread(_host_port, postgres, 5432)
-        connection = await asyncpg.connect(
-            host=postgres.get_container_host_ip(), port=port, user="fdi", password="fdi",
-            database="fdi", timeout=5)
-        try:
-            rows = await connection.fetch(
-                "SELECT * FROM stage_run ORDER BY created_at, id", timeout=5)
-        finally:
-            await connection.close(timeout=5)
-        return [dict(row) for row in rows]
+    def _address_of(self, service: str, port: int) -> tuple[str, int]:
+        container = self._services[service]
+        return (container.get_container_host_ip(),
+                host_port(container.get_wrapped_container(), port))
 
     # --- containers; all of it blocks, and runs in a thread -------------------
 
@@ -328,8 +447,7 @@ class Cluster:
             service.image, name, service.memory, hostname=name).with_envs(**service.env)
         if service.command:
             container.with_command(list(service.command))
-        if service.host_port is not None:
-            container.with_exposed_ports(service.host_port)
+        container.with_exposed_ports(*service.host_ports)
         if service.mount is not None:
             container.with_volume_mapping(*map(str, service.mount), "ro")
         self._services[name] = container.start()
@@ -343,9 +461,10 @@ class Cluster:
         container = self._services[name].get_wrapped_container()
         ready = _SERVICES[name].ready
         if isinstance(ready, bytes):
-            _wait(name, container, _logged(container, ready))
+            wait_until_ready(name, container, logged(container, ready))
         else:
-            _wait(name, container, lambda: container.exec_run(list(ready)).exit_code == 0)
+            wait_until_ready(
+                name, container, lambda: container.exec_run(list(ready)).exit_code == 0)
 
     def _product_container(self, role: str, name: str,
                            command: Sequence[str]) -> DockerContainer:
@@ -361,11 +480,11 @@ class Cluster:
 
     def _migrate(self) -> None:
         container = self._product_container("migrate", "migrate", (
-            "python", "-m", "tests.harness.processing.migrate", self._email, INVITEE_PASSWORD,
+            "python", "-m", "tests.harness.processing.migrate", self.email, INVITEE_PASSWORD,
         )).start()
         wrapped = container.get_wrapped_container()
-        if wrapped.wait(timeout=_READY_SECONDS)["StatusCode"] != 0:
-            raise RuntimeError(f"the migration failed\n{_log_tail(wrapped)}")
+        if wrapped.wait(timeout=READY_SECONDS)["StatusCode"] != 0:
+            raise RuntimeError(f"the migration failed\n{log_tail(wrapped)}")
 
     def _add_replica(self, role: str) -> None:
         replicas = self._replicas[role]
@@ -390,10 +509,10 @@ class Cluster:
     def _wait_for_replica(self, role: str, replica: DockerContainer) -> None:
         container = replica.get_wrapped_container()
         if role == "api":
-            _wait(role, container,
-                  lambda: _answers(f"{_host_url(replica, _API_PORT)}/health"))
+            wait_until_ready(
+                role, container, lambda: _answers(f"{_host_url(replica, _API_PORT)}/health"))
         else:
-            _wait(role, container, _logged(container, _READY_LOG[role]))
+            wait_until_ready(role, container, logged(container, _READY_LOG[role]))
 
     def _kill(self, role: str, replica: DockerContainer) -> None:
         container = replica.get_wrapped_container()
@@ -410,18 +529,23 @@ class Cluster:
         names = {replica.get_wrapped_container().id: f"{role} {index}"
                  for role, replicas in self._replicas.items()
                  for index, replica in enumerate(replicas)}
-        exited = {c.id for c in self._docker.containers.list(
-            all=True, sparse=True,
-            filters={"label": f"{LABEL}={self.id}", "status": ["exited", "dead"]})}
-        if crashed := self._tracked.crashed(names, exited):
+
+        def list_exited() -> Collection[str]:
+            return {c.id for c in self._docker.containers.list(
+                all=True, sparse=True,
+                filters={"label": f"{LABEL}={self.id}", "status": ["exited", "dead"]})}
+
+        if crashed := self._tracked.crashed(names, list_exited):
             raise ReplicaCrashed(
                 f"exited without being killed: {', '.join(crashed)}\n{self._logs()}")
 
     def _logs(self) -> str:
-        return "\n".join(
-            f"--- {role} {index}\n{_log_tail(replica.get_wrapped_container())}"
-            for role, replicas in self._replicas.items()
-            for index, replica in enumerate(replicas))
+        """The last lines of every container, the services' first."""
+        named = [(name, service) for name, service in self._services.items()]
+        named += [(f"{role} {index}", replica) for role, replicas in self._replicas.items()
+                  for index, replica in enumerate(replicas)]
+        return "\n".join(f"--- {name}\n{log_tail(container.get_wrapped_container())}"
+                         for name, container in named)
 
     def _remove_everything(self) -> list[Exception]:
         """By label, not from our own lists: a container whose start failed is in
@@ -458,7 +582,7 @@ class _LoggedIn:
     async def __aenter__(self) -> httpx.AsyncClient:
         try:
             await find_connection(self._client, partial(_check_from_inside, self._replica),
-                                  _CONNECT_SECONDS)
+                                  CONNECT_SECONDS)
             await authenticate(self._client, (self._email, INVITEE_PASSWORD))
         except BaseException:
             await self._client.aclose()
@@ -467,38 +591,6 @@ class _LoggedIn:
 
     async def __aexit__(self, *exc: object) -> None:
         await self._client.aclose()
-
-
-def _product_env(azure: FakeAzure, extra: Mapping[str, str]) -> dict[str, str]:
-    """The whole environment of a product container. No .env file is read, and
-    every outside service is either the fake or off."""
-    outside = {
-        "FDI_AZURE_DI_ENDPOINT": azure.url, "FDI_AZURE_DI_KEY": "fake",
-        "FDI_GPT_ENDPOINT": azure.url, "FDI_GPT_KEY": "fake",
-        "HARNESS_VECTORS_URL": f"{azure.url}/vectors",
-        # Empty is off (fdi.core.config).
-        "FDI_LANGFUSE_HOST": "", "FDI_LANGFUSE_PUBLIC_KEY": "", "FDI_LANGFUSE_SECRET_KEY": "",
-        "FDI_SENTRY_DSN": "", "FDI_ATLAS_ENDPOINT": "", "FDI_ATLAS_API_KEY": "",
-        "FDI_MILVUS_URI": "",
-        # Importing pymilvus loads the nearest .env.
-        "PYTHON_DOTENV_DISABLED": "1",
-    }
-    if fixed := sorted(outside.keys() & extra.keys()):
-        raise ValueError(f"a scenario cannot change {fixed}: no test may reach a real service")
-    return {
-        "PYTHONPATH": f"{_WORK}/src:{_WORK}",
-        "FDI_DATABASE_URL": "postgresql+asyncpg://fdi:fdi@postgres:5432/fdi",
-        "FDI_BROKER_URL": "amqp://fdi:fdi@rabbitmq:5672/%2F",
-        "FDI_RESULT_BACKEND": "redis://redis:6379/0",
-        "FDI_S3_ENDPOINT": "minio:9000",
-        "FDI_S3_ACCESS_KEY": "minioadmin", "FDI_S3_SECRET_KEY": "minioadmin",
-        "FDI_AUTH_SECRET": TEST_SIGNING_SECRET,
-        # The default schema names no concepts, so nothing would be mapped and
-        # the mapping step would never call the model.
-        "FDI_EXTRACTION_SCHEMA_PATH": "/app/docs/architecture/field-extraction-schema.v4_3.json",
-        "FDI_AGENT_LEASE_SECONDS": "10",
-        **extra, **outside,
-    }
 
 
 def _ensure_image() -> str:
@@ -539,66 +631,21 @@ def _files(names: Sequence[str]) -> list[tuple[str, Path]]:
                   if p.is_file() and "__pycache__" not in p.parts)
 
 
-def _wait(name: str, container: docker.models.containers.Container,
-          ready: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + _READY_SECONDS
-    while True:
-        try:
-            if ready():
-                return
-        except (docker.errors.APIError, OSError):
-            pass  # not running yet, or no longer (the check below tells), or Docker is slow
-        container.reload()
-        if container.status == "exited":
-            raise RuntimeError(f"{name} exited while starting\n{_log_tail(container)}")
-        if time.monotonic() > deadline:
-            raise RuntimeError(
-                f"{name} is not ready after {_READY_SECONDS:.0f} s\n{_log_tail(container)}")
-        time.sleep(_POLL_SECONDS)
-
-
-def _logged(container: docker.models.containers.Container, text: bytes) -> Callable[[], bool]:
-    """Whether it has logged `text` since it last started: a restart keeps the log."""
-    container.reload()
-    since = datetime.fromisoformat(container.attrs["State"]["StartedAt"]).timestamp()
-    return lambda: text in container.logs(since=since)
-
-
 def _is_running(container: DockerContainer) -> bool:
     container.reload()
     return container.status == "running"
 
 
-def _exec(container: DockerContainer, command: Sequence[str]) -> str:
-    result = container.exec(list(command))
-    output = result.output.decode(errors="replace")
-    if result.exit_code != 0:
-        raise RuntimeError(f"{' '.join(command)[:80]} exited {result.exit_code}\n{output}")
-    return output
-
-
-def _log_tail(container: docker.models.containers.Container) -> str:
-    return container.logs(tail=_LOG_LINES).decode(errors="replace")
-
-
-def _host_port(container: DockerContainer, port: int) -> int:
-    wrapped = container.get_wrapped_container()
-    wrapped.reload()
-    published = wrapped.ports.get(f"{port}/tcp")
-    if not published:
-        raise ConnectionError(f"{wrapped.name} is not running")
-    return int(published[0]["HostPort"])
-
-
 def _host_url(container: DockerContainer, port: int) -> str:
-    return f"http://{container.get_container_host_ip()}:{_host_port(container, port)}"
+    return (f"http://{container.get_container_host_ip()}:"
+            f"{host_port(container.get_wrapped_container(), port)}")
 
 
 def _check_from_inside(api: DockerContainer) -> None:
     ask = (f"import urllib.request; "
            f"urllib.request.urlopen('http://127.0.0.1:{_API_PORT}/health', timeout=5)")
     try:
-        _exec(api, ("python", "-c", ask))
+        execute(api.get_wrapped_container(), ("python", "-c", ask))
     except (RuntimeError, docker.errors.APIError) as exc:
         raise RuntimeError(f"the API does not answer\n{exc}") from exc
 
@@ -613,5 +660,4 @@ def _answers(url: str) -> bool:
 
 def _check(response: httpx.Response) -> None:
     if response.is_error:
-        raise RuntimeError(f"{response.request.url} answered {response.status_code}: "
-                           f"{response.text[:500]}")
+        raise Refused(response)

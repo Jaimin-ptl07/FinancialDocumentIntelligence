@@ -100,7 +100,7 @@ The step order, stages, stored results and `run_stage`'s hashing stay. What chan
 **`processing_run`** (new): one request to process a Report.
 - Holds the Report, optional Batch, who asked, the starting step, when it was requested and finished, the outcome and its gaps.
 - Outcome: `complete`, `with_gaps`, `stopped` or `cancelled` (the Report was deleted). Empty while open.
-- Its cost total is kept on the row and updated with each charge. The row outlives its Report, with the file name and no link, so deleting a Report never lowers a Batch's recorded spending.
+- Its cost total is kept on the row and updated with each charge. The row outlives its Report, with the file name and no link (a Batch's run keeps the Report's id as plain text in `batch_doc_id`, so that a Report with several runs still counts once; added with #227), so deleting a Report never lowers a Batch's recorded spending.
 - A Report has at most one open Processing run, enforced by a unique index.
 - Asking again while one is open adds the requested step to it. It never starts a second run.
 - If that step is already queued, nothing more is needed. If it is **running**, its row is marked `rerun_requested`, and finishing it queues it once more. Otherwise a Company corrected while `facts` was running would leave figures under the old one.
@@ -120,6 +120,7 @@ The step order, stages, stored results and `run_stage`'s hashing stay. What chan
 2. **Finishing a step** marks it done and queues the steps that are now ready, in one transaction under the existing document lock. Ready means: in this Processing run's plan, out of date, all inputs current, and not already queued or running. A step with several inputs is therefore queued once, by whichever input finishes last.
 3. **The dispatcher** publishes due rows and stamps `dispatched_at`. It runs straight after a commit, and on every relay tick as the fallback. The message carries only the `stage_run` id.
 4. It takes ordinary uploads first, then Batches, oldest first. It skips rows whose Batch is paused or whose service has an open breaker.
+   - *Clarified in #227:* Batches go **Report by Report**: their rows are ordered by when each Report's Processing run was requested. By due time alone every `ocr` would go before any second step, and a pause or the spending limit would leave many Reports that are paid for and none that is usable. A Report that waits for its next attempt or for a service does not hold up the next one, and a row that was published and never claimed goes behind all others for one more such wait.
 5. It never publishes beyond a lane's limit (§4.5). A short lock per lane keeps two dispatchers from both filling the last slot.
 6. A row published but not claimed within 5 minutes is published again. This covers a RabbitMQ that lost its queue.
 
@@ -240,11 +241,15 @@ A Batch is a named set of Processing runs with an owner and a required spending 
 
 - **States:** draft, running, paused, finished. A pause records why: by a person, or the spending limit.
 - **Filling:** upload Reports into a draft through the existing company upload, or add Reports FDI already holds. Uploads into a Batch skip the daily upload limit; the spending limit applies instead.
-- **A Report FDI already holds** continues from what it is missing: steps never finished, stopped or with gaps, and whatever depends on them. Finished steps are not repeated because a prompt, model or step version changed. A Report with nothing missing, or with an open run, is refused with the reason. Reprocessing on purpose stays a separate action.
+- **A Report FDI already holds** continues from what it is missing: steps never finished, stopped or with gaps, and whatever depends on them. Finished steps are not repeated because a prompt, model or step version changed. *Clarified in #227:* nor is a step with gaps, as its saved answers no longer match and all of it would be paid for again. Its result and its gaps stay, and the Report ends `with_gaps`. If its inputs changed too, its result belongs to another reading of the Report, and it is made again. A Report with nothing missing, or with an open run, is refused with the reason. Reprocessing on purpose stays a separate action.
 - **Pause:** no new step starts. A model step stops after its current call and returns to the queue; other running steps finish.
 - **Spending limit:** no new paid call starts once recorded spending reaches it, and OCR does not start if its estimate would pass it. Free steps continue. Raising the limit allows Resume.
 - **Possible overspend:** the model calls already in progress, one per `azure` slot. OCR estimates in progress count as spent.
 - **OCR estimate:** page count × the configured price. The page count is read from the PDF with a small new library (`pypdf`); if unreadable, 500 pages are assumed.
+- **Retry from the Batch** (clarified in #227) is paid for by the Batch, which runs again if it had finished. A cost has to be accepted as on the Report's page, and then it also pays for a gap whose prompt, model or version has changed. A Retry from the Report's page is not the Batch's. While one of the two is open, the other is refused. It does not count among the admin's 20 retries a day (§5.2): the Batch's limit bounds it.
+- **An accepted cost can go stale in a paused Batch:** the Retry waits there, and a prompt or model that is published meanwhile changes what it costs once the Batch is resumed. The spending limit bounds it (#228).
+- A Report counts once in its Batch, as its last run there ended; its cost there is that of all of them.
+- "Reports ahead" counts those that go first: for an everyday Report the earlier everyday ones, for one in a running Batch all everyday ones and the earlier ones of running Batches.
 - **One stopped Report never stops the Batch.** A Batch finishes when every Processing run has an outcome.
 
 E2 proves Batches with fake Azure responses. E3 uses them to load real companies.
@@ -265,12 +270,14 @@ E2 proves Batches with fake Azure responses. E3 uses them to load real companies
 | Status | Example |
 |---|---|
 | Waiting | "Waiting to start. 3 Reports ahead" |
+| Waiting, in a Batch that holds it back (added with #227) | "Waiting for the Batch "Ten banks" to start" or "Waiting: the Batch "Ten banks" is paused". Nothing else is given as the reason: not the Reports ahead, a service that is away, or the time of the next attempt. OCR that Azure has accepted goes on while the Batch is paused, so it is shown as in any other Report |
 | Processing | "Reading sections: 412 of 1,040" |
 | Retrying | "Azure is busy. Trying again at 14:05 (attempt 2 of 5)" |
 | Waiting for a service | "Azure has been unavailable since 13:40. Continues by itself" |
 | Finished | "Search ready. Figures ready" |
 | Finished with gaps | "Search ready. Figures incomplete: 3 groups of lines could not be read" + Retry |
 | Stopped | "This PDF could not be read. Upload another copy" or "Stopped after 5 attempts" + Retry |
+| Stopped, a wrong or expired Azure key (corrected with #224) | "Azure refused access. An admin needs to check the connection" + Retry |
 
 - **Search** and **Figures** are always shown separately. Each is ready once its last step (`index`, `facts`) has succeeded with something usable. `facts` finishing while Awaiting confirmation does not count.
 - **Reprocessing keeps the Report in use.** Earlier search entries and figures stay ready, marked "Updating". If the new run stops: "Update failed. Earlier results are still in use" + Retry.

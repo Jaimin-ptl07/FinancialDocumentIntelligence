@@ -3,10 +3,12 @@
 Flow: checksum the bytes -> dedup on an existing row with the same checksum
 (idempotent, no re-store) -> content-address the blob at
 `documents/{checksum}.pdf` -> allocate the next version for `doc_key` -> create
-the row. Two concurrent identical uploads can both miss the dedup read and
-race on the DB's `UNIQUE(checksum)` insert (§3.4); the loser's `create` raises
-`IntegrityError`, and it re-reads and returns the winner's row instead of
-failing the request.
+the row. Storing the PDF and creating its row happen under a lock on the
+checksum, and so does deleting the PDF once its Report is gone
+(`delete_source`): of two identical uploads the second finds the first one's
+row, and no upload loses its PDF to the deletion of an earlier Report. Should
+two still race, on the DB's `UNIQUE(checksum)` (§3.4), the loser's `create`
+raises `IntegrityError`, and it re-reads and returns the winner's row.
 """
 
 import uuid
@@ -48,10 +50,13 @@ async def intake_document(
         if existing is not None:
             return existing
 
-    await store.put_bytes(document_key(checksum), pdf, content_type)
-
     async with session_factory() as s:
         repo = DocumentRepository(s)
+        await repo.lock_source(checksum)
+        existing = await repo.get_by_checksum(checksum)
+        if existing is not None:
+            return existing
+        await store.put_bytes(document_key(checksum), pdf, content_type)
         version = await repo.next_version(doc_key)
         try:
             doc = await repo.create(
@@ -78,3 +83,13 @@ async def intake_document(
                     ) from None
                 return winner
         return doc
+
+
+async def delete_source(s: AsyncSession, store: ArtifactStore, checksum: str) -> None:
+    """Delete the PDF of a Report whose deletion has committed, unless it was uploaded
+    again since. Nothing but a `document` row with this checksum, of which there is at most
+    one, refers to the file. The caller ends the transaction, which lets go of the lock."""
+    repo = DocumentRepository(s)
+    await repo.lock_source(checksum)
+    if await repo.get_by_checksum(checksum) is None:
+        await store.delete(document_key(checksum))

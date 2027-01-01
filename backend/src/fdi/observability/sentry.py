@@ -16,7 +16,7 @@ SDK's no-init state and this module's "off" state are the same state.
 Correlation ids reach events through the SCOPE, not the structlog contextvar.
 The contextvar is provably empty by capture time on both paths this module
 serves: the API middleware clears it in a `finally` while the exception is
-still unwinding past it, and run_stage_task clears in its own `finally` before
+still unwinding past it, and run_step_task clears in its own `finally` before
 Celery's tracer handles the failure. Sentry keeps a per-request/per-task scope
 object alive across that unwind (asgi.py's `isolation_scope`, celery's
 `_wrap_tracer`), and a tag written to that object survives. `sentry_sdk`
@@ -90,6 +90,8 @@ def init_sentry(
             # ADR-0024: model and Report content is for the self-hosted
             # Langfuse only. Whatever the spans carry, Sentry gets none.
             before_send_transaction=scrub_content,
+            # The same for errors: the variables of a frame hold such content.
+            include_local_variables=False,
             **extra,
         )
     except Exception as exc:  # noqa: BLE001 -- degrade, never block boot
@@ -119,6 +121,12 @@ def scrub_content(event: Any, hint: Any = None) -> Any:
             for key in blocked & data.keys():
                 del data[key]
     return event
+
+
+def capture_failure(exc: BaseException) -> None:
+    """Send an error that is handled, and so never reaches Sentry's own hooks: a
+    step's failure is recorded on its row, not raised."""
+    sentry_sdk.capture_exception(exc)
 
 
 def tag_correlation_id(value: str) -> None:
