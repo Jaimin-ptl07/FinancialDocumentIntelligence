@@ -279,7 +279,7 @@ async def _relay(settings: Settings, *, once: bool) -> None:
                 else _settle_corrections_forever(factory, atlas))
         tick = 0
         last_purge = 0.0
-        last_alert = 0.0
+        last_alert = time.monotonic()  # after a downtime the workers have to start first
         next_repair = 0.0
         limits = DispatchLimits.from_settings(settings)
         resolver = DagResolver(REGISTRY.all())

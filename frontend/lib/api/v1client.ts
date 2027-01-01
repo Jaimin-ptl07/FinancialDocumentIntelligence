@@ -107,6 +107,14 @@ export const getReport = (docId: string) =>
 export const listAwaitingConfirmation = () =>
   request<{ reports: S.CompanyReport[] }>(`${V1}/reports/awaiting-confirmation`);
 
+export const getProcessing = (docId: string) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing`);
+
+/** Ask again for what failed or is missing in a Report. `agreed` is the cost
+ *  the person was shown and accepted; a dearer Retry is refused (409). */
+export const retryProcessing = (docId: string, agreed: S.RetryRequest) =>
+  request<S.Processing>(`${V1}/reports/${enc(docId)}/processing/retry`, json("POST", agreed));
+
 /** Confirm (same id) or correct (another id) a Report's Company. */
 /** `replaces` names the Report already filed for that Company and Fiscal
  *  year; without it the change is refused when there is one (#183). */
@@ -617,3 +625,27 @@ export async function rollbackRegistryVersion(kind: RegistryKind, name: string, 
   if (!response.ok) throw await refusal(response);
   return (await response.json()) as S.RegistryChange;
 }
+
+// ------------------------------------------------- Report processing (admin)
+
+/** Steps that stopped, the last one first (#226). */
+export const listStoppedSteps = (kind: string | null, cursor: string | null) =>
+  request<S.StoppedSteps>(`${V1}/processing/stopped${qs({ kind, cursor })}`);
+
+/** What a Retry is for: some steps, or all that stopped in one way. */
+export type RetryChoice = { stepIds: string[] } | { kind: string };
+
+export const getStoppedRetryCost = (choice: RetryChoice) =>
+  request<S.StoppedRetryCost>(`${V1}/processing/stopped/retry-cost${
+    qs("kind" in choice ? { kind: choice.kind } : { step_id: choice.stepIds })}`);
+
+/** Retry the Reports that were counted in the cost, and for no more than that. */
+export const retryStopped = (shown: S.StoppedRetryCost) =>
+  request<S.StoppedRetry>(`${V1}/processing/stopped/retry`, json("POST", {
+    step_ids: shown.step_ids,
+    accepted_cost_inr: shown.cost_inr,
+    accepted_unknown_cost: shown.unknown_cost,
+  } satisfies In["RetryStoppedIn"]));
+
+export const listServiceStates = () =>
+  request<{ services: S.ServiceState[] }>(`${V1}/processing/services`);

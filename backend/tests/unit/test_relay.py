@@ -1,6 +1,7 @@
 """`fdi-agent relay`'s duties are independent: with RabbitMQ down, lost steps are still
 swept and runs still repaired."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -13,17 +14,22 @@ DUTIES = ("sweep_stale", "stop_waiting_steps", "repair_runs", "publish_pending",
 
 @pytest.fixture
 def relay(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
-    """`relay(failing, **settings)` runs one tick and returns the duties it started."""
+    """`relay(failing, **settings)` runs one tick and returns the duties it started. With
+    `ticks` it runs as in production, until it has begun that many."""
 
     class _Engine:
         async def dispose(self) -> None: ...
 
-    async def run(failing: tuple[str, ...] = (), **changed: object) -> list[str]:
+    async def run(failing: tuple[str, ...] = (), *, ticks: int | None = None,
+                  **changed: object) -> list[str]:
         started: list[str] = []
+        enough = asyncio.Event()
 
         def duty(name: str) -> object:
             async def work(*_: object, **__: object) -> int:
                 started.append(name)
+                if started.count("dispatch_due") == ticks:
+                    enough.set()
                 if name in failing:
                     raise ConnectionError(name)
                 return 0
@@ -40,7 +46,13 @@ def relay(monkeypatch: pytest.MonkeyPatch):  # type: ignore[no-untyped-def]
             broker_url="amqp://guest:guest@127.0.0.1:1/%2F",
             result_backend="redis://127.0.0.1:1/0", s3_endpoint="127.0.0.1:1",
             s3_access_key="a", s3_secret_key="b", auth_secret="x" * 64, **changed)
-        await agent._relay(settings, once=True)
+        if ticks is None:
+            await agent._relay(settings, once=True)
+            return started
+        running = asyncio.create_task(agent._relay(settings, once=False))
+        await asyncio.wait_for(enough.wait(), timeout=20)
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
         return started
 
     return run
@@ -129,3 +141,12 @@ async def test_the_answers_of_requests_sent_again_are_purged(
     settings = SimpleNamespace(agent_activity_retention_days=1, rate_limit_window_seconds=1)
     await agent._housekeeping(settings, "factory", lambda: None)  # type: ignore[arg-type]
     assert done == ["factory"]
+
+
+async def test_alerts_wait_until_the_workers_had_time_to_start(  # type: ignore[no-untyped-def]
+    relay, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a downtime all work is long due, and nothing has started for as long."""
+    assert "_alerts" not in await relay(ticks=3, outbox_relay_interval_seconds=0.05)
+    monkeypatch.setattr(agent, "ALERT_EVERY_SECONDS", 0.05)
+    assert "_alerts" in await relay(ticks=5, outbox_relay_interval_seconds=0.05)

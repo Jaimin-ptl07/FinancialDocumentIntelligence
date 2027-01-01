@@ -271,7 +271,7 @@ or user message. Paths are relative to `backend/src/fdi/`.
    `Idempotency-Key` (`modules/jobs/dependencies.py`). If the key was answered
    before, that answer is sent again and nothing below happens
    (`modules/jobs/idempotency.py`; which routes, and how:
-   [pipeline-end-to-end.md](pipeline-end-to-end.md) §7.9).
+   [pipeline-end-to-end.md](pipeline-end-to-end.md) §7.10).
 2. **Admission.** The route calls `modules/jobs/submission.py::submit_job`:
    one rate limit and quota for every expensive request, an `api_job` row, and
    an `enqueue` callback that creates the actual work. It records the answer
@@ -415,7 +415,9 @@ path from step 5.
   records it, queued again with a later `available_at`, or left stopped
   (`services/retries.py`); a result that has gone is made again once if that is free
   (`services/lost_results.py`). What a person is told of it is `services/status.py`, and
-  their Retry `services/report_retry.py`. A step's model calls go through `services/paid_calls.py`,
+  their Retry `services/report_retry.py`. Admins see every stopped step and the services
+  (`stopped_router.py`, `services/stopped_steps.py`, `services/processing_health.py`, which
+  also answers the alerts of `agents/runtime/ops.py`). A step's model calls go through `services/paid_calls.py`,
   which saves each answer with its usage and cost as it arrives (`semantic` and `fog_mapping`),
   and the submission of `ocr` through `services/ocr_operations.py`, which records it before
   it is sent.

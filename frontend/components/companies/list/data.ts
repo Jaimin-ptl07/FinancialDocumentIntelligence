@@ -8,8 +8,10 @@
 
 import { type RefCallback, useCallback, useState, useSyncExternalStore } from "react";
 
+import { companyReportsKey, pollReports } from "@/components/companies/companyReports";
 import type { CompanyReport, CompanySummary, Identifier } from "@/lib/api/schema";
 import { listCompanyReports, listIdentifiers } from "@/lib/api/v1client";
+import { isMoving, neverStarted } from "@/lib/processing";
 import type { ExtractionState } from "@/components/ui/StatusPill";
 
 const STALE = 5 * 60_000;
@@ -39,11 +41,10 @@ export function limiter(max: number) {
 const queued = limiter(6);
 
 export const reportsQuery = (companyId: string) => ({
-  queryKey: ["company-reports", companyId] as const,
+  queryKey: companyReportsKey(companyId),
   queryFn: () => queued(() => listCompanyReports(companyId)),
   staleTime: STALE,
-  refetchInterval: (query: { state: { data?: { reports: CompanyReport[] } } }) =>
-    (query.state.data?.reports ?? []).some((r) => r.processing_status === "processing") ? POLL_WHILE_READING : false,
+  refetchInterval: pollReports(POLL_WHILE_READING),
 });
 
 export const identifiersQuery = (companyId: string) => ({
@@ -73,29 +74,32 @@ export interface Extraction {
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-/** How one filing reads in a list. */
-export function reportState(report: Pick<CompanyReport, "processing_status">): ExtractionState {
-  if (report.processing_status === "ready") return "extracted";
-  if (report.processing_status === "failed") return "failed";
-  return "in_progress";
+/** How one filing reads in a list. One whose earlier results are in use stays
+ *  extracted while it is updated. */
+export function reportState({ processing: p }: Pick<CompanyReport, "processing">): ExtractionState {
+  if (p.state === "stopped") return "failed";
+  if (neverStarted(p)) return "not_started";
+  return isMoving(p) && !p.updating ? "in_progress" : "extracted";
 }
 
-/** A Company's extraction status, from its filings: failed if any failed,
- *  else in progress if any is still being read, else extracted; "not
- *  started" when it has no filings. */
+/** A Company's extraction status, from its filings: failed if any stopped,
+ *  else in progress if any is being read for the first time, else extracted
+ *  if any is; "not started" when nothing has begun. */
 export function extractionOf(reports: readonly CompanyReport[]): Extraction {
   const total = reports.length;
-  const ready = reports.filter((r) => reportState(r) === "extracted").length;
-  const failed = reports.filter((r) => reportState(r) === "failed").length;
-  const reading = total - ready - failed;
+  const count = (state: ExtractionState) => reports.filter((r) => reportState(r) === state).length;
+  const ready = count("extracted");
+  const failed = count("failed");
+  const reading = count("in_progress");
+  const idle = count("not_started");
+  const gaps = reports.filter((r) => r.processing.state === "with_gaps").length;
   if (total === 0) return { state: "not_started", total, ready, reading, failed, detail: "No filings uploaded yet" };
   const parts = [`${ready} of ${plural(total, "filing")} extracted`];
   if (reading) parts.push(`${reading} in progress`);
-  if (failed) {
-    const stage = reports.find((r) => r.failed_stage)?.failed_stage;
-    parts.push(stage ? `${failed} failed (at ${stage.replace(/_/g, " ")})` : `${failed} failed`);
-  }
-  const state: ExtractionState = failed ? "failed" : reading ? "in_progress" : "extracted";
+  if (failed) parts.push(`${failed} failed`);
+  if (gaps) parts.push(`${gaps} with gaps`);
+  if (idle) parts.push(`${idle} not started`);
+  const state: ExtractionState = failed ? "failed" : reading ? "in_progress" : ready ? "extracted" : "not_started";
   return { state, total, ready, reading, failed, detail: parts.join(", ") };
 }
 

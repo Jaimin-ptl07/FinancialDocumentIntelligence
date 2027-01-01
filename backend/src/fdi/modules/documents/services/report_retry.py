@@ -67,7 +67,7 @@ class Retry:
 async def retry_processing(
     s: AsyncSession, resolver: DagResolver, statuses: ReportStatuses, *, doc_id: str,
     user_id: str, accepted: AcceptedCost, correlation_id: str = "",
-    batch_id: str | None = None,
+    batch_id: str | None = None, outside: Outside | None = None,
 ) -> Retry:
     """Ask for every step that stopped, has gaps or is owed (`steps_to_retry`), in one
     Processing run, a Retry of the last one. The caller commits.
@@ -89,10 +89,13 @@ async def retry_processing(
     `services/batches.py`). One asked for there and one asked for on the Report's page do not
     join each other.
 
+    `outside`: one for all, if several Reports are retried after each other.
+
     Raises `ReportGone`, `HeldByBatch` while a run is open that waits in its Batch or belongs
     to one that is not asking, `ReportBusy` while another is, `NothingToRetry` and
     `CostNotAccepted`."""
-    outside = statuses.outside()
+    outside = outside or statuses.outside()
+    outside.reopen()
     await statuses.facts(s, [doc_id], outside, for_batch=batch_id)
     outside.close()
     await RegistryRepository(s).lock_document(doc_id)

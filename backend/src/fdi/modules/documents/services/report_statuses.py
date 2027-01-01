@@ -132,7 +132,7 @@ class ReportStatuses:
                 if running is None or running.status != StageStatus.RUNNING or (
                         running.run_id != run.id):
                     continue
-                total = await outside.count(f.step(source), key)
+                total = await outside.count(f.step(source), key, for_cost=False)
                 if total is None:
                     continue
                 # Answers to other inputs do not count, and what was saved for these does.
@@ -187,7 +187,8 @@ class ReportStatuses:
             changed = self._changed(f, keys)
             in_full = {step.name for step in f.steps if step.name in plan and (
                 step.name in changed or not only_gaps(step, asked[doc_id], plan))}
-            items = await self._items(f, in_full, outside)
+            # Without prices the number of calls tells nothing, and takes a file per Report.
+            items = await self._items(f, in_full, outside) if prices else {}
             money[doc_id] = own = Money(
                 pages=sent.get(doc_id) or pages.get(doc_id),
                 page_price_inr=settings.page_price_inr,
