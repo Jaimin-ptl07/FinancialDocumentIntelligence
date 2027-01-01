@@ -13,8 +13,10 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
+from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.documents import (
     BatchRefused,
+    DispatchLimits,
     DocumentRepository,
     FailureKind,
     HeldByBatch,
@@ -389,9 +391,16 @@ async def test_a_batch_step_nobody_claims_keeps_no_other_out(
     batch = await new_batch(first)
     await batch.add(second)
     await batch.start()
-    await first.set_step("a", dispatched_at=ago(DAY))
+    resend = DispatchLimits().resend_after_seconds
+    await first.set_step("a", dispatched_at=ago(1.5 * resend))
     assert await send(first, broker) == 1
-    assert broker.messages == [(await second.steps("a"))[0].id]
+    [of_first], [of_second] = await first.steps("a"), await second.steps("a")
+    assert broker.messages == [of_second.id]
+
+    await second.set_step("a", dispatched_at=None)
+    await first.set_step("a", dispatched_at=ago(2.5 * resend))
+    assert await send(first, broker) == 1
+    assert broker.messages[1:] == [of_first.id], "nor does it wait for all others to end"
 
 
 # --- what a Batch makes --------------------------------------------------------------------
@@ -732,7 +741,7 @@ async def test_an_ordinary_request_on_a_held_run_names_the_batch(
 
 
 async def test_an_upload_says_whether_it_is_in_the_batch_and_read_now(
-    make_client, admin, started
+    make_client, admin, started, session_factory
 ) -> None:
     async def into(batch: str | None, body: bytes) -> tuple[int, bool, bool, str | None]:
         form = {"batch_id": batch} if batch else {}
@@ -759,6 +768,10 @@ async def test_an_upload_says_whether_it_is_in_the_batch_and_read_now(
         assert await into(None, four) == (200, False, False, None)
         assert await into(running, four) == (200, False, True, None)
         seen = (await client.get(f"{BATCHES}/{running}")).json()
+    async with session_factory() as s:
+        [added] = await s.scalars(select(AuditEventRow).where(
+            AuditEventRow.action == "batch.reports_added", AuditEventRow.subject_id == running))
+    assert (added.subject_type, added.details["doc_ids"]) == ("processing_batch", [doc_id])
     assert len(seen["reports"]) == 3 and doc_id in {x["doc_id"] for x in seen["reports"]}
 
 

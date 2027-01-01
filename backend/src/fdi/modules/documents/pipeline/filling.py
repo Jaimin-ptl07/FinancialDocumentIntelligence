@@ -23,15 +23,16 @@ def kept_result(
 ) -> CompletedRun | None:
     """The result a Batch leaves as it is, gaps and all: made from the same inputs as now, but
     by another prompt, model or version. Saved answers belong to those, so filling its gaps
-    would pay for all of it again. None if there is no such result.
+    would pay for all of it again. None if there is no such result, or an earlier one was
+    made from exactly what is current: that one is used again (`result_key`).
 
     `input_hash` covers inputs and prompt alike. Which of them differs is told from the
     results the dependencies held when this one was begun."""
     if not (runs := history.get(stage)):
         return None
-    latest = runs[-1]
-    if (latest.stage_version, latest.input_hash) == (version, input_hash):
+    if any((r.stage_version, r.input_hash) == (version, input_hash) for r in runs):
         return None
+    latest = runs[-1]
 
     def unchanged(dep: str) -> bool:
         then = [r for r in history.get(dep, ()) if r.finished_at <= latest.began_at]

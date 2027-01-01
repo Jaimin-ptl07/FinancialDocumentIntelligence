@@ -128,7 +128,8 @@ class DispatchRepository:
         Batches go Report by Report, in the order these were added: a Batch that is paused
         or has spent its limit then leaves Reports that can be used, and not many that are
         only read. A step that is not due lets the next Report's go first. One whose message
-        was never claimed comes after all others."""
+        was never claimed comes after all others for as long again as it was waited for, so
+        it neither keeps them out nor waits for them without end."""
         queued = StageRun.status == StageStatus.QUEUED
         unsent, held = _unsent(resend_after_seconds), held_back()
         batch = ProcessingRun.batch_id.is_not(None)
@@ -145,7 +146,8 @@ class DispatchRepository:
             .join(ProcessingRun, ProcessingRun.id == StageRun.processing_run_id)
             .where(StageRun.status.in_((StageStatus.QUEUED, StageStatus.RUNNING)))
             .order_by(batch,  # false comes first
-                      of_batch(StageRun.dispatched_at.is_not(None)),
+                      of_batch(func.coalesce(
+                          StageRun.dispatched_at > _ago(2 * resend_after_seconds), False)),
                       of_batch(ProcessingRun.requested_at), of_batch(ProcessingRun.id),
                       func.coalesce(StageRun.dispatched_at, StageRun.available_at,
                                     StageRun.created_at),

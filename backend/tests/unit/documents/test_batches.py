@@ -277,6 +277,10 @@ async def in_a_batch(worker: Worker, stage: str) -> None:  # noqa: F811
     await worker.drain()
 
 
+def refused() -> None:
+    raise StepFailure(FailureKind.REFUSED, "no")
+
+
 def calls(worker: Worker) -> list[int]:  # noqa: F811
     return [stage.calls for stage in worker.stages.values()]
 
@@ -309,17 +313,68 @@ async def test_an_old_result_is_not_kept_for_other_sections(read: Worker) -> Non
 
 async def test_a_step_that_stopped_is_made_with_the_new_prompt(read: Worker) -> None:
     """Somebody had asked for that."""
-    def fail() -> None:
-        raise StepFailure(FailureKind.REFUSED, "no")
-
     semantic = read.stages["semantic"]
-    semantic.asks = fail
+    semantic.asks = refused
     await read.request("semantic")
     await read.drain()
     semantic.asks = lambda: None
     tried = semantic.calls
     await in_a_batch(read, "semantic")
     assert semantic.calls == tried + 1
+
+
+async def test_a_gap_that_could_not_be_filled_is_still_only_a_gap(read: Worker) -> None:
+    """A Batch tried while the old prompt was current. Nobody asked for the new one."""
+    semantic = read.stages["semantic"]
+    assert isinstance(semantic, Pinned)
+    semantic.pin, semantic.asks = "old", refused
+    await in_a_batch(read, "semantic")
+    assert read.runs[-1].outcome == "stopped"
+    semantic.pin, semantic.asks = "new", lambda: None
+    before = calls(read)
+    await in_a_batch(read, "semantic")
+    assert calls(read) == before and read.runs[-1].outcome == "with_gaps"
+
+
+@pytest.mark.parametrize("of_batch", [True, False])
+async def test_a_step_that_never_began_was_asked_for_only_by_a_person(
+    read: Worker, of_batch: bool
+) -> None:
+    await read.request("semantic")
+    read.runs[-1].batch_id = "batch" if of_batch else None
+    read.steps[-1].status, read.steps[-1].error_kind = "failed", "interrupted"
+    await read.close_run(read.runs[-1], "stopped")
+    await in_a_batch(read, "semantic")
+    assert read.stages["semantic"].calls == (1 if of_batch else 2)
+
+
+async def test_an_earlier_result_of_the_present_prompt_is_used_again(read: Worker) -> None:
+    """The prompt went back to the one before, which had left nothing out."""
+    semantic = read.stages["semantic"]
+    assert isinstance(semantic, Pinned)
+    semantic.missing = {}
+    await read.request("semantic")
+    await read.drain()
+    semantic.pin, semantic.missing = "newest", {"sections": ["S1"]}
+    await read.request("semantic")
+    await read.drain()
+    semantic.pin, semantic.missing = "new", {}
+    before = calls(read)
+    await in_a_batch(read, "semantic")
+    assert calls(read) == before and read.runs[-1].outcome == "complete"
+
+
+@pytest.mark.parametrize("waits_for", ["ast", None])
+async def test_a_request_the_batch_would_answer_with_the_old_result_is_refused(
+    read: Worker, waits_for: str | None
+) -> None:
+    """Whether the Batch has queued the step or only noted that it is to come."""
+    made_of(read, read.stages["ast"], read.stages["semantic"])
+    await read.request(waits_for or "semantic")
+    read.runs[-1].batch_id = "batch"
+    read.runs[-1].requested_steps = ["semantic"] if waits_for else []
+    with pytest.raises(HeldByBatch):
+        await read.request("semantic")
 
 
 # --- what a Report is missing ------------------------------------------------------------

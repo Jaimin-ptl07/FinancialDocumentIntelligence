@@ -22,7 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from fdi.infrastructure.db.errors import connection_failed
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.domain.batch import batch_share
-from fdi.modules.documents.models import ProcessingRun, StageRun, StageStatus
+from fdi.modules.documents.domain.run_facts import CompletedRun
+from fdi.modules.documents.models import ProcessingRun, StageStatus
 from fdi.modules.documents.pipeline.effects import EffectAccess, is_effect, reuses_result
 from fdi.modules.documents.pipeline.failures import (
     DEFAULT_RULES,
@@ -170,8 +171,8 @@ async def run_step(
             retry_run=step.run_id if not only_stored and _fills_gaps(run) else None)
         if in_batch and stage.name in SAVED_ANSWER_STAGES and (kept := kept_result(
                 history, stage.name, stage.deps, version=stage.version,
-                input_hash=source.input_hash)) is not None and not _did_not_get(
-                await steps.last_attempt_before(step.run_id, step.doc_id, stage.name)):
+                input_hash=source.input_hash)) is not None and not (
+                await _stopped_since(steps, step, kept)):
             # Recorded as what it is, so a Retry or a reprocess still sees that it is older.
             await steps.record_input(step_id, token, stage_version=kept.stage_version,
                                      input_hash=kept.input_hash)
@@ -256,11 +257,19 @@ def _fills_gaps(run: ProcessingRun | None) -> bool:
     return run is not None and (run.retry_of is not None or run.batch_id is not None)
 
 
-def _did_not_get(last: StageRun | None) -> bool:
-    """Whether somebody asked for the step after its last result was made, and it stopped.
-    It then is unfinished, and made with what is current."""
-    return (last is not None and last.status == StageStatus.FAILED
-            and last.error_kind != FailureKind.OUTDATED_INPUT)
+async def _stopped_since(steps: StepRepository, step: ClaimedStep, kept: CompletedRun) -> bool:
+    """Whether the step was asked for with something newer than `kept` was made with, and
+    stopped. It then is unfinished, and made with what is current. An attempt to fill the
+    gaps of `kept` asked for nothing newer, and neither did a Batch whose attempt never
+    began."""
+    last = await steps.last_attempt_before(step.run_id, step.doc_id, step.stage)
+    if (last is None or last.status != StageStatus.FAILED
+            or last.error_kind == FailureKind.OUTDATED_INPUT):
+        return False
+    if last.input_hash is not None:
+        return (last.stage_version, last.input_hash) != (kept.stage_version, kept.input_hash)
+    run = await steps.get_run(last.processing_run_id or "")
+    return run is None or run.batch_id is None
 
 
 async def _renew(step_id: str, token: str, use: ServiceUse, s: AsyncSession) -> None:

@@ -192,10 +192,11 @@ async def _refuse_to_spend(
     asked: Collection[str],
 ) -> None:
     """Raises `HeldByBatch` if the steps `asked` for would have this Batch pay for one it is
-    not to pay for anyway."""
+    not to pay for anyway. One that has a result counts as such even if it is still to run:
+    the Batch may keep that result (`kept_result`), and the request would be forgotten."""
     steps = StepRepository(s)
     pays_for = (await steps_due(steps, resolver, run, history)
-                - await not_paid_again(steps, run.id))
+                - await not_paid_again(steps, run.id) - history.keys())
     if PAID_STAGES.intersection(asked) - pays_for:
         batch = await BatchRepository(s).get(run.batch_id or "")
         assert batch is not None  # a run refers to it
