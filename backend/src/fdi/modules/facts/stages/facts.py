@@ -10,7 +10,13 @@ from typing import cast
 
 import structlog
 
-from fdi.modules.documents import REGISTRY, StageContext, effect_access
+from fdi.modules.documents import (
+    REGISTRY,
+    FailureKind,
+    StageContext,
+    StepFailure,
+    effect_access,
+)
 from fdi.modules.facts.service import AWAITING_CONFIRMATION, project_document
 
 log = structlog.get_logger(__name__)
@@ -29,7 +35,8 @@ class FactsStage:
         schema = ctx.services.get("schema")
         if not isinstance(schema, Mapping):
             # Without its formulas the composed sums would be dropped without a word.
-            raise ValueError("the taxonomy document could not be read")
+            # It was read from the store before the step began, and may be next time.
+            raise StepFailure(FailureKind.UNAVAILABLE, "the taxonomy document could not be read")
         outcome = await project_document(
             session_factory=access.session_factory, store=access.store, doc_id=ctx.doc_id,
             formulas_schema=schema,
@@ -41,8 +48,10 @@ class FactsStage:
                 "observations": outcome.observations}
 
     def gaps(self, body: object) -> Mapping[str, object] | None:
-        waits = isinstance(body, Mapping) and body.get("reason") == AWAITING_CONFIRMATION
-        return {"awaiting_confirmation": True} if waits else None
+        result = body if isinstance(body, Mapping) else {}
+        if result.get("reason") == AWAITING_CONFIRMATION:
+            return {"awaiting_confirmation": True}
+        return None if result.get("observations") else {"no_figures": True}
 
 
 REGISTRY.register(FactsStage())

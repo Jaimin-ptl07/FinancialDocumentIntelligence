@@ -102,6 +102,7 @@ class SemanticStage:
         )
         tolerance = failure_tolerance(len(sections))
         failed = 0
+        last_error: Exception | None = None
         for section in sections:
             heading_raw = section.get("heading")
             heading = heading_raw if isinstance(heading_raw, str) else ""
@@ -124,6 +125,7 @@ class SemanticStage:
                     heading=heading, error=repr(exc),
                 )
                 failed += 1
+                last_error = exc
                 if failed > tolerance:
                     raise SemanticClassificationError(
                         f"{failed} of {len(sections)} sections failed to "
@@ -144,7 +146,7 @@ class SemanticStage:
         if sections and failed == len(sections):
             raise SemanticClassificationError(
                 f"all {failed} sections failed to classify"
-            )
+            ) from last_error
         return {
             "schema_version": 2,
             "sections": sections_out,

@@ -64,8 +64,9 @@ def test_every_call_failing_raises_instead_of_labelling_everything_other() -> No
 
 
 def test_a_single_section_document_whose_only_call_fails_raises() -> None:
-    with pytest.raises(SemanticClassificationError):
+    with pytest.raises(SemanticClassificationError) as raised:
         _run(_ast(1), _FailingClient(failing=None))
+    assert isinstance(raised.value.__cause__, RuntimeError), "it says what kind of failure"
 
 
 def test_failures_over_five_percent_raise() -> None:
