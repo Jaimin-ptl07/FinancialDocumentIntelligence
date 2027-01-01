@@ -797,7 +797,62 @@ attempt, and no step is stopped for waiting.
 Locks: the Report, the step, the claims of the lane, and last the services' rows, in the
 order of their names. Nobody who holds one of those waits for anything but the next.
 
-### 7.8 The test stage
+### 7.8 What a person is told, and the Retry (#224)
+
+`GET /api/v1/reports/{id}/processing`, and `processing` of every Report in a list, say what
+happened in plain words (spec §9). `documents/repositories/status.py` reads what is on
+record for all the Reports of a page at once, `services/report_facts.py` finds the latest
+attempt and the latest result of each step over all Processing runs, and
+`services/status.py::report_status`, which does no I/O, says it
+(`services/report_statuses.py` puts them together). Nothing is written on a read.
+
+- Search is ready once `index`, and the figures once `facts`, has succeeded with something
+  usable. While the Report is processed again both stay ready, and `updating` is true.
+- Times are in `FDI_DISPLAY_TIME_ZONE` (Asia/Kolkata). A next attempt has a time only if one
+  is set; a step that waits for a service has none.
+- The technical error text is for admins only, here and in `GET /documents/{id}/stages`.
+
+`POST …/processing/retry` (`services/report_retry.py`) asks, in one Processing run, for every
+step that stopped, was asked for and never ran, or has gaps that can be filled. It is refused
+with 409 when there is nothing of that kind, or while a run that is no Retry is open. Each
+person has 20 a day (`FDI_RATE_LIMIT_RETRIES_PER_DAY`). Pressed twice, both join one run, and
+the second press, which asks for nothing more, counts for nothing.
+
+`retry_cost_inr` is shown before (`services/retry_cost.py`), and `retry_cost_basis` says how
+it was made. It covers every paid step of what the request will plan (`run_plan`), also one
+before the stopped step whose input has changed since.
+
+- OCR: its pages (500 if unknown) times the price, times how often the PDF may be sent.
+- Gaps: the average price of one answer, or all of the step if its prompt, model, taxonomy or
+  input has changed.
+- Any other paid step counts in full. `semantic`: this Report's sections times the average
+  price of a call. `fog_mapping`: what it cost this Report before, or else the most it has cost
+  for any Report. Never less than one result has cost this Report already. What is read over
+  all Reports is kept in the process for 10 minutes.
+- What model calls cost is taken from the ledger (`services/model_prices.py`): each result at
+  what it cost then, or at what the same tokens cost with the model in use now, whichever is
+  more. So a switch to a dearer model shows before the press.
+- Null if some of it cannot be told: nothing is on record for the step, its model has no price
+  (never shown as 0), or the model in use could not be read. `retry_cost_basis` then has the
+  part that is known.
+
+`can_retry` is true when a press would ask for something. That is so during an open Retry too,
+once a step has failed again in it. Where it is false, there is no cost.
+
+The press sends back what the person agreed to: `{"accepted_cost_inr": 412.5}`, or
+`{"accept_unknown_cost": true}` where the cost was null. Without a body only a free Retry
+starts. The cost is worked out again under the Report's lock, and if it is not covered the
+answer is 409 with `reason: "cost_not_accepted"` and the new status in `processing`. The other
+reasons are `nothing_to_retry` and `being_processed`. What the cost needs from outside the
+database (the number of sections, the taxonomy, prompts and models; `services/outside.py`) is
+read before the lock, as a worker may be waiting for it. If the Report changed in between so
+that this does not fit, the answer is `cost_not_accepted` too, with an unknown cost. One thing stays open: a prompt or model
+that an admin publishes after the press and before the step starts still changes the cost.
+
+Progress is counted for `semantic` only. Which lines `fog_mapping` has to ask a model about it
+finds out by looking for their Concepts itself, group after group, so there is no total before.
+
+### 7.9 The test stage
 
 `ping` (v1, no deps, `modules/documents/stages/ping.py`) is a registered root
 stage used by `POST /ping-job` to exercise the stage machinery end to end. It
@@ -864,10 +919,12 @@ Everything else goes, also while a step is at work
 
 A step at work finds no row to end, as if it had lost its lease. It writes no row, and if the
 Report is really gone it removes what it may have stored since (`pipeline/leavings.py`). That
-can never touch the same PDF uploaded again, which is a Report with another id. 
+can never touch the same PDF uploaded again, which is a Report with another id.
+
 Something stays behind without a log line in two cases: the API is killed between the commit
-and the deletion of the files, which leaves all of them, and a worker is killed between storing
-something and looking. Nothing of an existing Report refers to it. The audit event
+and the deletion of the files, or the reply to the commit is lost, which leaves all of them;
+and a worker is killed between storing something and looking. Nothing of an existing Report
+refers to it. The audit event
 `report.deleted` has the id and the `checksum` of each deleted Report, from which the
 [runbook](../operations/deploy-day-runbook.md) finds such files.
 

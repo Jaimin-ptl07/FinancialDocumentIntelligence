@@ -198,7 +198,8 @@ async def _add(
                if last.status == StageStatus.FAILED
                and last.error_kind != FailureKind.OUTDATED_INPUT}
     missing, asked = what_is_missing(
-        resolver, history, plans=await registry.processing_plans(doc_id), stopped=stopped)
+        resolver, history, stopped=stopped,
+        plans=(await registry.processing_plans([doc_id])).get(doc_id, ()))
     if not missing and not asked:
         return "Nothing is missing in the Report."
     starts = resolver.ordered(missing | asked)

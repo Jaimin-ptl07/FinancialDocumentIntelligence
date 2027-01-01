@@ -48,7 +48,8 @@ class StepFailure(Exception):
 
 @dataclass(frozen=True)
 class Failure:
-    """`detail` is the technical text, for admins only. `service` is the one
+    """`no_access`: Azure refused our key, not the request. `detail` is the technical text,
+    for admins only. `service` is the one
     that was away or refused. It is None when a service was there and failed this one
     request, which says nothing about the next: only an outage counts for a breaker."""
 
@@ -56,6 +57,7 @@ class Failure:
     service: Service | None
     retry_after: float | None
     detail: str
+    no_access: bool = False
 
 
 # --- how often, and after how long ------------------------------------------------
@@ -136,6 +138,7 @@ class _Cause:
     kind: FailureKind
     service: Service | None = None
     retry_after: float | None = None
+    no_access: bool = False
 
 
 def classify(exc: BaseException, stage: str) -> Failure:
@@ -144,7 +147,7 @@ def classify(exc: BaseException, stage: str) -> Failure:
     known = (cause for e in _chain(exc) if (cause := _recognise(e)) is not None)
     cause = next(known, _Cause(FailureKind.CODE_ERROR))
     detail = str(exc) if isinstance(exc, StepFailure) else repr(exc)
-    return Failure(cause.kind, cause.service, cause.retry_after, detail)
+    return Failure(cause.kind, cause.service, cause.retry_after, detail, cause.no_access)
 
 
 def missing_object(exc: BaseException) -> str | None:
@@ -223,7 +226,7 @@ def _openai(exc: BaseException) -> _Cause | None:
                       Service.AZURE_OPENAI, retry_after_seconds(exc))
     if getattr(exc, "status_code", None) is None:
         return None
-    return _Cause(FailureKind.REFUSED, Service.AZURE_OPENAI)
+    return _Cause(FailureKind.REFUSED, Service.AZURE_OPENAI, no_access=_no_access(exc))
 
 
 def _azure_ocr(exc: BaseException) -> _Cause | None:
@@ -239,7 +242,11 @@ def _azure_ocr(exc: BaseException) -> _Cause | None:
         return _Cause(FailureKind.RATE_LIMITED, Service.AZURE_OCR, retry_after_seconds(exc))
     if status == 408 or status >= 500:
         return _Cause(FailureKind.UNAVAILABLE, Service.AZURE_OCR, retry_after_seconds(exc))
-    return _Cause(FailureKind.REFUSED, Service.AZURE_OCR)
+    return _Cause(FailureKind.REFUSED, Service.AZURE_OCR, no_access=_no_access(exc))
+
+
+def _no_access(exc: BaseException) -> bool:
+    return getattr(exc, "status_code", None) in (401, 403)
 
 
 _NOT_THERE: Final = ("NoSuchKey", "NoSuchObject")
@@ -257,6 +264,10 @@ def _object_store(exc: BaseException) -> _Cause:
 
 
 # --- what people are told ---------------------------------------------------------
+
+# Noted on a step that stopped because Azure refused our key.
+NO_ACCESS: Final = "no_access"
+ACCESS_REFUSED: Final = "Azure refused access. An admin needs to check the connection"
 
 _DOING: Final = {
     "ocr": "reading the PDF",
@@ -283,8 +294,12 @@ _WHY: Final = {
 }
 
 
-def public_message(kind: FailureKind, stage: str, attempts: int) -> str:
+def public_message(
+    kind: FailureKind, stage: str, attempts: int, *, no_access: bool = False
+) -> str:
     """Why a step stopped, for anyone: never the technical text."""
+    if no_access:
+        return f"{ACCESS_REFUSED}."
     if kind is FailureKind.REFUSED and stage == "ocr":
         return ("This PDF could not be read. Upload another copy. If that fails too, "
                 "tell an admin.")

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     # Request dependencies (artifact store, stage resolver, step dispatcher).
     from fdi.modules.documents.dependencies import (
         DispatcherDep,
+        ReportStatusesDep,
         ResolverDep,
         StoreDep,
     )
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
         RetryRules,
         StepFailure,
     )
+    from fdi.modules.documents.pipeline.filling import can_be_filled
     from fdi.modules.documents.pipeline.registry import REGISTRY
     from fdi.modules.documents.pipeline.resolver import DagResolver
     from fdi.modules.documents.pipeline.run import run_stage
@@ -54,9 +56,12 @@ if TYPE_CHECKING:
     from fdi.modules.documents.repositories.documents import DocumentRepository
     from fdi.modules.documents.repositories.registry import RegistryRepository
 
+    # What a person is told about a Report's processing, and its Retry.
+    from fdi.modules.documents.schemas import ProcessingOut
+
     # Services: intake, the source-file key, artifact reads, processing requests and
     # sending the steps they queue.
-    from fdi.modules.documents.services.artifacts import read_artifact
+    from fdi.modules.documents.services.artifacts import read_artifact, read_artifacts
     from fdi.modules.documents.services.batches import (
         BatchRefused,
         NoSuchBatch,
@@ -85,6 +90,10 @@ if TYPE_CHECKING:
         RequestedRun,
         request_processing,
     )
+    from fdi.modules.documents.services.report_facts import steps_of_report
+    from fdi.modules.documents.services.report_retry import NothingToRetry, retry_processing
+    from fdi.modules.documents.services.report_statuses import ReportStatuses, StatusSettings
+    from fdi.modules.documents.services.status import public_failure
 
     # Stages other modules run directly (the company registry re-runs basis).
     from fdi.modules.documents.stages.basis import BasisStage
@@ -130,6 +139,16 @@ _EXPORTS: dict[str, str] = {
     "ReportBusy": "fdi.modules.documents.services.processing",
     "RequestedRun": "fdi.modules.documents.services.processing",
     "request_processing": "fdi.modules.documents.services.processing",
+    "ReportStatusesDep": "fdi.modules.documents.dependencies",
+    "can_be_filled": "fdi.modules.documents.pipeline.filling",
+    "NothingToRetry": "fdi.modules.documents.services.report_retry",
+    "retry_processing": "fdi.modules.documents.services.report_retry",
+    "steps_of_report": "fdi.modules.documents.services.report_facts",
+    "ProcessingOut": "fdi.modules.documents.schemas",
+    "ReportStatuses": "fdi.modules.documents.services.report_statuses",
+    "StatusSettings": "fdi.modules.documents.services.report_statuses",
+    "read_artifacts": "fdi.modules.documents.services.artifacts",
+    "public_failure": "fdi.modules.documents.services.status",
     "BasisStage": "fdi.modules.documents.stages.basis",
 }
 
@@ -194,6 +213,17 @@ __all__ = [
     "request_processing",
     "stop_waiting_steps",
     "sweep_lost_steps",
+    # a Report's status and its Retry
+    "NothingToRetry",
+    "ProcessingOut",
+    "ReportStatuses",
+    "ReportStatusesDep",
+    "StatusSettings",
+    "can_be_filled",
+    "public_failure",
+    "read_artifacts",
+    "retry_processing",
+    "steps_of_report",
     # stages
     "BasisStage",
 ]

@@ -15,6 +15,8 @@ registration order):
 - `router`: the stage triggers, stage status, artifacts, costs, job usage and
   source file, after DELETE /documents/{id}.
 - `costing_router`: GET /costing, last.
+- `processing_router`: /api/v1/reports/{id}/processing, a Report's status in plain words,
+  and its Retry.
 
 All of them are protected: app.py includes each with the access-token
 dependency.
@@ -40,7 +42,12 @@ from fdi.core.config import Settings, get_settings
 from fdi.infrastructure.db.engine import SessionDep, SessionFactoryDep
 from fdi.modules.audit import audited, record_audit
 from fdi.modules.audit.domain.events import ActorKind, AuditPath
-from fdi.modules.documents.dependencies import DispatcherDep, ResolverDep, StoreDep
+from fdi.modules.documents.dependencies import (
+    DispatcherDep,
+    ReportStatusesDep,
+    ResolverDep,
+    StoreDep,
+)
 from fdi.modules.documents.models import Document
 from fdi.modules.documents.repositories.documents import DocumentRepository
 from fdi.modules.documents.repositories.registry import (
@@ -62,7 +69,9 @@ from fdi.modules.documents.schemas import (
     GraphLoadTriggerView,
     JobUsageView,
     OcrTriggerView,
+    ProcessingOut,
     ReprocessView,
+    RetryIn,
     SemanticTriggerView,
     StageStatusView,
     StagesView,
@@ -70,13 +79,26 @@ from fdi.modules.documents.schemas import (
     UsageEventView,
 )
 from fdi.modules.documents.services.intake import document_key, intake_document
-from fdi.modules.documents.services.processing import HeldByBatch, request_processing
-from fdi.modules.identity import CurrentUserDep
+from fdi.modules.documents.services.processing import (
+    HeldByBatch,
+    ReportBusy,
+    request_processing,
+)
+from fdi.modules.documents.services.report_retry import (
+    AcceptedCost,
+    CostNotAccepted,
+    NothingToRetry,
+    retry_processing,
+)
+from fdi.modules.documents.services.status import public_failure
+from fdi.modules.identity import CurrentUserDep, is_admin
 from fdi.modules.jobs import (
+    RETRIES,
     UPLOADS,
     JobAccepted,
     JobRepository,
     RateLimitsDep,
+    admit_retry,
     admit_upload,
     refund,
     set_quota_headers,
@@ -92,6 +114,7 @@ staleness_router = APIRouter()
 intake_router = APIRouter()
 router = APIRouter()
 costing_router = APIRouter()
+processing_router = APIRouter(prefix="/reports", tags=["reports"])
 
 
 async def _start(
@@ -349,14 +372,20 @@ async def trigger_graph_load(
 
 
 @router.get("/documents/{doc_id}/stages", response_model=StagesView)
-async def document_stages(doc_id: str, session: SessionDep) -> StagesView:
+async def document_stages(
+    doc_id: str, session: SessionDep, user_id: CurrentUserDep
+) -> StagesView:
+    """`error` is the technical text for an admin, and a plain sentence for others."""
     repo = RegistryRepository(session)
     if await repo.get_document(doc_id) is None:
         raise HTTPException(status_code=404, detail=f"document {doc_id} not found")
     runs = await repo.latest_runs(doc_id)
+    admin = await is_admin(session, user_id)
     return StagesView(
         stages=[
-            StageStatusView(name=name, status=run.status, error=run.failure)
+            StageStatusView(
+                name=name, status=run.status,
+                error=run.failure if admin else public_failure(run))
             for name, run in sorted(runs.items())
         ]
     )
@@ -559,3 +588,91 @@ async def costing(session: SessionDep) -> CorpusCostView:
         by_source=by_source,
         by_document=by_document,
     )
+
+
+# --- what happened to a Report, and its Retry (E2 spec §9) --------------------
+
+
+def _no_report(doc_id: str) -> HTTPException:
+    return HTTPException(status_code=404, detail=f"report {doc_id} not found")
+
+
+@processing_router.get("/{doc_id}/processing", response_model=ProcessingOut)
+async def report_processing(
+    doc_id: str, session: SessionDep, statuses: ReportStatusesDep
+) -> ProcessingOut:
+    status_now = await statuses.one(session, doc_id)
+    if status_now is None:
+        raise _no_report(doc_id)
+    return status_now
+
+
+@processing_router.post(
+    "/{doc_id}/processing/retry", status_code=status.HTTP_202_ACCEPTED,
+    response_model=ProcessingOut)
+@audited("report.processing_retried")
+async def retry_report_processing(
+    doc_id: str,
+    session: SessionDep,
+    resolver: ResolverDep,
+    dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
+    limits: RateLimitsDep,
+    response: Response,
+    correlation_id: CorrelationIdDep,
+    user_id: CurrentUserDep,
+    body: RetryIn | None = None,
+) -> ProcessingOut:
+    """Ask again for what failed or is missing. What is saved is not paid for again.
+
+    Send the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it
+    was null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be
+    told; `processing` has the new status), `nothing_to_retry` or `being_processed`. What is
+    refused uses up none of the day's retries, nor does a press that finds all of it asked
+    for already."""
+    agreed = body or RetryIn()
+    try:
+        retry = await retry_processing(
+            session, resolver, statuses, doc_id=doc_id, user_id=user_id,
+            accepted=AcceptedCost(agreed.accepted_cost_inr, agreed.accept_unknown_cost),
+            correlation_id=correlation_id)
+    except CostNotAccepted as exc:
+        raise _conflict("cost_not_accepted", "the cost of this Retry has to be accepted first",
+                        processing=exc.processing) from exc
+    except ReportBusy as exc:
+        raise _conflict("being_processed", "this Report is being processed already") from exc
+    except NothingToRetry as exc:
+        raise _conflict(
+            "nothing_to_retry", "nothing in this Report needs to be retried") from exc
+    except ValueError as exc:  # the Report, or the run to retry, was deleted
+        raise _no_report(doc_id) from exc
+    if retry.steps:
+        quota = await admit_retry(limits, user_id)
+        try:
+            doc = await RegistryRepository(session).get_document(doc_id)
+            name = doc.filename if doc is not None else None
+            record_audit(
+                session, action="report.processing_retried", path=AuditPath.FILINGS,
+                subject_type="report", subject_id=doc_id,
+                company_id=doc.company_id if doc is not None else None,
+                user_id=user_id, actor_kind=ActorKind.USER,
+                summary=f"retried the processing of Report {name or doc_id}",
+                details={"processing_run_id": retry.run_id, "joined": not retry.created,
+                         "steps": list(retry.steps), "expected_cost_inr": retry.cost.inr})
+            await session.commit()
+        except Exception:
+            await refund(limits, RETRIES, user_id, window_start=quota.window_start)
+            raise
+        set_quota_headers(response, quota)
+        await dispatcher.flush()
+    else:
+        await session.rollback()  # nothing was written: let go of the Report's lock
+    status_now = await statuses.one(session, doc_id)
+    if status_now is None:  # deleted since
+        raise _no_report(doc_id)
+    return status_now
+
+
+def _conflict(reason: str, message: str, **more: object) -> HTTPException:
+    return HTTPException(
+        status_code=409, detail={"message": message, "reason": reason} | more)

@@ -5,8 +5,9 @@ from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from pydantic_settings.sources import EnvSettingsSource, PydanticBaseSettingsSource
 
@@ -313,6 +314,9 @@ class Settings(BaseSettings):
     # app reaches the API at `langfuse_host`.
     langfuse_ui_url: str = "http://localhost:9516"
 
+    # The time zone of the times in messages about a Report ("Trying again at 14:05").
+    display_time_zone: str = "Asia/Kolkata"
+
     # Per-Invitee rate limits (productionization T7): they bound what one
     # Invitee can spend on Azure. Checked when a job is submitted
     # (fdi.modules.jobs.limits). Two daily quotas, counted in Postgres in a fixed
@@ -327,6 +331,8 @@ class Settings(BaseSettings):
     # time limit to pair it with).
     rate_limit_jobs_per_day: int = Field(default=50, ge=1)
     rate_limit_uploads_per_day: int = Field(default=20, ge=1)
+    # Retries of a Report's processing: each may be paid for again.
+    rate_limit_retries_per_day: int = Field(default=20, ge=1)
     rate_limit_max_concurrent_jobs: int = Field(default=1, ge=1)
     rate_limit_window_seconds: int = Field(default=86_400, ge=1)
     rate_limit_stale_job_seconds: int = Field(default=7_200, ge=1)
@@ -486,6 +492,15 @@ class Settings(BaseSettings):
             dotenv_settings,
             file_secret_settings,
         )
+
+    @field_validator("display_time_zone")
+    @classmethod
+    def _time_zone_exists(cls, name: str) -> str:
+        try:
+            ZoneInfo(name)
+        except (ValueError, OSError, ZoneInfoNotFoundError) as exc:
+            raise ValueError(f"FDI_DISPLAY_TIME_ZONE: no time zone {name!r}") from exc
+        return name
 
     @model_validator(mode="after")
     def _atlas_is_whole(self) -> "Settings":

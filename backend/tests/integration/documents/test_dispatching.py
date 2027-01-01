@@ -22,7 +22,7 @@ from fdi.modules.documents import (
     request_processing,
     sweep_lost_steps,
 )
-from fdi.modules.documents.models import ProcessingRun, StageRun
+from fdi.modules.documents.models import Document, ProcessingRun, StageRun
 from fdi.modules.documents.repositories.dispatch import DispatchRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.dispatching import postpone_step
@@ -519,14 +519,21 @@ async def test_repair_ignores_reports_without_an_open_run(
 async def test_repair_closes_the_run_of_a_deleted_report(
     report: Report, session_factory
 ) -> None:
+    """A release from before #223 deleted a Report without closing its run."""
     async with session_factory() as s:
-        await DocumentRepository(s).delete(report.id)
+        await s.execute(delete(StageRun).where(StageRun.doc_id == report.id))
+        await s.execute(delete(Document).where(Document.id == report.id))
         await s.commit()
+        left = (await s.scalars(select(ProcessingRun)
+                                .where(ProcessingRun.finished_at.is_(None)))).all()
+    assert [run.doc_id for run in left] == [None]
     assert await repair_runs(session_factory, report.resolver) == 1
     async with session_factory() as s:
         open_runs = await s.scalar(select(func.count()).select_from(ProcessingRun)
                                    .where(ProcessingRun.finished_at.is_(None)))
+        closed = await s.get(ProcessingRun, left[0].id)
     assert open_runs == 0
+    assert closed is not None and closed.outcome == "cancelled"
 
 
 async def test_closing_everything_names_where_to_start_again(

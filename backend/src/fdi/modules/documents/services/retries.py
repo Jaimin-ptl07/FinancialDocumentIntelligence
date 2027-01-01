@@ -11,8 +11,10 @@ from typing import Protocol
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from fdi.modules.documents.domain.attempts import counted
 from fdi.modules.documents.models import ProcessingRun, StageRun
 from fdi.modules.documents.pipeline.failures import (
+    NO_ACCESS,
     Failure,
     FailureKind,
     RetryRules,
@@ -66,6 +68,8 @@ async def fail_step(
     away = served is not None and await record_failure(
         s, row.id, row.stage_name, failure, rules.breakers, served=served)
     owed_since = (row.owed_since or row.available_at or row.created_at) if away else None
+    if failure.no_access:
+        row.gaps = {NO_ACCESS: True}
     wait: float | None = None
     if row.rerun_requested:
         pass  # `settle_run` queues it afresh, due at once
@@ -164,10 +168,7 @@ async def _next_wait(
 
 
 async def _counted(steps: StepRepository, run_id: str, stage: str) -> list[StageRun]:
-    """The attempts that count. One that an outage ended was made again under its own
-    number, and only the last of each number counts."""
-    newest_first = await steps.retry_series(run_id, stage)
-    return list({attempt.attempt: attempt for attempt in reversed(newest_first)}.values())
+    return counted(await steps.retry_series(run_id, stage))
 
 
 def _bring_up_to_date(

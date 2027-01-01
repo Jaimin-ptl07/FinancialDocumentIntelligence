@@ -8028,6 +8028,210 @@
         "title": "PostedOut",
         "type": "object"
       },
+      "ProcessingOut": {
+        "description": "What happened to a Report, in plain words (E2 spec \u00a79). `search` and `figures` say\nwhat can be used now, also while an update is under way (`updating`) or after one that\nfailed. No text in it is technical: nothing here is for admins only.",
+        "properties": {
+          "ahead": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ahead"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "can_retry": {
+            "title": "Can Retry",
+            "type": "boolean"
+          },
+          "cost_inr": {
+            "title": "Cost Inr",
+            "type": "number"
+          },
+          "figures": {
+            "enum": [
+              "ready",
+              "incomplete",
+              "needs_confirmation",
+              "not_ready"
+            ],
+            "title": "Figures",
+            "type": "string"
+          },
+          "gaps": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gaps",
+            "type": "array"
+          },
+          "max_attempts": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Attempts"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "next_attempt_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Attempt At"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgressOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_cost_basis": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Cost Basis"
+          },
+          "retry_cost_inr": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Cost Inr"
+          },
+          "search": {
+            "enum": [
+              "ready",
+              "not_ready"
+            ],
+            "title": "Search",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "processing",
+              "retrying",
+              "waiting_for_service",
+              "finished",
+              "with_gaps",
+              "stopped"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/StepOut"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "steps_done": {
+            "title": "Steps Done",
+            "type": "integer"
+          },
+          "steps_total": {
+            "title": "Steps Total",
+            "type": "integer"
+          },
+          "updating": {
+            "title": "Updating",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state",
+          "message",
+          "search",
+          "figures",
+          "updating",
+          "steps_done",
+          "steps_total",
+          "ahead",
+          "step",
+          "progress",
+          "attempt",
+          "max_attempts",
+          "next_attempt_at",
+          "gaps",
+          "can_retry",
+          "retry_cost_inr",
+          "retry_cost_basis",
+          "cost_inr",
+          "steps"
+        ],
+        "title": "ProcessingOut",
+        "type": "object"
+      },
+      "ProgressOut": {
+        "description": "How far the current model step has got, in calls.",
+        "properties": {
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "done",
+          "total"
+        ],
+        "title": "ProgressOut",
+        "type": "object"
+      },
       "PromptDetailOut": {
         "description": "A prompt's live version, draft and history, and the draft's line\ndiff against live (unified, None when there is no draft).",
         "properties": {
@@ -8839,6 +9043,24 @@
           }
         },
         "title": "RetrievalRequest",
+        "type": "object"
+      },
+      "RetryIn": {
+        "description": "What the person agreed to pay, as it was shown. Without it, only what is free.\n`accept_unknown_cost` is for a `retry_cost_inr` of null, and for nothing else.",
+        "properties": {
+          "accept_unknown_cost": {
+            "default": false,
+            "title": "Accept Unknown Cost",
+            "type": "boolean"
+          },
+          "accepted_cost_inr": {
+            "default": 0.0,
+            "minimum": 0.0,
+            "title": "Accepted Cost Inr",
+            "type": "number"
+          }
+        },
+        "title": "RetryIn",
         "type": "object"
       },
       "ReviewIn": {
@@ -10349,6 +10571,48 @@
         "title": "StaleView",
         "type": "object"
       },
+      "StepOut": {
+        "description": "One processing step of a Report. `problem`: why it stopped, in plain words.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "status": {
+            "enum": [
+              "done",
+              "running",
+              "queued",
+              "failed",
+              "not_done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "status"
+        ],
+        "title": "StepOut",
+        "type": "object"
+      },
       "StructuralTarget": {
         "additionalProperties": false,
         "description": "One structural lookup, applied to every scoped Report.\n\nstatement: `statement` (+ scope bases) -> the statement's whole table.\nnote: `note_ref` and/or `title` (case-insensitive substring) -> the note.\ntable / page / section: `index` (table index, 1-based page, section index).\nreferences: `evidence_id` of a statement or note line -> the notes it\ncites (FOG REFERENCES edges).",
@@ -11747,6 +12011,9 @@
             ],
             "title": "Period Start"
           },
+          "processing": {
+            "$ref": "#/components/schemas/ProcessingOut"
+          },
           "processing_status": {
             "title": "Processing Status",
             "type": "string"
@@ -11815,7 +12082,8 @@
           "candidates",
           "last_change",
           "bases_present",
-          "processing_status"
+          "processing_status",
+          "processing"
         ],
         "title": "ReportOut",
         "type": "object"
@@ -16924,6 +17192,108 @@
         ]
       }
     },
+    "/api/v1/reports/{doc_id}/processing": {
+      "get": {
+        "operationId": "report_processing_api_v1_reports__doc_id__processing_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Processing",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
+    "/api/v1/reports/{doc_id}/processing/retry": {
+      "post": {
+        "description": "Ask again for what failed or is missing. What is saved is not paid for again.\n\nSend the cost the status showed: `accepted_cost_inr`, or `accept_unknown_cost` where it\nwas null. 409 says why in `reason`: `cost_not_accepted` (it costs more now, or cannot be\ntold; `processing` has the new status), `nothing_to_retry` or `being_processed`. What is\nrefused uses up none of the day's retries, nor does a press that finds all of it asked\nfor already.",
+        "operationId": "retry_report_processing_api_v1_reports__doc_id__processing_retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RetryIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Report Processing",
+        "tags": [
+          "reports"
+        ]
+      }
+    },
     "/api/v1/research": {
       "get": {
         "operationId": "list_sessions_api_v1_research_get",
@@ -18831,6 +19201,7 @@
     },
     "/documents/{doc_id}/stages": {
       "get": {
+        "description": "`error` is the technical text for an admin, and a plain sentence for others.",
         "operationId": "document_stages_documents__doc_id__stages_get",
         "parameters": [
           {

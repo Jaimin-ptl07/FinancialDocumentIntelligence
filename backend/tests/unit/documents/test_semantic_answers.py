@@ -8,6 +8,7 @@ import pytest
 from fdi.modules.documents import DagResolver
 from fdi.modules.documents.domain.semantic import CHECK_HEADING, ClassifyResult
 from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
+from fdi.modules.documents.pipeline.filling import can_be_filled
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.stages.semantic import SemanticStage
 from fdi.shared.llm.pricing import LlmCallUsage
@@ -93,7 +94,9 @@ async def test_a_reply_that_is_no_label_is_not_paid_for_again(report: Labelled) 
     step.status = "queued"  # as after the sweep
     await report.deliver("semantic")
     assert report.client.asked == ["S0", "S1", "S2", "S2", "S3"]
-    assert report.ended_as() == ["done"] and step.gaps == {"sections": ["S0"]}
+    assert report.ended_as() == ["done"] and step.gaps == {
+        "sections": ["S0"], "invalid_answers": 1}
+    assert not can_be_filled(step.gaps), "a Retry would read the same reply again"
 
 
 @pytest.mark.parametrize(("earlier", "reason", "ends"), [

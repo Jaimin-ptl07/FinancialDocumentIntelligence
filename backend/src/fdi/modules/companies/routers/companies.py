@@ -24,7 +24,7 @@ from fdi.modules.companies.presenters import (
     change_out,
     company_out,
     refused,
-    report_out,
+    reports_out,
 )
 from fdi.modules.companies.schemas import (
     ChangeListOut,
@@ -54,6 +54,7 @@ from fdi.modules.documents import (
     DagResolver,
     DispatcherDep,
     DocumentRepository,
+    ReportStatusesDep,
     ResolverDep,
     StoreDep,
     add_reports,
@@ -306,13 +307,13 @@ async def get_company(company_id: str, session: SessionDep, store: StoreDep) -> 
 
 @router.get("/{company_id}/reports", response_model=ReportListOut)
 async def company_reports(
-    company_id: str, session: SessionDep, store: StoreDep
+    company_id: str, session: SessionDep, store: StoreDep, statuses: ReportStatusesDep
 ) -> ReportListOut:
     registry = CompanyRegistry(session, store)
     if await registry.get_company(company_id) is None:
         raise HTTPException(status_code=404, detail=f"company {company_id} not found")
     reports = await registry.company_reports(company_id)
-    return ReportListOut(reports=[report_out(r) for r in reports])
+    return ReportListOut(reports=await reports_out(session, statuses, reports))
 
 
 # --- filings inside a Company (UX2, #83) -------------------------------------
@@ -353,6 +354,7 @@ async def upload_report(
     limits: RateLimitsDep,
     resolver: ResolverDep,
     dispatcher: DispatcherDep,
+    statuses: ReportStatusesDep,
     correlation_id: CorrelationIdDep,
     response: Response,
     invitee_id: CurrentUserDep,
@@ -449,11 +451,12 @@ async def upload_report(
     if started or upload.created:
         await dispatcher.flush()
     report = await CompanyRegistry(session, store).report(upload.doc.id)
-    if report is None:  # deleted between the upload and this read
+    shown = await reports_out(session, statuses, [report] if report is not None else [])
+    if not shown:  # deleted between the upload and this read
         raise HTTPException(status_code=404, detail=f"report {upload.doc.id} not found")
     return CompanyUploadOut(
-        report=report_out(report), created=upload.created,
-        ingestion_started=started, batch_refused=not_added,
+        report=shown[0], created=upload.created, ingestion_started=started,
+        batch_refused=not_added,
     )
 
 

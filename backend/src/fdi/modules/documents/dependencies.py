@@ -10,6 +10,7 @@ from minio import Minio
 from fdi.infrastructure.storage.artifact_store import ArtifactStore
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.services.dispatching import StepDispatcher
+from fdi.modules.documents.services.report_statuses import ReportStatuses
 
 
 def get_store(request: Request) -> ArtifactStore:
@@ -41,6 +42,12 @@ def get_dispatcher(request: Request) -> StepDispatcher:
     return dispatcher
 
 
+def get_report_statuses(request: Request) -> ReportStatuses:
+    statuses: ReportStatuses = request.app.state.report_statuses
+    return statuses
+
+
 StoreDep = Annotated[ArtifactStore, Depends(get_store)]
 ResolverDep = Annotated[DagResolver, Depends(get_resolver)]
 DispatcherDep = Annotated[StepDispatcher, Depends(get_dispatcher)]
+ReportStatusesDep = Annotated[ReportStatuses, Depends(get_report_statuses)]

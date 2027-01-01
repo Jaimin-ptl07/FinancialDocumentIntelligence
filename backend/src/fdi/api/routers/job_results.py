@@ -15,10 +15,10 @@ from fastapi import APIRouter, HTTPException, Response
 from fdi.core.config import get_settings
 from fdi.infrastructure.db.engine import SessionDep
 from fdi.modules.agents.schemas import AskResponse
-from fdi.modules.documents import RegistryRepository, StoreDep
+from fdi.modules.documents import RegistryRepository, StoreDep, public_failure
 from fdi.modules.evaluation.schemas import EvalResultView
 from fdi.modules.extraction.schemas import ExtractDocumentView
-from fdi.modules.identity import CurrentUserDep
+from fdi.modules.identity import CurrentUserDep, is_admin
 from fdi.modules.jobs import JobRepository, JobView, api_job_view
 
 router = APIRouter()
@@ -61,7 +61,7 @@ async def get_job(
         status=run.status,
         artifact_key=run.artifact_key,
         artifact_url=artifact_url,
-        error=run.failure,
+        error=run.failure if await is_admin(session, user_id) else public_failure(run),
     )
 
 

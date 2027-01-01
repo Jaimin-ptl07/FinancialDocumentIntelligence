@@ -8,8 +8,9 @@ through `app.state`, and the one place the API process may name `fdi.workers`
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from zoneinfo import ZoneInfo
 
 import structlog
 from fastapi import FastAPI
@@ -27,7 +28,15 @@ from fdi.infrastructure.storage.parsed_cache import process_cache
 from fdi.modules.agents.infrastructure.azure_agent import AzureOpenAIAgentClient
 from fdi.modules.agents.infrastructure.notify import RunEventNotifier
 from fdi.modules.companies.dependencies import BATCH_UPLOADS_AT_ONCE
-from fdi.modules.documents import REGISTRY, DagResolver, StepDispatcher
+from fdi.modules.documents import (
+    REGISTRY,
+    DagResolver,
+    ReportStatuses,
+    RetryRules,
+    StatusSettings,
+    StepDispatcher,
+)
+from fdi.modules.extraction import load_schema
 from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
 from fdi.modules.extraction.services.schemas import import_standard_schema_file
 from fdi.modules.jobs import RateLimits
@@ -36,7 +45,7 @@ from fdi.modules.llmops.ports import ModelProbe, UsageLedgerFactory
 from fdi.modules.research.graphs import budget_from_settings, default_graphs
 from fdi.modules.retrieval.infrastructure.milvus import MilvusVectorStore
 from fdi.modules.retrieval.infrastructure.postgres_graph import PostgresGraphStore
-from fdi.modules.usage import DailyQuota, SpendCap, UsageRepository
+from fdi.modules.usage import DailyQuota, SpendCap, UsagePrices, UsageRepository
 
 log = structlog.get_logger(__name__)
 
@@ -207,6 +216,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         listen_dsn=raw_dsn(settings.database_url))
     app.state.llm_registry.start_listening()
 
+    async def step_keys() -> Mapping[str, object]:
+        """What the worker gives `key_material` (`fdi.workers.tasks`)."""
+        schema, _ = await load_schema(
+            store=app.state.artifact_store, seed_path=settings.extraction_schema_path)
+        return {"schema": schema, "llm_pinned": await app.state.llm_registry.pin()}
+
+    # #224: what happened to a Report, and what a Retry would cost.
+    app.state.report_statuses = ReportStatuses(
+        REGISTRY, app.state.resolver, app.state.artifact_store,
+        StatusSettings(
+            prices=UsagePrices.from_settings(settings), usd_to_inr=settings.usd_to_inr_rate,
+            page_price_inr=settings.ocr_cost_per_page_inr,
+            rules=RetryRules.from_settings(settings),
+            time_zone=ZoneInfo(settings.display_time_zone)),
+        step_keys)
+
     # `CANDIDATES` is filled at boot (R3.2): importing `fdi.workers.tasks`
     # above imports the worker's composition root, `fdi.workers.composition`,
     # which registers the built-in eval candidates (`UppercaseCandidate`)
@@ -229,6 +254,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ),
         jobs_per_day=settings.rate_limit_jobs_per_day,
         uploads_per_day=settings.rate_limit_uploads_per_day,
+        retries_per_day=settings.rate_limit_retries_per_day,
         max_concurrent_jobs=settings.rate_limit_max_concurrent_jobs,
         stale_job_seconds=settings.rate_limit_stale_job_seconds,
         spend=SpendCap.from_settings(settings),

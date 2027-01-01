@@ -3,6 +3,7 @@ Processing run is left, closed, with its cost and its file name, and what was sp
 in the totals. On Postgres and MinIO, with the erase hooks the app registers."""
 
 import asyncio
+import threading
 import uuid
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import date
@@ -13,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 
 import fdi.workers.composition  # noqa: F401 -- registers the erase hooks
+from fdi.infrastructure.db.engine import make_engine, make_session_factory
 from fdi.modules.companies.services.filings import after_erase, erase_report
 from fdi.modules.documents import (
     DocumentRepository,
@@ -78,6 +80,17 @@ class Index(IndexStage):
         return await super().run(ctx)
 
 
+class Vectors(FakeVectorStore):
+    """`before_upsert` runs first whenever entries are written."""
+
+    before_upsert: Callable[[], None] | None = None
+
+    def upsert(self, items: list[Mapping[str, object]]) -> dict[str, object]:
+        if self.before_upsert is not None:
+            self.before_upsert()
+        return super().upsert(items)
+
+
 class LateStore:
     """The real store, but `before_put` runs first whenever a result is stored."""
 
@@ -100,7 +113,7 @@ class Searchable(Report):
     def __init__(self, session_factory: Any, store: Any, database_url: str) -> None:
         super().__init__(session_factory, store, database_url)
         self.pdf = b"%PDF-1.4 " + uuid.uuid4().bytes
-        self.vectors = FakeVectorStore()
+        self.vectors = Vectors()
         self.index = Index()
         self.stages = {s.name: s for s in (
             Made("chunks", {"chunks": [{"chunk_id": "s0", "text": "text of the Report"}]}),
@@ -158,8 +171,41 @@ async def report(session_factory, store, postgres_url) -> Searchable:
 async def erase(report: Any, *, before_commit: Callable[[], Awaitable[None]] | None = None,
                 after_commit: Callable[[], Awaitable[None]] | None = None) -> None:
     """As both routes do."""
+    await erase_with(report.sf, report, before_commit=before_commit, after_commit=after_commit)
+
+
+def erase_from_elsewhere(report: Searchable) -> None:
+    """`erase` in the middle of a call that is not async: on a thread, with a loop and
+    connections of its own, as another process has."""
+    failed: list[BaseException] = []
+
+    async def deletion() -> None:
+        engine = make_engine(report.database_url)
+        try:
+            await erase_with(make_session_factory(engine), report)
+        finally:
+            await engine.dispose()
+
+    def run() -> None:
+        try:
+            asyncio.run(asyncio.wait_for(deletion(), 60))
+        except BaseException as exc:  # noqa: BLE001 -- raised again in the caller's thread
+            failed.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join()
+    if failed:
+        raise failed[0]
+
+
+async def erase_with(
+    session_factory: Any, report: Any, *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+    after_commit: Callable[[], Awaitable[None]] | None = None,
+) -> None:
     services: Mapping[str, object] = {"vector_store": getattr(report, "vectors", None)}
-    async with report.sf() as s:
+    async with session_factory() as s:
         doc = await DocumentRepository(s).get(report.id)
         assert doc is not None
         company_id, checksum = doc.company_id, doc.checksum
@@ -239,10 +285,19 @@ async def test_a_result_stored_after_the_deletion_is_removed(report: Searchable)
 
 
 async def test_entries_written_after_the_deletion_are_removed(report: Searchable) -> None:
+    """The stage has read its inputs and checked its lease: the deletion comes between
+    that and the write."""
     run = await report.up_to("index")
-    report.index.before = lambda: erase(report)
+    held_before: list[int] = []
+
+    def deleted_meanwhile() -> None:
+        erase_from_elsewhere(report)
+        held_before.append(report.vectors.count())
+
+    report.vectors.before_upsert = deleted_meanwhile
     assert await report.deliver("index") == ()
-    assert report.vectors.calls == 1, "the entries were written after the deletion"
+    assert held_before == [0] and report.vectors.calls == 1, (
+        "the entries were written after the deletion")
     await assert_only_the_run_is_left(report, run)
 
 
@@ -276,7 +331,7 @@ async def test_a_deletion_that_cannot_be_done_loses_nothing_paid_for(
             assert await DocumentRepository(s).get(report.id) is not None
         assert (await report.run()).finished_at is None
 
-    def down(*_: object) -> Any:
+    def down(*_: object, **__: object) -> Any:
         raise ConnectionRefusedError("away")
 
     async def fails() -> None:

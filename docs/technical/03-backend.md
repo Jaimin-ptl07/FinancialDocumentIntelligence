@@ -582,7 +582,7 @@ Research chat streams only text that passed the policy (ADR-0019).
   `/jobs/{id}/usage`, `/api/v1/usage/today`; CLI `fdi-agent costs`.
 - **Limits** (`M/jobs/limits.py`, `M/usage/service.py`). Per user: daily job quota
   shared by the expensive routes (`FDI_RATE_LIMIT_JOBS_PER_DAY` 50), upload quota
-  (`..._UPLOADS_PER_DAY` 20), jobs in flight (`..._MAX_CONCURRENT_JOBS` 1), and a daily
+  (`..._UPLOADS_PER_DAY` 20), retries (`..._RETRIES_PER_DAY` 20), jobs in flight (`..._MAX_CONCURRENT_JOBS` 1), and a daily
   INR spend cap (`FDI_DAILY_COST_CAP_INR` 500) checked at submit and converted to a token
   allowance for each run. Refusals are 429s (`daily_quota`, `concurrency`,
   `daily_cost_cap`). Quota counters are in Postgres (`daily_quota`).

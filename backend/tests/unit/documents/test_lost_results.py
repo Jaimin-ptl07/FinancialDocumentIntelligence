@@ -19,6 +19,7 @@ from fdi.modules.documents.pipeline.failures import (
 )
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.services import processing, retries
+from fdi.modules.documents.services.lost_results import to_pay_for
 from fdi.shared.llm.pricing import LlmCallUsage
 from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_run_step import (  # noqa: F401
@@ -151,6 +152,8 @@ async def test_a_result_that_cost_money_is_not_made_again(
     assert report.calls("ocr", "semantic") == [1, 1]
     assert report.ended_as(stage) == "missing_input"
     assert report.runs[-1].outcome == "with_gaps", "what it has can still be searched"
+    failed = [s for s in report.steps if s.stage_name == stage][-1]
+    assert to_pay_for(failed.gaps) == {lost}, "the person is told what it costs"
 
 
 async def test_a_paid_step_is_not_repeated_because_a_lost_result_came_out_different(

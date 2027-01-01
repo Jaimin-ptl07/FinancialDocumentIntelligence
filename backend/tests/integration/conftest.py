@@ -493,8 +493,9 @@ async def filed_report(session_factory, store) -> dict[str, str]:
 # middleware every app installs, so no test has to opt in.
 
 # Routes allowed to answer 2xx without a row: re-uploading bytes FDI already
-# holds returns the existing Report and changes nothing.
-_AUDIT_MAY_SKIP = frozenset({"report.uploaded"})
+# holds returns the existing Report and changes nothing, and a second press of Retry
+# finds all of it asked for already.
+_AUDIT_MAY_SKIP = frozenset({"report.uploaded", "report.processing_retried"})
 
 # Declared action -> further actions the same 2xx request may also write.
 # Starting a registry eval first reaps any eval left queued or running past

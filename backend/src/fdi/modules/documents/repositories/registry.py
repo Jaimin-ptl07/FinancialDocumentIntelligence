@@ -2,9 +2,9 @@
 stage_run history, its billed OCR/LLM usage and the corpus cost summaries. The
 caller owns the transaction — commit is theirs, not ours."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import sqlalchemy
 from sqlalchemy import ColumnElement, Float, case, distinct, func, select
@@ -106,6 +106,31 @@ class DocumentCostSummary(TypedDict):
     llm_cost_usd: float  # registry R3: priced by `usage_cost_usd`
 
 
+class CallCost(TypedDict):
+    """The model calls for one step of a Report, on one input, and what they cost when they
+    were made."""
+
+    calls: int
+    cost_usd: float
+    input_tokens: int
+    output_tokens: int
+
+
+class StepCallCost(CallCost):
+    """`in_run`: made in a Processing run, whose `cost_inr` has them too."""
+
+    stage: str
+    in_run: bool
+
+
+def _call_cost(prices: UsagePrices) -> tuple[ColumnElement[Any], ...]:
+    """The columns of a `CallCost`, in its order."""
+    e = LlmUsageEvent
+    return (func.count(), func.coalesce(func.sum(usage_cost_usd(e, prices)), 0),
+            func.coalesce(func.sum(e.input_tokens), 0),
+            func.coalesce(func.sum(e.output_tokens), 0))
+
+
 # What the steps' model calls are recorded as. Nothing else uses these sources.
 _STAGE_OF_SOURCE = {"semantic_classify": "semantic", "fog_mapping": "fog_mapping"}
 
@@ -166,6 +191,10 @@ class RegistryRepository:
                 OcrUsageEvent.doc_id == doc_id, OcrUsageEvent.uncertain.is_(False))
         )
         return count
+
+    async def page_counts(self, doc_ids: Collection[str]) -> dict[str, int]:
+        """`page_count` of each, without those that have none."""
+        return (await self.ocr_pages(doc_ids))[0]
 
     async def create_document(self, doc_id: str, checksum: str | None = None) -> None:
         self._s.add(Document(id=doc_id, checksum=checksum))
@@ -352,20 +381,28 @@ class RegistryRepository:
 
     async def completed_history(self, doc_id: str) -> dict[str, list[CompletedRun]]:
         """Every completed run of every stage of `doc_id`, oldest first."""
+        return (await self.completed_histories([doc_id])).get(doc_id, {})
+
+    async def completed_histories(
+        self, doc_ids: Collection[str]
+    ) -> dict[str, dict[str, list[CompletedRun]]]:
+        """`completed_history` of each, without those that have none."""
         rows = await self._s.execute(
-            select(StageRun.stage_name, StageRun.output_hash, StageRun.artifact_key,
+            select(StageRun.doc_id, StageRun.stage_name, StageRun.output_hash,
+                   StageRun.artifact_key,
                    _began_at(), StageRun.updated_at, StageRun.gaps, StageRun.input_hash,
                    StageRun.stage_version, StageRun.processing_run_id)
-            .where(StageRun.doc_id == doc_id, StageRun.status == "done",
+            .where(StageRun.doc_id.in_(list(doc_ids)), StageRun.status == "done",
                    StageRun.artifact_key.is_not(None))
             .order_by(_began_at())
         )
-        history: dict[str, list[CompletedRun]] = {}
-        for stage, output, key, began, finished, gaps, input_hash, version, run_id in rows:
-            history.setdefault(stage, []).append(
+        found: dict[str, dict[str, list[CompletedRun]]] = {}
+        for (doc_id, stage, output, key, began, finished, gaps, input_hash, version,
+             run_id) in rows:
+            found.setdefault(doc_id, {}).setdefault(stage, []).append(
                 CompletedRun(output or "", key, began, finished, gaps, input_hash or "",
                              version or 0, run_id))
-        return history
+        return found
 
     async def has_llm_call(self, id: str) -> bool:
         return await self._s.scalar(
@@ -388,10 +425,16 @@ class RegistryRepository:
             .where(StageRun.doc_id == doc_id, StageRun.stage_name == stage_name,
                    LlmUsageEvent.status == CALL_OK)) or 0
 
-    async def processing_plans(self, doc_id: str) -> list[list[str]]:
-        """The steps each Processing run of `doc_id` covers."""
-        return list(await self._s.scalars(
-            select(ProcessingRun.plan).where(ProcessingRun.doc_id == doc_id)))
+    async def processing_plans(self, doc_ids: Collection[str]) -> dict[str, list[list[str]]]:
+        """The steps each Processing run covers, by Report."""
+        if not doc_ids:
+            return {}
+        plans: dict[str, list[list[str]]] = {}
+        for doc_id, plan in await self._s.execute(
+                select(ProcessingRun.doc_id, ProcessingRun.plan)
+                .where(ProcessingRun.doc_id.in_(list(doc_ids)))):
+            plans.setdefault(doc_id, []).append(plan)
+        return plans
 
     async def latest_run(self, doc_id: str, stage_name: str) -> StageRun | None:
         """The most recent run of `stage_name`, WHATEVER its status.
@@ -442,6 +485,43 @@ class RegistryRepository:
                 .limit(1)
             )
         ).scalars().first()
+
+    async def latest_results(
+        self, doc_ids: Collection[str], stages: Collection[str]
+    ) -> dict[tuple[str, str], str]:
+        """By (Report, stage): where the result of `latest_completed_run` is."""
+        if not doc_ids:
+            return {}
+        rank = func.row_number().over(
+            partition_by=(StageRun.doc_id, StageRun.stage_name),
+            order_by=_began_at().desc()).label("rn")
+        ranked = (
+            select(StageRun.doc_id, StageRun.stage_name, StageRun.artifact_key, rank)
+            .where(StageRun.doc_id.in_(list(doc_ids)), StageRun.stage_name.in_(list(stages)),
+                   StageRun.status == "done", StageRun.artifact_key.is_not(None)).subquery())
+        rows = await self._s.execute(
+            select(ranked.c.doc_id, ranked.c.stage_name, ranked.c.artifact_key)
+            .where(ranked.c.rn == 1))
+        return {(doc_id, stage): key for doc_id, stage, key in rows}
+
+    async def latest_statuses(
+        self, doc_ids: Collection[str]
+    ) -> tuple[dict[str, dict[str, str]], set[tuple[str, str]]]:
+        """By Report: the status of each stage's latest run, as `latest_runs`. And each
+        (Report, stage) that has ever succeeded."""
+        if not doc_ids:
+            return {}, set()
+        rows = await self._s.execute(
+            select(StageRun.doc_id, StageRun.stage_name, StageRun.status)
+            .where(StageRun.doc_id.in_(list(doc_ids)))
+            .order_by(StageRun.created_at, StageRun.id))
+        latest: dict[str, dict[str, str]] = {}
+        succeeded: set[tuple[str, str]] = set()
+        for doc_id, stage, status in rows:  # the later row wins
+            latest.setdefault(doc_id, {})[stage] = status
+            if status == "done":
+                succeeded.add((doc_id, stage))
+        return latest, succeeded
 
     async def completed_runs(self) -> list[StageRun]:
         """Every run, corpus-wide, that recorded an artifact -- the set of
@@ -684,6 +764,57 @@ class RegistryRepository:
             *await self._ocr_cost_source(OcrUsageEvent.doc_id == doc_id),
             *await self._llm_cost_by_source(prices, LlmUsageEvent.doc_id == doc_id),
         ]
+
+    async def step_costs(
+        self, doc_ids: Collection[str], *, prices: UsagePrices
+    ) -> dict[str, list[StepCallCost]]:
+        """By Report: what each step's model calls cost, one entry per input."""
+        if not doc_ids:
+            return {}
+        in_run = StageRun.processing_run_id.is_not(None)
+        rows = await self._s.execute(
+            select(LlmUsageEvent.doc_id, StageRun.stage_name, in_run, *_call_cost(prices))
+            .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
+            .where(LlmUsageEvent.doc_id.in_(list(doc_ids)), LlmUsageEvent.status == CALL_OK)
+            .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, in_run, StageRun.input_hash))
+        costs: dict[str, list[StepCallCost]] = {}
+        for doc_id, stage, owned, calls, usd, tokens_in, tokens_out in rows:
+            costs.setdefault(str(doc_id), []).append(StepCallCost(
+                stage=stage, in_run=bool(owned), calls=int(calls), cost_usd=float(usd),
+                input_tokens=int(tokens_in), output_tokens=int(tokens_out)))
+        return costs
+
+    async def usual_step_costs(self, *, prices: UsagePrices) -> dict[str, list[CallCost]]:
+        """By step, an entry for each result of every Report there is. Reads the whole
+        ledger."""
+        rows = await self._s.execute(
+            select(StageRun.stage_name, *_call_cost(prices))
+            .join(StageRun, StageRun.id == LlmUsageEvent.stage_run_id)
+            .where(LlmUsageEvent.doc_id.is_not(None), LlmUsageEvent.status == CALL_OK)
+            .group_by(LlmUsageEvent.doc_id, StageRun.stage_name, StageRun.input_hash))
+        costs: dict[str, list[CallCost]] = {}
+        for stage, calls, usd, tokens_in, tokens_out in rows:
+            costs.setdefault(stage, []).append(CallCost(
+                calls=int(calls), cost_usd=float(usd),
+                input_tokens=int(tokens_in), output_tokens=int(tokens_out)))
+        return costs
+
+    async def ocr_pages(
+        self, doc_ids: Collection[str]
+    ) -> tuple[dict[str, int], dict[str, int]]:
+        """By Report: its pages as OCR read them (as `page_count`), and the pages that were
+        paid for before there were Processing runs."""
+        if not doc_ids:
+            return {}, {}
+        rows = (await self._s.execute(
+            select(OcrUsageEvent.doc_id,
+                   func.max(OcrUsageEvent.page_count).filter(OcrUsageEvent.uncertain.is_(False)),
+                   func.sum(OcrUsageEvent.page_count).filter(
+                       StageRun.processing_run_id.is_(None)))
+            .outerjoin(StageRun, StageRun.id == OcrUsageEvent.stage_run_id)
+            .where(OcrUsageEvent.doc_id.in_(list(doc_ids))).group_by(OcrUsageEvent.doc_id))).all()
+        return ({str(doc_id): int(read) for doc_id, read, _ in rows if read is not None},
+                {str(doc_id): int(paid) for doc_id, _, paid in rows if paid is not None})
 
     async def document_usage_events(
         self, doc_id: str, *, prices: UsagePrices

@@ -263,6 +263,19 @@ class CompanyRepository:
         ).all()
         return [(change, email) for change, email in rows]
 
+    async def last_report_changes(
+        self, doc_ids: Collection[str]
+    ) -> dict[str, tuple[ReportLinkChange, str]]:
+        """By Report: the last of its `report_changes`."""
+        if not doc_ids:
+            return {}
+        rows = await self._s.execute(
+            select(ReportLinkChange, AppUser.email)
+            .join(AppUser, AppUser.id == ReportLinkChange.invitee_id)
+            .where(ReportLinkChange.doc_id.in_(list(doc_ids)))
+            .order_by(ReportLinkChange.at, ReportLinkChange.id))
+        return {change.doc_id: (change, email) for change, email in rows.all()}
+
     async def reports_by_link_status(self, link_status: str) -> list[Document]:
         """Every Report with this link status, newest upload first."""
         rows = (
