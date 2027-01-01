@@ -11,10 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
-from azure.core.exceptions import AzureError, HttpResponseError
+from azure.core.exceptions import HttpResponseError
 
 from fdi.infrastructure.llm.model_policy import ModelCallFailed, ModelCallPolicy
 from fdi.infrastructure.ocr.azure import AzureOcrClient
+from fdi.infrastructure.ocr.errors import OcrResultLost
 from fdi.modules.documents.domain.ocr_schema import normalize_ocr
 from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, SectionType
 from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
@@ -160,7 +161,7 @@ def test_a_refused_ocr_submit_is_not_counted(azure: FakeAzure) -> None:
 def test_an_ocr_result_can_fail_after_its_submit_succeeded(azure: FakeAzure) -> None:
     azure.script("ocr", Reply(), Reply(status=404))
 
-    with pytest.raises(AzureError):
+    with pytest.raises(OcrResultLost):
         _ocr(azure).analyze(REPORT_PDF)
     assert (azure.ocr_submits, azure.ocr_collects) == (1, 0)
 
