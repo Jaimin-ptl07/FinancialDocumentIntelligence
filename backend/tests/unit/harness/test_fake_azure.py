@@ -1,0 +1,279 @@
+"""The fake Azure behaves as the real SDKs expect, and fails as it is told to.
+
+Driven with the product's own clients. Most tests are synchronous, so the event
+loop that started the fake is stopped while they run: the fake must still answer.
+"""
+
+import asyncio
+import time
+from collections.abc import AsyncIterator
+
+import httpx
+import pytest
+from azure.core.exceptions import AzureError, HttpResponseError
+
+from fdi.infrastructure.llm.model_policy import ModelCallFailed, ModelCallPolicy
+from fdi.infrastructure.ocr.azure import AzureOcrClient
+from fdi.modules.documents.domain.ocr_schema import normalize_ocr
+from fdi.modules.documents.domain.semantic import CLASSIFY_PROMPT, SectionType
+from fdi.modules.documents.infrastructure.azure_semantic import AzureOpenAIClient
+from fdi.modules.extraction.infrastructure.azure_extractor import AzureOpenAIExtractorClient
+from fdi.modules.facts.domain.fog.mapping import MAP_PROMPT
+from fdi.modules.retrieval.ports.vector import VectorStoreUnreachable
+from fdi.shared.llm.call import Operation
+from tests.harness.processing.fake_azure import FakeAzure, Reply
+from tests.harness.processing.report import REPORT_PDF
+from tests.harness.processing.stand_ins import HashEmbedder, HttpVectorStore
+
+CLASSIFY = CLASSIFY_PROMPT.meta(Operation.SEMANTIC_CLASSIFY)
+
+
+@pytest.fixture
+async def azure() -> AsyncIterator[FakeAzure]:
+    async with FakeAzure() as fake:
+        yield fake
+
+
+def _local(azure: FakeAzure) -> str:
+    return f"http://127.0.0.1:{azure.port}"
+
+
+def _ocr(azure: FakeAzure) -> AzureOcrClient:
+    return AzureOcrClient(endpoint=_local(azure), key="k", model="prebuilt-layout",
+                          api_version="2024-11-30", polling_timeout_s=30)
+
+
+def _openai(azure: FakeAzure) -> dict[str, object]:
+    waits: list[float] = []
+    policy = ModelCallPolicy(max_attempts=2, timeout_seconds=5, sleep=waits.append,
+                             rand=lambda: 0.0)
+    return {"endpoint": _local(azure), "key": "k", "deployment": "gpt", "model": "gpt",
+            "api_version": "2024-10-21", "policy": policy}
+
+
+def _classify(azure: FakeAzure, text: str = "text") -> str:
+    client = AzureOpenAIClient(**_openai(azure))  # type: ignore[arg-type]
+    return client.classify("Notes", text, meta=CLASSIFY, system=CLASSIFY_PROMPT.text).label
+
+
+def _item(chunk: str, doc: str = "d1") -> dict[str, object]:
+    return {"id": f"{doc}:{chunk}", "vector": [0.0], "metadata": {"doc_id": doc}}
+
+
+# --- the services ------------------------------------------------------------
+
+
+def test_ocr_returns_the_made_up_report(azure: FakeAzure) -> None:
+    result = normalize_ocr(_ocr(azure).analyze(REPORT_PDF))
+
+    assert len(result["pages"]) == 6  # type: ignore[arg-type]
+    assert result["tables"]
+    assert (azure.ocr_submits, azure.ocr_collects) == (1, 1)
+
+
+def test_chat_answers_by_what_the_prompt_asks_for(azure: FakeAzure) -> None:
+    assert _classify(azure) in set(SectionType)
+
+    extractor = AzureOpenAIExtractorClient(**_openai(azure))  # type: ignore[arg-type]
+    mapped = extractor.extract(system=MAP_PROMPT.text, user="ROWS",
+                               meta=MAP_PROMPT.meta(Operation.FOG_MAPPING))
+    assert mapped.data == {}
+    assert mapped.usage is not None
+
+
+def test_the_same_question_has_the_same_hash(azure: FakeAzure) -> None:
+    for text in ("one", "two", "one"):
+        _classify(azure, text)
+
+    first, second, third = azure.chat_calls
+    assert first == third != second
+
+
+def test_vectors_are_stored_counted_and_deleted_by_report(azure: FakeAzure) -> None:
+    store = HttpVectorStore(f"{_local(azure)}/vectors")
+
+    assert store.upsert([_item("s0"), _item("s1"), _item("s0", "d2")]) == {"upserted": 3}
+    assert store.upsert([_item("s0")]) == {"upserted": 1}
+    assert store.count() == 3
+    store.delete_document("d1")
+    assert set(azure.vectors) == {"d2:s0"}
+
+
+def test_the_embedder_is_deterministic_and_384_wide() -> None:
+    first, second, again = HashEmbedder("m").embed(["a", "b", "a"])
+    assert len(first) == 384
+    assert first == again != second
+
+
+# --- the faults --------------------------------------------------------------
+
+
+def test_replies_are_used_once_in_order_and_failures_are_not_work(
+    azure: FakeAzure,
+) -> None:
+    azure.script("chat", Reply(status=429), Reply(status=503), Reply())
+
+    with pytest.raises(ModelCallFailed, match="server_error"):  # both attempts spent
+        _classify(azure)
+    assert azure.chat_calls == []
+    _classify(azure)
+    _classify(azure)
+    assert len(azure.chat_calls) == 2
+
+
+def test_a_scripted_reply_affects_only_its_service(azure: FakeAzure) -> None:
+    azure.script("vectors", Reply(status=503))
+
+    _classify(azure)
+    with pytest.raises(VectorStoreUnreachable):
+        HttpVectorStore(f"{_local(azure)}/vectors").count()
+
+
+def test_retry_after_reaches_the_client(azure: FakeAzure) -> None:
+    azure.script("chat", Reply(status=429, retry_after="7"))
+    options = _openai(azure)
+    waits: list[float] = []
+    options["policy"] = ModelCallPolicy(max_attempts=2, sleep=waits.append, rand=lambda: 0.0)
+    client = AzureOpenAIClient(**options)  # type: ignore[arg-type]
+
+    client.classify("h", "t", meta=CLASSIFY, system=CLASSIFY_PROMPT.text)
+
+    assert waits == [7.0]
+
+
+def test_a_refused_ocr_submit_is_not_counted(azure: FakeAzure) -> None:
+    azure.script("ocr", Reply(status=400))
+
+    with pytest.raises(HttpResponseError) as refused:
+        _ocr(azure).analyze(REPORT_PDF)
+    assert refused.value.status_code == 400
+    assert azure.ocr_submits == 0
+
+
+def test_an_ocr_result_can_fail_after_its_submit_succeeded(azure: FakeAzure) -> None:
+    azure.script("ocr", Reply(), Reply(status=404))
+
+    with pytest.raises(AzureError):
+        _ocr(azure).analyze(REPORT_PDF)
+    assert (azure.ocr_submits, azure.ocr_collects) == (1, 0)
+
+
+@pytest.mark.parametrize(("drop", "counted"), [("before", 0), ("after", 1)])
+def test_a_dropped_call_is_work_only_when_dropped_after(
+    azure: FakeAzure, drop: str, counted: int
+) -> None:
+    azure.script("chat", Reply(drop=drop))  # type: ignore[arg-type]
+    azure.script("vectors", Reply(drop=drop))  # type: ignore[arg-type]
+    azure.script("ocr", Reply(drop=drop))  # type: ignore[arg-type]
+
+    with pytest.raises(httpx.TransportError):
+        httpx.post(f"{_local(azure)}/openai/deployments/gpt/chat/completions", json={})
+    with pytest.raises(VectorStoreUnreachable):
+        HttpVectorStore(f"{_local(azure)}/vectors").upsert([_item("s0")])
+    with pytest.raises(httpx.TransportError):
+        httpx.post(f"{_local(azure)}/documentintelligence/documentModels/m:analyze",
+                   content=REPORT_PDF)
+
+    assert len(azure.chat_calls) == len(azure.vectors) == azure.ocr_submits == counted
+
+
+def test_a_delayed_call_is_counted_when_it_arrives(azure: FakeAzure) -> None:
+    azure.delay("chat", 1.0)
+    url = f"{_local(azure)}/openai/deployments/gpt/chat/completions"
+
+    with pytest.raises(httpx.ReadTimeout):
+        httpx.post(url, json={}, timeout=0.2)
+    assert len(azure.chat_calls) == 1  # Azure worked, and bills, though the caller left
+
+    started = time.perf_counter()
+    httpx.post(url, json={"n": 2}, timeout=5).raise_for_status()
+    assert time.perf_counter() - started >= 1.0
+
+
+def test_a_delayed_ocr_is_submitted_at_once_and_not_ready(azure: FakeAzure) -> None:
+    azure.delay("ocr", 60)  # far longer than a busy machine takes to ask
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze",
+        content=REPORT_PDF, timeout=30)
+
+    assert azure.ocr_submits == 1
+    result = httpx.get(submitted.headers["operation-location"], timeout=30)
+    assert result.json()["status"] == "running"
+    assert azure.ocr_collects == 0
+
+
+def test_a_delayed_ocr_is_ready_after_its_delay(azure: FakeAzure) -> None:
+    azure.delay("ocr", 0.5)
+    started = time.monotonic()
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
+    result = submitted.headers["operation-location"]
+
+    while httpx.get(result).json()["status"] == "running":
+        assert time.monotonic() - started < 30
+        time.sleep(0.05)
+    assert time.monotonic() - started >= 0.5
+    assert azure.ocr_collects == 1
+
+
+def test_containers_get_an_address_that_leads_to_the_host(azure: FakeAzure) -> None:
+    assert azure.url == f"http://host.docker.internal:{azure.port}"
+
+
+def test_a_scripted_retry_after_replaces_the_usual_one(azure: FakeAzure) -> None:
+    azure.script("ocr", Reply(retry_after="7"))
+
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
+
+    assert submitted.status_code == 202
+    assert submitted.headers.get_list("retry-after") == ["7"]
+
+
+# --- mistakes in the harness are not faults -----------------------------------
+
+
+@pytest.mark.parametrize(("method", "path", "body", "error"), [
+    ("POST", "/vectors", b"not json", ValueError),
+    ("DELETE", "/vectors", b"", KeyError),
+])
+async def test_a_bug_in_the_fake_fails_the_scenario(
+    method: str, path: str, body: bytes, error: type[Exception]
+) -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake:
+            async with httpx.AsyncClient() as client:
+                with pytest.raises(httpx.TransportError):
+                    await client.request(method, f"{_local(fake)}{path}", content=body)
+    assert failed.group_contains(error)
+
+
+async def test_a_request_the_fake_does_not_know_fails_the_scenario() -> None:
+    with pytest.raises(ExceptionGroup) as failed:
+        async with FakeAzure() as fake, httpx.AsyncClient() as client:
+            assert (await client.get(f"{_local(fake)}/openai/models")).status_code == 404
+    assert failed.group_contains(LookupError, match="GET /openai/models")
+
+
+async def test_a_bug_in_the_fake_does_not_replace_the_error_of_the_test() -> None:
+    with pytest.raises(AssertionError, match="the test's own") as failed:
+        async with FakeAzure() as fake, httpx.AsyncClient() as client:
+            await client.get(f"{_local(fake)}/openai/models")
+            raise AssertionError("the test's own")
+    assert "GET /openai/models" in "".join(failed.value.__notes__)
+
+
+async def test_a_caller_that_dies_mid_call_is_not_a_bug_in_the_fake() -> None:
+    head = b"POST /vectors HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n"
+    async with FakeAzure() as fake:
+        # Leaves with its request half sent, then with its answer unread.
+        fake.delay("chat", 0.2)
+        chat = (b"POST /openai/deployments/gpt/chat/completions HTTP/1.1\r\nHost: x\r\n"
+                b"Content-Length: 2\r\n\r\n{}")
+        for request in (head + b'[{"id"', chat):
+            _, writer = await asyncio.open_connection("127.0.0.1", fake.port)
+            writer.write(request)
+            await writer.drain()
+            writer.transport.abort()
+        await asyncio.sleep(0.5)
+        assert fake.vectors == {}
