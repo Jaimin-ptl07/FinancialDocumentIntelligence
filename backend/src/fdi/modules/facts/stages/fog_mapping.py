@@ -9,33 +9,27 @@ Three tiers, cheapest first: memory (free, deterministic) -> lexical (free) ->
 one LLM call per unit for whatever is left. A unit whose free tiers settle
 everything is never sent, so a second run with warm memory can cost nothing.
 
-Never raises (decision 10): each unit's model call is guarded individually, so
-one failure degrades THAT unit's labels to `unmapped` -- visible, with a reason
--- and never the document.
+Each call goes through `services["paid_calls"]` (E2 spec §6.1), as in `semantic`: the reply
+is saved with its usage and cost as it arrives, before anything is made of it, so no other
+attempt pays for it again, also when it turns out to be of no use. Without one (an
+evaluation), the usage is reported to `services["usage"]`.
 
-Costing (this stage is the only one that spends money): a real
-ExtractorClient.extract() call's `.usage` is reported to an injected
-`UsageAccumulator` (fdi.shared.llm.usage), the same pattern SemanticStage uses,
-so `GET /documents/{doc_id}/cost` accounts for it. The accumulator is threaded
-through as an optional keyword, defaulting to None, so every existing caller
-(including this module's own tests) is unaffected. Its lookup from
-`ctx.services` is a plain `Mapping.get`, which cannot raise on a missing key,
-and recording a call is guarded SEPARATELY from the model call that produced
-it -- a measured scar (fdi.modules.extraction.services.extractor.prompting's
-`_record_llm_usage` guard)
-showed a failed usage write poisoning a shared DB session and silently
-killing retrieval for every later unit in a document. Costing is bookkeeping
-and must never be able to take extraction down with it.
+A call that fails never makes up an answer. The lines it was about stay `unmapped`, with the
+reason `model_call_failed`, and the other groups keep their Concepts. If it may be over by the
+next attempt the step fails, and that attempt asks only for what is missing. What is refused,
+or still fails at the last attempt, is a gap: the result names the group, and a Retry asks for
+it again. Three temporary failures in a row are an outage, which never is a gap (`CallTally`).
+There is no limit to the gaps, unlike in `semantic`: most lines need no model.
 """
 
-import contextlib
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, cast
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, cast
 
 import structlog
 
 from fdi.infrastructure.llm.model_policy import ModelCallFailed
-from fdi.modules.documents import REGISTRY, StageContext
+from fdi.modules.documents import REGISTRY, StageContext, count_failed_call
 from fdi.modules.facts.domain.fog.concepts import (
     MAX_CANDIDATES,
     ConceptCandidate,
@@ -59,6 +53,8 @@ from fdi.modules.facts.domain.fog.mapping import (
 from fdi.modules.facts.domain.fog.memory import MemoryStore
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import ModelChoice, Operation, Prompt
+from fdi.shared.llm.paid import CallFailed, CallTally, DirectCalls, PaidCaller
+from fdi.shared.llm.pricing import LlmCallUsage
 from fdi.shared.llm.usage import UsageAccumulator
 from fdi.shared.serialization import canonical_json_bytes
 
@@ -66,6 +62,8 @@ if TYPE_CHECKING:
     from fdi.modules.llmops import PinnedVersions
 
 log = structlog.get_logger(__name__)
+
+STAGE_NAME: Final = "fog_mapping"
 
 
 def _note_candidates(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ...]:
@@ -78,14 +76,65 @@ def _note_candidates(schema: Mapping[str, object]) -> tuple[ConceptCandidate, ..
     return tuple(seen.values()) or all_concepts(schema)
 
 
+@dataclass(frozen=True)
+class _Reply:
+    """What the model said about a unit, as it came. `billed`: it was told what it cost."""
+
+    data: object
+    usage: LlmCallUsage | None
+    billed: bool
+
+
+def _load(saved: object) -> _Reply:
+    answer = cast("Mapping[str, object]", saved)
+    return _Reply(answer["reply"], None, bool(answer["billed"]))
+
+
+class _Questions:
+    """The model calls of one run of the step."""
+
+    def __init__(
+        self, client: object, *, paid: PaidCaller, usage: UsageAccumulator, prompt: Prompt,
+        model: ModelChoice | None,
+    ) -> None:
+        self._client, self._paid, self._usage = client, paid, usage
+        self._system = prompt.text
+        self._meta = prompt.meta(Operation.FOG_MAPPING, model=model)
+        self._failed = CallTally[dict[str, str]]()
+
+    def ask(self, unit: MapUnit, user: str) -> _Reply | None:
+        """The model's reply, or None if the call failed. Raises `CallsFailed` in an outage."""
+        def send() -> _Reply:
+            result = self._client.extract(  # type: ignore[attr-defined]
+                system=self._system, user=user, meta=self._meta)
+            reply = _Reply(result.data, result.usage, result.usage is not None)
+            self._failed.succeeded()
+            return reply
+
+        try:
+            return self._paid.call(
+                source=STAGE_NAME, meta=self._meta, request={"user": user}, fn=send,
+                usage_of=lambda reply: reply.usage,
+                dump=lambda reply: {"reply": reply.data, "billed": reply.billed}, load=_load)
+        except CallFailed as failure:
+            exc = failure.error
+            log.warning("fog_mapping.unit_failed", unit=unit.unit_id, error=type(exc).__name__)
+            if isinstance(exc, ModelCallFailed):
+                self._usage.record_failed(STAGE_NAME, exc.usage(), meta=self._meta,
+                                          error_kind=exc.reason)
+            count_failed_call(
+                self._failed, {"basis": unit.basis, "title": unit.title or unit.unit_id}, exc,
+                stage=STAGE_NAME, paid=self._paid)
+            return None
+
+    def gaps(self) -> list[dict[str, str]]:
+        """The groups that stay without a reply. Raises `CallsFailed` if another attempt is to
+        ask for some of them."""
+        return self._failed.gaps()
+
+
 def _resolve_unit(
-    unit: MapUnit,
-    *,
-    client: object,
-    store: MemoryStore | None,
-    usage: UsageAccumulator | None = None,
-    prompt: Prompt = MAP_PROMPT,
-    model: ModelChoice | None = None,
+    unit: MapUnit, *, questions: _Questions | None, store: MemoryStore | None,
 ) -> tuple[dict[str, Resolution], int, int, int, str]:
     """One unit through all three tiers.
 
@@ -113,7 +162,7 @@ def _resolve_unit(
     residue = unmapped_labels(unit, resolved)
     if not residue:
         return resolved, 0, 0, 0, ""
-    if client is None:
+    if questions is None:
         return resolved, 0, 0, 0, "no_client"
 
     # Carry the residual rows' ids, kinds AND sections into the follow-up
@@ -150,50 +199,21 @@ def _resolve_unit(
     if not ask.candidates:
         return resolved, 0, 0, 0, "no_candidate_left"
 
-    # The system half is the pinned `fog_mapping` version (registry R2);
-    # MAP_PROMPT -- exactly what build_map_prompt returns -- without one.
+    # The system half is the pinned `fog_mapping` version (registry R2), which
+    # `questions` holds; MAP_PROMPT -- exactly what this returns -- without one.
     _code_system, user, dropped = build_map_prompt(ask)
-    system = prompt.text
     if dropped:
         log.info(
             "fog_mapping.candidates_capped", unit=unit.unit_id,
             dropped=dropped, cap=MAX_CANDIDATES,
         )
-    raw: object = {}
-    meta = prompt.meta(Operation.FOG_MAPPING, model=model)
-    try:
-        result = client.extract(  # type: ignore[attr-defined]
-            system=system, user=user, meta=meta)
-        raw = result.data
-        # Read INSIDE the same guard as the call itself (Decision 10): a
-        # client returning a malformed result -- `.data` present, `.usage`
-        # missing entirely -- must degrade this unit, not raise past it.
-        result_usage = result.usage
-    except Exception as exc:  # noqa: BLE001 - decision 10
-        log.info("fog_mapping.unit_failed", unit=unit.unit_id)
-        if isinstance(exc, ModelCallFailed) and usage is not None:
-            with contextlib.suppress(Exception):  # bookkeeping never fails the unit
-                usage.record_failed("fog_mapping", exc.usage(), meta=meta,
-                                    error_kind=exc.reason)
+    reply = questions.ask(unit, user)
+    if reply is None:
         return resolved, 1, 0, dropped, "model_call_failed"
-
-    billed = 0
-    if result_usage is not None:
-        billed = 1
-        # Usage bookkeeping gets its own guard, separate from the model call
-        # above: a failed accumulator write must never lose `raw`, the
-        # result the call already paid for (see module docstring for the
-        # measured scar).
-        if usage is not None:
-            try:
-                usage.record_llm("fog_mapping", result_usage, meta=meta)
-            except Exception:  # noqa: BLE001 - decision 10
-                log.info("fog_mapping.usage_record_failed", unit=unit.unit_id)
-
     ask_labels = dict(zip(row_ids(ask), ask.labels, strict=True))
-    for row_id, tag in read_map_reply(raw, ask).items():
+    for row_id, tag in read_map_reply(reply.data, ask).items():
         resolved[row_id] = Resolution(ask_labels.get(row_id, row_id), tag, "llm", 0.0)
-    return resolved, 1, billed, dropped, "model_said_unmapped"
+    return resolved, 1, int(reply.billed), dropped, "model_said_unmapped"
 
 
 def build_mapping(
@@ -203,11 +223,16 @@ def build_mapping(
     client: object,
     store: MemoryStore | None,
     usage: UsageAccumulator | None = None,
+    paid: PaidCaller | None = None,
     prompt: Prompt = MAP_PROMPT,
     model: ModelChoice | None = None,
 ) -> dict[str, object]:
     """Map every basis of a FOG. Pure orchestration over the three tiers.
-    `prompt` and `model` are the run's pinned versions (registry R2)."""
+    `prompt` and `model` are the run's pinned versions (registry R2). Raises
+    `CallsFailed` if calls failed that another attempt is to make again."""
+    usage = usage if usage is not None else UsageAccumulator()
+    questions = None if client is None else _Questions(
+        client, paid=paid or DirectCalls(usage), usage=usage, prompt=prompt, model=model)
     face_candidates = all_concepts(schema)
     note_candidates = _note_candidates(schema)
 
@@ -239,8 +264,7 @@ def build_mapping(
         dropped_candidates = 0
         for unit in units:
             resolved, made, billed, dropped, reason = _resolve_unit(
-                unit, client=client, store=store, usage=usage, prompt=prompt, model=model
-            )
+                unit, questions=questions, store=store)
             resolutions[unit.unit_id] = resolved
             also[unit.unit_id] = combined_rows(unit, resolved)
             calls += made
@@ -293,10 +317,10 @@ def build_mapping(
             "by_lexical": tally["lexical"],
             "by_llm": tally["llm"],
             "unmapped": len(unmapped),
-            # `llm_calls` is every attempt; `llm_calls_billed` is the subset
-            # that returned `.usage` -- a failed call is attempted but never
-            # billed, and conflating the two made this artifact disagree with
-            # GET /documents/{doc_id}/cost about how many calls were paid for.
+            # `llm_calls` is every question; `llm_calls_billed` is the subset
+            # whose reply came with `.usage` -- a failed call is never billed.
+            # A saved reply counts as it did when it arrived, so a result made
+            # again from these is the same. What was paid is in the ledger.
             "llm_calls": calls,
             "llm_calls_billed": billed_calls,
             # How many candidates `build_map_prompt`'s MAX_CANDIDATES cap cut
@@ -319,7 +343,8 @@ def build_mapping(
                  "(the v3.2 seed); the FOG requires a v4.3-shaped document",
         )
 
-    return {
+    gaps = questions.gaps() if questions is not None else []
+    body: dict[str, object] = {
         # v4: `resolve_lexical` refuses a kind-mismatched candidate (a count,
         # per-share figure or ratio can never satisfy a currency concept) and
         # a match below `LEXICAL_FLOOR`, so `proof` and `unmapped` both change.
@@ -354,10 +379,23 @@ def build_mapping(
         "bases": out_bases,
         "diagnostics": diagnostics,
     }
+    # Only then: a result without failures keeps the form, and the hash, it always had.
+    return body | {"gaps": {"line_groups": gaps}} if gaps else body
+
+
+def _unnamed_gaps(body: Mapping[str, object]) -> int:
+    """How many groups a result from before gaps were named lacks: those whose call failed."""
+    bases = cast("Mapping[str, Mapping[str, list[Mapping[str, object]]]]", body.get("bases") or {})
+    counts = cast("Mapping[str, Mapping[str, int]]", body.get("diagnostics") or {})
+    return sum(
+        max(1, counts.get(basis, {}).get("llm_calls", 0)
+            - counts.get(basis, {}).get("llm_calls_billed", 0))
+        for basis, mapped in bases.items()
+        if any(line.get("reason") == "model_call_failed" for line in mapped.get("unmapped", [])))
 
 
 class FogMappingStage:
-    name = "fog_mapping"
+    name = STAGE_NAME
     # v4: kind-mismatched and sub-floor lexical matches are now refused.
     # v5: billed-call count, prompt candidate cap, and basis-scoped memory.
     # v6: units carry each label's `section_path` and the prompt renders it.
@@ -384,8 +422,6 @@ class FogMappingStage:
         fog = cast(Mapping[str, object], await ctx.read("fog_objects"))
         schema = cast(Mapping[str, object], ctx.services.get("schema") or {})
         client = ctx.services.get("extractor")
-        # Guarded lookup: a missing "usage" key degrades to None rather than
-        # raising -- this stage must never fail the DAG over bookkeeping.
         usage = cast(UsageAccumulator | None, ctx.services.get("usage"))
         # The versions run_stage pinned for this run (registry R2); none
         # (no registry wired) is MAP_PROMPT and the client's own model.
@@ -393,7 +429,17 @@ class FogMappingStage:
         prompt = pinned.prompt_or(MAP_PROMPT) if pinned is not None else MAP_PROMPT
         model = pinned.model(Operation.FOG_MAPPING) if pinned is not None else None
         return build_mapping(fog, schema, client=client, store=None, usage=usage,
+                             paid=cast(PaidCaller | None, ctx.services.get("paid_calls")),
                              prompt=prompt, model=model)
+
+    def gaps(self, body: object) -> Mapping[str, object] | None:
+        """The groups of lines the model was not able to answer about. A result from before
+        these were named only says how many."""
+        result = cast("Mapping[str, object]", body)
+        if named := result.get("gaps"):
+            return cast("Mapping[str, object]", named)
+        unnamed = _unnamed_gaps(result)
+        return {"line_groups": [], "unnamed": unnamed} if unnamed else None
 
     def key_material(self, services: Mapping[str, object]) -> str:
         """The taxonomy schema's digest. Canonical JSON so dict ordering cannot

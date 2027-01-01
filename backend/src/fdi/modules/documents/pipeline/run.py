@@ -71,7 +71,7 @@ PAID_STAGES: Final = LLM_STAGES | {"ocr"}
 # Those that save every answer as it arrives (`services/paid_calls.py`), so their result
 # can be made again from these at no cost. A stage belongs here only if each of its paid
 # calls goes through `services["paid_calls"]`.
-SAVED_ANSWER_STAGES: Final = frozenset({"semantic"})
+SAVED_ANSWER_STAGES: Final = frozenset({"semantic", "fog_mapping"})
 
 # How often a delivery looks again at a claim that is about to be released.
 CLAIM_POLL_SECONDS: Final = 0.05

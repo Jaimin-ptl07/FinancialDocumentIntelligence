@@ -446,8 +446,22 @@ temperature, heading and snippet. So:
   happens when Postgres is away for longer than the lease.
 - Answers are deleted with their Report. They hold text of it and are never logged.
 
-`fog_mapping` does not save its answers yet, and neither its cost nor that of `ocr` is in
-`processing_run.cost_inr`.
+`fog_mapping` saves its answers in the same way (#221). The cost of `ocr` is not in
+`processing_run.cost_inr` yet.
+
+**A Retry fills gaps** (#221, `documents/pipeline/filling.py`). A Processing run with
+`retry_of` set is a Retry. If it covers `semantic` or `fog_mapping`, and the latest result made
+from the same inputs has gaps, the step runs again: what has a saved answer is not asked, what
+is missing is, once in that run.
+
+- The new result is stored under a key with `fill:<number of completed runs so far>` in it. The
+  one with the gaps stays. `stage_run.input_hash` is the same for both, as the inputs are.
+- From then on the newer result is the one for these inputs: reprocessing uses it.
+- Without `retry_of` a result with gaps is used as it is. Nothing fills gaps by itself.
+- A prompt, model, taxonomy or stage version that changed since makes other inputs: the step
+  then runs as for a new result, and asks whatever has no saved answer.
+- A result from before answers were saved says how many gaps it has (`unnamed`), and a Retry
+  leaves it: filling it would cost as much as all of it.
 
 ### 7.2 `chunks` (v4) — deps `(ast, semantic, provenance, structure, basis)`
 
@@ -563,7 +577,7 @@ Financial facts projection reads (ADR-0006/0007). They live in
 | `statement_index` | 4 | `basis, ocr, structure` | the statement face pages per basis, found by table content |
 | `note_index` | 3 | `basis, ocr, structure` | per basis: each note ref → its character-offset window, title and the tables inside it (`build_note_index`; the extraction engine still builds its own note map in memory, §9.6) |
 | `fog_objects` | 6 | `note_index, ocr, statement_index, structure` | deterministic FOG objects (lines, values, note links) |
-| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage) |
+| `fog_mapping` | 11 | `fog_objects` | each line mapped to a Concept: mapping memory → lexical → Azure OpenAI (the only billed FOG stage). A group of lines (a statement or a note) whose call was refused, or failed to the last attempt, is a gap `{"line_groups": [{"basis", "title"}]}`; a failure that may pass is tried again by the step, and three in a row fail it |
 | `fog_reason` | 4 | `fog_mapping, fog_objects` | composition, validation and calibration over the mapped graph |
 
 | `facts` | 1 | `fog_reason, company_link` | stores the Report's Observations and Financial facts (an effect); a receipt: `status`, `reason`, `observations` |
@@ -631,8 +645,8 @@ what follows (`documents/services/retries.py`), in the same transaction:
 - **Attempts are counted per kind**, over the rows since the one with `attempt` 1. Eight
   failures of any kinds stop the step too.
 - **Each attempt starts the step from its beginning.** `semantic` then finds the answers it
-  has saved, and pays only for the rest. `fog_mapping` may be paid for up to eight times
-  (until #221), and so may `ocr` (until #222). For `ocr` it is not only `uncertain_charge`: a
+  has saved, and pays only for the rest. So does `fog_mapping`. `ocr` may be paid for up to
+  eight times (until #222). For `ocr` it is not only `uncertain_charge`: a
   429, a 5xx or a lost connection may also come while FDI asks for the result of a PDF that
   Azure has accepted, and the next attempt submits it again.
 - **An explicit request** makes a step that waits due at once, and counts from one again.
@@ -641,7 +655,7 @@ what follows (`documents/services/retries.py`), in the same transaction:
   So many deploys in a row cannot stop a long `semantic`, and a step that kills its worker
   without getting further still stops.
 - **A result that has gone is made again once in a Processing run**, if that is free: not
-  `ocr` or `fog_mapping`, and `semantic` only if it had no gaps and the Report has at least
+  `ocr`, and `semantic` or `fog_mapping` only if it had no gaps and the Report has at least
   as many saved answers as calls were paid for to make it. It then cannot pay: a request
   without a saved answer ends the step with `missing_input`. What was made again is kept in
   `gaps` of the failed row. The steps after it run again and find their stored results. A

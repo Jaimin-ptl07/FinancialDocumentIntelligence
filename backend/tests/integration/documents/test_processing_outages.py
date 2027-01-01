@@ -23,7 +23,6 @@ from tests.harness.processing.outcomes import (
     unreported_losses,
 )
 from tests.harness.processing.situations import (
-    fails_today,
     has_happened,
     new_report,
     prove,
@@ -190,7 +189,6 @@ async def test_f8b_azure_times_out(clusters, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(8, 10)
 async def test_f8c_azure_down_for_longer_than_the_quick_attempts(c, azure, scenario) -> None:
     scenario.row("F8c", fault="Azure OpenAI answers 503 for 60 s",
                  expected="recovered; the breaker opens and closes", epic="E2")
@@ -227,15 +225,16 @@ async def test_f9a_ocr_refuses_the_pdf(c, azure, scenario) -> None:
     await assert_clean(c, azure, doc)
 
 
-@fails_today(10)
 async def test_f9b_azure_refuses_the_key(c, azure, scenario) -> None:
     scenario.row("F9b", fault="Azure OpenAI refuses the key (401)",
-                 expected="stopped with a reason, no retry; what is missing is reported",
+                 expected="`semantic` stopped with a reason, no retry; what is missing is "
+                          "reported",
                  epic="E2")
     azure.down("chat", Reply(status=401))
     doc = await upload(c)
 
-    stopped = await stop(c, doc, "semantic", within=REPORT)
+    # The lines that need no model still give figures, so the Report is of use (spec §9).
+    stopped = await stop(c, doc, "semantic", within=REPORT, outcome="with_gaps")
     prove("labels and mappings were refused", azure.labels.faulted > 0 < azure.mappings.faulted)
     scenario.note(f"the reason recorded: {str(stopped['error'])[:160]!r}")
     asked_again = len(azure.chat_requests) - len(set(azure.chat_requests))
