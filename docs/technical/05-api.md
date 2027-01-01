@@ -168,12 +168,12 @@ Listed in registration order within each group (the order FastAPI matches in).
 | Method | Path | Success | Owner | Notes |
 |---|---|---|---|---|
 | GET | `/docs/{doc_id}/stale` | 200 | `documents/router` | stale stages, from recorded run facts only |
-| POST | `/docs/{doc_id}/reprocess` | 202 | `documents/router` | `?from=<stage>`; successors chain themselves |
+| POST | `/docs/{doc_id}/reprocess` | 202 | `documents/router` | `?from=<stage>`; what depends on it follows; 422 for an unknown stage |
 | POST | `/documents` | 201 | `documents/router` | legacy upload (PDF, size cap, checksum dedup); does NOT start the pipeline |
 | GET | `/documents/{doc_id}` | 200 | `documents/router` |  |
 | GET | `/documents` | 200 | `documents/router` |  |
 | DELETE | `/documents/{doc_id}` | 204 | `companies/routers/erase` | erase a Report from MinIO, Milvus and Postgres (graph rows cascade); erase hooks rebuild facts |
-| POST | `/documents/{doc_id}/ocr` | 202 | `documents/router` | dispatch `ocr`; the whole DAG chains from it |
+| POST | `/documents/{doc_id}/ocr` | 202 | `documents/router` | queue `ocr`; the whole DAG follows |
 | POST | `/documents/{doc_id}/semantic` | 202 | `documents/router` |  |
 | POST | `/documents/{doc_id}/embedding` | 202 | `documents/router` |  |
 | POST | `/documents/{doc_id}/graph_load` | 202 | `documents/router` |  |

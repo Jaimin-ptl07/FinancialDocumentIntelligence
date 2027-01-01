@@ -52,6 +52,9 @@ def sqlite_session() -> Iterator[AsyncOverSync]:
     def _functions(connection: Any, _: object) -> None:
         connection.create_function(
             "clock_timestamp", 0, lambda: datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"))
+        connection.create_function("hashtextextended", 2, lambda text, seed: 0)
+        connection.create_function("pg_advisory_xact_lock", 1, lambda key: None)
+        connection.create_function("set_config", 3, lambda name, value, is_local: value)
 
     tables = [m.__table__ for m in (
         AppUser, Company, CompanyIdentifier, Document, ReportLinkChange)]

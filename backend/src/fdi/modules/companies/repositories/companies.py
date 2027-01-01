@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from fdi.modules.audit.models import AuditEventRow
 from fdi.modules.companies.models import Company, CompanyChange, CompanyIdentifier, ReportLinkChange
-from fdi.modules.documents import DocumentRepository
+from fdi.modules.documents import DocumentRepository, RegistryRepository
 from fdi.modules.documents.models import Document
 from fdi.modules.identity.models import AppUser
 
@@ -193,8 +193,10 @@ class CompanyRepository:
         return [(change, email) for change, email in rows]
 
     async def lock_report(self, doc_id: str) -> None:
-        """Row-lock one Report (documents' own method, R10.1) -- before its
-        Company, always."""
+        """Lock one Report and then its row (documents' own methods, R10.1) -- before
+        its Company, always. The first also orders this transaction against the
+        Report's steps and the requests for them."""
+        await RegistryRepository(self._s).lock_document(doc_id)
         await DocumentRepository(self._s).lock_for_update(doc_id)
 
     async def report(self, doc_id: str) -> Document | None:

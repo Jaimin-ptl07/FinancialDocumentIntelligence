@@ -1,37 +1,56 @@
-"""The `fdi.run_stage` wrapper tells a delivery that follows from a finished
-dependency from one that starts a chain (#175): only the latter may also
-dispatch what its plan would otherwise wait for."""
+"""The task wrappers around a step: what a worker does with one `fdi.run_step` message,
+and with an `fdi.run_stage` one from before steps were kept in Postgres (#216)."""
 
 import pytest
 
 
 @pytest.fixture
-def deliveries(stub_fdi_env: None, monkeypatch: pytest.MonkeyPatch):
+def worker(stub_fdi_env: None, monkeypatch: pytest.MonkeyPatch):
+    """The tasks module, and what its task bodies did."""
     from fdi.workers import tasks
 
-    seen: list[tuple[str, bool]] = []
-    published: list[dict[str, object]] = []
+    done: list[tuple[str, ...]] = []
 
-    async def fake_run(doc_id, stage_name, run_id, correlation_id, *, requested):
-        seen.append((stage_name, requested))
-        return ["next"]
+    async def deliver(step_id, rt, resolver):
+        done.append(("deliver", step_id))
+        if step_id == "broken":
+            raise OSError("cannot claim it")
 
-    monkeypatch.setattr(tasks, "_run_stage_async", fake_run)
-    monkeypatch.setattr(tasks.run_stage_task, "apply_async",
-                        lambda **options: published.append(options))
-    return tasks.run_stage_task, seen, published
+    async def request(self, *, doc_id, from_stage, correlation_id):
+        done.append(("request", doc_id, from_stage, correlation_id))
+        return doc_id != "deleted"
+
+    async def flush(self, *, wait=False):
+        done.append(("flush",))
+
+    async def no_bucket(self):
+        return None
+
+    monkeypatch.setattr(tasks, "_deliver_step", deliver)
+    monkeypatch.setattr(tasks.StepDispatcher, "request", request)
+    monkeypatch.setattr(tasks.StepDispatcher, "flush", flush)
+    monkeypatch.setattr("fdi.workers.composition.ArtifactStore.ensure_bucket", no_bucket)
+    return tasks, done
 
 
-def test_a_message_from_a_dispatcher_starts_a_chain(deliveries) -> None:
-    task, seen, _ = deliveries
-    task.apply(args=["d", "fog_reason"], kwargs={"correlation_id": "c"}, throw=True)
-    assert seen == [("fog_reason", True)]
+def test_a_worker_sends_what_is_due_after_every_step(worker) -> None:
+    """A place is free, whether the step was done, failed or could not be claimed."""
+    tasks, done = worker
+    tasks.run_step_task.apply(args=["s1"], kwargs={"correlation_id": "c"}, throw=True)
+    assert done == [("deliver", "s1"), ("flush",)]
+    with pytest.raises(OSError, match="cannot claim it"):
+        tasks.run_step_task.apply(args=["broken"], throw=True)
+    assert done[2:] == [("deliver", "broken"), ("flush",)]
 
 
-def test_a_successor_is_published_as_part_of_the_chain(deliveries) -> None:
-    task, seen, published = deliveries
-    task.apply(args=["d", "fog_reason"], kwargs={"correlation_id": "c"}, throw=True)
-    (options,) = published
-    assert (options["args"], options["kwargs"]) == (["d", "next"], {"correlation_id": "c"})
-    task.apply(**options, throw=True)
-    assert seen[1] == ("next", False)
+def test_a_message_from_an_older_release_is_only_a_request(worker) -> None:
+    tasks, done = worker
+    tasks.run_stage_task.apply(args=["d", "fog_reason"], kwargs={"correlation_id": "c"},
+                               headers={"fdi_chained": True}, throw=True)
+    assert done == [("request", "d", "fog_reason", "c"), ("flush",)]
+
+
+def test_a_message_for_a_report_that_is_gone_is_dropped(worker) -> None:
+    tasks, done = worker
+    tasks.run_stage_task.apply(args=["deleted", "ocr"], throw=True)
+    assert [d[0] for d in done] == ["request"]

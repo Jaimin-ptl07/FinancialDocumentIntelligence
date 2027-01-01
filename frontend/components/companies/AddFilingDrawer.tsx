@@ -328,7 +328,10 @@ export function ReadingProgress({ docId }: { docId: string }) {
     },
   });
   const stages = data?.stages ?? [];
-  const done = stages.filter((s) => s.status === "done").length;
+  // The backend has steps that STAGES does not list: filing the Report, and its facts.
+  const done = stages.filter(
+    (s) => s.status === "done" && STAGES.some((known) => known.name === s.name),
+  ).length;
   const failed = stages.find((s) => s.status === "failed");
   const finished = stages.find((s) => s.name === TERMINAL_STAGE)?.status === "done";
   return (
