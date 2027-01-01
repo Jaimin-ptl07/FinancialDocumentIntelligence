@@ -26,6 +26,9 @@ async def test_a_report_is_processed_by_real_workers(scenario) -> None:
                       and all(step["status"] == "done" for step in s.steps), timeout_s=90)
         assert azure.ocr_submits == 1
         assert len(azure.chat_calls) == len(set(azure.chat_calls)) > 0
+        # `index` also ends as done when a worker has no vector store at all.
+        assert azure.vectors
+        assert all(key.startswith(f"{doc}:") for key in azure.vectors)
 
 
 # Before the tests that share a cluster: one at a time is what a machine can take.

@@ -190,17 +190,29 @@ def test_a_delayed_call_is_counted_when_it_arrives(azure: FakeAzure) -> None:
     assert time.perf_counter() - started >= 1.0
 
 
-def test_a_delayed_ocr_is_submitted_at_once_and_ready_later(azure: FakeAzure) -> None:
+def test_a_delayed_ocr_is_submitted_at_once_and_not_ready(azure: FakeAzure) -> None:
+    azure.delay("ocr", 60)  # far longer than a busy machine takes to ask
+    submitted = httpx.post(
+        f"{_local(azure)}/documentintelligence/documentModels/m:analyze",
+        content=REPORT_PDF, timeout=30)
+
+    assert azure.ocr_submits == 1
+    result = httpx.get(submitted.headers["operation-location"], timeout=30)
+    assert result.json()["status"] == "running"
+    assert azure.ocr_collects == 0
+
+
+def test_a_delayed_ocr_is_ready_after_its_delay(azure: FakeAzure) -> None:
     azure.delay("ocr", 0.5)
+    started = time.monotonic()
     submitted = httpx.post(
         f"{_local(azure)}/documentintelligence/documentModels/m:analyze", content=REPORT_PDF)
     result = submitted.headers["operation-location"]
 
-    assert submitted.elapsed.total_seconds() < 0.5
-    assert httpx.get(result).json()["status"] == "running"
-    assert azure.ocr_collects == 0
-    time.sleep(0.6)
-    assert httpx.get(result).json()["status"] == "succeeded"
+    while httpx.get(result).json()["status"] == "running":
+        assert time.monotonic() - started < 30
+        time.sleep(0.05)
+    assert time.monotonic() - started >= 0.5
     assert azure.ocr_collects == 1
 
 
