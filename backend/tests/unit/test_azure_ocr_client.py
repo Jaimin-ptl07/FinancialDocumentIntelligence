@@ -3,9 +3,11 @@
 What matters is the number of times a PDF is sent: each may be charged for."""
 
 import base64
-import json
+import http.server
 import logging
 import socket
+import socketserver
+import threading
 from collections.abc import AsyncIterator
 
 import pytest
@@ -45,7 +47,7 @@ def test_analyze_submits_once_and_collects(azure: FakeAzure) -> None:
     assert (azure.ocr_submits, azure.ocr_collects) == (1, 1)
 
 
-@pytest.mark.parametrize("status", [429, 500, 503, 504])
+@pytest.mark.parametrize("status", [400, 401, 408, 413, 429, 503])
 def test_a_refused_submit_is_not_sent_again(azure: FakeAzure, status: int) -> None:
     """Not even when Azure says when to come back."""
     azure.script("ocr", Reply(status=status, retry_after="0"))
@@ -55,15 +57,90 @@ def test_a_refused_submit_is_not_sent_again(azure: FakeAzure, status: int) -> No
     assert (azure.faulted["ocr"], azure.ocr_submits) == (1, 0)
 
 
-def test_an_error_page_is_an_answer_too(
-    azure: FakeAzure, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_a_server_error_does_not_say_that_the_pdf_was_not_accepted(
+    azure: FakeAzure, status: int
 ) -> None:
-    """A gateway answers in HTML, on which the SDK fails with a JSON error."""
-    monkeypatch.setattr(azure, "handle", lambda *a: _Answer("<html>", 502))
-    monkeypatch.setattr(json, "dumps", lambda *a, **k: "<html>")
-    with pytest.raises(HttpResponseError) as raised:
+    azure.script("ocr", Reply(status=status, retry_after="0"))
+    with pytest.raises(OcrUncertain) as raised:
         client(azure.port).submit(REPORT_PDF)
-    assert raised.value.status_code == 502
+    assert raised.value.azure_away
+    assert azure.faulted["ocr"] == 1
+
+
+class Raw(socketserver.ThreadingTCPServer):
+    """Answers a PDF with exactly these bytes, and a question with a result."""
+
+    daemon_threads = True
+
+    def __init__(self, reply: str) -> None:
+        super().__init__(("127.0.0.1", 0), _RawHandler)
+        self.port: int = self.server_address[1]
+        self.reply = reply.replace("\n", "\r\n").replace("HERE", f"http://127.0.0.1:{self.port}")
+        self.pdfs = 0
+
+    def __enter__(self) -> "Raw":
+        threading.Thread(target=self.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.shutdown()
+        self.server_close()
+
+
+class _RawHandler(http.server.BaseHTTPRequestHandler):
+    server: Raw
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.pdfs += 1
+        self.wfile.write(self.server.reply.encode())
+        self.close_connection = True
+
+    def do_GET(self) -> None:
+        body = b'{"status": "succeeded", "analyzeResult": {"content": "x", "pages": []}}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args: object) -> None: ...
+
+
+PAGE = "Content-Type: text/html\nContent-Length: 6\n\n<html>"
+CUT_OFF = "Content-Type: application/json\nContent-Length: 900\n\n{\"err"
+
+
+@pytest.mark.parametrize("body", [PAGE, CUT_OFF])
+@pytest.mark.parametrize(("status", "error"), [
+    (429, HttpResponseError), (502, OcrUncertain), (503, HttpResponseError),
+    (504, OcrUncertain)])
+def test_the_status_decides_whatever_the_body_is(
+    status: int, error: type[Exception], body: str
+) -> None:
+    """A gateway answers in HTML, and a reply can break off: the SDK fails on both."""
+    with Raw(f"HTTP/1.1 {status} X\n{body}") as server:
+        with pytest.raises(error) as raised:
+            client(server.port).submit(REPORT_PDF)
+        assert server.pdfs == 1
+    assert getattr(raised.value, "status_code", status) == status
+
+
+@pytest.mark.parametrize("body", [PAGE, CUT_OFF])
+def test_an_accepted_pdf_is_collected_whatever_the_body_is(body: str) -> None:
+    with Raw(f"HTTP/1.1 202 X\nOperation-Location: HERE/result/1\n{body}") as server:
+        token = client(server.port).submit(REPORT_PDF)
+        assert client(server.port).collect(token, timeout_s=5)["content"] == "x"
+        assert server.pdfs == 1
+
+
+@pytest.mark.parametrize("status", [307, 308])
+def test_a_redirect_does_not_send_the_pdf_twice(status: int) -> None:
+    with Raw(f"HTTP/1.1 {status} X\nLocation: HERE/there\nContent-Length: 0\n\n") as server:
+        with pytest.raises(HttpResponseError):
+            client(server.port).submit(REPORT_PDF)
+        assert server.pdfs == 1
 
 
 def test_a_dropped_reply_is_uncertain(azure: FakeAzure) -> None:
@@ -87,8 +164,9 @@ def test_an_accepted_pdf_without_an_operation_is_uncertain(
     azure: FakeAzure, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(azure, "handle", lambda *a: _Answer(None, 202))
-    with pytest.raises(OcrUncertain):
+    with pytest.raises(OcrUncertain) as raised:
         client(azure.port).submit(REPORT_PDF)
+    assert not raised.value.azure_away, "it answered"
 
 
 def test_a_connection_that_was_never_made_is_not_uncertain() -> None:
@@ -121,6 +199,13 @@ def test_collect_stops_in_time(azure: FakeAzure) -> None:
     token = client(azure.port).submit(REPORT_PDF)
     with pytest.raises(TimeoutError):
         client(azure.port).collect(token, timeout_s=1.5)
+
+
+def test_an_azure_that_hangs_is_not_taken_for_one_that_still_reads(azure: FakeAzure) -> None:
+    token = client(azure.port).submit(REPORT_PDF)
+    azure.down("ocr", Reply(wait=3))
+    with pytest.raises(ServiceResponseError):
+        client(azure.port).collect(token, timeout_s=1.2)
 
 
 def test_collect_survives_short_faults(azure: FakeAzure) -> None:

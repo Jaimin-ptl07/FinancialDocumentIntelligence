@@ -32,6 +32,8 @@ def upgrade() -> None:
         sa.Column("pages", sa.Integer(), nullable=True),
         sa.Column("page_price_inr", sa.Numeric(12, 4), nullable=False),
         sa.Column("azure_model", sa.String(64), nullable=False),
+        sa.Column("repeat_allowed", sa.Boolean(), server_default=sa.text("false"),
+                  nullable=False),
         sa.Column("submitted_at", sa.DateTime(timezone=True), server_default=sa.func.now(),
                   nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(),

@@ -6,11 +6,11 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Final
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from fdi.modules.documents.models import OcrOperation, ProcessingRun
-from fdi.modules.documents.repositories.steps import StepRepository
+from fdi.modules.documents.models import OcrOperation
+from fdi.modules.documents.repositories.steps import INR_PLACES, StepRepository
 from fdi.modules.usage import UsageRepository
 
 # What a PDF whose pages cannot be counted is taken to have (spec §7).
@@ -18,7 +18,6 @@ ASSUMED_PAGES: Final = 500
 # Microsoft keeps a result for a day, from the submission or from the end of the reading:
 # its pages disagree, so the earlier one counts.
 RESULT_KEPT: Final = timedelta(hours=24)
-INR_PLACES: Final = Decimal("0.0001")  # processing_run.cost_inr is numeric(12,4)
 
 
 class OcrState(StrEnum):
@@ -93,11 +92,15 @@ class OcrOperationRepository:
         uncertain: bool,
     ) -> None:
         """Count what the operation costs: in the usage ledger, and in the total of the
-        Processing run. Once only, however often this is called."""
+        Processing run. Once only, however often this is called. If the result of one that
+        was counted as an estimate comes after all, the ledger gets the real pages; the
+        cost of that run stays as it was."""
         usage = UsageRepository(self._s)
-        if await usage.has_ocr_usage(operation.id):
-            return
         pages = ASSUMED_PAGES if operation.pages is None else operation.pages
+        if await usage.has_ocr_usage(operation.id):
+            if not uncertain:
+                await usage.confirm_ocr_usage(operation.id, page_count=pages)
+            return
         took = operation.updated_at - operation.submitted_at
         await usage.record_ocr_usage(
             operation.id, doc_id=operation.doc_id, stage_run_id=operation.stage_run_id,
@@ -107,17 +110,32 @@ class OcrOperationRepository:
         await StepRepository(self._s).add_cost(
             run_id, (pages * operation.page_price_inr).quantize(INR_PLACES))
 
+    async def charge_unfinished(
+        self, doc_id: str, *, run_id: str, correlation_id: str | None
+    ) -> None:
+        """The `ocr` step stops: count what Azure may still have, as nobody may ever ask for
+        its result. The operation stays open, for whoever does."""
+        operation = await self.open(doc_id)
+        if operation is not None:
+            await self.charge(operation, run_id=run_id, correlation_id=correlation_id,
+                              uncertain=True)
+
     async def lost_count(self, doc_id: str) -> int:
         """How many PDFs were sent for the Report with no result to show for it, since a
-        person last pressed Retry."""
-        retried_at = (
-            select(func.max(ProcessingRun.requested_at))
-            .where(ProcessingRun.doc_id == doc_id, ProcessingRun.retry_of.is_not(None))
-            .scalar_subquery())
+        person last asked for `ocr` with Retry."""
         return await self._s.scalar(
             select(func.count()).select_from(OcrOperation)
             .where(OcrOperation.doc_id == doc_id, OcrOperation.state.in_(_LOST),
-                   or_(retried_at.is_(None), OcrOperation.submitted_at > retried_at))) or 0
+                   ~OcrOperation.repeat_allowed)) or 0
+
+    async def allow_repeat(self, doc_id: str) -> None:
+        """A person accepts that OCR may be paid for again: what was sent until now does not
+        count against the limit any more."""
+        await self._s.execute(
+            update(OcrOperation)
+            .where(OcrOperation.doc_id == doc_id, ~OcrOperation.repeat_allowed)
+            .values(repeat_allowed=True)
+            .execution_options(synchronize_session=False))
 
     async def _update(self, operation_id: str, **values: object) -> None:
         await self._s.execute(

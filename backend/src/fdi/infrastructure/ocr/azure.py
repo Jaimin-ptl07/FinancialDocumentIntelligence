@@ -73,36 +73,43 @@ class AzureOcrClient:
         """Send the PDF, once, and return the token of the operation that reads it.
 
         `OcrUncertain` if Azure may have accepted it. Any other error means that it did
-        not: it answered so, or no connection was made."""
-        statuses: list[HttpAnswer] = []
+        not: its status says so (`_not_accepted`), or no connection was made."""
+        answers: list[SdkAnswer] = []
+        error: Exception | None = None
         with self._client() as client:
             try:
                 # The generated overloads leave out raw `bytes`, which the implementation
                 # takes (`isinstance(body, (IOBase, bytes))` in _operations.py).
-                poller = client.begin_analyze_document(  # type: ignore[call-overload]
+                client.begin_analyze_document(  # type: ignore[call-overload]
                     self._model, body=pdf, polling=_NotYet(POLL_SECONDS),
-                    # By default the SDK sends it again after a 500, 503 or 504.
-                    retry_total=0,
+                    # By default the SDK sends it again after a 500, 503 or 504, and
+                    # wherever a redirect points.
+                    retry_total=0, permit_redirects=False,
                     connection_timeout=SUBMIT_TIMEOUT_S, read_timeout=SUBMIT_TIMEOUT_S,
-                    raw_response_hook=lambda r: statuses.append(r.http_response))
-                if not statuses[-1].headers.get("Operation-Location"):
-                    raise LookupError("no operation named")
-                return str(poller.continuation_token())
+                    raw_response_hook=answers.append)
             except Exception as exc:
-                answer = statuses[-1] if statuses else None
-                if answer is not None and answer.status_code != _ACCEPTED:
-                    if isinstance(exc, HttpResponseError):
-                        raise
-                    # A gateway's error page: the SDK fails on it, expecting JSON.
-                    raise HttpResponseError(response=answer) from exc
-                if answer is None and _never_connected(exc):
-                    raise
-                raise OcrUncertain(
-                    f"the PDF was sent to Azure, and no usable reply came "
-                    f"({type(exc).__name__})") from exc
+                error = exc
+        if not answers:
+            if error is not None and _never_connected(error):
+                raise error
+            raise OcrUncertain(
+                f"the PDF was sent to Azure, and no reply came ({type(error).__name__})",
+                azure_away=isinstance(error, AzureError)) from error
+        # The status decides, and not the error: the SDK fails in other ways on a page of
+        # a gateway, or when the body breaks off.
+        answer = answers[-1].http_response
+        if _not_accepted(answer.status_code):
+            if isinstance(error, HttpResponseError) and error.status_code is not None:
+                raise error
+            raise HttpResponseError(response=answer) from error
+        if answer.status_code == _ACCEPTED and answer.headers.get("Operation-Location"):
+            return _token(answers[-1])
+        raise OcrUncertain(
+            f"the PDF was sent to Azure, which answered {answer.status_code} and named no "
+            f"operation", azure_away=answer.status_code >= 500) from error
 
     def collect(self, token: str, *, timeout_s: float) -> Mapping[str, object]:
-        """The result of an operation. `TimeoutError` if it is not there after `timeout_s`;
+        """The result of an operation. `TimeoutError` if Azure still reads after `timeout_s`;
         `OcrResultLost` or `OcrUnreadable` if it never will be. After any other error it may
         still be collected."""
         with self._client() as client:
@@ -138,7 +145,13 @@ class AzureOcrClient:
         )
 
 
-type HttpAnswer = Any  # azure.core.rest.HttpResponse, whose SDK hook is untyped
+type SdkAnswer = Any  # azure.core.pipeline.PipelineResponse, whose SDK hook is untyped
+
+
+def _not_accepted(status: int) -> bool:
+    """Whether this answer proves that Azure did not take the PDF. A 500 does not, and with
+    502 or 504 a gateway had passed it on."""
+    return 300 <= status < 500 or status == 503
 
 
 def _never_connected(exc: BaseException) -> bool:
@@ -163,6 +176,13 @@ class _NotYet(LROBasePolling):  # type: ignore[type-arg]
     def run(self) -> None: ...
 
 
+def _token(accepted: SdkAnswer) -> str:
+    """Not asked of the poller: there is none if the body broke off, and it is not needed."""
+    operation = _NotYet(POLL_SECONDS)
+    operation._initial_response = accepted
+    return operation.get_continuation_token()
+
+
 class _Collecting(LROBasePolling):  # type: ignore[type-arg]
     """Asks for a result until a deadline. One failed question is not the end, as the
     result is paid for; the SDK's own retries would wait for as long as Azure asks."""
@@ -181,18 +201,21 @@ class _Collecting(LROBasePolling):  # type: ignore[type-arg]
             try:
                 super().update_status()
                 return
-            except (ServiceRequestError, ServiceResponseError, DecodeError):
+            except (ServiceRequestError, ServiceResponseError, DecodeError, BadStatus) as exc:
                 asked = 0.0
-                if failures >= QUICK_RETRIES:
-                    raise
-            except BadStatus:
-                status = self._pipeline_response.http_response.status_code
-                asked = self._extract_delay()
-                if not (status in (408, 429) or status >= 500) or (
-                        failures >= QUICK_RETRIES or asked > LONGEST_QUICK_WAIT_S):
+                if isinstance(exc, BadStatus):
+                    status = self._pipeline_response.http_response.status_code
+                    asked = self._extract_delay()
+                    if not (status in (408, 429) or status >= 500) or (
+                            asked > LONGEST_QUICK_WAIT_S):
+                        raise
+                wait = max(asked, POLL_SECONDS * 2**failures)
+                # Without time for another question this is what went wrong, and not that
+                # Azure is slow.
+                if failures >= QUICK_RETRIES or wait >= self._left():
                     raise
             failures += 1
-            self._sleep(max(asked, POLL_SECONDS * 2 ** (failures - 1)))
+            self._sleep(wait)
 
     def _sleep(self, delay: float) -> None:
         if delay >= self._left():

@@ -22,6 +22,7 @@ from fdi.modules.documents.pipeline.failures import (
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.run import BodyUsage, StageOutput
 from fdi.modules.documents.repositories.health import HealthRepository
+from fdi.modules.documents.repositories.ocr import OcrOperationRepository
 from fdi.modules.documents.repositories.registry import RegistryRepository
 from fdi.modules.documents.repositories.steps import StepRepository
 from fdi.modules.documents.services.ocr_operations import OcrOperations
@@ -61,7 +62,7 @@ async def record_failure(
 
     Not so if that service is among those that `served` the step before it failed. It
     counts as away all the same, but such a step was paid for, and could go on so for ever
-    if that used no attempt."""
+    if that used no attempt. Nor for an uncertain charge, of which a Report has few."""
     if not rules.enabled:
         return False
     health, away = HealthRepository(s, rules), False
@@ -73,7 +74,8 @@ async def record_failure(
             await health.passed(service, step_id)
         else:
             await health.unproved(service, step_id)
-    return away and failure.service not in served
+    return (away and failure.service not in served
+            and failure.kind is not FailureKind.UNCERTAIN_CHARGE)
 
 
 class ServiceUse:
@@ -159,6 +161,9 @@ async def _stop_waiting(
         return False  # the service came back
     [(_, _, why)] = still
     await steps.stop_queued(step_id, kind=FailureKind.UNAVAILABLE, error=why)
+    if step.stage_name == "ocr":
+        await OcrOperationRepository(s).charge_unfinished(
+            doc_id, run_id=step.processing_run_id, correlation_id=step.correlation_id)
     await settle_run(s, resolver, step.processing_run_id)
     log.warning("step.outage_too_long", step_id=step_id, doc_id=doc_id,
                 stage=step.stage_name, error=why)

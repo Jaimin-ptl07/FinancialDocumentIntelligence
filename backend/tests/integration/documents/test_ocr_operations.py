@@ -7,6 +7,7 @@ and the client in tests/unit/test_azure_ocr_client.py."""
 
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -23,22 +24,33 @@ from fdi.modules.documents import (
     request_processing,
     sweep_lost_steps,
 )
-from fdi.modules.documents.models import OcrOperation, ProcessingRun, StageRun
+from fdi.modules.documents.models import OcrOperation, ProcessingRun, ServiceHealth, StageRun
 from fdi.modules.documents.pipeline import step as step_module
+from fdi.modules.documents.pipeline.failures import BreakerRules
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.pipeline.step import run_step
+from fdi.modules.documents.services.outages import stop_waiting_steps
 from fdi.modules.documents.stages.ocr import OcrStage
 from fdi.modules.usage.models import OcrUsageEvent
 from tests.harness.processing.report import REPORT_PDF
 from tests.integration.documents.test_dispatching import ago
 from tests.integration.documents.test_leased_steps import Report, Stage, proxied
 from tests.integration.documents.test_step_retries import _nothing_left_open  # noqa: F401
-from tests.unit.documents.test_ocr_operations import Azure, Killed, nothing, raising
+from tests.unit.documents.test_ocr_operations import Azure, Killed, http, nothing, raising
 
 pytestmark = pytest.mark.integration
 
 ESTIMATE = 6  # the pages of REPORT_PDF; `Azure` reads 3. One costs INR 1.
+
+
+@pytest.fixture(autouse=True)
+async def _every_service_is_there(session_factory: Any) -> AsyncIterator[None]:
+    """Its rows belong to no Report, and the failures here would add up."""
+    yield
+    async with session_factory() as s:
+        await s.execute(sqlalchemy.delete(ServiceHealth))
+        await s.commit()
 
 
 class Scanned(Report):
@@ -72,6 +84,14 @@ class Scanned(Report):
             azure_model="prebuilt-layout"), timeout=90)
         step = next(s for s in await self.steps("ocr") if s.id == step_id)
         return step.error_kind or step.status
+
+    async def retry(self, stage: str) -> None:
+        """A person presses Retry for this step."""
+        last = await self.run()
+        async with self.sf() as s:
+            await request_processing(s, self.resolver, doc_id=self.id, from_stage=stage,
+                                     retry_of=last.id)
+            await s.commit()
 
     async def killed(self) -> None:
         with pytest.raises(Killed):
@@ -194,7 +214,9 @@ async def test_a_step_that_stops_while_azure_reads_is_charged_once(report: Scann
     await report.request("ocr")
     assert await report.read() == "done"
     assert report.azure.submits == 1 and await report.states() == ["collected"]
-    assert await report.charged() == ([(ESTIMATE, True)], ESTIMATE)
+    assert await report.charged() == ([(3, False)], ESTIMATE), "the closed run keeps its cost"
+    async with report.sf() as s:
+        assert await RegistryRepository(s).page_count(report.id) == 3
 
 
 async def test_an_old_result_is_used_and_costs_nothing(report: Scanned) -> None:
@@ -243,22 +265,45 @@ async def test_a_second_uncertain_charge_stops_the_step(report: Scanned) -> None
     assert await report.charged() == ([(ESTIMATE, True)] * 2, 2 * ESTIMATE)
 
 
-async def test_only_a_persons_retry_allows_more(report: Scanned) -> None:
+async def test_only_a_retry_of_ocr_itself_allows_more(report: Scanned) -> None:
     await lose_two_replies(report)
-    stopped = await report.run()
+    await report.request("ocr")
+    assert await report.read() == "uncertain_charge"
+    await report.retry("after")  # nobody agreed to pay for OCR
     await report.request("ocr")
     assert await report.read() == "uncertain_charge"
     assert not await report.is_waiting() and report.azure.submits == 2
 
-    async with report.sf() as s:
-        await request_processing(s, report.resolver, doc_id=report.id, from_stage="ocr",
-                                 retry_of=stopped.id)
-        await s.commit()
+    await report.retry("ocr")
+    assert await report.read() == "done" and report.azure.submits == 3
+
+
+async def test_a_retry_that_joins_an_open_retry_allows_more_too(report: Scanned) -> None:
+    await lose_two_replies(report)
+    await report.retry("ocr")
     report.azure.on_submit = raising(OcrUncertain("no reply"))
     assert await report.read() == "uncertain_charge"
-    assert await report.is_waiting(), "the count begins again with the Retry"
-    report.azure.on_submit = nothing
-    assert await report.read() == "done" and report.azure.submits == 4
+    run = await report.run()
+    await report.retry("ocr")
+    assert (await report.run()).id == run.id
+    assert await report.read() == "uncertain_charge"
+    assert await report.is_waiting(), "the first loss of this run does not count any more"
+
+
+async def test_a_step_stopped_by_a_long_outage_is_charged_for_what_azure_still_has(
+    report: Scanned,
+) -> None:
+    report.azure.on_collect = raising(http(503))
+    assert await report.read() == "unavailable"
+    async with report.sf() as s:
+        await s.execute(sqlalchemy.update(ServiceHealth).values(
+            state="open", cooldown_seconds=600, retry_at=ago(-600),
+            unavailable_since=ago(90_000)))
+        await s.commit()
+    await report.set_step("ocr", available_at=ago(90_000), owed_since=ago(90_000))
+    assert await stop_waiting_steps(report.sf, report.resolver, BreakerRules()) == 1
+    assert await report.outcome() == "stopped" and await report.states() == ["accepted"]
+    assert await report.charged() == ([(ESTIMATE, True)], ESTIMATE)
 
 
 @pytest.mark.parametrize(("age", "submits"), [

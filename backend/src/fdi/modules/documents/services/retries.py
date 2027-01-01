@@ -126,9 +126,9 @@ async def _for_ocr(
     if failure.kind is FailureKind.UNCERTAIN_CHARGE and (
             await operations.lost_count(step.doc_id) >= rules.attempts.get(failure.kind, 1)):
         wait = None
-    if wait is None and (operation := await operations.open(step.doc_id)) is not None:
-        await operations.charge(operation, run_id=step.run_id, uncertain=True,
-                                correlation_id=step.correlation_id or None)
+    if wait is None:
+        await operations.charge_unfinished(step.doc_id, run_id=step.run_id,
+                                           correlation_id=step.correlation_id or None)
     return wait
 
 

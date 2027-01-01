@@ -195,6 +195,14 @@ class UsageRepository:
         return await self._s.scalar(
             select(OcrUsageEvent.id).where(OcrUsageEvent.id == id)) is not None
 
+    async def confirm_ocr_usage(self, id: str, *, page_count: int) -> None:
+        """The result of an uncertain charge has come, with its real number of pages."""
+        await self._s.execute(
+            update(OcrUsageEvent)
+            .where(OcrUsageEvent.id == id, OcrUsageEvent.uncertain)
+            .values(page_count=page_count, uncertain=False)
+            .execution_options(synchronize_session=False))
+
     async def delete_for_document(self, doc_id: str) -> None:
         """Delete a Report's usage rows -- OCR first, then LLM -- on the caller's
         session, without a flush: the caller deletes the rows they reference

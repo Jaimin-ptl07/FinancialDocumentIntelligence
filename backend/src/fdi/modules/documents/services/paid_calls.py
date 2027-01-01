@@ -26,7 +26,11 @@ from fdi.infrastructure.llm.model_policy import before_each_send, effective_mode
 from fdi.modules.documents.pipeline.failures import FailureKind, StepFailure, classify
 from fdi.modules.documents.repositories.paid import PaidAnswerRepository, SavedAnswer
 from fdi.modules.documents.repositories.registry import RegistryRepository
-from fdi.modules.documents.repositories.steps import ClaimedStep, StepRepository
+from fdi.modules.documents.repositories.steps import (
+    INR_PLACES,
+    ClaimedStep,
+    StepRepository,
+)
 from fdi.modules.jobs import LeaseLost, LeaseThread
 from fdi.shared.hashing import sha256_hex
 from fdi.shared.llm.call import CallMeta
@@ -37,7 +41,6 @@ from fdi.shared.serialization import canonical_json_bytes
 log = structlog.get_logger(__name__)
 
 SAVE_RETRY_SECONDS: Final = 1.0
-INR_PLACES: Final = Decimal("0.0001")  # processing_run.cost_inr is numeric(12,4)
 
 
 @dataclass(frozen=True)
@@ -90,7 +93,7 @@ def save_in_time[T](
         except Exception as exc:
             if last_try or not connection_failed(exc):
                 raise
-            log.warning("paid_call.save_retry", step_id=step_id, error=type(exc).__name__)
+            log.warning("step.save_retry", step_id=step_id, error=type(exc).__name__)
             time.sleep(SAVE_RETRY_SECONDS)
             last_try = not _still_ours(lease)
 

@@ -2,7 +2,8 @@
 
 Such a file can be made to keep a parser busy for ever or to fill the memory. So it is
 read in a process of its own, which is this file run as a script: it is ended after some
-seconds, and may use only so much memory where the system can limit that."""
+seconds, and may use only so much memory where the system can limit that. There it also ends
+by itself, should the worker that waits for it be gone."""
 
 import contextlib
 import io
@@ -40,15 +41,18 @@ def _read(pdf: bytes) -> int:
     return int(reader.root_object["/Pages"]["/Count"])  # type: ignore[index]
 
 
-def _limit_memory() -> None:
+def _limit_itself() -> None:
     with contextlib.suppress(ImportError, ValueError, OSError):
         import resource
 
         resource.setrlimit(  # type: ignore[attr-defined,unused-ignore]
             resource.RLIMIT_AS,  # type: ignore[attr-defined,unused-ignore]
             (COUNT_MEMORY_BYTES, COUNT_MEMORY_BYTES))
+        resource.setrlimit(  # type: ignore[attr-defined,unused-ignore]
+            resource.RLIMIT_CPU,  # type: ignore[attr-defined,unused-ignore]
+            (COUNT_SECONDS, COUNT_SECONDS))
 
 
 if __name__ == "__main__":
-    _limit_memory()
+    _limit_itself()
     print(_read(sys.stdin.buffer.read()))

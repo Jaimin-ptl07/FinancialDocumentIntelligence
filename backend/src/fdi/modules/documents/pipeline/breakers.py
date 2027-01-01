@@ -9,9 +9,11 @@ from fdi.modules.documents.pipeline.failures import Failure, FailureKind
 def says_away(failure: Failure, stage: str) -> bool:
     """Whether this failure counts against its service. A request that was answered and
     refused does not: one Report that a service always turns down must not hold up the
-    others. Nor does a service `stage` is not known to need: nothing would hold the step
-    back, so it would be tried again and again without using an attempt."""
-    return (failure.kind in (FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE)
+    others. An uncertain charge names Azure only if that was away. Nor does a service count
+    that `stage` is not known to need: nothing would hold the step back, so it would be
+    tried again and again without using an attempt."""
+    return (failure.kind in (FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE,
+                             FailureKind.UNCERTAIN_CHARGE)
             and failure.service in needed_services(stage))
 
 

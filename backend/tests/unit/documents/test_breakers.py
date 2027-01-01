@@ -81,9 +81,17 @@ def test_only_a_service_that_is_away_is_counted(
 
 
 @pytest.mark.parametrize("kind", [k for k in FailureKind if k not in (
-    FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE)])
+    FailureKind.RATE_LIMITED, FailureKind.UNAVAILABLE, FailureKind.UNCERTAIN_CHARGE)])
 def test_no_other_kind_counts(kind: FailureKind) -> None:
     assert not says_away(Failure(kind, LLM, 300.0, "x"), "semantic")
+
+
+@pytest.mark.parametrize(("service", "counts"), [(Service.AZURE_OCR, True), (None, False)])
+def test_an_uncertain_charge_counts_if_it_names_azure(
+    service: Service | None, counts: bool
+) -> None:
+    failure = Failure(FailureKind.UNCERTAIN_CHARGE, service, None, "x")
+    assert says_away(failure, "ocr") is counts
 
 
 def test_it_opens_at_the_third_failure_or_when_asked_to_wait_for_over_a_minute() -> None:

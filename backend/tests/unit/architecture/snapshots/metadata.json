@@ -6952,6 +6952,15 @@
           null
         ],
         [
+          "repeat_allowed",
+          "BOOLEAN",
+          false,
+          false,
+          "false",
+          "False",
+          null
+        ],
+        [
           "submitted_at",
           "DATETIME",
           false,

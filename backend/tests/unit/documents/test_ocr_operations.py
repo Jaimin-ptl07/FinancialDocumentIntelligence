@@ -15,12 +15,13 @@ from azure.core.exceptions import HttpResponseError, ServiceRequestError, Servic
 from fdi.infrastructure.ocr.errors import OcrResultLost, OcrUncertain, OcrUnreadable
 from fdi.modules.documents.models import OcrOperation
 from fdi.modules.documents.pipeline import step as step_module
-from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules
+from fdi.modules.documents.pipeline.failures import BreakerRules, RetryRules, Service
 from fdi.modules.documents.pipeline.registry import StageRegistry
 from fdi.modules.documents.pipeline.resolver import DagResolver
 from fdi.modules.documents.repositories.ocr import OcrOperationRepository
-from fdi.modules.documents.services import ocr_operations, retries
+from fdi.modules.documents.services import ocr_operations, outages, processing, retries
 from fdi.modules.documents.stages.ocr import OcrStage
+from tests.unit.documents.conftest import Health
 from tests.unit.documents.test_run_step import Stage, Worker, worker  # noqa: F401
 
 TOKEN = "the-secret-token"
@@ -62,7 +63,6 @@ class Ledger(OcrOperationRepository):
 
     rows: list[OcrOperation]
     old = False
-    limit_lifted = 0  # losses from before a person's Retry
 
     def __init__(self, worker: Worker) -> None:  # noqa: F811
         self._s = worker  # type: ignore[assignment]
@@ -83,7 +83,12 @@ class Ledger(OcrOperationRepository):
         self.rows[:] = [o for o in self.rows if o.id != operation_id]
 
     async def lost_count(self, doc_id: str) -> int:
-        return sum(o.state in ("uncertain", "expired") for o in self.rows) - self.limit_lifted
+        return sum(o.state in ("uncertain", "expired") and not o.repeat_allowed
+                   for o in self.rows)
+
+    async def allow_repeat(self, doc_id: str) -> None:
+        for o in self.rows:
+            o.repeat_allowed = True
 
     async def _update(self, operation_id: str, **values: object) -> None:
         for o in self.rows:
@@ -95,8 +100,8 @@ class Ledger(OcrOperationRepository):
 class Reading:
     """One Report whose `ocr` is the real stage."""
 
-    def __init__(self, worker: Worker) -> None:  # noqa: F811
-        self.worker, self.azure = worker, Azure()
+    def __init__(self, worker: Worker, health: Health) -> None:  # noqa: F811
+        self.worker, self.health, self.azure = worker, health, Azure()
         self.charges: dict[str, tuple[int, bool]] = {}
         self.rules = RetryRules()
         worker.registry = StageRegistry()
@@ -108,10 +113,14 @@ class Reading:
     def rows(self) -> list[OcrOperation]:
         return Ledger.rows
 
-    async def read(self) -> str:
-        """Deliver `ocr`, due or waiting; how this attempt ended."""
+    async def read(self, *, ahead: bool = False) -> str:
+        """Deliver `ocr`, due or waiting; how this attempt ended. `ahead`: as the step that
+        tries Azure, when it is time for that."""
         w = self.worker
         step_id = w.id_of("ocr")
+        if ahead and self.health.state(Service.AZURE_OCR) == "open":
+            self.health.now += 3600
+            await self.health.take_test(Service.AZURE_OCR, step_id)
         await step_module.run_step(
             step_id, session_factory=lambda: w, store=w.store,  # type: ignore[arg-type]
             registry=w.registry, resolver=w.resolver, services={"ocr": self.azure},
@@ -119,6 +128,9 @@ class Reading:
         step = await w.get_step(step_id)
         assert step is not None
         return step.error_kind or step.status
+
+    def attempt(self) -> int:
+        return [s.attempt for s in self.worker.steps if s.stage_name == "ocr"][-1]
 
     async def killed(self) -> None:
         """This attempt's worker is lost, and the next attempt is queued."""
@@ -134,6 +146,13 @@ class Reading:
         await w.queue_step(run_id=step.processing_run_id or "", doc_id="doc", stage="ocr",
                            attempt=step.attempt + 1)
 
+    async def retry(self, stage: str) -> None:
+        """A person presses Retry for this step."""
+        w = self.worker
+        await processing.request_processing(
+            w, w.resolver, doc_id="doc", from_stage=stage,  # type: ignore[arg-type]
+            retry_of="an earlier run")
+
     def states(self) -> list[str]:
         return [o.state for o in self.rows]
 
@@ -143,13 +162,12 @@ class Reading:
 
 @pytest.fixture
 async def reading(
-    worker: Worker, monkeypatch: pytest.MonkeyPatch  # noqa: F811
+    worker: Worker, health: Health, monkeypatch: pytest.MonkeyPatch  # noqa: F811
 ) -> Reading:
-    reading = Reading(worker)
+    reading = Reading(worker, health)
     monkeypatch.setattr(Ledger, "rows", [], raising=False)
     monkeypatch.setattr(Ledger, "old", False)
-    monkeypatch.setattr(Ledger, "limit_lifted", 0)
-    for module in (ocr_operations, retries):
+    for module in (ocr_operations, retries, processing, outages):
         monkeypatch.setattr(module, "OcrOperationRepository", Ledger)
     for name in ("RegistryRepository", "StepRepository"):
         monkeypatch.setattr(ocr_operations, name, lambda s: s)
@@ -165,6 +183,9 @@ async def reading(
         async def record_ocr_usage(self, id: str, *, page_count: int, uncertain: bool,
                                    **_: object) -> None:
             reading.charges[id] = (page_count, uncertain)
+
+        async def confirm_ocr_usage(self, id: str, *, page_count: int) -> None:
+            reading.charges[id] = (page_count, False)
 
     monkeypatch.setattr("fdi.modules.documents.repositories.ocr.UsageRepository", Usage)
     monkeypatch.setattr(worker, "flush", _flush, raising=False)
@@ -327,6 +348,56 @@ async def test_a_step_that_stops_while_azure_reads_counts_the_charge_once(
     await reading.worker.request("ocr")
     assert await reading.read() == "done"
     assert (reading.azure.submits, reading.worker.cost) == (1, 7)
+    assert list(reading.charges.values()) == [(3, False)], "Azure's number, in the ledger"
+
+
+async def test_an_outage_while_azure_reads_uses_no_attempt(reading: Reading) -> None:
+    reading.azure.on_collect = raising(http(503))
+    for _ in range(12):
+        assert await reading.read(ahead=True) == "unavailable"
+        assert reading.is_waiting()
+    assert reading.attempt() == 3 and not reading.charges
+    reading.azure.on_collect = nothing
+    assert await reading.read(ahead=True) == "done"
+    assert (reading.azure.submits, reading.worker.cost) == (1, 3)
+
+
+async def test_a_step_stopped_by_a_long_outage_counts_what_azure_still_has(
+    reading: Reading, health: Health, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reading.azure.on_collect = raising(http(503))
+    await reading.read()
+    w = reading.worker
+
+    async def waited_out(step_id: str) -> list[tuple[str, str, str]]:
+        return [(step_id, "doc", "away for a day")]
+
+    async def stop_queued(step_id: str, *, kind: str, error: str) -> None:
+        step = await w.get_step(step_id)
+        assert step is not None
+        step.status, step.error_kind = "failed", kind
+
+    monkeypatch.setattr(health, "waited_out", waited_out, raising=False)
+    monkeypatch.setattr(w, "stop_queued", stop_queued, raising=False)
+    for name in ("RegistryRepository", "StepRepository"):
+        monkeypatch.setattr(outages, name, lambda s: s)
+    assert await outages._stop_waiting(
+        w, w.resolver, w.id_of("ocr"), "doc", BreakerRules())  # type: ignore[arg-type]
+    assert list(reading.charges.values()) == [(7, True)] and reading.worker.cost == 7
+    monkeypatch.setattr(Ledger, "old", True)  # a day later its result is gone
+    reading.azure.on_collect = nothing
+    await w.request("ocr")
+    assert await reading.read(ahead=True) == "done"
+    assert reading.states() == ["expired", "collected"] and reading.worker.cost == 7 + 3
+
+
+async def test_a_pdf_that_takes_long_is_no_outage(reading: Reading, health: Health) -> None:
+    """Azure answered each time, that it was still reading."""
+    health.open(Service.AZURE_OCR, test_in=0)
+    await health.take_test(Service.AZURE_OCR, reading.worker.id_of("ocr"))
+    reading.azure.on_collect = raising(TimeoutError())
+    assert await reading.read() == "unavailable"
+    assert health.state(Service.AZURE_OCR) == "closed" and reading.attempt() == 2
 
 
 @pytest.mark.parametrize("gone", ["old", "deleted"])
@@ -378,6 +449,33 @@ async def test_a_second_uncertain_charge_stops_the_step(reading: Reading) -> Non
     assert reading.azure.submits == 2 and reading.worker.cost == 14
 
 
+async def test_an_uncertain_charge_of_an_outage_counts_for_the_breaker_and_for_the_report(
+    reading: Reading, health: Health
+) -> None:
+    """Other Reports wait now. This one has used one of its two, outage or not."""
+    for _ in range(2):  # two other Reports
+        await health.failed(Service.AZURE_OCR, retry_after=None, error="x")
+    reading.azure.on_submit = raising(OcrUncertain("504", azure_away=True))
+    assert await reading.read() == "uncertain_charge"
+    assert health.state(Service.AZURE_OCR) == "open"
+    assert reading.is_waiting() and reading.attempt() == 2
+    assert await reading.read() == "queued", "held back"
+    assert reading.azure.submits == 1
+    assert await reading.read(ahead=True) == "uncertain_charge"
+    assert not reading.is_waiting() and reading.azure.submits == 2
+
+
+async def test_other_uncertain_charges_say_nothing_about_azure(
+    reading: Reading, health: Health
+) -> None:
+    reading.azure.on_submit = raising(OcrUncertain("202 without an operation"))
+    await reading.read()
+    await reading.read()
+    await reading.worker.request("ocr")
+    assert await reading.read() == "uncertain_charge", "without sending it"
+    assert health.rows.get(Service.AZURE_OCR) is None
+
+
 async def test_lost_workers_and_lost_replies_count_together(reading: Reading) -> None:
     """The rule is for the Report: each kind of failure alone would allow more."""
     reading.azure.on_submit = raising(Killed())
@@ -396,18 +494,35 @@ async def test_two_lost_workers_are_the_end_too(reading: Reading) -> None:
     assert reading.azure.submits == 2 and reading.states() == ["uncertain"] * 2
 
 
-async def test_a_new_request_does_not_lift_the_limit_but_a_retry_does(
-    reading: Reading, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_only_a_retry_of_ocr_itself_lifts_the_limit(reading: Reading) -> None:
     reading.azure.on_submit = raising(OcrUncertain("no reply"))
     await reading.read()
     await reading.read()
     reading.azure.on_submit = nothing
     await reading.worker.request("ocr")
     assert await reading.read() == "uncertain_charge" and reading.azure.submits == 2
-    monkeypatch.setattr(Ledger, "limit_lifted", 2)
+    await reading.retry("after")  # nobody agreed to pay for OCR
     await reading.worker.request("ocr")
+    assert await reading.read() == "uncertain_charge" and reading.azure.submits == 2
+    await reading.retry("ocr")
     assert await reading.read() == "done" and reading.azure.submits == 3
+
+
+async def test_a_retry_that_joins_an_open_retry_lifts_the_limit_again(
+    reading: Reading,
+) -> None:
+    reading.azure.on_submit = raising(OcrUncertain("no reply"))
+    await reading.read()
+    await reading.read()
+    await reading.retry("ocr")
+    runs = len(reading.worker.runs)
+    await reading.read()
+    await reading.retry("ocr")  # while its one repeat waits
+    assert len(reading.worker.runs) == runs
+    assert await reading.read() == "uncertain_charge"
+    assert reading.is_waiting(), "one more, as the person asked"
+    reading.azure.on_submit = nothing
+    assert await reading.read() == "done" and reading.azure.submits == 5
 
 
 @pytest.mark.parametrize(("error", "kind"), [

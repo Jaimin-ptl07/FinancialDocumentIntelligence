@@ -296,18 +296,29 @@ PDF is one large charge, so each submission has a row in `ocr_operation`:
 | `expired` | when the result is gone: 24 hours after it was sent, deleted, or the reading failed at Azure | — |
 
 - A 429, a 5xx, a lost connection or a timeout **while waiting for the result** never leads
-  to a second submission. A submission that Azure answered with an error, or for which no
-  connection was made, costs nothing, and its row is deleted. The SDK's own resending is
-  switched off for submitting.
-- **Once per Report.** `uncertain` and `expired` are counted over the Report's rows since
-  the latest Processing run that is a Retry (`retry_of`), or all of them. At two
-  (`FDI_STEP_ATTEMPTS_UNCERTAIN_CHARGE`) the step stops with `uncertain_charge`. An ordinary
-  reprocess does not start the count again.
+  to a second submission.
+- **While sending, the status decides.** 503, 429 and every 4xx mean that Azure did not
+  take the PDF, as does a connection that was never made: nothing is charged, and the row is
+  deleted. After a 500, 502 or 504, or without a reply, Azure may have taken it: the charge
+  is uncertain. A 202 that names its operation is enough, whatever its body. The SDK's own
+  resending is switched off, also after a redirect.
+- **Once per Report.** `uncertain` and `expired` are counted over the Report's rows. At two
+  (`FDI_STEP_ATTEMPTS_UNCERTAIN_CHARGE`) the step stops with `uncertain_charge`. Only a
+  person's Retry of `ocr` itself starts the count again (`repeat_allowed`), also one that
+  joins an open Retry. A Retry of a later step or an ordinary reprocess does not.
+- **When Azure is away** (§7.7). An uncertain charge after a server error or without a reply
+  counts for the breaker, so that other Reports wait and do not risk the same. It still uses
+  one of the two. A failure while waiting for a result uses no attempt once the breaker is
+  open, and asking again waits with the other steps. A PDF that Azure is still reading when
+  the time is up is no outage. If the step stops after 24 hours of outage, what Azure
+  accepted is counted as below. Its result is then gone, or nearly: the next request finds
+  it `expired`, counts no second charge, and sends the PDF once more.
 - **Each charge is counted once**, in `ocr_usage_event` (its id is the operation's) and in
   `processing_run.cost_inr`, in one transaction. Without a result it is an estimate and
   marked `uncertain`: the pages counted in the file, or 500 if that is not possible. It is
-  also counted when the step stops with a reading still unfinished at Azure; collecting
-  that later costs nothing more, and the estimate stays.
+  also counted when the step stops with a reading still unfinished at Azure. If that is
+  collected later it costs nothing more, and the usage row gets the real pages and is no
+  longer `uncertain`. The cost of the run that had stopped keeps the estimate.
 - **Two attempts cannot both send.** A Report has one `ocr` step under one lease, which is
   checked just before sending, and a unique index allows one open row.
 - The token gives access to the result together with FDI's key. It is not logged or shown,

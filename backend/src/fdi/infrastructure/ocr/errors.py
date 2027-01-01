@@ -3,7 +3,12 @@ so that whoever handles these need not load it. None of them carries the token."
 
 
 class OcrUncertain(Exception):
-    """The PDF was sent and no usable reply came: Azure may be reading it, and charge."""
+    """The PDF was sent and no usable reply came: Azure may be reading it, and charge.
+    `azure_away`: because Azure was away or in trouble, and not for an odd reply."""
+
+    def __init__(self, message: str, *, azure_away: bool = False) -> None:
+        super().__init__(message)
+        self.azure_away = azure_away
 
 
 class OcrResultLost(Exception):

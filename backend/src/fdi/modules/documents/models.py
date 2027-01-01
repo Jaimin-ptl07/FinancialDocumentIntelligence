@@ -250,6 +250,10 @@ class OcrOperation(Base):
     # What a charge is made up of, as it was when the PDF was sent.
     page_price_inr: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     azure_model: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A person has asked for `ocr` again since. If this one is lost, that no longer keeps
+    # the PDF from being sent.
+    repeat_allowed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False)
     submitted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
